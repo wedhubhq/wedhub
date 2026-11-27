@@ -83,7 +83,7 @@ export function openSignInModal({ staffMode = false } = {}) {
             <label class="field-label">One-Time Code</label>
             <input class="field-input" type="text" id="auth-otp" maxlength="8" placeholder="Enter code from email" autocomplete="one-time-code" required />
             <div style="font-size:11.5px;opacity:0.72;margin-top:6px;">
-              Check your inbox (and spam folder) — enter the 6-digit code or click the login link inside the email.
+              Check your inbox (and spam folder) — enter the verification code from your email.
             </div>
           </div>`
             : ''
@@ -114,7 +114,7 @@ export function openSignInModal({ staffMode = false } = {}) {
         return;
       }
       otpSent = true;
-      store.toast(`Login code & link sent to ${email}.`);
+      store.toast(`Verification code sent to ${email}.`);
       renderInner();
     };
 
