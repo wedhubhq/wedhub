@@ -1,0 +1,413 @@
+import {
+  openAccountModal,
+  openAddToCoupleListModal,
+  openAddToPlaylistModal,
+  openSignInModal,
+  openUseTrackModal
+} from './components/modals.js';
+import { bindNowPlayingEvents, renderNowPlayingPanelHtml } from './components/nowPlayingPanel.js';
+import { escapeHtml } from './components/trackRow.js';
+import { bindAdminEvents, renderAdminPage } from './pages/admin.js';
+import {
+  bindCouplePortalManagerEvents,
+  bindCoupleViewEvents,
+  renderCouplePortalManagerPage,
+  renderCoupleViewPage,
+  resetCoupleInlinePlayer
+} from './pages/couplePortal.js';
+import { bindExploreEvents, renderExplorePage } from './pages/explore.js';
+import { bindHomeEvents, renderHomePage } from './pages/home.js';
+import { bindLandingEvents, renderLandingPage } from './pages/landing.js';
+import { bindOnboardingEvents, renderOnboardingPage } from './pages/onboarding.js';
+import { bindPlaylistsEvents, renderPlaylistsPage } from './pages/playlists.js';
+import { bindSiteSettingsEvents, renderSiteSettingsPage } from './pages/siteSettings.js';
+import { bindStudioEvents, renderStudioPage } from './pages/studio.js';
+import { store } from './services/store.js';
+import { renderUserAvatar } from './utils/avatars.js';
+import { brandLogo, icons } from './utils/icons.js';
+
+let profileMenuOpen = false;
+let renderedPlayerKey = '';
+let lastRenderedRoute = '';
+
+function renderTopbarSlot() {
+  const { searchQuery, user } = store.state;
+  const plan = store.getPlan();
+  const isPaid = user.plan !== 'individual_free';
+
+  return `
+    <div class="topbar-left">
+      <button class="hamburger-btn" id="toggle-sidebar-btn" aria-label="Toggle navigation">${icons.menu}</button>
+      <button id="topbar-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">
+        ${brandLogo('nav')}
+      </button>
+    </div>
+
+    <div class="search-pill-wrap">
+      ${icons.search}
+      <input
+        class="search-pill-input"
+        id="global-search-input"
+        type="text"
+        placeholder="search songs, music, events and more."
+        value="${escapeHtml(searchQuery)}"
+      />
+      ${searchQuery ? `<button class="search-clear-btn" id="clear-global-search" aria-label="Clear search">✕</button>` : ''}
+    </div>
+
+    <div class="topbar-right">
+      <button class="plan-status-pill ${isPaid ? 'plan-status-pill--paid' : ''}" id="plan-pill-btn" title="View subscription &amp; billing">
+        ${escapeHtml(plan.shortLabel)}
+      </button>
+
+      <button class="avatar-btn" id="avatar-menu-btn" title="${escapeHtml(user.name)}">
+        ${renderUserAvatar(user, 36)}
+      </button>
+
+      ${
+        profileMenuOpen
+          ? `
+        <div class="profile-dropdown" id="profile-dropdown">
+          <div class="profile-dropdown-header">
+            <div style="font-weight:700;font-size:13.5px;">${escapeHtml(user.name)}</div>
+            <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(store.getRoleLabel())} · ${escapeHtml(user.agency)}</div>
+          </div>
+          <button class="profile-dropdown-item" id="dd-account">Account Details</button>
+          <button class="profile-dropdown-item" id="dd-billing">Billing Details</button>
+          <button class="profile-dropdown-item is-danger" id="dd-logout">Log out</button>
+        </div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+function renderSidebarSlot() {
+  const { currentRoute, playlists, clients, user } = store.state;
+  const plan = store.getPlan();
+  const limits = store.getLimits();
+  const isPaid = user.plan !== 'individual_free';
+  const personalCount = playlists.filter((p) => p.type === 'personal').length;
+
+  const navItems = [
+    { id: 'home', label: 'HOME', icon: icons.home },
+    { id: 'explore', label: 'EXPLORE TRACKS', icon: icons.music },
+    { id: 'playlists', label: 'PLAYLISTS', icon: icons.list },
+    { id: 'studio', label: 'STUDIO', icon: icons.users },
+    { id: 'couple-portal', label: 'COUPLE PORTAL', icon: icons.couple }
+  ];
+
+  if (store.isCurator()) {
+    navItems.push({ id: 'admin', label: 'CURATOR CONSOLE', icon: icons.shield });
+  }
+  if (store.isWedHubAdmin()) {
+    navItems.push({ id: 'site-settings', label: 'SITE SETTINGS', icon: icons.sliders });
+  }
+
+  return `
+    <nav class="nav-list">
+      ${navItems
+        .map(
+          (item) => `
+        <button class="nav-item ${currentRoute === item.id ? 'is-active' : ''}" data-nav="${item.id}">
+          ${item.icon}
+          <span>${item.label}</span>
+        </button>
+      `
+        )
+        .join('')}
+    </nav>
+
+    <div class="sidebar-quota-card">
+      <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
+        ${escapeHtml(plan.name)}
+      </div>
+      ${
+        limits.maxPlaylists === Infinity
+          ? `<div style="color:var(--ink-soft);line-height:1.45;">Unlimited filters, playlists, clients &amp; couple portals active.</div>`
+          : `
+        <div style="display:flex;flex-direction:column;gap:4px;color:var(--ink-soft);">
+          <div>Filters: <strong>${store.countActiveFilters()}/${limits.maxFilters}</strong></div>
+          <div>Playlists: <strong>${personalCount}/${limits.maxPlaylists}</strong></div>
+          <div>Clients: <strong>${clients.length}/${limits.maxClients}</strong></div>
+        </div>`
+      }
+      <button class="btn-pill-dark btn-sm" id="sidebar-plan-btn" style="width:100%;margin-top:10px;">
+        ${isPaid ? 'Manage Plan' : 'Upgrade Plan'}
+      </button>
+    </div>
+  `;
+}
+
+function renderPageSlotHtml() {
+  const { currentRoute } = store.state;
+  if (currentRoute === 'home') return renderHomePage();
+  if (currentRoute === 'explore') return renderExplorePage();
+  if (currentRoute === 'playlists') return renderPlaylistsPage();
+  if (currentRoute === 'studio') return renderStudioPage();
+  if (currentRoute === 'couple-portal') return renderCouplePortalManagerPage();
+  if (currentRoute === 'admin') return renderAdminPage();
+  if (currentRoute === 'site-settings') return renderSiteSettingsPage();
+  return renderHomePage();
+}
+
+function bindGlobalTrackActions() {
+  document.querySelectorAll('[data-action="play-track"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.openNowPlaying(btn.dataset.trackId, 'auto');
+    });
+  });
+
+  document.querySelectorAll('[data-action="use-track"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openUseTrackModal(btn.dataset.trackId);
+    });
+  });
+
+  document.querySelectorAll('[data-action="add-to-couple"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openAddToCoupleListModal(btn.dataset.trackId);
+    });
+  });
+
+  document.querySelectorAll('[data-action="add-to-playlist"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openAddToPlaylistModal(btn.dataset.trackId);
+    });
+  });
+
+  document.querySelectorAll('[data-action="toggle-like"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.toggleLike(btn.dataset.trackId);
+    });
+  });
+
+  document.querySelectorAll('[data-action="open-source-link"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.openNowPlaying(btn.dataset.trackId, 'auto');
+    });
+  });
+}
+
+function bindTopbarEvents() {
+  document.getElementById('toggle-sidebar-btn')?.addEventListener('click', () => {
+    store.toggleSidebar();
+  });
+
+  document.getElementById('topbar-logo-btn')?.addEventListener('click', () => {
+    if (store.state.isAuthenticated && !store.state.needsOnboarding) {
+      store.navigate('home');
+    } else {
+      store.navigate('landing');
+    }
+  });
+
+  const searchInput = document.getElementById('global-search-input');
+  searchInput?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    store.setSearchQuery(val);
+    requestAnimationFrame(() => {
+      const nextInput = document.getElementById('global-search-input');
+      if (nextInput) {
+        nextInput.focus();
+        nextInput.setSelectionRange(val.length, val.length);
+      }
+    });
+  });
+
+  searchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && store.state.currentRoute !== 'explore') {
+      store.navigate('explore');
+    }
+  });
+
+  document.getElementById('clear-global-search')?.addEventListener('click', () => {
+    store.setSearchQuery('');
+  });
+
+  document.getElementById('plan-pill-btn')?.addEventListener('click', () => openAccountModal('billing'));
+
+  document.getElementById('avatar-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    profileMenuOpen = !profileMenuOpen;
+    renderTopbarOnly();
+  });
+
+  document.getElementById('dd-account')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    renderTopbarOnly();
+    openAccountModal('account');
+  });
+  document.getElementById('dd-billing')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    renderTopbarOnly();
+    openAccountModal('billing');
+  });
+  document.getElementById('dd-logout')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    store.signOut();
+  });
+}
+
+function renderTopbarOnly() {
+  const topbar = document.getElementById('topbar-slot');
+  if (!topbar) return;
+  topbar.innerHTML = renderTopbarSlot();
+  bindTopbarEvents();
+}
+
+function bindSidebarEvents() {
+  document.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      profileMenuOpen = false;
+      store.navigate(btn.dataset.nav, { selectedPlaylistId: null });
+    });
+  });
+  document.getElementById('sidebar-plan-btn')?.addEventListener('click', () => openAccountModal('billing'));
+}
+
+function bindPageEvents() {
+  const { currentRoute } = store.state;
+  if (currentRoute === 'home') bindHomeEvents();
+  else if (currentRoute === 'explore') bindExploreEvents();
+  else if (currentRoute === 'playlists') bindPlaylistsEvents();
+  else if (currentRoute === 'studio') bindStudioEvents();
+  else if (currentRoute === 'couple-portal') bindCouplePortalManagerEvents();
+  else if (currentRoute === 'admin') bindAdminEvents();
+  else if (currentRoute === 'site-settings') bindSiteSettingsEvents();
+  bindGlobalTrackActions();
+}
+
+function syncNowPlayingSlot(forceReload = false) {
+  const slot = document.getElementById('now-playing-slot');
+  if (!slot) return;
+
+  const { nowPlayingTrackId, nowPlayingPlatform, likedTrackIds } = store.state;
+  const nextKey = nowPlayingTrackId ? `${nowPlayingTrackId}__${nowPlayingPlatform}` : '';
+
+  if (forceReload || nextKey !== renderedPlayerKey) {
+    renderedPlayerKey = nextKey;
+    slot.innerHTML = renderNowPlayingPanelHtml();
+    slot.style.display = nextKey ? 'block' : 'none';
+    if (nextKey) {
+      bindNowPlayingEvents();
+    }
+    return;
+  }
+
+  if (nowPlayingTrackId) {
+    const likeBtn = document.getElementById('np-toggle-like');
+    if (likeBtn) {
+      const isLiked = likedTrackIds.includes(nowPlayingTrackId);
+      likeBtn.classList.toggle('is-liked', isLiked);
+      likeBtn.style.color = isLiked ? '#f87171' : '#fff';
+      likeBtn.innerHTML = icons.heart(isLiked);
+    }
+  }
+}
+
+function applySiteTheme() {
+  const font = store.state.siteConfig?.fontFamily;
+  if (font) {
+    document.documentElement.style.setProperty('--font-sans', font);
+  }
+}
+
+function render(state, meta = {}) {
+  applySiteTheme();
+  const root = document.getElementById('app');
+  if (!root) return;
+
+  const { isAuthenticated, needsOnboarding, currentRoute, sidebarCollapsed, nowPlayingTrackId } = store.state;
+  if (lastRenderedRoute && lastRenderedRoute !== currentRoute) {
+    resetCoupleInlinePlayer();
+  }
+  lastRenderedRoute = currentRoute;
+
+  if (currentRoute === 'couple-view') {
+    renderedPlayerKey = '';
+    root.innerHTML = renderCoupleViewPage();
+    bindCoupleViewEvents();
+    return;
+  }
+
+  if (!isAuthenticated || currentRoute === 'landing') {
+    renderedPlayerKey = '';
+    root.innerHTML = renderLandingPage();
+    bindLandingEvents();
+    return;
+  }
+
+  if (needsOnboarding || currentRoute === 'onboarding') {
+    renderedPlayerKey = '';
+    root.innerHTML = renderOnboardingPage();
+    bindOnboardingEvents();
+    return;
+  }
+
+  let shell = document.getElementById('persistent-app-shell');
+  if (!shell) {
+    renderedPlayerKey = '';
+    root.innerHTML = `
+      <div class="app-shell" id="persistent-app-shell">
+        <header class="topbar" id="topbar-slot"></header>
+        <div class="app-body" id="app-body-slot">
+          <aside class="sidebar" id="sidebar-slot"></aside>
+          <div class="workspace-stage">
+            <main class="main-content" id="page-slot"></main>
+            <aside class="now-playing-host" id="now-playing-slot" style="display:none;"></aside>
+          </div>
+        </div>
+      </div>
+    `;
+    shell = document.getElementById('persistent-app-shell');
+  }
+
+  const bodySlot = document.getElementById('app-body-slot');
+  const sidebarSlot = document.getElementById('sidebar-slot');
+  const pageSlot = document.getElementById('page-slot');
+
+  if (bodySlot) bodySlot.classList.toggle('has-now-playing', Boolean(nowPlayingTrackId));
+  if (sidebarSlot) {
+    sidebarSlot.classList.toggle('is-collapsed', Boolean(sidebarCollapsed));
+    sidebarSlot.innerHTML = renderSidebarSlot();
+    bindSidebarEvents();
+  }
+
+  if (!meta.playerChanged || !pageSlot.innerHTML) {
+    renderTopbarOnly();
+    if (pageSlot) {
+      pageSlot.innerHTML = renderPageSlotHtml();
+      bindPageEvents();
+    }
+  } else {
+    document.querySelectorAll('.track-row').forEach((row) => {
+      row.classList.toggle('is-playing', row.dataset.trackId === nowPlayingTrackId);
+    });
+  }
+
+  syncNowPlayingSlot(Boolean(meta.playerChanged));
+}
+
+document.addEventListener('click', (e) => {
+  if (profileMenuOpen && !e.target.closest('#profile-dropdown') && !e.target.closest('#avatar-menu-btn')) {
+    profileMenuOpen = false;
+    renderTopbarOnly();
+  }
+});
+
+if (window.location.hash.startsWith('#couple/')) {
+  const slug = window.location.hash.replace('#couple/', '').trim();
+  if (slug) {
+    store.state.currentRoute = 'couple-view';
+    store.state.activeCoupleSlug = slug;
+  }
+}
+
+store.subscribe(render);
+render(store.state);
+store.init();
+
+if (new URLSearchParams(window.location.search).get('staff') === '1' && !store.state.isAuthenticated) {
+  openSignInModal({ staffMode: true });
+}

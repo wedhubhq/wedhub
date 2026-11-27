@@ -1,0 +1,432 @@
+import { supabase } from '../services/supabaseClient.js';
+
+export function detectPlatform(url = '') {
+  const lower = url.toLowerCase();
+  if (lower.includes('spotify.com')) return 'Spotify';
+  if (lower.includes('soundcloud.com')) return 'SoundCloud';
+  if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'YouTube';
+  return 'Spotify';
+}
+
+export function normalizeMediaUrl(raw = '') {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname === 'music.youtube.com') {
+      u.hostname = 'www.youtube.com';
+    }
+    if (u.hostname.includes('spotify.com')) {
+      u.searchParams.delete('si');
+      u.searchParams.delete('nd');
+    }
+    if (u.hostname.includes('youtube.com') && u.pathname === '/watch') {
+      const v = u.searchParams.get('v');
+      if (v) return `https://www.youtube.com/watch?v=${v}`;
+    }
+    if (u.hostname === 'youtu.be') {
+      const id = u.pathname.replace(/^\//, '');
+      if (id) return `https://www.youtube.com/watch?v=${id}`;
+    }
+    return u.toString().replace(/\/+$/, '');
+  } catch {
+    return trimmed;
+  }
+}
+
+export function getYouTubeId(url = '') {
+  const match = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{6,})/);
+  return match ? match[1] : null;
+}
+
+export function getSpotifyTrackId(url = '') {
+  const match = url.match(/open\.spotify\.com\/track\/([A-Za-z0-9]+)/);
+  return match ? match[1] : null;
+}
+
+export function getEmbedHtml(url = '', title = 'Track', { autoplay = false } = {}) {
+  const clean = normalizeMediaUrl(url);
+  const ytId = getYouTubeId(clean);
+  const spId = getSpotifyTrackId(clean);
+  if (clean.toLowerCase().includes('soundcloud.com')) {
+    return `<iframe class="np-iframe np-iframe--spotify" scrolling="no" frameborder="no" allow="autoplay" src="https://w.soundcloud.com/player/?url=${encodeURIComponent(clean)}&color=%2316181d&auto_play=${autoplay ? 'true' : 'false'}&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false"></iframe>`;
+  }
+  if (spId) {
+    return `<iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${spId}?utm_source=generator&theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
+  }
+  if (ytId) {
+    return `<iframe class="np-iframe" src="https://www.youtube-nocookie.com/embed/${ytId}?autoplay=${autoplay ? 1 : 0}&rel=0" title="${title.replace(/"/g, '')}" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>`;
+  }
+  return '';
+}
+
+function guessFromSlug(url = '') {
+  try {
+    const u = new URL(url);
+    const parts = u.pathname.split('/').filter(Boolean);
+    const last = parts[parts.length - 1] || '';
+    if (['watch', 'embed', 'shorts', 'track', 'album', 'playlist', 'sets'].includes(last.toLowerCase())) {
+      return '';
+    }
+    const cleaned = decodeURIComponent(last)
+      .replace(/[-_]+/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      .trim();
+    return cleaned && cleaned.length > 2 && !/^[a-z0-9]{18,}$/i.test(cleaned) ? cleaned : '';
+  } catch {
+    return '';
+  }
+}
+
+export function formatMs(ms) {
+  if (!ms || Number.isNaN(ms)) return '';
+  const totalSec = Math.round(ms / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+export function computeLengthBucket(duration = '') {
+  const parts = String(duration).split(':').map(Number);
+  if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return '3:00 - 3:45';
+  const total = parts[0] * 60 + parts[1];
+  if (total < 180) return 'Under 3:00';
+  if (total <= 225) return '3:00 - 3:45';
+  if (total <= 255) return '3:45 - 4:15';
+  return '4:15+';
+}
+
+export function yearToEra(year) {
+  const yr = Number(year);
+  if (!yr) return '2020s';
+  if (yr >= 2020) return '2020s';
+  if (yr >= 2010) return '2010s';
+  if (yr >= 2000) return '2000s';
+  return 'Retro / Classic';
+}
+
+function cleanTitleForSearch(raw = '') {
+  return raw
+    .replace(/\|.*$/, '')
+    .replace(/\(official.*?\)/gi, '')
+    .replace(/\[.*?\]/g, '')
+    .replace(/full song|lyrical|video|audio/gi, '')
+    .trim();
+}
+
+export async function fetchTrackMetadata(rawUrl) {
+  const url = normalizeMediaUrl(rawUrl);
+  const source = detectPlatform(url);
+  let title = '';
+  let artist = '';
+  let duration = '';
+  let year = '';
+  let genre = '';
+  let edgeEra = '';
+
+  // Try live Supabase Edge Function first (handles Spotify API & YouTube Data API v3 cleanly)
+  try {
+    const { data, error } = await supabase.functions.invoke('fetch-metadata', {
+      body: { url }
+    });
+    if (!error && data && data.kind === 'single' && data.title) {
+      duration = data.duration || '';
+      genre = data.genre || '';
+      edgeEra = data.era || '2020s';
+      return {
+        source: data.source || source,
+        url: data.url || url,
+        title: data.title,
+        artist: data.artist || '',
+        duration,
+        year: '',
+        genre,
+        era: edgeEra,
+        lengthBucket: computeLengthBucket(duration)
+      };
+    }
+  } catch {
+    // Edge function optional; continue to client oEmbed fallback
+  }
+
+  try {
+    const oembedUrl = `https://noembed.com/embed?url=${encodeURIComponent(url)}`;
+    const res = await fetch(oembedUrl);
+    if (res.ok) {
+      const data = await res.json();
+      if (!data.error) {
+        const rawTitle = data.title || '';
+        if (rawTitle.includes(' - ')) {
+          const [a, b] = rawTitle.split(' - ');
+          artist = data.author_name || a.trim();
+          title = b.trim();
+        } else {
+          title = rawTitle;
+          artist = data.author_name || '';
+        }
+      }
+    }
+  } catch {
+    // Ignore CORS/offline failures
+  }
+
+  if (!title && source === 'SoundCloud') {
+    title = guessFromSlug(url) || '';
+  }
+
+  if (title) {
+    try {
+      const cleanedTitle = cleanTitleForSearch(title);
+      const query =
+        artist && !artist.toLowerCase().includes('music')
+          ? `${cleanedTitle} ${artist}`
+          : cleanedTitle;
+      const itunesRes = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=1`
+      );
+      if (itunesRes.ok) {
+        const itunesData = await itunesRes.json();
+        const hit = itunesData.results?.[0];
+        if (hit) {
+          if (hit.trackTimeMillis) duration = formatMs(hit.trackTimeMillis);
+          if (
+            hit.artistName &&
+            (!artist ||
+              artist.toLowerCase().includes('music') ||
+              artist.toLowerCase().includes('series'))
+          ) {
+            artist = hit.artistName;
+          }
+          if (hit.releaseDate) year = hit.releaseDate.slice(0, 4);
+          if (hit.primaryGenreName) genre = hit.primaryGenreName;
+          if (title.length > 55 && hit.trackName) title = hit.trackName;
+        }
+      }
+    } catch {
+      // Optional enrichment
+    }
+  }
+
+  return {
+    source,
+    url,
+    title,
+    artist,
+    duration,
+    year,
+    genre,
+    era: yearToEra(year),
+    lengthBucket: computeLengthBucket(duration)
+  };
+}
+
+export async function fetchBatchFromInput(rawInput = '') {
+  const lines = rawInput
+    .split(/\n+/)
+    .map((l) => normalizeMediaUrl(l))
+    .filter(Boolean);
+
+  if (lines.length > 1) {
+    const items = await Promise.all(
+      lines.map(async (link) => {
+        const meta = await fetchTrackMetadata(link);
+        return {
+          ...meta,
+          url: link,
+          spotifyUrl: meta.source === 'Spotify' ? link : '',
+          soundcloudUrl: meta.source === 'SoundCloud' ? link : '',
+          youtubeUrl: meta.source === 'YouTube' ? link : ''
+        };
+      })
+    );
+    return { collectionTitle: `${items.length} Links`, items };
+  }
+
+  const url = lines[0] || '';
+  if (!url) return { collectionTitle: '', items: [] };
+
+  // Try live Supabase Edge Function first for albums & playlists (Spotify / YouTube)
+  try {
+    const { data, error } = await supabase.functions.invoke('fetch-metadata', {
+      body: { url }
+    });
+    if (!error && data && data.kind === 'batch') {
+      if (data.error && (!data.items || data.items.length === 0)) {
+        return { collectionTitle: data.collectionTitle || 'Playlist', items: [], error: data.error };
+      }
+      if (Array.isArray(data.items) && data.items.length > 0) {
+        return {
+          collectionTitle: data.collectionTitle || 'Collection',
+          items: data.items
+        };
+      }
+    }
+  } catch {
+    // Fallback to client oEmbed + iTunes lookup
+  }
+
+  const source = detectPlatform(url);
+  let collectionTitle = '';
+  let author = '';
+
+  try {
+    const oembedRes = await fetch(`https://noembed.com/embed?url=${encodeURIComponent(url)}`);
+    if (oembedRes.ok) {
+      const data = await oembedRes.json();
+      if (!data.error) {
+        collectionTitle = data.title || '';
+        author = data.author_name || '';
+      }
+    }
+  } catch {
+    // Ignore
+  }
+
+  const items = [];
+
+  if (collectionTitle && url.toLowerCase().includes('/album/')) {
+    try {
+      const cleanName = cleanTitleForSearch(collectionTitle);
+      const albRes = await fetch(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(cleanName)}&entity=album&limit=1`
+      );
+      if (albRes.ok) {
+        const albData = await albRes.json();
+        const album = albData.results?.[0];
+        if (album?.collectionId) {
+          const tracksRes = await fetch(
+            `https://itunes.apple.com/lookup?id=${album.collectionId}&entity=song&limit=25`
+          );
+          if (tracksRes.ok) {
+            const tracksData = await tracksRes.json();
+            const songs = (tracksData.results || []).filter((r) => r.wrapperType === 'track');
+            songs.forEach((s) => {
+              const dur = formatMs(s.trackTimeMillis);
+              const yr = s.releaseDate ? s.releaseDate.slice(0, 4) : '';
+              items.push({
+                title: s.trackName || '',
+                artist: s.artistName || author || '',
+                duration: dur,
+                lengthBucket: computeLengthBucket(dur),
+                year: yr,
+                era: yearToEra(yr),
+                genre: s.primaryGenreName || 'Bollywood',
+                source,
+                url,
+                spotifyUrl: source === 'Spotify' ? url : '',
+                soundcloudUrl: source === 'SoundCloud' ? url : '',
+                youtubeUrl: source === 'YouTube' ? url : ''
+              });
+            });
+          }
+        }
+      }
+    } catch {
+      // Optional lookup
+    }
+  }
+
+  return { collectionTitle: collectionTitle || 'Collection', items };
+}
+
+export const SAMPLE_CSV_TEMPLATE =
+  'URL,Event,Feel,Notes\n' +
+  'https://www.youtube.com/watch?v=3qpxJEp4Ec4,Ceremony,Emotional,Pheras strings\n' +
+  'https://open.spotify.com/track/0T5iIrXA4p5GsubkhuBIKV,Engagement,Romantic,Ring exchange\n';
+
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+// Supports both headered CSVs AND links-only CSVs (with or without a header row)
+export function parseCsvTracks(csvText = '') {
+  const lines = csvText
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return [];
+
+  const firstCols = parseCsvLine(lines[0]);
+  const firstIsUrl = firstCols[0]?.startsWith('http');
+  const headers = firstIsUrl ? ['url'] : firstCols.map((h) => h.toLowerCase());
+  const startRow = firstIsUrl ? 0 : 1;
+
+  const idx = (names) => headers.findIndex((h) => names.includes(h));
+
+  const iTitle = idx(['title', 'track', 'track name', 'song', 'name']);
+  const iArtist = idx(['artist', 'artists']);
+  const iLen = idx(['length', 'duration']);
+  const iSource = idx(['source', 'platform', 'primary source']);
+  const iUrl = idx(['url', 'link', 'links', 'primary url', 'track url']);
+  const iSp = idx(['spotify', 'spotify url', 'spotify link']);
+  const iYt = idx(['youtube', 'youtube url', 'youtube link']);
+  const iSc = idx(['soundcloud', 'soundcloud url', 'soundcloud link']);
+  const iLang = idx(['language', 'lang']);
+  const iEvent = idx(['event', 'events']);
+  const iFeel = idx(['feel', 'feels', 'mood']);
+  const iGenre = idx(['genre']);
+  const iCulture = idx(['culture', 'cultural / religion', 'religion']);
+  const iPace = idx(['pace', 'tempo']);
+  const iVocal = idx(['vocal', 'vocal type']);
+  const iEra = idx(['era', 'year']);
+  const iVideo = idx(['video type', 'videotype']);
+  const iNotes = idx(['notes', 'note', 'cue note']);
+
+  return lines
+    .slice(startRow)
+    .map((line) => {
+      const cols = parseCsvLine(line);
+      const rawUrl =
+        (iUrl >= 0 ? cols[iUrl] : '') ||
+        (iSp >= 0 ? cols[iSp] : '') ||
+        (iYt >= 0 ? cols[iYt] : '') ||
+        (iSc >= 0 ? cols[iSc] : '') ||
+        (cols[0]?.startsWith('http') ? cols[0] : '');
+      const url = normalizeMediaUrl(rawUrl);
+      const source = (iSource >= 0 && cols[iSource]) || detectPlatform(url);
+      const duration = (iLen >= 0 && cols[iLen]) || '';
+      return {
+        title: (iTitle >= 0 && cols[iTitle]) || '',
+        artist: (iArtist >= 0 && cols[iArtist]) || '',
+        duration,
+        lengthBucket: computeLengthBucket(duration),
+        source,
+        url,
+        spotifyUrl: iSp >= 0 ? normalizeMediaUrl(cols[iSp]) : source === 'Spotify' ? url : '',
+        youtubeUrl: iYt >= 0 ? normalizeMediaUrl(cols[iYt]) : source === 'YouTube' ? url : '',
+        soundcloudUrl: iSc >= 0 ? normalizeMediaUrl(cols[iSc]) : source === 'SoundCloud' ? url : '',
+        language: (iLang >= 0 && cols[iLang]) || 'Hindi',
+        event: (iEvent >= 0 && cols[iEvent]) || 'Pre-Wedding',
+        feel: (iFeel >= 0 && cols[iFeel]) || 'Romantic',
+        genre: (iGenre >= 0 && cols[iGenre]) || 'Bollywood',
+        culture: (iCulture >= 0 && cols[iCulture]) || 'Universal',
+        pace: (iPace >= 0 && cols[iPace]) || 'Mid-Tempo',
+        vocalType: (iVocal >= 0 && cols[iVocal]) || 'Vocals',
+        era: (iEra >= 0 && cols[iEra]) || '2020s',
+        videoType: (iVideo >= 0 && cols[iVideo]) || 'Highlight Film',
+        notes: (iNotes >= 0 && cols[iNotes]) || ''
+      };
+    })
+    .filter((row) => row.title || row.url);
+}

@@ -1,0 +1,203 @@
+import { store } from '../services/store.js';
+import { icons } from '../utils/icons.js';
+import { openAddToCoupleListModal, openAddToPlaylistModal, openUseTrackModal } from './modals.js';
+import { escapeHtml } from './trackRow.js';
+
+function getYouTubeId(url = '') {
+  const match = url.match(/(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,})/);
+  return match ? match[1] : null;
+}
+
+function getSpotifyTrackId(url = '') {
+  const match = url.match(/open\.spotify\.com\/track\/([A-Za-z0-9]+)/);
+  return match ? match[1] : null;
+}
+
+// Loads Spotify Embed IFrame API once and triggers EmbedController.play() when ready
+let spotifyApiPromise = null;
+function loadSpotifyIframeApi() {
+  if (window.SpotifyIframeApi) return Promise.resolve(window.SpotifyIframeApi);
+  if (spotifyApiPromise) return spotifyApiPromise;
+
+  spotifyApiPromise = new Promise((resolve) => {
+    const prevReady = window.onSpotifyIframeApiReady;
+    window.onSpotifyIframeApiReady = (IFrameAPI) => {
+      window.SpotifyIframeApi = IFrameAPI;
+      if (typeof prevReady === 'function') prevReady(IFrameAPI);
+      resolve(IFrameAPI);
+    };
+    const script = document.createElement('script');
+    script.src = 'https://open.spotify.com/embed/iframe-api/v1';
+    script.async = true;
+    script.onerror = () => resolve(null);
+    document.head.appendChild(script);
+    setTimeout(() => resolve(window.SpotifyIframeApi || null), 2800);
+  });
+  return spotifyApiPromise;
+}
+
+export function mountSpotifyAutoPlayer(spId) {
+  const host = document.getElementById('np-spotify-mount');
+  if (!host || !spId) return;
+
+  loadSpotifyIframeApi().then((IFrameAPI) => {
+    const stillHost = document.getElementById('np-spotify-mount');
+    if (!stillHost) return;
+    if (!IFrameAPI) {
+      stillHost.innerHTML = `<iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator&theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
+      return;
+    }
+    stillHost.innerHTML = '';
+    IFrameAPI.createController(
+      stillHost,
+      { uri: `spotify:track:${spId}`, height: '152', theme: 'dark' },
+      (EmbedController) => {
+        try {
+          EmbedController.play();
+        } catch {
+          // Browser may require direct click on Spotify iframe depending on session
+        }
+      }
+    );
+  });
+}
+
+export function renderNowPlayingPanelHtml() {
+  const { nowPlayingTrackId, nowPlayingPlatform, tracks, likedTrackIds } = store.state;
+  if (!nowPlayingTrackId) return '';
+
+  const track = tracks.find((t) => t.id === nowPlayingTrackId);
+  if (!track) return '';
+
+  const ytUrl = track.youtubeUrl || (track.source === 'YouTube' ? track.url : '');
+  const spUrl = track.spotifyUrl || (track.source === 'Spotify' ? track.url : '');
+  const scUrl = track.soundcloudUrl || (track.source === 'SoundCloud' ? track.url : '');
+
+  const ytId = getYouTubeId(ytUrl);
+  const spId = getSpotifyTrackId(spUrl);
+
+  let mode = nowPlayingPlatform;
+  if (mode === 'auto') {
+    if (track.source === 'Spotify' && spId) mode = 'spotify';
+    else if (track.source === 'SoundCloud' && scUrl) mode = 'soundcloud';
+    else if (track.source === 'YouTube' && ytId) mode = 'youtube';
+    else if (spId) mode = 'spotify';
+    else if (scUrl) mode = 'soundcloud';
+    else if (ytId) mode = 'youtube';
+  }
+
+  const isLiked = likedTrackIds.includes(track.id);
+
+  return `
+    <div class="now-playing-panel" aria-label="Now Playing" data-np-track="${track.id}" data-np-mode="${mode}" data-sp-id="${spId || ''}">
+      <div class="now-playing-header">
+        <span style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;opacity:0.7;">NOW PLAYING</span>
+        <button class="icon-action-btn" id="close-now-playing" title="Close player" style="color:#fff;">✕</button>
+      </div>
+
+      <div style="margin-bottom:14px;">
+        <h3 style="margin:0 0 4px;font-size:18px;font-weight:800;line-height:1.2;">${escapeHtml(track.title)}</h3>
+        <div style="font-size:13px;opacity:0.8;">${escapeHtml(track.artist)}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
+          <span class="np-chip">${escapeHtml(track.duration)}</span>
+          <span class="np-chip">${escapeHtml(track.language)}</span>
+          ${track.genre ? `<span class="np-chip">${escapeHtml(track.genre)}</span>` : ''}
+          ${track.pace ? `<span class="np-chip">${escapeHtml(track.pace)}</span>` : ''}
+        </div>
+      </div>
+
+      <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+        ${spId ? `<button class="np-mode-btn ${mode === 'spotify' ? 'is-active' : ''}" data-np-mode="spotify">Spotify</button>` : ''}
+        ${scUrl ? `<button class="np-mode-btn ${mode === 'soundcloud' ? 'is-active' : ''}" data-np-mode="soundcloud">SoundCloud</button>` : ''}
+        ${ytId ? `<button class="np-mode-btn ${mode === 'youtube' ? 'is-active' : ''}" data-np-mode="youtube">YouTube</button>` : ''}
+      </div>
+
+      <div class="np-embed-box">
+        ${
+          mode === 'spotify' && spId
+            ? `<div id="np-spotify-mount" style="min-height:152px;">
+                <iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator&theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
+              </div>`
+            : mode === 'soundcloud' && scUrl
+            ? `
+          <iframe
+            class="np-iframe np-iframe--spotify"
+            scrolling="no"
+            frameborder="no"
+            allow="autoplay"
+            src="https://w.soundcloud.com/player/?url=${encodeURIComponent(scUrl)}&color=%2316181d&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false"
+          ></iframe>`
+            : mode === 'youtube' && ytId
+            ? `
+          <iframe
+            class="np-iframe"
+            src="https://www.youtube-nocookie.com/embed/${escapeHtml(ytId)}?autoplay=1&rel=0"
+            title="${escapeHtml(track.title)}"
+            referrerpolicy="strict-origin-when-cross-origin"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allowfullscreen
+          ></iframe>
+          <div style="font-size:11px;opacity:0.74;padding:8px 10px;line-height:1.4;">
+            Some music labels disable third-party YouTube embeds. If blocked, switch to Spotify/SoundCloud above or click <strong>Open on YouTube ↗</strong> below.
+          </div>`
+            : `
+          <div style="padding:18px;text-align:center;font-size:12.5px;opacity:0.85;">
+            No embeddable preview link for this track. Open directly on the platform below.
+          </div>`
+        }
+      </div>
+
+      ${
+        track.notes
+          ? `
+        <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.08);font-size:12px;line-height:1.45;">
+          <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;opacity:0.65;margin-bottom:2px;">Editor Cue Note</strong>
+          ${escapeHtml(track.notes)}
+        </div>`
+          : ''
+      }
+
+      <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
+        <button class="btn-pill-dark" id="np-use-track" style="width:100%;background:#ffffff;color:#14161b;border-color:#fff;">
+          ${icons.checkCircle} USE THIS TRACK
+        </button>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-pill-outline btn-sm" id="np-add-couple" style="flex:1;color:#fff;border-color:rgba(255,255,255,0.3);">${icons.coupleAdd} Couple List</button>
+          <button class="btn-pill-outline btn-sm" id="np-add-playlist" style="flex:1;color:#fff;border-color:rgba(255,255,255,0.3);">${icons.plusCircle} Playlist</button>
+          <button class="icon-action-btn ${isLiked ? 'is-liked' : ''}" id="np-toggle-like" style="color:${isLiked ? '#f87171' : '#fff'};border-color:rgba(255,255,255,0.25);" title="Like">${icons.heart(isLiked)}</button>
+        </div>
+      </div>
+
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.12);display:flex;gap:10px;flex-wrap:wrap;font-size:12px;">
+        ${spUrl ? `<a href="${escapeHtml(spUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on Spotify ↗</a>` : ''}
+        ${scUrl ? `<a href="${escapeHtml(scUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on SoundCloud ↗</a>` : ''}
+        ${ytUrl ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on YouTube ↗</a>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+export function bindNowPlayingEvents() {
+  const id = store.state.nowPlayingTrackId;
+  if (!id) return;
+
+  const panel = document.querySelector('.now-playing-panel');
+  if (panel?.dataset.npMode === 'spotify' && panel?.dataset.spId) {
+    mountSpotifyAutoPlayer(panel.dataset.spId);
+  }
+
+  document.getElementById('close-now-playing')?.addEventListener('click', () => {
+    store.closeNowPlaying();
+  });
+
+  document.querySelectorAll('.np-mode-btn[data-np-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.openNowPlaying(id, btn.dataset.npMode);
+    });
+  });
+
+  document.getElementById('np-use-track')?.addEventListener('click', () => openUseTrackModal(id));
+  document.getElementById('np-add-couple')?.addEventListener('click', () => openAddToCoupleListModal(id));
+  document.getElementById('np-add-playlist')?.addEventListener('click', () => openAddToPlaylistModal(id));
+  document.getElementById('np-toggle-like')?.addEventListener('click', () => store.toggleLike(id));
+}

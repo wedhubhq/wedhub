@@ -1,0 +1,1428 @@
+import {
+  buildPlans,
+  DEFAULT_SITE_CONFIG,
+  DEFAULT_TAXONOMIES,
+  ROLES,
+  SEED_CLIENTS,
+  SEED_COUPLE_PORTALS,
+  SEED_CURATOR_TEAM,
+  SEED_PLAYLISTS,
+  SEED_PREBUILT_PLAYLISTS,
+  SEED_TEAM,
+  SEED_TRACKS,
+  SEED_USAGE_HISTORY
+} from '../data/seed.js';
+import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
+import { supabase } from './supabaseClient.js';
+import {
+  dbToTrack,
+  fetchGlobalConfig,
+  fetchPublicCoupleHeader,
+  fetchUserBundle,
+  genUuid,
+  isUuid,
+  mutatePublicCoupleRpc,
+  trackToDb,
+  unlockPublicCoupleRpc,
+  uploadThumbnailDataUrl,
+  upsertGlobalConfig
+} from './supabaseSync.js';
+
+const STORAGE_KEY = 'wedhub_build_v07_state';
+
+export function emptyFilters() {
+  return {
+    event: '',
+    feel: '',
+    language: '',
+    source: '',
+    era: '',
+    genre: '',
+    culture: '',
+    videoType: '',
+    pace: '',
+    vocalType: '',
+    lengthBucket: '',
+    likedOnly: false
+  };
+}
+
+function defaultState() {
+  return {
+    isAuthenticated: false,
+    needsOnboarding: false,
+    currentRoute: 'landing',
+    activeCoupleSlug: '',
+    unlockedCoupleSlugs: [],
+    sidebarCollapsed: false,
+    exploreFiltersOpen: false,
+    adminTab: 'tracks', // tracks | prebuilt | taxonomies | team
+    searchQuery: '',
+    coupleSearchQuery: '',
+    filters: emptyFilters(),
+    showAllPrebuilt: false,
+    showAllEvents: false,
+    nowPlayingTrackId: null,
+    nowPlayingPlatform: 'auto',
+    playlistTab: 'personal',
+    selectedPlaylistId: null,
+    siteConfig: { ...DEFAULT_SITE_CONFIG },
+    taxonomies: JSON.parse(JSON.stringify(DEFAULT_TAXONOMIES)),
+    user: {
+      name: '',
+      email: '',
+      phone: '',
+      agency: '',
+      role: 'individual_editor',
+      plan: 'individual_free',
+      avatar: {
+        type: 'character',
+        value: 'char-director'
+      },
+      billing: {
+        cardLast4: '4242',
+        nextBillingDate: '2026-12-11',
+        status: 'Free Plan'
+      }
+    },
+    tracks: [...SEED_TRACKS],
+    prebuiltPlaylists: [...SEED_PREBUILT_PLAYLISTS],
+    playlists: [...SEED_PLAYLISTS],
+    likedTrackIds: [],
+    clients: [...SEED_CLIENTS],
+    team: [...SEED_TEAM],
+    curatorTeam: [...SEED_CURATOR_TEAM],
+    usageHistory: [...SEED_USAGE_HISTORY],
+    couplePortals: [...SEED_COUPLE_PORTALS]
+  };
+}
+
+class WedHubStore {
+  constructor() {
+    this.state = this.load();
+    this.listeners = new Set();
+    this.session = null;
+    this.userId = null;
+    this.workspaceId = null;
+    this.activeCouplePins = {};
+    this._authBound = false;
+  }
+
+  persist(fn) {
+    if (!this.userId) return;
+    Promise.resolve()
+      .then(() => fn(supabase))
+      .then((res) => {
+        if (res?.error) {
+          console.warn('[WedHub Supabase sync]', res.error.message);
+        }
+      })
+      .catch((err) => console.warn('[WedHub Supabase sync]', err));
+  }
+
+  async init() {
+    try {
+      const cfg = await fetchGlobalConfig();
+      if (cfg) {
+        this.state.siteConfig = cfg.siteConfig;
+        this.state.taxonomies = cfg.taxonomies;
+        this.notify();
+      }
+    } catch {
+      // Optional on cold offline start
+    }
+
+    if (this.state.currentRoute === 'couple-view' && this.state.activeCoupleSlug) {
+      await this.loadPublicCouplePortal(this.state.activeCoupleSlug);
+    }
+
+    if (!this._authBound) {
+      this._authBound = true;
+      supabase.auth.onAuthStateChange(async (event, session) => {
+        if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user?.id) {
+          if (session.user.id !== this.userId) {
+            await this.hydrateFromSupabase(session);
+          }
+        } else if (event === 'SIGNED_OUT') {
+          this.session = null;
+          this.userId = null;
+          this.workspaceId = null;
+          this.state = defaultState();
+          this.notify({ playerChanged: true });
+        }
+      });
+    }
+
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (data?.session?.user?.id) {
+        await this.hydrateFromSupabase(data.session);
+      }
+    } catch {
+      // Safe fallback
+    }
+  }
+
+  async loadPublicCouplePortal(slug) {
+    try {
+      const header = await fetchPublicCoupleHeader(slug);
+      if (!header) return;
+      const existing = this.state.couplePortals.find((p) => p.slug === slug);
+      if (!existing) {
+        this.state.couplePortals = [
+          {
+            ...header,
+            pin: '',
+            proposedTracks: [],
+            wishlistTrackIds: [],
+            customLinks: []
+          },
+          ...this.state.couplePortals
+        ];
+        this.notify();
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  async hydrateFromSupabase(session) {
+    try {
+      const bundle = await fetchUserBundle(session);
+      if (!bundle) return;
+      this.session = session;
+      this.userId = session.user.id;
+      this.workspaceId = bundle.workspace?.id || null;
+
+      this.state = {
+        ...this.state,
+        isAuthenticated: true,
+        needsOnboarding: bundle.needsOnboarding,
+        currentRoute:
+          this.state.currentRoute === 'couple-view'
+            ? 'couple-view'
+            : bundle.needsOnboarding
+            ? 'onboarding'
+            : this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding'
+            ? 'home'
+            : this.state.currentRoute,
+        user: bundle.profile,
+        siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
+        taxonomies: bundle.config?.taxonomies || this.state.taxonomies,
+        tracks: bundle.tracks,
+        prebuiltPlaylists: bundle.prebuiltPlaylists,
+        playlists: bundle.playlists,
+        likedTrackIds: bundle.likedTrackIds,
+        clients: bundle.clients,
+        team: bundle.team,
+        curatorTeam: bundle.curatorTeam.length ? bundle.curatorTeam : this.state.curatorTeam,
+        usageHistory: bundle.usageHistory,
+        couplePortals: bundle.couplePortals
+      };
+
+      if (this.isWedHubAdmin() && !bundle.config) {
+        this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+      }
+
+      this.notify({ playerChanged: true });
+      if (!bundle.needsOnboarding) {
+        this.toast(`Welcome back, ${this.state.user.name}!`);
+      }
+    } catch (err) {
+      console.warn('[WedHub hydrate]', err);
+    }
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return defaultState();
+      const parsed = JSON.parse(raw);
+      return {
+        ...defaultState(),
+        ...parsed,
+        siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
+        taxonomies: { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) },
+        filters: { ...emptyFilters(), ...(parsed.filters || {}) }
+      };
+    } catch {
+      return defaultState();
+    }
+  }
+
+  save() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  notify(meta = {}) {
+    this.save();
+    this.listeners.forEach((fn) => fn(this.state, meta));
+  }
+
+  toast(message) {
+    const root = document.getElementById('toast-root');
+    if (!root) return;
+    const el = document.createElement('div');
+    el.className = 'toast-item';
+    el.textContent = message;
+    root.appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  resetAllData() {
+    localStorage.removeItem(STORAGE_KEY);
+    supabase.auth.signOut().catch(() => {});
+    this.session = null;
+    this.userId = null;
+    this.workspaceId = null;
+    this.state = defaultState();
+    this.notify({ playerChanged: true });
+    this.toast('Local session cleared.');
+  }
+
+  getAllPlans() {
+    return buildPlans(this.state.siteConfig.freeLimits);
+  }
+
+  getPlan() {
+    const plans = this.getAllPlans();
+    return plans[this.state.user.plan] || plans.individual_free;
+  }
+
+  getLimits() {
+    return this.getPlan().limits;
+  }
+
+  isFreePlan() {
+    return this.state.user.plan === 'individual_free';
+  }
+
+  getRoleLabel() {
+    const found = ROLES.find((r) => r.id === this.state.user.role);
+    return found ? found.label : 'Editor';
+  }
+
+  isCurator() {
+    return this.state.user.role === 'wedhub_admin' || this.state.user.role === 'wedhub_team';
+  }
+
+  isWedHubAdmin() {
+    return this.state.user.role === 'wedhub_admin';
+  }
+
+  navigate(route, opts = {}) {
+    if (route === 'admin' && !this.isCurator()) {
+      this.toast('Curator Admin is restricted to WedHub Admin & WedHub Team.');
+      return;
+    }
+    if (route === 'site-settings' && !this.isWedHubAdmin()) {
+      this.toast('Site Settings is restricted to WedHub Admin.');
+      return;
+    }
+    this.state.currentRoute = route;
+    if (opts.playlistTab) this.state.playlistTab = opts.playlistTab;
+    if (opts.selectedPlaylistId !== undefined) this.state.selectedPlaylistId = opts.selectedPlaylistId;
+    if (opts.coupleSlug !== undefined) this.state.activeCoupleSlug = opts.coupleSlug;
+    if (opts.adminTab) this.state.adminTab = opts.adminTab;
+    this.notify();
+  }
+
+  setAdminTab(tab) {
+    this.state.adminTab = tab;
+    this.notify();
+  }
+
+  toggleSidebar() {
+    this.state.sidebarCollapsed = !this.state.sidebarCollapsed;
+    this.notify();
+  }
+
+  toggleExploreFilters() {
+    this.state.exploreFiltersOpen = !this.state.exploreFiltersOpen;
+    this.notify();
+  }
+
+  toggleHomeSection(key) {
+    this.state[key] = !this.state[key];
+    this.notify();
+  }
+
+  openNowPlaying(trackId, platform = 'auto') {
+    this.state.nowPlayingTrackId = trackId;
+    this.state.nowPlayingPlatform = platform;
+    this.notify({ playerChanged: true });
+  }
+
+  closeNowPlaying() {
+    this.state.nowPlayingTrackId = null;
+    this.notify({ playerChanged: true });
+  }
+
+  setSearchQuery(q) {
+    this.state.searchQuery = q;
+    this.notify();
+  }
+
+  setCoupleSearchQuery(q) {
+    this.state.coupleSearchQuery = q;
+    this.notify();
+  }
+
+  countActiveFilters(filters = this.state.filters) {
+    return Object.entries(filters).filter(([, val]) => Boolean(val)).length;
+  }
+
+  setFilter(key, value) {
+    const next = { ...this.state.filters, [key]: value };
+    const maxFilters = this.getLimits().maxFilters;
+    if (this.countActiveFilters(next) > maxFilters) {
+      this.toast(`Individual (Free) allows up to ${maxFilters} active filter at once. Upgrade to combine filters!`);
+      return false;
+    }
+    this.state.filters = next;
+    this.notify();
+    return true;
+  }
+
+  clearFilters() {
+    this.state.filters = emptyFilters();
+    this.notify();
+  }
+
+  beginSignIn({ email, name, skipOnboarding = false, role, plan }) {
+    this.state.isAuthenticated = true;
+    this.state.needsOnboarding = !skipOnboarding;
+    this.state.user = {
+      ...this.state.user,
+      email: email || this.state.user.email,
+      name: name || this.state.user.name || 'User',
+      role: role || 'individual_editor',
+      plan: plan || 'individual_free'
+    };
+    this.state.currentRoute = skipOnboarding ? 'home' : 'onboarding';
+    this.notify({ playerChanged: true });
+    if (skipOnboarding) {
+      this.toast(`Welcome back, ${this.state.user.name}!`);
+    }
+  }
+
+  completeOnboarding({ name, phone, agency, role, plan, avatar }) {
+    const allowedPlan = plan === 'studio_trial' ? 'studio_trial' : 'individual_free';
+    const allowedRole =
+      role === 'studio_admin' || role === 'studio_editor' ? role : 'individual_editor';
+    const cleanAgency = agency || (allowedRole === 'individual_editor' ? 'Freelance Filmmaker' : 'Wedding Studio');
+    const cleanBilling = {
+      ...this.state.user.billing,
+      status: allowedPlan === 'studio_trial' ? 'Trial Active (14 days left)' : 'Free Plan'
+    };
+    const nextAvatar = avatar || this.state.user.avatar;
+
+    this.state.needsOnboarding = false;
+    this.state.user = {
+      ...this.state.user,
+      name: name || this.state.user.name,
+      phone: phone || this.state.user.phone,
+      agency: cleanAgency,
+      role: allowedRole,
+      plan: allowedPlan,
+      avatar: nextAvatar,
+      billing: cleanBilling
+    };
+    this.state.currentRoute = 'home';
+    this.notify();
+    this.toast(`Welcome to WedHub, ${this.state.user.name}!`);
+
+    if (this.userId) {
+      (async () => {
+        let finalAvatar = nextAvatar;
+        if (nextAvatar?.type === 'upload' && nextAvatar.value?.startsWith('data:')) {
+          const uploadedUrl = await uploadThumbnailDataUrl(nextAvatar.value, 'avatars');
+          finalAvatar = { type: 'upload', value: uploadedUrl };
+          this.state.user.avatar = finalAvatar;
+          this.notify();
+        }
+        await supabase
+          .from('profiles')
+          .update({
+            name: this.state.user.name,
+            phone: this.state.user.phone,
+            agency: cleanAgency,
+            role: allowedRole,
+            plan: allowedPlan,
+            avatar: finalAvatar,
+            needs_onboarding: false,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', this.userId);
+        if (this.workspaceId) {
+          await supabase
+            .from('workspaces')
+            .update({
+              name: cleanAgency,
+              kind: allowedPlan === 'studio_trial' ? 'studio' : 'individual',
+              plan: allowedPlan,
+              billing: cleanBilling,
+              trial_ends_at: allowedPlan === 'studio_trial'
+                ? new Date(Date.now() + 14 * 86400000).toISOString()
+                : null
+            })
+            .eq('id', this.workspaceId);
+        }
+      })().catch(() => {});
+    }
+  }
+
+  signOut() {
+    supabase.auth.signOut().catch(() => {});
+    this.session = null;
+    this.userId = null;
+    this.workspaceId = null;
+    localStorage.removeItem(STORAGE_KEY);
+    this.state = defaultState();
+    this.notify({ playerChanged: true });
+  }
+
+  switchPlanAndRole(plan, role) {
+    const plans = this.getAllPlans();
+    this.state.user.plan = plan;
+    if (role) this.state.user.role = role;
+    this.state.user.billing.status = `${plans[plan].name} Active`;
+    if (this.countActiveFilters() > this.getLimits().maxFilters) {
+      const firstActive = Object.entries(this.state.filters).find(([, v]) => Boolean(v));
+      const next = emptyFilters();
+      if (firstActive) next[firstActive[0]] = firstActive[1];
+      this.state.filters = next;
+    }
+    if (this.state.currentRoute === 'admin' && !this.isCurator()) {
+      this.state.currentRoute = 'home';
+    }
+    this.notify();
+    this.toast(`Updated plan to ${plans[plan].name}`);
+    this.persist((sb) => sb.from('profiles').update({ plan: this.state.user.plan, role: this.state.user.role }).eq('id', this.userId));
+    if (this.workspaceId) {
+      this.persist((sb) =>
+        sb.from('workspaces').update({
+          plan,
+          kind: plan.startsWith('studio') ? 'studio' : 'individual',
+          billing: this.state.user.billing
+        }).eq('id', this.workspaceId)
+      );
+    }
+  }
+
+  updateAccount(details) {
+    this.state.user = { ...this.state.user, ...details };
+    if (this.state.currentRoute === 'admin' && !this.isCurator()) {
+      this.state.currentRoute = 'home';
+    }
+    this.notify();
+    this.toast('Account details updated.');
+    if (this.userId) {
+      (async () => {
+        let av = this.state.user.avatar;
+        if (av?.type === 'upload' && av.value?.startsWith('data:')) {
+          const uploadedUrl = await uploadThumbnailDataUrl(av.value, 'avatars');
+          av = { type: 'upload', value: uploadedUrl };
+          this.state.user.avatar = av;
+          this.notify();
+        }
+        await supabase
+          .from('profiles')
+          .update({
+            name: this.state.user.name,
+            phone: this.state.user.phone,
+            agency: this.state.user.agency,
+            avatar: av,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', this.userId);
+      })().catch(() => {});
+    }
+  }
+
+  toggleLike(trackId) {
+    const exists = this.state.likedTrackIds.includes(trackId);
+    this.state.likedTrackIds = exists
+      ? this.state.likedTrackIds.filter((id) => id !== trackId)
+      : [...this.state.likedTrackIds, trackId];
+    this.notify({ playerMetaOnly: true });
+    if (isUuid(trackId)) {
+      if (exists) {
+        this.persist((sb) => sb.from('liked_tracks').delete().eq('user_id', this.userId).eq('track_id', trackId));
+      } else {
+        this.persist((sb) => sb.from('liked_tracks').insert({ user_id: this.userId, track_id: trackId }));
+      }
+    }
+  }
+
+  getTrackUrls(track) {
+    if (!track) return [];
+    return [
+      track.url,
+      track.youtubeUrl,
+      track.spotifyUrl,
+      track.soundcloudUrl,
+      ...(track.urls || [])
+    ]
+      .map((u) => normalizeMediaUrl(u))
+      .filter(Boolean);
+  }
+
+  getClientUsageForTrack(trackOrObj, clientId) {
+    const track =
+      typeof trackOrObj === 'string'
+        ? this.state.tracks.find((t) => t.id === trackOrObj)
+        : trackOrObj;
+    const trackId = typeof trackOrObj === 'string' ? trackOrObj : trackOrObj?.id;
+    const targetUrls = new Set(this.getTrackUrls(track));
+    const targetTitle = (track?.title || '').trim().toLowerCase();
+
+    return this.state.usageHistory.filter((u) => {
+      if (clientId && u.clientId !== clientId) return false;
+      if (trackId && u.trackId === trackId) return true;
+      const uUrls = u.urls || [];
+      if (uUrls.some((url) => targetUrls.has(normalizeMediaUrl(url)))) return true;
+      if (targetTitle && u.normalizedTitle && u.normalizedTitle === targetTitle) return true;
+      return false;
+    });
+  }
+
+  isRecentRepeat(usedAtStr, daysThreshold = 90) {
+    const usedTime = new Date(usedAtStr).getTime();
+    const nowTime = Date.now();
+    const diffDays = Math.round((nowTime - usedTime) / (1000 * 60 * 60 * 24));
+    return { isRecent: diffDays <= daysThreshold, daysAgo: Math.max(0, diffDays) };
+  }
+
+  logTrackUsage({ trackId, trackObj, clientId, coupleId, event, filmNote }) {
+    const track =
+      trackObj || this.state.tracks.find((t) => t.id === trackId);
+    const today = new Date().toISOString().slice(0, 10);
+    const entry = {
+      id: genUuid(),
+      trackId: track?.id || trackId,
+      normalizedTitle: (track?.title || '').trim().toLowerCase(),
+      urls: this.getTrackUrls(track),
+      clientId,
+      coupleId,
+      event: event || 'General',
+      usedBy: this.state.user.name,
+      usedAt: today,
+      filmNote: filmNote || 'Logged from catalogue'
+    };
+    this.state.usageHistory = [entry, ...this.state.usageHistory];
+    this.notify();
+    this.toast('Track usage logged. Links unlocked.');
+
+    if (this.workspaceId && isUuid(clientId)) {
+      this.persist((sb) =>
+        sb.from('usage_history').insert({
+          id: entry.id,
+          workspace_id: this.workspaceId,
+          track_id: isUuid(entry.trackId) ? entry.trackId : null,
+          custom_title: track?.title || '',
+          custom_urls: entry.urls,
+          normalized_title: entry.normalizedTitle,
+          client_id: clientId,
+          couple_id: isUuid(coupleId) ? coupleId : null,
+          event: entry.event,
+          film_note: entry.filmNote,
+          logged_by: entry.usedBy || '',
+          used_at: today
+        })
+      );
+    }
+    return entry;
+  }
+
+  createPlaylist({ name, type }) {
+    const limits = this.getLimits();
+    if (type === 'shared' && !limits.sharedPlaylists) {
+      this.toast('Shared playlists require a Studio plan.');
+      return { error: 'Shared playlists require a Studio plan.' };
+    }
+    const personalCount = this.state.playlists.filter((p) => p.type === 'personal').length;
+    if (type === 'personal' && personalCount >= limits.maxPlaylists) {
+      this.toast(`Individual (Free) allows up to ${limits.maxPlaylists} personal playlists.`);
+      return { error: `Free plan limit reached (${limits.maxPlaylists} playlists).` };
+    }
+    const pl = {
+      id: genUuid(),
+      name: name.trim(),
+      type,
+      owner: type === 'shared' ? this.state.user.agency : this.state.user.name,
+      collaborators: type === 'shared' ? this.state.team.map((m) => m.name) : [],
+      trackIds: [],
+      updatedAt: new Date().toISOString().slice(0, 10)
+    };
+    this.state.playlists = [pl, ...this.state.playlists];
+    this.notify();
+    this.toast(`Created "${pl.name}" playlist.`);
+
+    this.persist((sb) =>
+      sb.from('playlists').insert({
+        id: pl.id,
+        workspace_id: this.workspaceId,
+        owner_id: this.userId,
+        scope: pl.type === 'shared' ? 'shared' : 'personal',
+        title: pl.name,
+        tag: 'Custom',
+        track_ids: []
+      })
+    );
+    return { playlist: pl };
+  }
+
+  isTrackInPlaylist(playlistId, trackId) {
+    const pl = this.state.playlists.find((p) => p.id === playlistId);
+    return Boolean(pl && pl.trackIds.includes(trackId));
+  }
+
+  addTrackToPlaylist(playlistId, trackId, { allowRepeat = false } = {}) {
+    const already = this.isTrackInPlaylist(playlistId, trackId);
+    if (already && !allowRepeat) {
+      return { duplicate: true };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    let nextIds = [];
+    this.state.playlists = this.state.playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      nextIds = [...pl.trackIds, trackId];
+      return { ...pl, trackIds: nextIds, updatedAt: today };
+    });
+    this.notify();
+    this.toast(already ? 'Added track again to playlist.' : 'Added track to playlist.');
+    this.persist((sb) => sb.from('playlists').update({ track_ids: nextIds }).eq('id', playlistId));
+    return { added: true };
+  }
+
+  removeTrackFromPlaylist(playlistId, trackId) {
+    const today = new Date().toISOString().slice(0, 10);
+    let nextIds = [];
+    this.state.playlists = this.state.playlists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const idx = pl.trackIds.indexOf(trackId);
+      if (idx === -1) return pl;
+      nextIds = [...pl.trackIds];
+      nextIds.splice(idx, 1);
+      return { ...pl, trackIds: nextIds, updatedAt: today };
+    });
+    this.notify();
+    this.persist((sb) => sb.from('playlists').update({ track_ids: nextIds }).eq('id', playlistId));
+  }
+
+  addClient({ name, contact }) {
+    const limits = this.getLimits();
+    if (this.state.clients.length >= limits.maxClients) {
+      return { error: `Individual (Free) allows up to ${limits.maxClients} clients. Upgrade to add more.` };
+    }
+    const client = {
+      id: genUuid(),
+      name: name.trim(),
+      contact: (contact || '').trim(),
+      couples: []
+    };
+    this.state.clients = [client, ...this.state.clients];
+    this.notify();
+    this.toast(`Added client "${client.name}".`);
+    if (this.workspaceId) {
+      this.persist((sb) =>
+        sb.from('clients').insert({
+          id: client.id,
+          workspace_id: this.workspaceId,
+          owner_id: this.userId,
+          name: client.name,
+          contact_email: client.contact
+        })
+      );
+    }
+    return { client };
+  }
+
+  addCoupleToClient(clientId, { names, weddingMonth, weddingYear }) {
+    const limits = this.getLimits();
+    const target = this.state.clients.find((c) => c.id === clientId);
+    if (!target) return { error: 'Client not found.' };
+    if (target.couples.length >= limits.maxCouplesPerClient) {
+      return { error: `Individual (Free) allows up to ${limits.maxCouplesPerClient} couples per client.` };
+    }
+    const couple = {
+      id: genUuid(),
+      names: names.trim(),
+      weddingMonth: weddingMonth || 'Dec',
+      weddingYear: weddingYear || '2026',
+      lockedOnFree: this.isFreePlan()
+    };
+    this.state.clients = this.state.clients.map((c) =>
+      c.id === clientId ? { ...c, couples: [...c.couples, couple] } : c
+    );
+    this.notify();
+    this.toast(`Added couple "${couple.names}".`);
+    if (this.workspaceId) {
+      this.persist((sb) =>
+        sb.from('couples').insert({
+          id: couple.id,
+          client_id: clientId,
+          workspace_id: this.workspaceId,
+          names: couple.names,
+          wedding_date: `${couple.weddingMonth} ${couple.weddingYear}`
+        })
+      );
+    }
+    return { couple };
+  }
+
+  updateCouple(clientId, coupleId, { names, weddingMonth, weddingYear }) {
+    if (this.isFreePlan()) {
+      return { error: 'Couple names cannot be edited on the Individual (Free) plan. Upgrade to edit couples.' };
+    }
+    const trimmed = names.trim();
+    if (!trimmed) return { error: 'Couple name cannot be empty.' };
+
+    const today = new Date().toISOString().slice(0, 10);
+    let updatedWeddingDate = `${weddingMonth || 'Dec'} ${weddingYear || '2026'}`;
+    this.state.clients = this.state.clients.map((c) => {
+      if (c.id !== clientId) return c;
+      return {
+        ...c,
+        couples: c.couples.map((cp) => {
+          if (cp.id !== coupleId) return cp;
+          const nextM = weddingMonth || cp.weddingMonth;
+          const nextY = weddingYear || cp.weddingYear;
+          updatedWeddingDate = `${nextM} ${nextY}`;
+          return {
+            ...cp,
+            names: trimmed,
+            weddingMonth: nextM,
+            weddingYear: nextY
+          };
+        })
+      };
+    });
+
+    this.state.couplePortals = this.state.couplePortals.map((p) =>
+      p.coupleId === coupleId ? { ...p, coupleNames: trimmed, updatedAt: today } : p
+    );
+
+    this.notify();
+    this.toast(`Updated couple to "${trimmed}".`);
+    this.persist((sb) =>
+      sb.from('couples').update({ names: trimmed, wedding_date: updatedWeddingDate }).eq('id', coupleId)
+    );
+    return { ok: true };
+  }
+
+  inviteTeamMember({ name, email, role }) {
+    if (!this.getLimits().studioTeam) {
+      return { error: 'Team members require a Studio plan.' };
+    }
+    const member = {
+      id: genUuid(),
+      name: name.trim(),
+      email: email.trim(),
+      role: role || 'Studio Editor',
+      status: 'Active'
+    };
+    this.state.team = [...this.state.team, member];
+    this.notify();
+    this.toast(`Added ${member.name} to your studio team.`);
+    if (this.workspaceId) {
+      this.persist((sb) =>
+        sb.from('studio_members').insert({
+          id: member.id,
+          workspace_id: this.workspaceId,
+          name: member.name,
+          email: member.email.toLowerCase(),
+          role: member.role === 'Studio Admin' ? 'studio_admin' : 'studio_editor',
+          status: 'Active'
+        })
+      );
+    }
+    return { member };
+  }
+
+  inviteCuratorMember({ name, email, role }) {
+    if (!this.isWedHubAdmin()) {
+      return { error: 'Only WedHub Admin can invite WedHub team members.' };
+    }
+    const member = {
+      id: genUuid(),
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
+      role: role === 'wedhub_admin' ? 'wedhub_admin' : 'wedhub_team',
+      status: 'Active'
+    };
+    this.state.curatorTeam = [...this.state.curatorTeam, member];
+    this.notify();
+    this.toast(`Invited ${member.name} to WedHub team.`);
+    this.persist((sb) => sb.from('curator_team').insert(member));
+    return { member };
+  }
+
+  removeCuratorMember(id) {
+    if (!this.isWedHubAdmin()) return;
+    this.state.curatorTeam = this.state.curatorTeam.filter((m) => m.id !== id);
+    this.notify();
+    this.toast('Team member removed.');
+    this.persist((sb) => sb.from('curator_team').delete().eq('id', id));
+  }
+
+  createCouplePortal({ clientId, coupleId, pin, editorMessage }) {
+    if (!this.getLimits().couplePortal) {
+      return { error: 'Couple Portal links require Individual (Pro) or Studio plan.' };
+    }
+    const client = this.state.clients.find((c) => c.id === clientId);
+    const couple = client?.couples.find((cp) => cp.id === coupleId);
+    if (!client || !couple) return { error: 'Please select a valid client and couple.' };
+
+    const slug = `${couple.names.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Math.floor(10 + Math.random() * 89)}`;
+    const today = new Date().toISOString().slice(0, 10);
+    const portal = {
+      id: genUuid(),
+      slug,
+      clientId,
+      coupleId,
+      coupleNames: couple.names,
+      clientName: client.name,
+      pin: pin || String(Math.floor(1000 + Math.random() * 9000)),
+      editorMessage: editorMessage || 'Review our song suggestions below, browse the catalogue, or share links you love!',
+      proposedTracks: [],
+      wishlistTrackIds: [],
+      customLinks: [],
+      updatedAt: today
+    };
+    this.state.couplePortals = [portal, ...this.state.couplePortals];
+    this.notify();
+    this.toast(`Couple Portal created for ${couple.names} (PIN: ${portal.pin})`);
+
+    if (this.workspaceId) {
+      this.persist((sb) =>
+        sb.from('couple_portals').insert({
+          id: portal.id,
+          workspace_id: this.workspaceId,
+          client_id: clientId,
+          couple_id: coupleId,
+          slug: portal.slug,
+          pin: portal.pin,
+          editor_message: portal.editorMessage,
+          proposed_tracks: [],
+          wishlist_track_ids: [],
+          custom_links: []
+        })
+      );
+    }
+    return { portal };
+  }
+
+  async unlockCouplePortal(slug, pinAttempt) {
+    const cleanPin = pinAttempt.trim();
+    const portal = this.state.couplePortals.find((p) => p.slug === slug);
+    if (portal && portal.pin && portal.pin === cleanPin) {
+      if (!this.state.unlockedCoupleSlugs.includes(slug)) {
+        this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, slug];
+      }
+      this.activeCouplePins[slug] = cleanPin;
+      this.notify();
+      return true;
+    }
+
+    try {
+      const res = await unlockPublicCoupleRpc(slug, cleanPin);
+      if (res?.ok && res.portal) {
+        this.activeCouplePins[slug] = cleanPin;
+        if (Array.isArray(res.tracks) && res.tracks.length > 0) {
+          this.state.tracks = res.tracks.map(dbToTrack);
+        }
+        const exists = this.state.couplePortals.some((p) => p.slug === slug);
+        this.state.couplePortals = exists
+          ? this.state.couplePortals.map((p) => (p.slug === slug ? { ...res.portal, pin: cleanPin } : p))
+          : [{ ...res.portal, pin: cleanPin }, ...this.state.couplePortals];
+        if (!this.state.unlockedCoupleSlugs.includes(slug)) {
+          this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, slug];
+        }
+        this.notify();
+        return true;
+      }
+    } catch {
+      // Invalid PIN or unreachable
+    }
+    return false;
+  }
+
+  proposeTrackForCouple(portalId, trackId, { allowRepeat = false } = {}) {
+    const portal = this.state.couplePortals.find((p) => p.id === portalId || p.slug === portalId);
+    if (!portal) return { error: 'Couple portal not found.' };
+    const proposed = portal.proposedTracks || [];
+    const alreadyProposed = proposed.some((item) => item.trackId === trackId);
+    const alreadyWish = portal.wishlistTrackIds.includes(trackId);
+    if ((alreadyProposed || alreadyWish) && !allowRepeat) {
+      return { duplicate: true, coupleNames: portal.coupleNames };
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const nextProposed = [...proposed, { trackId, status: 'pending' }];
+    this.state.couplePortals = this.state.couplePortals.map((p) =>
+      p.id === portal.id ? { ...p, proposedTracks: nextProposed, updatedAt: today } : p
+    );
+    this.notify();
+    this.toast(`Sent track to ${portal.coupleNames} for approval.`);
+    this.persist((sb) =>
+      sb.from('couple_portals').update({ proposed_tracks: nextProposed }).eq('id', portal.id)
+    );
+    return { added: true };
+  }
+
+  removeProposedTrack(portalId, trackId) {
+    const today = new Date().toISOString().slice(0, 10);
+    let nextProposed = [];
+    this.state.couplePortals = this.state.couplePortals.map((p) => {
+      if (p.id !== portalId) return p;
+      nextProposed = (p.proposedTracks || []).filter((item) => item.trackId !== trackId);
+      return { ...p, proposedTracks: nextProposed, updatedAt: today };
+    });
+    this.notify();
+    this.persist((sb) =>
+      sb.from('couple_portals').update({ proposed_tracks: nextProposed }).eq('id', portalId)
+    );
+  }
+
+  respondToProposedTrack(slug, trackId, status) {
+    const today = new Date().toISOString().slice(0, 10);
+    let updatedPortal = null;
+    this.state.couplePortals = this.state.couplePortals.map((p) => {
+      if (p.slug !== slug) return p;
+      const nextProposed = (p.proposedTracks || []).map((item) =>
+        item.trackId === trackId ? { ...item, status } : item
+      );
+      let nextWishlist = [...p.wishlistTrackIds];
+      if (status === 'approved' && !nextWishlist.includes(trackId)) {
+        nextWishlist.push(trackId);
+      } else if (status === 'rejected') {
+        nextWishlist = nextWishlist.filter((id) => id !== trackId);
+      }
+      updatedPortal = {
+        ...p,
+        proposedTracks: nextProposed,
+        wishlistTrackIds: nextWishlist,
+        updatedAt: today
+      };
+      return updatedPortal;
+    });
+    this.notify();
+    this.toast(status === 'approved' ? 'Approved & added to wishlist.' : 'Marked as declined.');
+
+    if (this.userId && updatedPortal) {
+      this.persist((sb) =>
+        sb
+          .from('couple_portals')
+          .update({
+            proposed_tracks: updatedPortal.proposedTracks,
+            wishlist_track_ids: updatedPortal.wishlistTrackIds
+          })
+          .eq('id', updatedPortal.id)
+      );
+    } else if (this.activeCouplePins[slug]) {
+      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'respond_proposed', { trackId, status }).catch(() => {});
+    }
+  }
+
+  toggleCoupleWishlistTrack(slug, trackId) {
+    const today = new Date().toISOString().slice(0, 10);
+    let updatedPortal = null;
+    this.state.couplePortals = this.state.couplePortals.map((p) => {
+      if (p.slug !== slug) return p;
+      const exists = p.wishlistTrackIds.includes(trackId);
+      updatedPortal = {
+        ...p,
+        wishlistTrackIds: exists
+          ? p.wishlistTrackIds.filter((id) => id !== trackId)
+          : [...p.wishlistTrackIds, trackId],
+        updatedAt: today
+      };
+      return updatedPortal;
+    });
+    this.notify();
+
+    if (this.userId && updatedPortal) {
+      this.persist((sb) =>
+        sb
+          .from('couple_portals')
+          .update({ wishlist_track_ids: updatedPortal.wishlistTrackIds })
+          .eq('id', updatedPortal.id)
+      );
+    } else if (this.activeCouplePins[slug]) {
+      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'toggle_wishlist', { trackId }).catch(() => {});
+    }
+  }
+
+  addCoupleCustomLink(slug, { title, url, event, note, meta }) {
+    const today = new Date().toISOString().slice(0, 10);
+    const cleanUrl = normalizeMediaUrl(url);
+    const newItem = {
+      id: `cl-${Date.now()}`,
+      title: title.trim(),
+      url: cleanUrl,
+      event: event || 'General',
+      note: (note || '').trim(),
+      meta: meta || null
+    };
+    let updatedPortal = null;
+    this.state.couplePortals = this.state.couplePortals.map((p) => {
+      if (p.slug !== slug) return p;
+      updatedPortal = {
+        ...p,
+        customLinks: [newItem, ...p.customLinks],
+        updatedAt: today
+      };
+      return updatedPortal;
+    });
+    this.notify();
+    this.toast('Song link added and synced with editor.');
+
+    if (this.userId && updatedPortal) {
+      this.persist((sb) =>
+        sb.from('couple_portals').update({ custom_links: updatedPortal.customLinks }).eq('id', updatedPortal.id)
+      );
+    } else if (this.activeCouplePins[slug]) {
+      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'add_custom_link', newItem).catch(() => {});
+    }
+  }
+
+  findDuplicateTrack(candidate, excludeId = null) {
+    const candTitle = (candidate.title || '').trim().toLowerCase();
+    const candUrls = new Set(this.getTrackUrls(candidate));
+
+    for (const existing of this.state.tracks) {
+      if (excludeId && existing.id === excludeId) continue;
+      const exTitle = (existing.title || '').trim().toLowerCase();
+      if (candTitle && exTitle && candTitle === exTitle) {
+        return { existing, reason: `same track name ("${existing.title}")` };
+      }
+      const exUrls = this.getTrackUrls(existing);
+      const matchedUrl = exUrls.find((u) => candUrls.has(u));
+      if (matchedUrl) {
+        return { existing, reason: 'same track link' };
+      }
+    }
+    return null;
+  }
+
+  curateNewTrack(trackData) {
+    const primaryUrl = normalizeMediaUrl(trackData.url || '');
+    const normalizedObj = {
+      title: (trackData.title || '').trim(),
+      url: primaryUrl,
+      youtubeUrl: normalizeMediaUrl(trackData.youtubeUrl || '') || (trackData.source === 'YouTube' ? primaryUrl : ''),
+      spotifyUrl: normalizeMediaUrl(trackData.spotifyUrl || '') || (trackData.source === 'Spotify' ? primaryUrl : ''),
+      soundcloudUrl: normalizeMediaUrl(trackData.soundcloudUrl || '') || (trackData.source === 'SoundCloud' ? primaryUrl : '')
+    };
+
+    const dup = this.findDuplicateTrack(normalizedObj);
+    if (dup) {
+      return { error: `Already in catalogue (${dup.reason}).` };
+    }
+
+    const today = new Date().toISOString().slice(0, 10);
+    const track = {
+      id: genUuid(),
+      title: normalizedObj.title,
+      artist: (trackData.artist || 'Unknown Artist').trim(),
+      duration: (trackData.duration || '3:30').trim(),
+      lengthBucket: trackData.lengthBucket || '3:00 - 3:45',
+      year: Number(trackData.year) || 2026,
+      era: trackData.era || '2020s',
+      genre: trackData.genre || 'Bollywood',
+      culture: trackData.culture || 'Universal',
+      videoTypes: trackData.videoTypes?.length ? trackData.videoTypes : [trackData.videoType || 'Highlight Film'],
+      pace: trackData.pace || 'Mid-Tempo',
+      vocalType: trackData.vocalType || 'Vocals',
+      source: trackData.source || 'Spotify',
+      url: normalizedObj.url,
+      youtubeUrl: normalizedObj.youtubeUrl,
+      spotifyUrl: normalizedObj.spotifyUrl,
+      soundcloudUrl: normalizedObj.soundcloudUrl,
+      events: trackData.events?.length ? trackData.events : ['Pre-Wedding'],
+      feels: trackData.feels?.length ? trackData.feels : ['Romantic'],
+      language: trackData.language || 'Hindi',
+      addedAt: today,
+      trending: Boolean(trackData.trending),
+      bpm: 98,
+      notes: (trackData.notes || '').trim()
+    };
+    this.state.tracks = [track, ...this.state.tracks];
+    this.notify();
+    this.persist((sb) => sb.from('tracks').insert(trackToDb(track, this.userId)));
+    return { track };
+  }
+
+  updateTrack(trackId, patch) {
+    const dup = this.findDuplicateTrack(patch, trackId);
+    if (dup) {
+      this.toast(`Duplicate error: ${dup.reason} already exists.`);
+      return { error: `Duplicate error: ${dup.reason} already exists.` };
+    }
+    let updatedTrack = null;
+    this.state.tracks = this.state.tracks.map((t) => {
+      if (t.id !== trackId) return t;
+      updatedTrack = { ...t, ...patch };
+      return updatedTrack;
+    });
+    this.notify({ playerChanged: this.state.nowPlayingTrackId === trackId });
+    this.toast(`Updated "${patch.title || 'track'}" across catalogue.`);
+    if (updatedTrack) {
+      this.persist((sb) => sb.from('tracks').update(trackToDb(updatedTrack)).eq('id', trackId));
+    }
+    return { ok: true };
+  }
+
+  removeTrack(trackId) {
+    const target = this.state.tracks.find((t) => t.id === trackId);
+    this.state.tracks = this.state.tracks.filter((t) => t.id !== trackId);
+    this.state.likedTrackIds = this.state.likedTrackIds.filter((id) => id !== trackId);
+    this.state.playlists = this.state.playlists.map((pl) => ({
+      ...pl,
+      trackIds: pl.trackIds.filter((id) => id !== trackId)
+    }));
+    this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.map((pl) => {
+      const nextIds = pl.trackIds.filter((id) => id !== trackId);
+      return { ...pl, trackIds: nextIds, subtitle: `Curated by WedHub · ${nextIds.length} tracks` };
+    });
+    this.state.couplePortals = this.state.couplePortals.map((cp) => ({
+      ...cp,
+      wishlistTrackIds: cp.wishlistTrackIds.filter((id) => id !== trackId),
+      proposedTracks: (cp.proposedTracks || []).filter((item) => item.trackId !== trackId)
+    }));
+    const playerClosed = this.state.nowPlayingTrackId === trackId;
+    if (playerClosed) this.state.nowPlayingTrackId = null;
+    this.notify({ playerChanged: playerClosed });
+    this.toast(`Removed "${target?.title || 'track'}" from catalogue.`);
+    this.persist((sb) => sb.from('tracks').delete().eq('id', trackId));
+  }
+
+  curatePrebuiltPlaylist({ title, tag, thumbnail, trackIds = [] }) {
+    if (!this.isWedHubAdmin()) {
+      this.toast('Only WedHub Admin can create new Pre-Built playlists.');
+      return { error: 'Only WedHub Admin can create new Pre-Built playlists.' };
+    }
+    const gradients = [
+      'linear-gradient(135deg, #2d4c54 0%, #6396a3 55%, #18292e 100%)',
+      'linear-gradient(135deg, #5e3852 0%, #9c5b82 55%, #2b1625 100%)'
+    ];
+    const playlist = {
+      id: genUuid(),
+      title: title.trim(),
+      subtitle: `Curated by WedHub · ${trackIds.length} tracks`,
+      thumbnail: thumbnail || './assets/thumbnails/ev-teaser.jpg',
+      gradient: gradients[this.state.prebuiltPlaylists.length % gradients.length],
+      tag: tag.toUpperCase(),
+      trackIds
+    };
+    this.state.prebuiltPlaylists = [playlist, ...this.state.prebuiltPlaylists];
+    this.notify();
+    this.toast(`Published pre-built playlist "${playlist.title}".`);
+
+    if (this.userId) {
+      (async () => {
+        const finalThumb = playlist.thumbnail.startsWith('data:')
+          ? await uploadThumbnailDataUrl(playlist.thumbnail, 'prebuilt')
+          : playlist.thumbnail;
+        if (finalThumb !== playlist.thumbnail) {
+          this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.map((p) =>
+            p.id === playlist.id ? { ...p, thumbnail: finalThumb } : p
+          );
+          this.notify();
+        }
+        await supabase.from('prebuilt_playlists').insert({
+          id: playlist.id,
+          title: playlist.title,
+          tag: playlist.tag,
+          thumbnail: finalThumb,
+          track_ids: playlist.trackIds
+        });
+      })().catch(() => {});
+    }
+    return { playlist };
+  }
+
+  isTrackInPrebuiltPlaylist(playlistId, trackId) {
+    const pl = this.state.prebuiltPlaylists.find((p) => p.id === playlistId);
+    return Boolean(pl && pl.trackIds.includes(trackId));
+  }
+
+  addTrackToPrebuiltPlaylist(playlistId, trackId, { allowRepeat = false } = {}) {
+    const already = this.isTrackInPrebuiltPlaylist(playlistId, trackId);
+    if (already && !allowRepeat) {
+      return { duplicate: true };
+    }
+    let nextIds = [];
+    this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      nextIds = [...pl.trackIds, trackId];
+      return { ...pl, trackIds: nextIds, subtitle: `Curated by WedHub · ${nextIds.length} tracks` };
+    });
+    this.notify();
+    this.toast(already ? 'Added track again to pre-built playlist.' : 'Added track to pre-built playlist.');
+    this.persist((sb) => sb.from('prebuilt_playlists').update({ track_ids: nextIds }).eq('id', playlistId));
+    return { added: true };
+  }
+
+  removeTrackFromPrebuiltPlaylist(playlistId, trackId) {
+    let nextIds = [];
+    this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      const idx = pl.trackIds.indexOf(trackId);
+      if (idx === -1) return pl;
+      nextIds = [...pl.trackIds];
+      nextIds.splice(idx, 1);
+      return { ...pl, trackIds: nextIds, subtitle: `Curated by WedHub · ${nextIds.length} tracks` };
+    });
+    this.notify();
+    this.persist((sb) => sb.from('prebuilt_playlists').update({ track_ids: nextIds }).eq('id', playlistId));
+  }
+
+  updatePrebuiltPlaylist(playlistId, { title, tag, thumbnail }) {
+    if (!this.isWedHubAdmin()) {
+      this.toast('Only WedHub Admin can edit Pre-Built playlist details or thumbnails.');
+      return false;
+    }
+    let updatedPl = null;
+    this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.map((pl) => {
+      if (pl.id !== playlistId) return pl;
+      updatedPl = {
+        ...pl,
+        title: title ? title.trim() : pl.title,
+        tag: tag ? tag.trim().toUpperCase() : pl.tag,
+        thumbnail: thumbnail || pl.thumbnail,
+        subtitle: `Curated by WedHub · ${pl.trackIds.length} tracks`
+      };
+      return updatedPl;
+    });
+    this.notify();
+    if (updatedPl) {
+      this.toast('Pre-built playlist updated & synced everywhere.');
+      if (this.userId) {
+        (async () => {
+          const finalThumb = updatedPl.thumbnail.startsWith('data:')
+            ? await uploadThumbnailDataUrl(updatedPl.thumbnail, 'prebuilt')
+            : updatedPl.thumbnail;
+          await supabase
+            .from('prebuilt_playlists')
+            .update({ title: updatedPl.title, tag: updatedPl.tag, thumbnail: finalThumb })
+            .eq('id', playlistId);
+        })().catch(() => {});
+      }
+    }
+    return Boolean(updatedPl);
+  }
+
+  deletePrebuiltPlaylist(playlistId) {
+    if (!this.isWedHubAdmin()) return;
+    this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.filter((pl) => pl.id !== playlistId);
+    this.notify();
+    this.toast('Pre-built playlist removed.');
+    this.persist((sb) => sb.from('prebuilt_playlists').delete().eq('id', playlistId));
+  }
+
+  addTaxonomyItem(key, value) {
+    if (!this.isWedHubAdmin()) return;
+    const val = value.trim();
+    if (!val) return;
+    const list = this.state.taxonomies[key] || [];
+    if (!list.includes(val)) {
+      this.state.taxonomies[key] = [...list, val];
+      this.notify();
+      this.toast(`Added "${val}" to filters.`);
+      this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    }
+  }
+
+  removeTaxonomyItem(key, value) {
+    if (!this.isWedHubAdmin()) return;
+    const list = this.state.taxonomies[key] || [];
+    this.state.taxonomies[key] = list.filter((v) => v !== value);
+    this.notify();
+    this.toast(`Removed "${value}" from filters.`);
+    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+  }
+
+  moveTaxonomyItem(key, index, dir) {
+    if (!this.isWedHubAdmin()) return;
+    const list = [...(this.state.taxonomies[key] || [])];
+    const target = index + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[index], list[target]] = [list[target], list[index]];
+    this.state.taxonomies[key] = list;
+    this.notify();
+    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+  }
+
+  addEventCard({ id, subtitle, thumbnail }) {
+    if (!this.isWedHubAdmin()) return;
+    const cleanId = id.trim();
+    if (!cleanId) return;
+    const exists = this.state.taxonomies.events.some((e) => e.id.toLowerCase() === cleanId.toLowerCase());
+    if (exists) {
+      this.toast('That event already exists.');
+      return;
+    }
+    this.state.taxonomies.events = [
+      ...this.state.taxonomies.events,
+      {
+        id: cleanId,
+        label: cleanId.toUpperCase(),
+        thumbnail: thumbnail || './assets/thumbnails/ev-teaser.jpg',
+        gradient: 'linear-gradient(135deg, #323643 0%, #68738d 52%, #171921 100%)',
+        subtitle: (subtitle || '').trim()
+      }
+    ];
+    this.notify();
+    this.toast(`Added event "${cleanId}".`);
+    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+  }
+
+  removeEventCard(id) {
+    if (!this.isWedHubAdmin()) return;
+    this.state.taxonomies.events = this.state.taxonomies.events.filter((e) => e.id !== id);
+    this.notify();
+    this.toast(`Removed event "${id}".`);
+    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+  }
+
+  moveEventCard(index, dir) {
+    if (!this.isWedHubAdmin()) return;
+    const list = [...(this.state.taxonomies.events || [])];
+    const target = index + dir;
+    if (target < 0 || target >= list.length) return;
+    [list[index], list[target]] = [list[target], list[index]];
+    this.state.taxonomies.events = list;
+    this.notify();
+    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+  }
+
+  updateSiteConfig(patch) {
+    if (!this.isWedHubAdmin()) return;
+    this.state.siteConfig = { ...this.state.siteConfig, ...patch };
+    this.notify();
+    this.toast('Site settings saved & applied live.');
+    if (this.userId) {
+      (async () => {
+        if (this.state.siteConfig.customLogoUrl?.startsWith('data:')) {
+          const url = await uploadThumbnailDataUrl(this.state.siteConfig.customLogoUrl, 'branding');
+          this.state.siteConfig.customLogoUrl = url;
+          this.notify();
+        }
+        await upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies);
+      })().catch(() => {});
+    }
+  }
+}
+
+export const store = new WedHubStore();
