@@ -173,6 +173,7 @@ export function openSignInModal({ staffMode = false } = {}) {
 export function openAccountModal(initialTab = 'account') {
   let tab = initialTab;
   let draftAvatar = { ...(store.state.user.avatar || { type: 'character', value: 'char-director' }) };
+  let couponPromptPlan = '';
 
   const render = () => {
     const { user } = store.state;
@@ -248,32 +249,54 @@ export function openAccountModal(initialTab = 'account') {
         </form>
         `
           : `
-        <div class="card-surface" style="margin-bottom:16px;">
+        <div class="card-surface" style="margin-bottom:14px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
             <div>
               <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);">Active Plan</div>
               <div style="font-size:17px;font-weight:700;margin-top:2px;">${escapeHtml(plan.name)} — ${escapeHtml(plan.price)}</div>
               <div style="font-size:12.5px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(plan.summary)}</div>
             </div>
-            <span class="mini-tag">Card •••• ${escapeHtml(user.billing.cardLast4)}</span>
+            <span class="mini-tag">${escapeHtml(user.billing?.status || plan.shortLabel)}</span>
           </div>
+        </div>
+
+        <div class="card-surface" id="coupon-redeem-box" style="margin-bottom:14px;${couponPromptPlan ? 'border-color:#14161b;background:rgba(255,255,255,0.88);' : ''}">
+          <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">
+            ${couponPromptPlan ? `Unlock ${escapeHtml(couponPromptPlan)} with a Beta Coupon` : 'Have a Team or Beta Coupon Code?'}
+          </div>
+          <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">
+            Online card &amp; UPI checkout is launching soon. Enter your WedHub beta coupon code to unlock Pro features immediately.
+          </div>
+          <form id="coupon-redeem-form" style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input class="field-input" id="coupon-code-input" placeholder="Enter coupon code (e.g. WEDHUBVIP)" style="flex:1;min-width:180px;text-transform:uppercase;" required />
+            <button type="submit" class="btn-pill-dark btn-sm">Apply Coupon</button>
+          </form>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:10px;">
           ${Object.values(plans)
-            .map(
-              (p) => `
-            <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${user.plan === p.id ? 'border-color:#14161b;background:rgba(255,255,255,0.85);' : ''}">
+            .map((p) => {
+              const isActive = user.plan === p.id;
+              const isPaidTier = p.id === 'individual_paid' || p.id === 'studio_paid';
+              return `
+            <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:#14161b;background:rgba(255,255,255,0.85);' : ''}">
               <div>
                 <div style="font-weight:700;font-size:14px;">${escapeHtml(p.name)} <span style="font-weight:500;color:var(--ink-soft);font-size:12px;">(${escapeHtml(p.price)})</span></div>
                 <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(p.summary)}</div>
               </div>
-              <button type="button" class="${user.plan === p.id ? 'btn-pill-outline btn-sm' : 'btn-pill-dark btn-sm'} switch-plan-btn" data-plan="${p.id}">
-                ${user.plan === p.id ? 'Active' : 'Select'}
-              </button>
+              <div style="display:flex;gap:6px;flex-shrink:0;">
+                ${
+                  isActive
+                    ? `<button type="button" class="btn-pill-outline btn-sm" disabled>Active</button>`
+                    : isPaidTier
+                    ? `<button type="button" class="btn-pill-dark btn-sm buy-pro-btn" data-plan-name="${escapeHtml(p.name)}">Buy Pro</button>
+                       ${store.isWedHubAdmin() ? `<button type="button" class="btn-pill-outline btn-sm switch-plan-btn" data-plan="${p.id}" title="Admin preview switch">Test</button>` : ''}`
+                    : `<button type="button" class="btn-pill-outline btn-sm switch-plan-btn" data-plan="${p.id}">Select</button>`
+                }
+              </div>
             </div>
-          `
-            )
+          `;
+            })
             .join('')}
         </div>
         `
@@ -326,6 +349,28 @@ export function openAccountModal(initialTab = 'account') {
         store.switchPlanAndRole(btn.dataset.plan, store.state.user.role);
         render();
       });
+    });
+
+    document.querySelectorAll('.buy-pro-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        couponPromptPlan = btn.dataset.planName || 'Pro';
+        render();
+        requestAnimationFrame(() => {
+          document.getElementById('coupon-code-input')?.focus();
+        });
+      });
+    });
+
+    document.getElementById('coupon-redeem-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const code = document.getElementById('coupon-code-input')?.value || '';
+      const res = store.redeemCoupon(code);
+      if (res?.error) {
+        store.toast(res.error);
+        return;
+      }
+      couponPromptPlan = '';
+      render();
     });
   };
 

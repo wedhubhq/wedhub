@@ -306,7 +306,7 @@ class WedHubStore {
   }
 
   getAllPlans() {
-    return buildPlans(this.state.siteConfig.freeLimits);
+    return buildPlans(this.state.siteConfig.freeLimits, this.state.siteConfig.planPricing);
   }
 
   getPlan() {
@@ -518,11 +518,11 @@ class WedHubStore {
     this.notify({ playerChanged: true });
   }
 
-  switchPlanAndRole(plan, role) {
+  switchPlanAndRole(plan, role, customStatus = '') {
     const plans = this.getAllPlans();
     this.state.user.plan = plan;
     if (role) this.state.user.role = role;
-    this.state.user.billing.status = `${plans[plan].name} Active`;
+    this.state.user.billing.status = customStatus || `${plans[plan].name} Active`;
     if (this.countActiveFilters() > this.getLimits().maxFilters) {
       const firstActive = Object.entries(this.state.filters).find(([, v]) => Boolean(v));
       const next = emptyFilters();
@@ -544,6 +544,25 @@ class WedHubStore {
         }).eq('id', this.workspaceId)
       );
     }
+  }
+
+  redeemCoupon(rawCode = '') {
+    const clean = String(rawCode || '').trim().toUpperCase();
+    if (!clean) {
+      return { error: 'Enter a coupon code first.' };
+    }
+    const coupons = this.state.siteConfig.coupons || DEFAULT_SITE_CONFIG.coupons;
+    const match = coupons.find((c) => c.code.toUpperCase() === clean && c.active !== false);
+    if (!match) {
+      return { error: 'Invalid or paused coupon code.' };
+    }
+    const targetPlan = match.plan || 'studio_paid';
+    const nextRole =
+      targetPlan.startsWith('studio') && this.state.user.role === 'individual_editor'
+        ? 'studio_admin'
+        : this.state.user.role;
+    this.switchPlanAndRole(targetPlan, nextRole, `Coupon (${match.code}) Active`);
+    return { coupon: match, plan: targetPlan };
   }
 
   updateAccount(details) {

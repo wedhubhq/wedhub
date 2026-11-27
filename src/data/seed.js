@@ -28,16 +28,37 @@ export const DEFAULT_SITE_CONFIG = {
     maxPlaylists: 3,
     maxClients: 2,
     maxCouplesPerClient: 2
-  }
+  },
+  planPricing: {
+    individual_free: '$0 / mo',
+    individual_paid: '$14 / mo',
+    studio_trial: 'Free 14 days, then $39 / mo',
+    studio_paid: '$39 / mo'
+  },
+  coupons: [
+    {
+      code: 'WEDHUBVIP',
+      plan: 'studio_paid',
+      label: 'Founders & Friends Beta (Studio Pro)',
+      active: true
+    },
+    {
+      code: 'FRIENDPRO',
+      plan: 'individual_paid',
+      label: 'Friends Beta (Individual Pro)',
+      active: true
+    }
+  ]
 };
 
-export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
+export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits, pricing = DEFAULT_SITE_CONFIG.planPricing) {
+  const prices = { ...DEFAULT_SITE_CONFIG.planPricing, ...(pricing || {}) };
   return {
     individual_free: {
       id: 'individual_free',
       name: 'Individual (Free)',
       shortLabel: 'INDIVIDUAL · FREE',
-      price: '$0 / mo',
+      price: prices.individual_free || '$0 / mo',
       limits: {
         maxFilters: Number(freeLimits.maxFilters) || 1,
         maxPlaylists: Number(freeLimits.maxPlaylists) || 3,
@@ -55,7 +76,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
       id: 'individual_paid',
       name: 'Individual (Pro)',
       shortLabel: 'INDIVIDUAL · PRO',
-      price: '$14 / mo',
+      price: prices.individual_paid || '$14 / mo',
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
@@ -73,7 +94,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
       id: 'studio_trial',
       name: 'Studio (14-Day Trial)',
       shortLabel: 'STUDIO · TRIAL',
-      price: 'Free 14 days, then $39 / mo',
+      price: prices.studio_trial || 'Free 14 days, then $39 / mo',
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
@@ -91,7 +112,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
       id: 'studio_paid',
       name: 'Studio (Pro)',
       shortLabel: 'STUDIO · PRO',
-      price: '$39 / mo',
+      price: prices.studio_paid || '$39 / mo',
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
