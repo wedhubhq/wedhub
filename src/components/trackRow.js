@@ -3,14 +3,15 @@ import { icons } from '../utils/icons.js';
 
 export function renderTrackRow(track) {
   const isNowPlaying = store.state.nowPlayingTrackId === track.id;
+  const isActivelyPlaying = isNowPlaying && !store.state.nowPlayingPaused;
   const isLiked = store.state.likedTrackIds.includes(track.id);
   const usages = store.getClientUsageForTrack(track);
 
   return `
     <div class="track-row ${isNowPlaying ? 'is-playing' : ''}" data-track-id="${track.id}">
       <div class="track-row-left">
-        <button class="play-circle-btn" data-action="play-track" data-track-id="${track.id}" title="Play in Now Playing">
-          ${icons.play}
+        <button class="play-circle-btn" data-action="play-track" data-track-id="${track.id}" title="${isActivelyPlaying ? 'Pause' : 'Play in Now Playing'}">
+          ${isActivelyPlaying ? icons.pause : icons.play}
         </button>
         <div class="track-main-info">
           <div class="track-title-line">

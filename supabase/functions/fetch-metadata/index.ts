@@ -156,22 +156,38 @@ Deno.serve(async (req) => {
       }
 
       if (playlistMatch) {
-        const plRes = await fetch(`https://api.spotify.com/v1/playlists/${playlistMatch[1]}`, { headers });
-        if (plRes.status === 404) {
-          return new Response(
-            JSON.stringify({
-              kind: 'batch',
-              collectionTitle: 'Spotify Playlist',
-              items: [],
-              error: 'Spotify restricts API access to Spotify-owned editorial playlists. Copy tracks into your own public playlist or import via CSV.'
-            }),
-            { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-          );
+        const plId = playlistMatch[1];
+        const plRes = await fetch(`https://api.spotify.com/v1/playlists/${plId}`, { headers });
+        let rawItems: any[] = [];
+        let collectionTitle = 'Spotify Playlist';
+
+        if (plRes.ok) {
+          const pl = await plRes.json();
+          collectionTitle = pl.name || collectionTitle;
+          rawItems = pl.tracks?.items || pl.items?.items || pl.items || [];
         }
-        if (!plRes.ok) throw new Error('Spotify playlist lookup failed');
-        const pl = await plRes.json();
-        const items = (pl.tracks?.items || [])
-          .map((row: any) => row.track)
+
+        if (rawItems.length === 0) {
+          const itemsRes = await fetch(`https://api.spotify.com/v1/playlists/${plId}/items?limit=50`, { headers });
+          if (itemsRes.ok) {
+            const itemsData = await itemsRes.json();
+            rawItems = itemsData.items || [];
+          } else if (plRes.status === 403 || plRes.status === 404 || itemsRes.status === 403 || itemsRes.status === 404) {
+            return new Response(
+              JSON.stringify({
+                kind: 'batch',
+                collectionTitle: 'Spotify Playlist',
+                items: [],
+                error:
+                  "Spotify's API restricts playlists under Development Mode unless accessed via user OAuth (albums & tracks work directly). Export the playlist via Exportify (.csv) and use CSV Upload -> Fetch All Metadata."
+              }),
+              { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+            );
+          }
+        }
+
+        const items = rawItems
+          .map((row: any) => row?.track || row?.item || row)
           .filter((t: any) => t && t.name)
           .map((t: any) => ({
             title: t.name,
@@ -185,7 +201,7 @@ Deno.serve(async (req) => {
             feel: 'Romantic'
           }));
         return new Response(
-          JSON.stringify({ kind: 'batch', collectionTitle: pl.name || 'Spotify Playlist', items }),
+          JSON.stringify({ kind: 'batch', collectionTitle, items }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
         );
       }

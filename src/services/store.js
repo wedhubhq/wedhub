@@ -64,6 +64,7 @@ function defaultState() {
     showAllEvents: false,
     nowPlayingTrackId: null,
     nowPlayingPlatform: 'auto',
+    nowPlayingPaused: false,
     playlistTab: 'personal',
     selectedPlaylistId: null,
     siteConfig: { ...DEFAULT_SITE_CONFIG },
@@ -374,11 +375,22 @@ class WedHubStore {
   openNowPlaying(trackId, platform = 'auto') {
     this.state.nowPlayingTrackId = trackId;
     this.state.nowPlayingPlatform = platform;
+    this.state.nowPlayingPaused = false;
     this.notify({ playerChanged: true });
+  }
+
+  togglePlayPauseTrack(trackId) {
+    if (this.state.nowPlayingTrackId !== trackId) {
+      this.openNowPlaying(trackId, 'auto');
+      return;
+    }
+    this.state.nowPlayingPaused = !this.state.nowPlayingPaused;
+    this.notify({ playStateToggled: true });
   }
 
   closeNowPlaying() {
     this.state.nowPlayingTrackId = null;
+    this.state.nowPlayingPaused = false;
     this.notify({ playerChanged: true });
   }
 

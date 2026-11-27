@@ -5,7 +5,7 @@ import {
   openSignInModal,
   openUseTrackModal
 } from './components/modals.js';
-import { bindNowPlayingEvents, renderNowPlayingPanelHtml } from './components/nowPlayingPanel.js';
+import { bindNowPlayingEvents, renderNowPlayingPanelHtml, syncNowPlayingPauseState } from './components/nowPlayingPanel.js';
 import { escapeHtml } from './components/trackRow.js';
 import { bindAdminEvents, renderAdminPage } from './pages/admin.js';
 import {
@@ -154,7 +154,7 @@ function renderPageSlotHtml() {
 function bindGlobalTrackActions() {
   document.querySelectorAll('[data-action="play-track"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      store.openNowPlaying(btn.dataset.trackId, 'auto');
+      store.togglePlayPauseTrack(btn.dataset.trackId);
     });
   });
 
@@ -318,7 +318,7 @@ function render(state, meta = {}) {
   const root = document.getElementById('app');
   if (!root) return;
 
-  const { isAuthenticated, needsOnboarding, currentRoute, sidebarCollapsed, nowPlayingTrackId } = store.state;
+  const { isAuthenticated, needsOnboarding, currentRoute, sidebarCollapsed, nowPlayingTrackId, nowPlayingPaused } = store.state;
   if (lastRenderedRoute && lastRenderedRoute !== currentRoute) {
     resetCoupleInlinePlayer();
   }
@@ -374,7 +374,7 @@ function render(state, meta = {}) {
     bindSidebarEvents();
   }
 
-  if (!meta.playerChanged || !pageSlot.innerHTML) {
+  if ((!meta.playerChanged && !meta.playStateToggled) || !pageSlot.innerHTML) {
     renderTopbarOnly();
     if (pageSlot) {
       pageSlot.innerHTML = renderPageSlotHtml();
@@ -382,11 +382,22 @@ function render(state, meta = {}) {
     }
   } else {
     document.querySelectorAll('.track-row').forEach((row) => {
-      row.classList.toggle('is-playing', row.dataset.trackId === nowPlayingTrackId);
+      const isRowTrack = row.dataset.trackId === nowPlayingTrackId;
+      const isActivelyPlaying = isRowTrack && !nowPlayingPaused;
+      row.classList.toggle('is-playing', isRowTrack);
+      const playBtn = row.querySelector('[data-action="play-track"]');
+      if (playBtn) {
+        playBtn.innerHTML = isActivelyPlaying ? icons.pause : icons.play;
+        playBtn.title = isActivelyPlaying ? 'Pause' : 'Play in Now Playing';
+      }
     });
   }
 
-  syncNowPlayingSlot(Boolean(meta.playerChanged));
+  if (meta.playStateToggled) {
+    syncNowPlayingPauseState(Boolean(nowPlayingPaused));
+  } else {
+    syncNowPlayingSlot(Boolean(meta.playerChanged));
+  }
 }
 
 document.addEventListener('click', (e) => {

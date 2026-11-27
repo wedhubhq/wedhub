@@ -15,6 +15,7 @@ function getSpotifyTrackId(url = '') {
 
 // Loads Spotify Embed IFrame API once and triggers EmbedController.play() when ready
 let spotifyApiPromise = null;
+let activeSpotifyController = null;
 function loadSpotifyIframeApi() {
   if (window.SpotifyIframeApi) return Promise.resolve(window.SpotifyIframeApi);
   if (spotifyApiPromise) return spotifyApiPromise;
@@ -38,6 +39,7 @@ function loadSpotifyIframeApi() {
 
 export function mountSpotifyAutoPlayer(spId) {
   const host = document.getElementById('np-spotify-mount');
+  activeSpotifyController = null;
   if (!host || !spId) return;
 
   loadSpotifyIframeApi().then((IFrameAPI) => {
@@ -52,14 +54,43 @@ export function mountSpotifyAutoPlayer(spId) {
       stillHost,
       { uri: `spotify:track:${spId}`, height: '152', theme: 'dark' },
       (EmbedController) => {
+        activeSpotifyController = EmbedController;
         try {
-          EmbedController.play();
+          if (!store.state.nowPlayingPaused) EmbedController.play();
         } catch {
           // Browser may require direct click on Spotify iframe depending on session
         }
       }
     );
   });
+}
+
+export function syncNowPlayingPauseState(paused) {
+  if (activeSpotifyController) {
+    try {
+      if (paused) {
+        if (typeof activeSpotifyController.pause === 'function') activeSpotifyController.pause();
+        else if (typeof activeSpotifyController.togglePlay === 'function') activeSpotifyController.togglePlay();
+      } else {
+        if (typeof activeSpotifyController.resume === 'function') activeSpotifyController.resume();
+        else if (typeof activeSpotifyController.play === 'function') activeSpotifyController.play();
+        else if (typeof activeSpotifyController.togglePlay === 'function') activeSpotifyController.togglePlay();
+      }
+    } catch {
+      // Ignore cross-origin embed controller issues
+    }
+  }
+  const yt = document.getElementById('np-yt-iframe');
+  if (yt?.contentWindow) {
+    yt.contentWindow.postMessage(
+      JSON.stringify({ event: 'command', func: paused ? 'pauseVideo' : 'playVideo', args: [] }),
+      '*'
+    );
+  }
+  const sc = document.getElementById('np-sc-iframe');
+  if (sc?.contentWindow) {
+    sc.contentWindow.postMessage(JSON.stringify({ method: paused ? 'pause' : 'play' }), '*');
+  }
 }
 
 export function renderNowPlayingPanelHtml() {
@@ -121,6 +152,7 @@ export function renderNowPlayingPanelHtml() {
             : mode === 'soundcloud' && scUrl
             ? `
           <iframe
+            id="np-sc-iframe"
             class="np-iframe np-iframe--spotify"
             scrolling="no"
             frameborder="no"
@@ -130,8 +162,9 @@ export function renderNowPlayingPanelHtml() {
             : mode === 'youtube' && ytId
             ? `
           <iframe
+            id="np-yt-iframe"
             class="np-iframe"
-            src="https://www.youtube-nocookie.com/embed/${escapeHtml(ytId)}?autoplay=1&rel=0"
+            src="https://www.youtube-nocookie.com/embed/${escapeHtml(ytId)}?autoplay=1&enablejsapi=1&rel=0"
             title="${escapeHtml(track.title)}"
             referrerpolicy="strict-origin-when-cross-origin"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
