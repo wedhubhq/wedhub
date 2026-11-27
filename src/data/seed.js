@@ -37,15 +37,15 @@ export const DEFAULT_SITE_CONFIG = {
   },
   coupons: [
     {
-      code: 'WEDHUBVIP',
-      plan: 'studio_paid',
-      label: 'Founders & Friends Beta (Studio Pro)',
+      code: 'VEDHASFNDS001',
+      plan: 'individual_paid',
+      label: 'Friends Beta — Individual Pro',
       active: true
     },
     {
-      code: 'FRIENDPRO',
-      plan: 'individual_paid',
-      label: 'Friends Beta (Individual Pro)',
+      code: 'VEDHASFNDS002',
+      plan: 'studio_paid',
+      label: 'Friends Beta — Studio Pro',
       active: true
     }
   ]

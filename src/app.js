@@ -419,6 +419,10 @@ store.subscribe(render);
 render(store.state);
 store.init();
 
-if (new URLSearchParams(window.location.search).get('staff') === '1' && !store.state.isAuthenticated) {
-  openSignInModal({ staffMode: true });
+const urlParams = new URLSearchParams(window.location.search);
+const invitedEmailParam = urlParams.get('invite') || urlParams.get('email') || '';
+const isStaffParam = urlParams.get('staff') === '1';
+
+if ((isStaffParam || invitedEmailParam) && !store.state.isAuthenticated) {
+  openSignInModal({ staffMode: isStaffParam, initialEmail: invitedEmailParam });
 }

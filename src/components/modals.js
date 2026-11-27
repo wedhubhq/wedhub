@@ -47,10 +47,10 @@ function mountModal(html, { blurLanding = false, dark = false, wide = false } = 
   });
 }
 
-export function openSignInModal({ staffMode = false } = {}) {
+export function openSignInModal({ staffMode = false, initialEmail = '' } = {}) {
   let otpSent = false;
   let sending = false;
-  let typedEmail = staffMode ? 'wedhubhq@gmail.com' : '';
+  let typedEmail = initialEmail || (staffMode ? 'wedhubhq@gmail.com' : '');
 
   const renderInner = () => {
     mountModal(
@@ -268,7 +268,7 @@ export function openAccountModal(initialTab = 'account') {
             Online card &amp; UPI checkout is launching soon. Enter your WedHub beta coupon code to unlock Pro features immediately.
           </div>
           <form id="coupon-redeem-form" style="display:flex;gap:8px;flex-wrap:wrap;">
-            <input class="field-input" id="coupon-code-input" placeholder="Enter coupon code (e.g. WEDHUBVIP)" style="flex:1;min-width:180px;text-transform:uppercase;" required />
+            <input class="field-input" id="coupon-code-input" placeholder="Enter coupon code (e.g. VEDHASFNDS001)" style="flex:1;min-width:180px;text-transform:uppercase;" required />
             <button type="submit" class="btn-pill-dark btn-sm">Apply Coupon</button>
           </form>
         </div>

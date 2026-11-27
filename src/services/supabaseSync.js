@@ -179,6 +179,12 @@ export async function fetchUserBundle(session) {
   const authUser = session?.user;
   if (!authUser) return { error: 'Missing authenticated user session.' };
 
+  try {
+    await supabase.rpc('sync_my_pending_invites');
+  } catch {
+    // Optional if SQL migration not yet run
+  }
+
   const { profile, error: profileErr } = await fetchProfileWithRetry(authUser.id);
   if (!profile) {
     return { error: profileErr?.message || 'Profile could not be loaded.' };

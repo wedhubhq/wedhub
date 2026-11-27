@@ -56,12 +56,16 @@ export function renderStudioPage() {
                     ${team
                       .map(
                         (m) => `
-                      <div style="display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.62);border:1px solid var(--line-soft);">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.62);border:1px solid var(--line-soft);">
                         <div>
-                          <div style="font-weight:700;font-size:13px;">${escapeHtml(m.name)}</div>
+                          <div style="font-weight:700;font-size:13px;">${escapeHtml(m.name)} <span class="mini-tag">${escapeHtml(m.status || 'Active')}</span></div>
                           <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(m.email)}</div>
                         </div>
-                        <span class="mini-tag">${escapeHtml(m.role)}</span>
+                        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span class="mini-tag">${escapeHtml(m.role)}</span>
+                          <button type="button" class="btn-pill-outline btn-sm copy-tm-invite-btn" data-email="${escapeHtml(m.email)}">${icons.copy} Invite Link</button>
+                          ${isStudioAdmin ? `<button type="button" class="btn-pill-outline btn-sm remove-tm-btn" data-id="${m.id}" style="color:var(--danger);">Remove</button>` : ''}
+                        </div>
                       </div>
                     `
                       )
@@ -179,7 +183,23 @@ export function bindStudioEvents() {
       email: document.getElementById('tm-email').value,
       role: 'Studio Editor'
     });
-    if (res.error) store.toast(res.error);
+    if (res.error) {
+      store.toast(res.error);
+      return;
+    }
+    e.target.reset();
+  });
+
+  document.querySelectorAll('.copy-tm-invite-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const url = store.getInviteUrl(btn.dataset.email, false);
+      navigator.clipboard?.writeText(url).catch(() => {});
+      store.toast(`Copied invite link for ${btn.dataset.email}.`);
+    });
+  });
+
+  document.querySelectorAll('.remove-tm-btn').forEach((btn) => {
+    btn.addEventListener('click', () => store.removeTeamMember(btn.dataset.id));
   });
 
   document.getElementById('add-client-form')?.addEventListener('submit', (e) => {

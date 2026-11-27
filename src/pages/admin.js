@@ -546,13 +546,14 @@ function renderTeamTab(curatorTeam, isAdmin) {
         ${curatorTeam
           .map(
             (m) => `
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);">
             <div>
-              <div style="font-weight:700;font-size:13.5px;">${escapeHtml(m.name)}</div>
+              <div style="font-weight:700;font-size:13.5px;">${escapeHtml(m.name)} <span class="mini-tag">${escapeHtml(m.status || 'Active')}</span></div>
               <div style="font-size:12px;color:var(--ink-soft);">${escapeHtml(m.email)}</div>
             </div>
-            <div style="display:flex;align-items:center;gap:8px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="mini-tag">${m.role === 'wedhub_admin' ? 'WedHub Admin' : 'WedHub Team'}</span>
+              <button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}">${icons.copy} Invite Link</button>
               ${
                 isAdmin && curatorTeam.length > 1
                   ? `<button type="button" class="btn-pill-outline btn-sm remove-curator-btn" data-id="${m.id}" style="color:var(--danger);">Remove</button>`
@@ -1037,10 +1038,23 @@ export function bindAdminEvents() {
 
   document.getElementById('invite-curator-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    store.inviteCuratorMember({
+    const res = store.inviteCuratorMember({
       name: document.getElementById('cur-tm-name').value,
       email: document.getElementById('cur-tm-email').value,
       role: document.getElementById('cur-tm-role').value
+    });
+    if (res?.error) {
+      store.toast(res.error);
+      return;
+    }
+    e.target.reset();
+  });
+
+  document.querySelectorAll('.copy-cur-invite-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const url = store.getInviteUrl(btn.dataset.email, true);
+      navigator.clipboard?.writeText(url).catch(() => {});
+      store.toast(`Copied invite link for ${btn.dataset.email}.`);
     });
   });
 

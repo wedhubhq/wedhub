@@ -867,50 +867,128 @@ class WedHubStore {
     return { ok: true };
   }
 
+  getInviteUrl(email, staff = false) {
+    const clean = encodeURIComponent(String(email || '').trim().toLowerCase());
+    return `${window.location.origin}/?${staff ? 'staff=1&' : ''}invite=${clean}`;
+  }
+
+  async sendInviteEmailAndCopy({ email, name, roleLabel, staff = false }) {
+    const inviteUrl = this.getInviteUrl(email, staff);
+    try {
+      navigator.clipboard?.writeText(inviteUrl).catch(() => {});
+    } catch {
+      // Clipboard optional
+    }
+    try {
+      const { data } = await supabase.functions.invoke('send-invite', {
+        body: {
+          email,
+          name,
+          roleLabel,
+          workspaceName: this.state.user.agency || 'WedHub',
+          inviterName: this.state.user.name || 'WedHub Team',
+          inviteUrl
+        }
+      });
+      if (data?.sent) {
+        this.toast(`Invite emailed to ${email} (link also copied!).`);
+        return true;
+      }
+    } catch {
+      // Optional edge function fallback
+    }
+    this.toast(`Invite saved for ${email} — invite link copied! Share it so they can sign in.`);
+    return false;
+  }
+
   inviteTeamMember({ name, email, role }) {
     if (!this.getLimits().studioTeam) {
       return { error: 'Team members require a Studio plan.' };
     }
+    const cleanEmail = email.trim().toLowerCase();
+    if (this.state.team.some((m) => m.email.toLowerCase() === cleanEmail)) {
+      return { error: `${cleanEmail} is already on your studio team.` };
+    }
     const member = {
       id: genUuid(),
       name: name.trim(),
-      email: email.trim(),
+      email: cleanEmail,
       role: role || 'Studio Editor',
-      status: 'Active'
+      status: 'Invited'
     };
     this.state.team = [...this.state.team, member];
     this.notify();
-    this.toast(`Added ${member.name} to your studio team.`);
+
     if (this.workspaceId) {
-      this.persist((sb) =>
-        sb.from('studio_members').insert({
+      supabase
+        .from('studio_members')
+        .insert({
           id: member.id,
           workspace_id: this.workspaceId,
           name: member.name,
-          email: member.email.toLowerCase(),
+          email: cleanEmail,
           role: member.role === 'Studio Admin' ? 'studio_admin' : 'studio_editor',
-          status: 'Active'
+          status: 'Invited'
         })
-      );
+        .then(({ error }) => {
+          if (error) {
+            this.toast(`Could not save invite: ${error.message}`);
+            return;
+          }
+          this.sendInviteEmailAndCopy({
+            email: cleanEmail,
+            name: member.name,
+            roleLabel: member.role,
+            staff: false
+          });
+        });
+    } else {
+      this.toast(`Added ${member.name} to your studio team.`);
     }
     return { member };
+  }
+
+  removeTeamMember(id) {
+    this.state.team = this.state.team.filter((m) => m.id !== id);
+    this.notify();
+    this.toast('Studio team member removed.');
+    this.persist((sb) => sb.from('studio_members').delete().eq('id', id));
   }
 
   inviteCuratorMember({ name, email, role }) {
     if (!this.isWedHubAdmin()) {
       return { error: 'Only WedHub Admin can invite WedHub team members.' };
     }
+    const cleanEmail = email.trim().toLowerCase();
+    if (this.state.curatorTeam.some((m) => m.email.toLowerCase() === cleanEmail)) {
+      return { error: `${cleanEmail} is already on the WedHub team.` };
+    }
+    const cleanRole = role === 'wedhub_admin' ? 'wedhub_admin' : 'wedhub_team';
     const member = {
       id: genUuid(),
       name: name.trim(),
-      email: email.trim().toLowerCase(),
-      role: role === 'wedhub_admin' ? 'wedhub_admin' : 'wedhub_team',
-      status: 'Active'
+      email: cleanEmail,
+      role: cleanRole,
+      status: 'Invited'
     };
     this.state.curatorTeam = [...this.state.curatorTeam, member];
     this.notify();
-    this.toast(`Invited ${member.name} to WedHub team.`);
-    this.persist((sb) => sb.from('curator_team').insert(member));
+
+    supabase
+      .from('curator_team')
+      .insert(member)
+      .then(({ error }) => {
+        if (error) {
+          this.toast(`Could not save curator invite: ${error.message}`);
+          return;
+        }
+        this.sendInviteEmailAndCopy({
+          email: cleanEmail,
+          name: member.name,
+          roleLabel: cleanRole === 'wedhub_admin' ? 'WedHub Admin' : 'WedHub Team',
+          staff: true
+        });
+      });
     return { member };
   }
 

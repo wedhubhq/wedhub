@@ -320,6 +320,92 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- Apply pending curator or studio invites to existing users too (skips onboarding automatically)
+create or replace function public.apply_invite_for_email(p_email text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_prof record;
+  v_cur record;
+  v_sm record;
+  v_ws_plan text;
+begin
+  if v_email = '' then return; end if;
+  select * into v_prof from public.profiles where lower(email) = v_email limit 1;
+  if v_prof.id is null then return; end if;
+
+  select * into v_cur from public.curator_team where lower(email) = v_email limit 1;
+  if v_cur.id is not null then
+    update public.profiles
+    set role = v_cur.role,
+        plan = 'studio_paid',
+        needs_onboarding = false,
+        updated_at = now()
+    where id = v_prof.id;
+    if v_prof.workspace_id is not null then
+      update public.workspaces set plan = 'studio_paid', kind = 'studio' where id = v_prof.workspace_id;
+    end if;
+    update public.curator_team set status = 'Active' where id = v_cur.id;
+    return;
+  end if;
+
+  select * into v_sm from public.studio_members where lower(email) = v_email order by created_at desc limit 1;
+  if v_sm.id is not null then
+    select plan into v_ws_plan from public.workspaces where id = v_sm.workspace_id;
+    update public.profiles
+    set role = v_sm.role,
+        workspace_id = v_sm.workspace_id,
+        plan = coalesce(v_ws_plan, 'studio_trial'),
+        needs_onboarding = false,
+        updated_at = now()
+    where id = v_prof.id;
+    update public.studio_members set status = 'Active' where id = v_sm.id;
+  end if;
+end;
+$$;
+
+create or replace function public.sync_my_pending_invites()
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text;
+begin
+  select email into v_email from auth.users where id = auth.uid();
+  if v_email is not null then
+    perform public.apply_invite_for_email(v_email);
+  end if;
+end;
+$$;
+
+create or replace function public.handle_invite_inserted()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.apply_invite_for_email(new.email);
+  return new;
+end;
+$$;
+
+drop trigger if exists on_curator_invite_sync on public.curator_team;
+create trigger on_curator_invite_sync
+  after insert on public.curator_team
+  for each row execute function public.handle_invite_inserted();
+
+drop trigger if exists on_studio_invite_sync on public.studio_members;
+create trigger on_studio_invite_sync
+  after insert on public.studio_members
+  for each row execute function public.handle_invite_inserted();
+
 -- Enable RLS across all tables
 alter table public.workspaces enable row level security;
 alter table public.profiles enable row level security;
@@ -349,7 +435,9 @@ create policy "curator_team_read" on public.curator_team for select using (publi
 create policy "curator_team_admin_all" on public.curator_team for all using (public.is_wedhub_admin()) with check (public.is_wedhub_admin());
 
 create policy "studio_members_ws_read" on public.studio_members for select using (workspace_id = public.my_workspace_id());
-create policy "studio_members_admin_write" on public.studio_members for all using (workspace_id = public.my_workspace_id() and public.my_role() = 'studio_admin') with check (workspace_id = public.my_workspace_id());
+create policy "studio_members_admin_write" on public.studio_members for all
+  using (workspace_id = public.my_workspace_id() and (public.my_role() = 'studio_admin' or public.is_wedhub_admin()))
+  with check (workspace_id = public.my_workspace_id());
 
 create policy "tracks_read_auth" on public.tracks for select using (auth.role() = 'authenticated');
 create policy "tracks_curator_write" on public.tracks for all using (public.is_wedhub_curator()) with check (public.is_wedhub_curator());
@@ -517,7 +605,8 @@ grant execute on function
   public.my_workspace_id(),
   public.is_wedhub_admin(),
   public.is_wedhub_curator(),
-  public.ensure_my_profile()
+  public.ensure_my_profile(),
+  public.sync_my_pending_invites()
 to authenticated;
 
 grant execute on function
