@@ -17,6 +17,7 @@ let importMode = 'single'; // single | batch | csv
 let batchItems = [];
 let batchTitle = '';
 let singleDraft = null;
+let adminTrackQuery = '';
 
 export function renderAdminPage() {
   const { tracks, prebuiltPlaylists, taxonomies, curatorTeam, adminTab } = store.state;
@@ -293,32 +294,76 @@ function renderTracksTab(editTrack, tracks, tax) {
         }
       </div>
 
-      <div class="card-surface">
-        <div class="section-header" style="margin-bottom:10px;">
-          <h3 style="margin:0;font-size:15px;font-weight:700;">Manage &amp; Edit Catalogue Tracks (${tracks.length})</h3>
+function getFilteredAdminTracks(tracks) {
+  const q = adminTrackQuery.trim().toLowerCase();
+  if (!q) return tracks;
+  return tracks.filter((t) => {
+    const hay = `${t.title} ${t.artist} ${t.source} ${t.genre || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${t.url || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function renderAdminTrackRowsHtml(tracks) {
+  if (tracks.length === 0) {
+    return `<div style="font-size:13px;color:var(--ink-soft);">No tracks published yet. Use the form above to add tracks or upload a CSV.</div>`;
+  }
+  const filtered = getFilteredAdminTracks(tracks);
+  if (filtered.length === 0) {
+    return `<div style="font-size:13px;color:var(--ink-soft);padding:10px 0;">No tracks match "${escapeHtml(adminTrackQuery)}".</div>`;
+  }
+  const visible = filtered.slice(0, 100);
+  return `
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
+      ${visible
+        .map(
+          (t) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:13.5px;">${escapeHtml(t.title)} <span class="mini-tag">${escapeHtml(t.source)}</span> <span class="mini-tag">${escapeHtml(t.duration)}</span></div>
+            <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(t.artist)} · ${escapeHtml(t.events.join(', '))} · ${escapeHtml(t.genre || '')}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button type="button" class="btn-pill-outline btn-sm edit-track-btn" data-track-id="${t.id}">${icons.edit} Edit</button>
+            <button type="button" class="btn-pill-outline btn-sm remove-track-btn" data-track-id="${t.id}" style="color:var(--danger);">Remove</button>
+          </div>
         </div>
-        ${
-          tracks.length === 0
-            ? `<div style="font-size:13px;color:var(--ink-soft);">No tracks published yet. Use the form above to add tracks or upload a CSV.</div>`
-            : `<div style="display:flex;flex-direction:column;gap:8px;max-height:380px;overflow-y:auto;">
-                ${tracks
-                  .map(
-                    (t) => `
-                  <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
-                    <div style="min-width:0;">
-                      <div style="font-weight:700;font-size:13.5px;">${escapeHtml(t.title)} <span class="mini-tag">${escapeHtml(t.source)}</span> <span class="mini-tag">${escapeHtml(t.duration)}</span></div>
-                      <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(t.artist)} · ${escapeHtml(t.events.join(', '))} · ${escapeHtml(t.genre || '')}</div>
-                    </div>
-                    <div style="display:flex;gap:6px;flex-shrink:0;">
-                      <button type="button" class="btn-pill-outline btn-sm edit-track-btn" data-track-id="${t.id}">${icons.edit} Edit</button>
-                      <button type="button" class="btn-pill-outline btn-sm remove-track-btn" data-track-id="${t.id}" style="color:var(--danger);">Remove</button>
-                    </div>
-                  </div>
-                `
-                  )
-                  .join('')}
-              </div>`
-        }
+      `
+        )
+        .join('')}
+      ${
+        filtered.length > visible.length
+          ? `<div style="font-size:12px;color:var(--ink-soft);text-align:center;padding:6px 0;">Showing top ${visible.length} of ${filtered.length} matching tracks — narrow your search to find specific songs faster.</div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+      <div class="card-surface">
+        <div class="section-header" style="margin-bottom:12px;flex-wrap:wrap;gap:10px;">
+          <h3 style="margin:0;font-size:15px;font-weight:700;" id="admin-tracks-heading">
+            Manage &amp; Edit Catalogue Tracks (${getFilteredAdminTracks(tracks).length}${adminTrackQuery.trim() ? ` of ${tracks.length}` : ''})
+          </h3>
+          ${
+            tracks.length > 0
+              ? `
+            <div class="search-pill-wrap" style="max-width:300px;margin:0;">
+              ${icons.search}
+              <input
+                class="search-pill-input"
+                id="admin-track-search"
+                type="text"
+                placeholder="Search title, artist, source..."
+                value="${escapeHtml(adminTrackQuery)}"
+              />
+              ${adminTrackQuery ? `<button type="button" class="search-clear-btn" id="clear-admin-track-search">✕</button>` : ''}
+            </div>`
+              : ''
+          }
+        </div>
+        <div id="admin-tracks-list">
+          ${renderAdminTrackRowsHtml(tracks)}
+        </div>
       </div>
     </div>
   `;
@@ -770,24 +815,80 @@ export function bindAdminEvents() {
     store.notify();
   });
 
-  document.querySelectorAll('.edit-track-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      editingTrackId = btn.dataset.trackId;
-      singleDraft = null;
-      importMode = 'single';
-      store.notify();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+  const bindAdminTrackRowButtons = () => {
+    document.querySelectorAll('.edit-track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        editingTrackId = btn.dataset.trackId;
+        singleDraft = null;
+        importMode = 'single';
+        store.notify();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
     });
+
+    document.querySelectorAll('.remove-track-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (editingTrackId === btn.dataset.trackId) {
+          editingTrackId = null;
+          singleDraft = null;
+        }
+        store.removeTrack(btn.dataset.trackId);
+      });
+    });
+  };
+  bindAdminTrackRowButtons();
+
+  const refreshAdminTracksList = () => {
+    const allTracks = store.state.tracks;
+    const filteredCount = getFilteredAdminTracks(allTracks).length;
+    const heading = document.getElementById('admin-tracks-heading');
+    if (heading) {
+      heading.textContent = `Manage & Edit Catalogue Tracks (${filteredCount}${adminTrackQuery.trim() ? ` of ${allTracks.length}` : ''})`;
+    }
+    const listEl = document.getElementById('admin-tracks-list');
+    if (listEl) {
+      listEl.innerHTML = renderAdminTrackRowsHtml(allTracks);
+      bindAdminTrackRowButtons();
+    }
+  };
+
+  document.getElementById('admin-track-search')?.addEventListener('input', (e) => {
+    adminTrackQuery = e.target.value;
+    refreshAdminTracksList();
+    const clearBtn = document.getElementById('clear-admin-track-search');
+    if (!adminTrackQuery && clearBtn) clearBtn.remove();
+    else if (adminTrackQuery && !clearBtn) {
+      const wrap = e.target.closest('.search-pill-wrap');
+      if (wrap) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'search-clear-btn';
+        btn.id = 'clear-admin-track-search';
+        btn.textContent = '✕';
+        btn.addEventListener('click', () => {
+          adminTrackQuery = '';
+          const inp = document.getElementById('admin-track-search');
+          if (inp) {
+            inp.value = '';
+            inp.focus();
+          }
+          btn.remove();
+          refreshAdminTracksList();
+        });
+        wrap.appendChild(btn);
+      }
+    }
   });
 
-  document.querySelectorAll('.remove-track-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (editingTrackId === btn.dataset.trackId) {
-        editingTrackId = null;
-        singleDraft = null;
-      }
-      store.removeTrack(btn.dataset.trackId);
-    });
+  document.getElementById('clear-admin-track-search')?.addEventListener('click', (e) => {
+    adminTrackQuery = '';
+    const inp = document.getElementById('admin-track-search');
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+    e.currentTarget.remove();
+    refreshAdminTracksList();
   });
 
   document.getElementById('cancel-edit-track')?.addEventListener('click', () => {
