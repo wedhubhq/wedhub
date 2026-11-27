@@ -923,10 +923,12 @@ a {
   width: 100%;
   border-radius: 20px;
   padding: 18px;
-  background: linear-gradient(170deg, #272b34 0%, #171a21 100%);
-  color: #f4f6fb;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 20px 44px rgba(16, 20, 32, 0.28);
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.82) 0%, rgba(235, 241, 252, 0.76) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  color: var(--ink);
+  border: 1.5px solid var(--line-soft);
+  box-shadow: var(--shadow-soft);
 }
 
 .now-playing-header {
@@ -941,14 +943,14 @@ a {
   font-weight: 700;
   padding: 3px 8px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.9);
+  background: rgba(22, 24, 29, 0.08);
+  color: var(--ink-soft);
 }
 
 .np-mode-btn {
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: transparent;
-  color: rgba(255, 255, 255, 0.8);
+  border: 1.5px solid rgba(22, 24, 29, 0.2);
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--ink-soft);
   font-size: 11px;
   font-weight: 700;
   padding: 5px 10px;
@@ -956,16 +958,16 @@ a {
 }
 
 .np-mode-btn.is-active {
-  background: #ffffff;
-  color: #14161b;
-  border-color: #ffffff;
+  background: #14161b;
+  color: #ffffff;
+  border-color: #14161b;
 }
 
 .np-embed-box {
   border-radius: 14px;
   overflow: hidden;
-  background: rgba(0, 0, 0, 0.35);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(22, 24, 29, 0.05);
+  border: 1px solid var(--line-soft);
 }
 
 .np-iframe {

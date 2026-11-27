@@ -300,7 +300,7 @@ function syncNowPlayingSlot(forceReload = false) {
     if (likeBtn) {
       const isLiked = likedTrackIds.includes(nowPlayingTrackId);
       likeBtn.classList.toggle('is-liked', isLiked);
-      likeBtn.style.color = isLiked ? '#f87171' : '#fff';
+      likeBtn.style.color = isLiked ? '#dc2626' : 'var(--ink)';
       likeBtn.innerHTML = icons.heart(isLiked);
     }
   }

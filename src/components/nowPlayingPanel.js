@@ -46,13 +46,13 @@ export function mountSpotifyAutoPlayer(spId) {
     const stillHost = document.getElementById('np-spotify-mount');
     if (!stillHost) return;
     if (!IFrameAPI) {
-      stillHost.innerHTML = `<iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator&theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
+      stillHost.innerHTML = `<iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>`;
       return;
     }
     stillHost.innerHTML = '';
     IFrameAPI.createController(
       stillHost,
-      { uri: `spotify:track:${spId}`, height: '152', theme: 'dark' },
+      { uri: `spotify:track:${spId}`, height: '152' },
       (EmbedController) => {
         activeSpotifyController = EmbedController;
         try {
@@ -122,13 +122,13 @@ export function renderNowPlayingPanelHtml() {
   return `
     <div class="now-playing-panel" aria-label="Now Playing" data-np-track="${track.id}" data-np-mode="${mode}" data-sp-id="${spId || ''}">
       <div class="now-playing-header">
-        <span style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;opacity:0.7;">NOW PLAYING</span>
-        <button class="icon-action-btn" id="close-now-playing" title="Close player" style="color:#fff;">✕</button>
+        <span style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:var(--ink-soft);">NOW PLAYING</span>
+        <button class="icon-action-btn" id="close-now-playing" title="Close player" style="color:var(--ink);">✕</button>
       </div>
 
       <div style="margin-bottom:14px;">
-        <h3 style="margin:0 0 4px;font-size:18px;font-weight:800;line-height:1.2;">${escapeHtml(track.title)}</h3>
-        <div style="font-size:13px;opacity:0.8;">${escapeHtml(track.artist)}</div>
+        <h3 style="margin:0 0 4px;font-size:18px;font-weight:800;line-height:1.2;color:var(--ink);">${escapeHtml(track.title)}</h3>
+        <div style="font-size:13px;color:var(--ink-soft);">${escapeHtml(track.artist)}</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
           <span class="np-chip">${escapeHtml(track.duration)}</span>
           <span class="np-chip">${escapeHtml(track.language)}</span>
@@ -147,7 +147,7 @@ export function renderNowPlayingPanelHtml() {
         ${
           mode === 'spotify' && spId
             ? `<div id="np-spotify-mount" style="min-height:152px;">
-                <iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator&theme=0" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
+                <iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
               </div>`
             : mode === 'soundcloud' && scUrl
             ? `
@@ -170,11 +170,11 @@ export function renderNowPlayingPanelHtml() {
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowfullscreen
           ></iframe>
-          <div style="font-size:11px;opacity:0.74;padding:8px 10px;line-height:1.4;">
+          <div style="font-size:11px;color:var(--ink-soft);padding:8px 10px;line-height:1.4;background:rgba(255,255,255,0.65);">
             Some music labels disable third-party YouTube embeds. If blocked, switch to Spotify/SoundCloud above or click <strong>Open on YouTube ↗</strong> below.
           </div>`
             : `
-          <div style="padding:18px;text-align:center;font-size:12.5px;opacity:0.85;">
+          <div style="padding:18px;text-align:center;font-size:12.5px;color:var(--ink-soft);">
             No embeddable preview link for this track. Open directly on the platform below.
           </div>`
         }
@@ -183,25 +183,25 @@ export function renderNowPlayingPanelHtml() {
       ${
         track.notes
           ? `
-        <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.08);font-size:12px;line-height:1.45;">
-          <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;opacity:0.65;margin-bottom:2px;">Editor Cue Note</strong>
+        <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);font-size:12px;line-height:1.45;color:var(--ink);">
+          <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:2px;">Editor Cue Note</strong>
           ${escapeHtml(track.notes)}
         </div>`
           : ''
       }
 
       <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
-        <button class="btn-pill-dark" id="np-use-track" style="width:100%;background:#ffffff;color:#14161b;border-color:#fff;">
+        <button class="btn-pill-dark" id="np-use-track" style="width:100%;">
           ${icons.checkCircle} USE THIS TRACK
         </button>
         <div style="display:flex;gap:8px;">
-          <button class="btn-pill-outline btn-sm" id="np-add-couple" style="flex:1;color:#fff;border-color:rgba(255,255,255,0.3);">${icons.coupleAdd} Couple List</button>
-          <button class="btn-pill-outline btn-sm" id="np-add-playlist" style="flex:1;color:#fff;border-color:rgba(255,255,255,0.3);">${icons.plusCircle} Playlist</button>
-          <button class="icon-action-btn ${isLiked ? 'is-liked' : ''}" id="np-toggle-like" style="color:${isLiked ? '#f87171' : '#fff'};border-color:rgba(255,255,255,0.25);" title="Like">${icons.heart(isLiked)}</button>
+          <button class="btn-pill-outline btn-sm" id="np-add-couple" style="flex:1;">${icons.coupleAdd} Couple List</button>
+          <button class="btn-pill-outline btn-sm" id="np-add-playlist" style="flex:1;">${icons.plusCircle} Playlist</button>
+          <button class="icon-action-btn ${isLiked ? 'is-liked' : ''}" id="np-toggle-like" style="color:${isLiked ? '#dc2626' : 'var(--ink)'};border-color:rgba(22,24,29,0.2);" title="Like">${icons.heart(isLiked)}</button>
         </div>
       </div>
 
-      <div style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.12);display:flex;gap:10px;flex-wrap:wrap;font-size:12px;">
+      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft);display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);font-weight:600;">
         ${spUrl ? `<a href="${escapeHtml(spUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on Spotify ↗</a>` : ''}
         ${scUrl ? `<a href="${escapeHtml(scUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on SoundCloud ↗</a>` : ''}
         ${ytUrl ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on YouTube ↗</a>` : ''}
