@@ -121,6 +121,51 @@ function renderBatchTable(tax) {
   `;
 }
 
+function getFilteredAdminTracks(tracks) {
+  const q = adminTrackQuery.trim().toLowerCase();
+  if (!q) return tracks;
+  return tracks.filter((t) => {
+    const hay = `${t.title} ${t.artist} ${t.source} ${t.genre || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${t.url || ''}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
+function renderAdminTrackRowsHtml(tracks) {
+  if (tracks.length === 0) {
+    return `<div style="font-size:13px;color:var(--ink-soft);">No tracks published yet. Use the form above to add tracks or upload a CSV.</div>`;
+  }
+  const filtered = getFilteredAdminTracks(tracks);
+  if (filtered.length === 0) {
+    return `<div style="font-size:13px;color:var(--ink-soft);padding:10px 0;">No tracks match "${escapeHtml(adminTrackQuery)}".</div>`;
+  }
+  const visible = filtered.slice(0, 100);
+  return `
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
+      ${visible
+        .map(
+          (t) => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
+          <div style="min-width:0;">
+            <div style="font-weight:700;font-size:13.5px;">${escapeHtml(t.title)} <span class="mini-tag">${escapeHtml(t.source)}</span> <span class="mini-tag">${escapeHtml(t.duration)}</span></div>
+            <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(t.artist)} · ${escapeHtml(t.events.join(', '))} · ${escapeHtml(t.genre || '')}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button type="button" class="btn-pill-outline btn-sm edit-track-btn" data-track-id="${t.id}">${icons.edit} Edit</button>
+            <button type="button" class="btn-pill-outline btn-sm remove-track-btn" data-track-id="${t.id}" style="color:var(--danger);">Remove</button>
+          </div>
+        </div>
+      `
+        )
+        .join('')}
+      ${
+        filtered.length > visible.length
+          ? `<div style="font-size:12px;color:var(--ink-soft);text-align:center;padding:6px 0;">Showing top ${visible.length} of ${filtered.length} matching tracks — narrow your search to find specific songs faster.</div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
 function renderTracksTab(editTrack, tracks, tax) {
   const draft = singleDraft || editTrack || {};
   return `
@@ -293,51 +338,6 @@ function renderTracksTab(editTrack, tracks, tax) {
           </form>`
         }
       </div>
-
-function getFilteredAdminTracks(tracks) {
-  const q = adminTrackQuery.trim().toLowerCase();
-  if (!q) return tracks;
-  return tracks.filter((t) => {
-    const hay = `${t.title} ${t.artist} ${t.source} ${t.genre || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${t.url || ''}`.toLowerCase();
-    return hay.includes(q);
-  });
-}
-
-function renderAdminTrackRowsHtml(tracks) {
-  if (tracks.length === 0) {
-    return `<div style="font-size:13px;color:var(--ink-soft);">No tracks published yet. Use the form above to add tracks or upload a CSV.</div>`;
-  }
-  const filtered = getFilteredAdminTracks(tracks);
-  if (filtered.length === 0) {
-    return `<div style="font-size:13px;color:var(--ink-soft);padding:10px 0;">No tracks match "${escapeHtml(adminTrackQuery)}".</div>`;
-  }
-  const visible = filtered.slice(0, 100);
-  return `
-    <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
-      ${visible
-        .map(
-          (t) => `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
-          <div style="min-width:0;">
-            <div style="font-weight:700;font-size:13.5px;">${escapeHtml(t.title)} <span class="mini-tag">${escapeHtml(t.source)}</span> <span class="mini-tag">${escapeHtml(t.duration)}</span></div>
-            <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(t.artist)} · ${escapeHtml(t.events.join(', '))} · ${escapeHtml(t.genre || '')}</div>
-          </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;">
-            <button type="button" class="btn-pill-outline btn-sm edit-track-btn" data-track-id="${t.id}">${icons.edit} Edit</button>
-            <button type="button" class="btn-pill-outline btn-sm remove-track-btn" data-track-id="${t.id}" style="color:var(--danger);">Remove</button>
-          </div>
-        </div>
-      `
-        )
-        .join('')}
-      ${
-        filtered.length > visible.length
-          ? `<div style="font-size:12px;color:var(--ink-soft);text-align:center;padding:6px 0;">Showing top ${visible.length} of ${filtered.length} matching tracks — narrow your search to find specific songs faster.</div>`
-          : ''
-      }
-    </div>
-  `;
-}
 
       <div class="card-surface">
         <div class="section-header" style="margin-bottom:12px;flex-wrap:wrap;gap:10px;">
