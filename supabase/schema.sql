@@ -490,3 +490,38 @@ on conflict (id) do nothing;
 
 create policy "thumbnails_public_read" on storage.objects for select using (bucket_id = 'thumbnails');
 create policy "thumbnails_auth_upload" on storage.objects for insert with check (bucket_id = 'thumbnails' and auth.role() = 'authenticated');
+
+-- Schema, Table, and RPC Grants (RLS policies govern row-level permissions)
+grant usage on schema public to anon, authenticated;
+
+grant select on public.app_config to anon, authenticated;
+grant insert, update, delete on public.app_config to authenticated;
+
+grant select, insert, update, delete on
+  public.workspaces,
+  public.profiles,
+  public.curator_team,
+  public.studio_members,
+  public.tracks,
+  public.prebuilt_playlists,
+  public.playlists,
+  public.liked_tracks,
+  public.clients,
+  public.couples,
+  public.usage_history,
+  public.couple_portals
+to authenticated;
+
+grant execute on function
+  public.my_role(),
+  public.my_workspace_id(),
+  public.is_wedhub_admin(),
+  public.is_wedhub_curator(),
+  public.ensure_my_profile()
+to authenticated;
+
+grant execute on function
+  public.get_couple_portal_header(text),
+  public.unlock_couple_portal(text, text),
+  public.couple_portal_mutate(text, text, text, jsonb)
+to anon, authenticated;
