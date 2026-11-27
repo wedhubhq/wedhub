@@ -134,20 +134,36 @@ export function openSignInModal({ staffMode = false } = {}) {
       if (!token) return;
       sending = true;
       renderInner();
-      const { data, error } = await supabase.auth.verifyOtp({
+      let { data, error } = await supabase.auth.verifyOtp({
         email: typedEmail,
         token,
         type: 'email'
       });
-      sending = false;
       if (error || !data?.session) {
+        const retry = await supabase.auth.verifyOtp({
+          email: typedEmail,
+          token,
+          type: 'signup'
+        });
+        if (!retry.error && retry.data?.session) {
+          data = retry.data;
+          error = null;
+        }
+      }
+      if (error || !data?.session) {
+        sending = false;
         store.toast(error?.message || 'Invalid or expired code.');
         renderInner();
         return;
       }
-      closeModal();
       resetOnboardingDraft();
-      await store.hydrateFromSupabase(data.session);
+      const hydrated = await store.hydrateFromSupabase(data.session);
+      sending = false;
+      if (hydrated) {
+        closeModal();
+      } else {
+        renderInner();
+      }
     });
   };
 

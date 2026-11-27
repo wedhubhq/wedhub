@@ -158,20 +158,31 @@ export async function upsertGlobalConfig(siteConfig, taxonomies) {
 }
 
 async function fetchProfileWithRetry(userId) {
+  let lastError = null;
   for (let i = 0; i < 4; i++) {
-    const { data } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
-    if (data) return data;
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+    if (error) lastError = error;
+    if (data) return { profile: data, error: null };
     await new Promise((r) => setTimeout(r, 350));
   }
-  return null;
+  // Self-heal missing profile via RPC if available
+  const rpcRes = await supabase.rpc('ensure_my_profile');
+  if (!rpcRes.error && rpcRes.data) {
+    const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+    if (data) return { profile: data, error: null };
+    if (error) lastError = error;
+  }
+  return { profile: null, error: lastError || rpcRes.error || new Error('Profile row missing in public.profiles') };
 }
 
 export async function fetchUserBundle(session) {
   const authUser = session?.user;
-  if (!authUser) return null;
+  if (!authUser) return { error: 'Missing authenticated user session.' };
 
-  const profile = await fetchProfileWithRetry(authUser.id);
-  if (!profile) return null;
+  const { profile, error: profileErr } = await fetchProfileWithRetry(authUser.id);
+  if (!profile) {
+    return { error: profileErr?.message || 'Profile could not be loaded.' };
+  }
 
   const wsId = profile.workspace_id;
   const isCurator = profile.role === 'wedhub_admin' || profile.role === 'wedhub_team';

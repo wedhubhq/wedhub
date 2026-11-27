@@ -226,51 +226,91 @@ as $$
   );
 $$;
 
--- Trigger: Provision profile + workspace automatically on first signup
-create or replace function public.handle_new_user()
-returns trigger
+-- Provision profile + workspace helper (used by signup trigger & self-heal RPC)
+create or replace function public.provision_user_profile(p_user_id uuid, p_email text, p_meta jsonb default '{}'::jsonb)
+returns uuid
 language plpgsql
 security definer
 set search_path = public
 as $$
 declare
   v_email text;
-  v_curator record;
-  v_studio record;
+  v_existing_id uuid;
+  v_curator_role text;
+  v_curator_name text;
+  v_studio_role text;
+  v_studio_ws uuid;
+  v_studio_name text;
   v_ws_id uuid;
   v_role text := 'individual_editor';
   v_plan text := 'individual_free';
   v_name text;
 begin
-  v_email := lower(coalesce(new.email, ''));
-  v_name := coalesce(nullif(new.raw_user_meta_data->>'name', ''), split_part(v_email, '@', 1));
+  select id into v_existing_id from public.profiles where id = p_user_id;
+  if v_existing_id is not null then
+    return v_existing_id;
+  end if;
 
-  select * into v_curator from public.curator_team where lower(email) = v_email limit 1;
-  select * into v_studio from public.studio_members where lower(email) = v_email limit 1;
+  v_email := lower(coalesce(p_email, ''));
+  v_name := coalesce(nullif(p_meta->>'name', ''), split_part(v_email, '@', 1), 'User');
 
-  if v_curator is not null then
-    v_role := v_curator.role;
+  select role, name into v_curator_role, v_curator_name
+  from public.curator_team where lower(email) = v_email limit 1;
+
+  select role, workspace_id, name into v_studio_role, v_studio_ws, v_studio_name
+  from public.studio_members where lower(email) = v_email limit 1;
+
+  if v_curator_role is not null then
+    v_role := v_curator_role;
     v_plan := 'studio_paid';
-    v_name := coalesce(nullif(v_curator.name, ''), v_name);
+    v_name := coalesce(nullif(v_curator_name, ''), v_name);
     insert into public.workspaces (name, kind, plan, owner_id)
-    values ('WedHub Editorial', 'studio', 'studio_paid', new.id)
+    values ('WedHub Editorial', 'studio', 'studio_paid', p_user_id)
     returning id into v_ws_id;
-  elsif v_studio is not null then
-    v_role := v_studio.role;
-    v_ws_id := v_studio.workspace_id;
+  elsif v_studio_role is not null then
+    v_role := v_studio_role;
+    v_ws_id := v_studio_ws;
     select plan into v_plan from public.workspaces where id = v_ws_id;
     v_plan := coalesce(v_plan, 'studio_trial');
-    v_name := coalesce(nullif(v_studio.name, ''), v_name);
+    v_name := coalesce(nullif(v_studio_name, ''), v_name);
   else
     insert into public.workspaces (name, kind, plan, owner_id)
-    values (v_name || ' Workspace', 'individual', 'individual_free', new.id)
+    values (v_name || ' Workspace', 'individual', 'individual_free', p_user_id)
     returning id into v_ws_id;
   end if;
 
   insert into public.profiles (id, email, name, role, plan, workspace_id, needs_onboarding)
-  values (new.id, v_email, v_name, v_role, v_plan, v_ws_id, (v_curator is null and v_studio is null))
+  values (p_user_id, v_email, v_name, v_role, v_plan, v_ws_id, (v_curator_role is null and v_studio_role is null))
   on conflict (id) do nothing;
 
+  return p_user_id;
+end;
+$$;
+
+create or replace function public.ensure_my_profile()
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user record;
+begin
+  if auth.uid() is null then return null; end if;
+  select id, email, raw_user_meta_data into v_user from auth.users where id = auth.uid();
+  if v_user.id is null then return null; end if;
+  return public.provision_user_profile(v_user.id, v_user.email, v_user.raw_user_meta_data);
+end;
+$$;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  perform public.provision_user_profile(new.id, new.email, new.raw_user_meta_data);
   return new;
 end;
 $$;

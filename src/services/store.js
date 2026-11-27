@@ -106,6 +106,7 @@ class WedHubStore {
     this.workspaceId = null;
     this.activeCouplePins = {};
     this._authBound = false;
+    this._hydratingPromise = null;
   }
 
   persist(fn) {
@@ -187,50 +188,64 @@ class WedHubStore {
   }
 
   async hydrateFromSupabase(session) {
-    try {
-      const bundle = await fetchUserBundle(session);
-      if (!bundle) return;
-      this.session = session;
-      this.userId = session.user.id;
-      this.workspaceId = bundle.workspace?.id || null;
-
-      this.state = {
-        ...this.state,
-        isAuthenticated: true,
-        needsOnboarding: bundle.needsOnboarding,
-        currentRoute:
-          this.state.currentRoute === 'couple-view'
-            ? 'couple-view'
-            : bundle.needsOnboarding
-            ? 'onboarding'
-            : this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding'
-            ? 'home'
-            : this.state.currentRoute,
-        user: bundle.profile,
-        siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
-        taxonomies: bundle.config?.taxonomies || this.state.taxonomies,
-        tracks: bundle.tracks,
-        prebuiltPlaylists: bundle.prebuiltPlaylists,
-        playlists: bundle.playlists,
-        likedTrackIds: bundle.likedTrackIds,
-        clients: bundle.clients,
-        team: bundle.team,
-        curatorTeam: bundle.curatorTeam.length ? bundle.curatorTeam : this.state.curatorTeam,
-        usageHistory: bundle.usageHistory,
-        couplePortals: bundle.couplePortals
-      };
-
-      if (this.isWedHubAdmin() && !bundle.config) {
-        this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
-      }
-
-      this.notify({ playerChanged: true });
-      if (!bundle.needsOnboarding) {
-        this.toast(`Welcome back, ${this.state.user.name}!`);
-      }
-    } catch (err) {
-      console.warn('[WedHub hydrate]', err);
+    if (this._hydratingPromise) {
+      return this._hydratingPromise;
     }
+    this._hydratingPromise = (async () => {
+      try {
+        const bundle = await fetchUserBundle(session);
+        if (!bundle || bundle.error || !bundle.profile) {
+          this.toast(`Sign-in issue: ${bundle?.error || 'Could not load your user profile.'}`);
+          return false;
+        }
+        this.session = session;
+        this.userId = session.user.id;
+        this.workspaceId = bundle.workspace?.id || null;
+
+        this.state = {
+          ...this.state,
+          isAuthenticated: true,
+          needsOnboarding: bundle.needsOnboarding,
+          currentRoute:
+            this.state.currentRoute === 'couple-view'
+              ? 'couple-view'
+              : bundle.needsOnboarding
+              ? 'onboarding'
+              : this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding'
+              ? 'home'
+              : this.state.currentRoute,
+          user: bundle.profile,
+          siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
+          taxonomies: bundle.config?.taxonomies || this.state.taxonomies,
+          tracks: bundle.tracks,
+          prebuiltPlaylists: bundle.prebuiltPlaylists,
+          playlists: bundle.playlists,
+          likedTrackIds: bundle.likedTrackIds,
+          clients: bundle.clients,
+          team: bundle.team,
+          curatorTeam: bundle.curatorTeam.length ? bundle.curatorTeam : this.state.curatorTeam,
+          usageHistory: bundle.usageHistory,
+          couplePortals: bundle.couplePortals
+        };
+
+        if (this.isWedHubAdmin() && !bundle.config) {
+          this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+        }
+
+        this.notify({ playerChanged: true });
+        if (!bundle.needsOnboarding) {
+          this.toast(`Welcome back, ${this.state.user.name}!`);
+        }
+        return true;
+      } catch (err) {
+        console.warn('[WedHub hydrate]', err);
+        this.toast(`Sign-in error: ${err?.message || 'Failed to load workspace.'}`);
+        return false;
+      } finally {
+        this._hydratingPromise = null;
+      }
+    })();
+    return this._hydratingPromise;
   }
 
   load() {
