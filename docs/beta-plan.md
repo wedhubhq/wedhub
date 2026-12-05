@@ -31,12 +31,12 @@ Supabase Project: `ykydevkykmusjultutcm` (Note: `list_projects` / `list_branches
 - [x] Verify Phase 2 UI/API/syntax; commit Phase 2.
 
 ## Phase 3: Studio, Invites, Couple Portal
-- [ ] Keep **Studio** focused strictly on team invites & editor management (move/keep Clients & Couples clean or verify Studio flow clarity).
-- [ ] Update invite email copy (`send-invite/index.ts`) and in-app invite preview/acceptance flow with explicit Individual Pro cancellation + pending manual refund notice.
-- [ ] Enforce promo code rules & Complete Your Studio Setup flow in Billing & Plans.
-- [ ] Clean **Couple Portal (Editor View)**: remove **Preview Couple View**, add **Wedding Music Style** (`western` / `south_asian` defaulted to editor `wedding_focus`), **Client Name** selector/quick-create, **Wedding Month & Year** to Create Couple Link, add Master Search + `Client`/`Year`/`Month` filters + collapsible Client grouping (chronological inside each client + flat toggle).
-- [ ] Clean **Couple View**: filter initial catalog by link's `catalog_style`, keep Search open to full catalog, rename **Browse Catalogue** -> **Explore Songs** with full event/mood filters & 20-per-click **View More** pagination, minimal **"Where should we use it?"** popup on `+ Add to Wishlist`, auto-fill on URL paste without manual Auto-Fill button (`couplePortal.js`).
-- [ ] Verify Phase 3 UI/API/syntax; commit Phase 3.
+- [x] Keep **Studio** focused strictly on team invites & editor management (Studio Team view + remove/invite actions).
+- [x] Update invite email copy (`send-invite/index.ts`) and in-app invite preview/acceptance flow with explicit Individual Pro cancellation + pending manual refund notice.
+- [x] Enforce promo code rules & Complete Your Studio Setup flow in Billing & Plans.
+- [x] Clean **Couple Portal (Editor View)**: remove **Preview Couple View**, add **Wedding Music Style** (`western` / `south_asian` defaulted to editor `wedding_focus`), **Client Name** selector/quick-create, **Wedding Month & Year** to Create Couple Link, add Master Search + `Client`/`Year`/`Month` filters + collapsible Client grouping (chronological inside each client + flat toggle).
+- [x] Clean **Couple View**: filter initial catalog by link's `catalog_style`, keep Search open to full catalog, rename **Browse Catalogue** -> **Explore Songs** with full event/mood filters & 20-per-click **View More** pagination, minimal **"Where should we use it?"** popup on `+ Add to Wishlist`, auto-fill on URL paste without manual Auto-Fill button (`couplePortal.js`).
+- [x] Verify Phase 3 UI/API/syntax; commit Phase 3.
 
 ## Phase 4: Curator Console, Admin Tabs & Full Acceptance Suite
 - [ ] Curator Console (`admin.js`): add **Type of Wedding** (`Western`, `South Asian`, `Both` -> `catalog_style`) & **Search Keywords / Hidden Tags** (`hidden_tags`) for tracks & prebuilt playlists (never exposed as frontend filter pills).

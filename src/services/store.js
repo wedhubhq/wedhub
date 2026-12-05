@@ -1263,17 +1263,17 @@ class WedHubStore {
     return { ok: true };
   }
 
-  getInviteUrl(inviteToken = '', staff = false) {
+  getInviteUrl(inviteToken = '') {
     if (!inviteToken) return '';
-    return `${window.location.origin}/?${staff ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteToken)}`;
+    return `${window.location.origin}/?invite=${encodeURIComponent(inviteToken)}`;
   }
 
   async copyMemberInviteLink(email, role = 'studio_editor', staff = false, name = '') {
     const cleanEmail = String(email || '').trim().toLowerCase();
-    const list = staff ? this.state.curatorTeam : this.state.team;
+    const list = staff || role.startsWith('wedhub_') ? this.state.curatorTeam : this.state.team;
     const existing = list.find((m) => String(m.email || '').toLowerCase() === cleanEmail);
     if (existing?.inviteToken) {
-      const url = this.getInviteUrl(existing.inviteToken, staff);
+      const url = this.getInviteUrl(existing.inviteToken);
       navigator.clipboard?.writeText(url).catch(() => {});
       this.toast(`Copied invite link for ${cleanEmail}.`);
       return url;
@@ -1462,25 +1462,68 @@ class WedHubStore {
     }
   }
 
-  createCouplePortal({ clientId, coupleId, pin, editorMessage }) {
+  async createCouplePortal({
+    clientId = '',
+    newClientName = '',
+    coupleId = '',
+    newCoupleNames = '',
+    weddingMonth = '12',
+    weddingYear = '2026',
+    catalogStyle = '',
+    pin,
+    editorMessage
+  }) {
     if (!this.getLimits().couplePortal) {
       return { error: 'Couple Portal links require Individual (Pro) or Studio plan.' };
     }
-    const client = this.state.clients.find((c) => c.id === clientId);
-    const couple = client?.couples.find((cp) => cp.id === coupleId);
-    if (!client || !couple) return { error: 'Please select a valid client and couple.' };
+    const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthNum = Math.max(1, Math.min(12, Number(weddingMonth) || 12));
+    const yearNum = Number(weddingYear) || 2026;
+    const monthLabel = MONTHS_SHORT[monthNum - 1] || 'Dec';
+
+    let finalClientId = clientId;
+    let client = this.state.clients.find((c) => c.id === finalClientId);
+    if (!client && newClientName.trim()) {
+      const res = this.addClient({ name: newClientName.trim(), contact: '' });
+      if (res?.error) return res;
+      client = res.client;
+      finalClientId = client.id;
+    }
+    if (!client) return { error: 'Please select or enter a Client Name.' };
+
+    let finalCoupleId = coupleId;
+    let couple = client.couples.find((cp) => cp.id === finalCoupleId);
+    if (!couple && newCoupleNames.trim()) {
+      const res = this.addCoupleToClient(finalClientId, {
+        names: newCoupleNames.trim(),
+        weddingMonth: monthLabel,
+        weddingYear: String(yearNum)
+      });
+      if (res?.error) return res;
+      couple = res.couple;
+      finalCoupleId = couple.id;
+    }
+    if (!couple) return { error: 'Please select a couple or enter Couple Names.' };
+
+    const chosenStyle =
+      catalogStyle === 'south_asian' || catalogStyle === 'western' || catalogStyle === 'both'
+        ? catalogStyle
+        : this.state.user.weddingFocus || 'western';
 
     const slug = `${couple.names.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Math.floor(10 + Math.random() * 89)}`;
     const today = new Date().toISOString().slice(0, 10);
     const portal = {
       id: genUuid(),
       slug,
-      clientId,
-      coupleId,
+      clientId: finalClientId,
+      coupleId: finalCoupleId,
       coupleNames: couple.names,
       clientName: client.name,
+      catalogStyle: chosenStyle,
+      weddingMonth: monthNum,
+      weddingYear: yearNum,
       pin: pin || String(Math.floor(1000 + Math.random() * 9000)),
-      editorMessage: editorMessage || 'Review our song suggestions below, browse the catalogue, or share links you love!',
+      editorMessage: editorMessage || 'Review our song suggestions below, explore songs, or share links you love!',
       proposedTracks: [],
       wishlistTrackIds: [],
       customLinks: [],
@@ -1495,8 +1538,12 @@ class WedHubStore {
         sb.from('couple_portals').insert({
           id: portal.id,
           workspace_id: this.workspaceId,
-          client_id: clientId,
-          couple_id: coupleId,
+          client_id: finalClientId,
+          couple_id: finalCoupleId,
+          client_name: client.name,
+          catalog_style: chosenStyle,
+          wedding_month: monthNum,
+          wedding_year: yearNum,
           slug: portal.slug,
           pin: portal.pin,
           editor_message: portal.editorMessage,
@@ -1522,11 +1569,20 @@ class WedHubStore {
     }
 
     try {
-      const res = await unlockPublicCoupleRpc(slug, cleanPin);
+      let res = await fetchCouplePortalCatalogRpc(slug, cleanPin);
+      if (!res?.ok && !res?.locked && !res?.error?.includes('Incorrect')) {
+        res = await unlockPublicCoupleRpc(slug, cleanPin);
+      }
       if (res?.ok && res.portal) {
         this.activeCouplePins[slug] = cleanPin;
         if (Array.isArray(res.tracks) && res.tracks.length > 0) {
           this.state.tracks = res.tracks.map(dbToTrack);
+        }
+        if (Array.isArray(res.events) && res.events.length > 0) {
+          this.state.taxonomies.events = res.events;
+        }
+        if (Array.isArray(res.feels) && res.feels.length > 0) {
+          this.state.taxonomies.feels = res.feels;
         }
         const exists = this.state.couplePortals.some((p) => p.slug === slug);
         this.state.couplePortals = exists
@@ -1620,14 +1676,25 @@ class WedHubStore {
     }
   }
 
-  toggleCoupleWishlistTrack(slug, trackId) {
+  toggleCoupleWishlistTrack(slug, trackId, note = '') {
     const today = new Date().toISOString().slice(0, 10);
+    const cleanNote = String(note || '').trim();
     let updatedPortal = null;
     this.state.couplePortals = this.state.couplePortals.map((p) => {
       if (p.slug !== slug) return p;
       const exists = p.wishlistTrackIds.includes(trackId);
+      let nextProposed = [...(p.proposedTracks || [])];
+      if (!exists && cleanNote) {
+        const idx = nextProposed.findIndex((item) => item.trackId === trackId);
+        if (idx >= 0) {
+          nextProposed[idx] = { ...nextProposed[idx], note: cleanNote };
+        } else {
+          nextProposed.push({ trackId, status: 'approved', note: cleanNote });
+        }
+      }
       updatedPortal = {
         ...p,
+        proposedTracks: nextProposed,
         wishlistTrackIds: exists
           ? p.wishlistTrackIds.filter((id) => id !== trackId)
           : [...p.wishlistTrackIds, trackId],
@@ -1641,11 +1708,14 @@ class WedHubStore {
       this.persist((sb) =>
         sb
           .from('couple_portals')
-          .update({ wishlist_track_ids: updatedPortal.wishlistTrackIds })
+          .update({
+            wishlist_track_ids: updatedPortal.wishlistTrackIds,
+            proposed_tracks: updatedPortal.proposedTracks
+          })
           .eq('id', updatedPortal.id)
       );
     } else if (this.activeCouplePins[slug]) {
-      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'toggle_wishlist', { trackId }).catch(() => {});
+      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'toggle_wishlist', { trackId, note: cleanNote }).catch(() => {});
     }
   }
 

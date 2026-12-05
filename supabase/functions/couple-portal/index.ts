@@ -65,7 +65,7 @@ Deno.serve(async (req) => {
 
     const { data: portal } = await admin
       .from('couple_portals')
-      .select('id, slug, client_id, couple_id, editor_message, proposed_tracks, wishlist_track_ids, custom_links, pin_salt, pin_hash')
+      .select('id, slug, client_id, couple_id, client_name, catalog_style, wedding_month, wedding_year, editor_message, proposed_tracks, wishlist_track_ids, custom_links, pin_salt, pin_hash')
       .eq('slug', slug)
       .maybeSingle();
 
@@ -87,8 +87,11 @@ Deno.serve(async (req) => {
           portal: {
             id: portal.id,
             slug: portal.slug,
-            clientName: cli?.name || 'Studio',
+            clientName: portal.client_name || cli?.name || 'Studio',
             coupleNames: cpl?.names || 'Couple',
+            catalogStyle: portal.catalog_style || 'western',
+            weddingMonth: portal.wedding_month,
+            weddingYear: portal.wedding_year,
             editorMessage: portal.editor_message || ''
           }
         }),
@@ -184,14 +187,26 @@ Deno.serve(async (req) => {
           .eq('id', portal.id);
       } else if (mut === 'toggle_wishlist') {
         const trackId = String(payload.trackId || '');
-        const allowedIds = new Set(proposedTracks.map((p: any) => p.trackId).concat(wishlistTrackIds));
-        if (trackId && allowedIds.has(trackId)) {
-          wishlistTrackIds = wishlistTrackIds.includes(trackId)
-            ? wishlistTrackIds.filter((id: string) => id !== trackId)
-            : [...wishlistTrackIds, trackId];
+        const note = String(payload.note || '').trim().slice(0, 240);
+        if (trackId) {
+          if (wishlistTrackIds.includes(trackId)) {
+            wishlistTrackIds = wishlistTrackIds.filter((id: string) => id !== trackId);
+          } else {
+            wishlistTrackIds = [...wishlistTrackIds, trackId];
+            if (note) {
+              const existingIdx = proposedTracks.findIndex((p: any) => p.trackId === trackId);
+              if (existingIdx >= 0) {
+                proposedTracks = proposedTracks.map((p: any, idx: number) =>
+                  idx === existingIdx ? { ...p, note } : p
+                );
+              } else {
+                proposedTracks = [...proposedTracks, { trackId, status: 'approved', note }];
+              }
+            }
+          }
           await admin
             .from('couple_portals')
-            .update({ wishlist_track_ids: wishlistTrackIds })
+            .update({ wishlist_track_ids: wishlistTrackIds, proposed_tracks: proposedTracks })
             .eq('id', portal.id);
         }
       } else if (mut === 'add_custom_link') {
@@ -225,22 +240,10 @@ Deno.serve(async (req) => {
       }
     }
 
-    // Fetch ONLY the track details referenced in this couple's proposals or wishlist
-    const neededIds = Array.from(
-      new Set([
-        ...proposedTracks.map((p: any) => p.trackId),
-        ...wishlistTrackIds
-      ].filter(Boolean))
-    );
-
-    let scopedTracks: any[] = [];
-    if (neededIds.length > 0) {
-      const { data: trackRows } = await admin
-        .from('tracks')
-        .select('id, title, artist, duration, source, url, spotify_url, soundcloud_url, youtube_url, events, feels')
-        .in('id', neededIds);
-      scopedTracks = trackRows || [];
-    }
+    const { data: trackRows } = await admin
+      .from('tracks')
+      .select('id, title, artist, duration, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, catalog_style, hidden_tags')
+      .order('created_at', { ascending: false });
 
     return new Response(
       JSON.stringify({
@@ -248,14 +251,17 @@ Deno.serve(async (req) => {
         portal: {
           id: portal.id,
           slug: portal.slug,
-          clientName: cli?.name || 'Studio',
+          clientName: portal.client_name || cli?.name || 'Studio',
           coupleNames: cpl?.names || 'Couple',
+          catalogStyle: portal.catalog_style || 'western',
+          weddingMonth: portal.wedding_month,
+          weddingYear: portal.wedding_year,
           editorMessage: portal.editor_message || '',
           proposedTracks,
           wishlistTrackIds,
           customLinks
         },
-        tracks: scopedTracks
+        tracks: trackRows || []
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

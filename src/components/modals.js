@@ -841,8 +841,8 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
           ? clients.length === 0
             ? `
           <div class="card-surface" style="text-align:center;padding:24px;">
-            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-soft);">Add a client in <strong>Studio</strong> first so we can log which project uses this track.</p>
-            <button type="button" class="btn-pill-dark btn-sm" id="goto-studio-for-client">Go to Studio</button>
+            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-soft);">Add a client in <strong>Couple Portal</strong> first so we can log which project uses this track.</p>
+            <button type="button" class="btn-pill-dark btn-sm" id="goto-studio-for-client">Go to Couple Portal</button>
           </div>`
             : `
         <form id="use-track-form">
@@ -983,7 +983,7 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
 
     document.getElementById('goto-studio-for-client')?.addEventListener('click', () => {
       closeModal();
-      store.navigate('studio');
+      store.navigate('couple-portal');
     });
     document.getElementById('use-client-select')?.addEventListener('change', (e) => {
       selectedClientId = e.target.value;
@@ -1262,6 +1262,182 @@ export function openAddToCoupleListModal(trackId) {
   };
 
   render();
+}
+
+export function openWishlistNoteModal(portalSlug, track) {
+  if (!portalSlug || !track) return;
+  mountModal(`
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">Add to Wishlist</h2>
+    <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">${escapeHtml(track.title)} — ${escapeHtml(track.artist)}</p>
+    <form id="wishlist-note-form">
+      <div class="field-group">
+        <label class="field-label">Where should we use it?</label>
+        <input class="field-input" id="wl-note-input" placeholder="Optional note (e.g. bridal entry or teaser)" />
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+        <button type="button" class="btn-pill-outline btn-sm" id="wl-note-cancel">Cancel</button>
+        <button type="submit" class="btn-pill-dark btn-sm">+ Add to Wishlist</button>
+      </div>
+    </form>
+  `);
+  document.getElementById('wl-note-cancel')?.addEventListener('click', closeModal);
+  document.getElementById('wishlist-note-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const note = document.getElementById('wl-note-input')?.value.trim() || '';
+    store.toggleCoupleWishlistTrack(portalSlug, track.id, note);
+    store.toast('Added to wishlist.');
+    closeModal();
+  });
+}
+
+export function openCreateCoupleLinkModal() {
+  const clients = store.state.clients || [];
+  let selectedClientId = clients[0]?.id || '__new__';
+  let newClientName = '';
+  let selectedCoupleId = clients[0]?.couples?.[0]?.id || '__new__';
+  let newCoupleNames = '';
+  let weddingMonth = '12';
+  let weddingYear = '2026';
+  let catalogStyle = store.state.user?.weddingFocus || 'western';
+  let pin = String(Math.floor(1000 + Math.random() * 9000));
+  let editorMessage = 'Review our song suggestions below, explore songs, or share links you love!';
+  let errorMsg = '';
+
+  const MONTHS_OPT = [
+    ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
+    ['7', 'Jul'], ['8', 'Aug'], ['9', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
+  ];
+  const YEARS_OPT = ['2025', '2026', '2027', '2028', '2029'];
+
+  const renderModal = () => {
+    const activeClient = clients.find((c) => c.id === selectedClientId);
+    const couples = activeClient?.couples || [];
+    if (selectedClientId === '__new__') {
+      selectedCoupleId = '__new__';
+    } else if (selectedCoupleId !== '__new__' && !couples.some((cp) => cp.id === selectedCoupleId)) {
+      selectedCoupleId = couples[0]?.id || '__new__';
+    }
+
+    mountModal(
+      `
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">Create Couple Link</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Generate a PIN-protected portal tailored to the couple's wedding music style.</p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="create-couple-link-modal-form">
+        <div class="grid-2" style="gap:10px;">
+          <div class="field-group">
+            <label class="field-label">Client Name</label>
+            <select class="field-select" id="ccl-client-select">
+              ${clients.map((c) => `<option value="${c.id}" ${c.id === selectedClientId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+              <option value="__new__" ${selectedClientId === '__new__' ? 'selected' : ''}>+ New Client</option>
+            </select>
+            ${
+              selectedClientId === '__new__'
+                ? `<input class="field-input" id="ccl-new-client" value="${escapeHtml(newClientName)}" placeholder="Photographer / Studio name" style="margin-top:6px;" required />`
+                : ''
+            }
+          </div>
+          <div class="field-group">
+            <label class="field-label">Couple</label>
+            <select class="field-select" id="ccl-couple-select" ${selectedClientId === '__new__' ? 'disabled' : ''}>
+              ${couples.map((cp) => `<option value="${cp.id}" ${cp.id === selectedCoupleId ? 'selected' : ''}>${escapeHtml(cp.names)}</option>`).join('')}
+              <option value="__new__" ${selectedCoupleId === '__new__' ? 'selected' : ''}>+ New Couple</option>
+            </select>
+            ${
+              selectedCoupleId === '__new__' || selectedClientId === '__new__'
+                ? `<input class="field-input" id="ccl-new-couple" value="${escapeHtml(newCoupleNames)}" placeholder="e.g. Aarav & Meera" style="margin-top:6px;" required />`
+                : ''
+            }
+          </div>
+        </div>
+
+        <div class="grid-3" style="gap:10px;">
+          <div class="field-group">
+            <label class="field-label">Wedding Music Style</label>
+            <select class="field-select" id="ccl-style">
+              <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Wedding Month</label>
+            <select class="field-select" id="ccl-month">
+              ${MONTHS_OPT.map(([num, lbl]) => `<option value="${num}" ${weddingMonth === num ? 'selected' : ''}>${lbl}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Wedding Year</label>
+            <select class="field-select" id="ccl-year">
+              ${YEARS_OPT.map((y) => `<option value="${y}" ${weddingYear === y ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="grid-2" style="gap:10px;">
+          <div class="field-group">
+            <label class="field-label">4-Digit PIN</label>
+            <input class="field-input" id="ccl-pin" maxlength="4" pattern="\\d{4}" value="${escapeHtml(pin)}" required />
+          </div>
+          <div class="field-group">
+            <label class="field-label">Note for Couple</label>
+            <input class="field-input" id="ccl-msg" value="${escapeHtml(editorMessage)}" />
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="ccl-cancel">Cancel</button>
+          <button type="submit" class="btn-pill-dark btn-sm">Generate Link &amp; PIN</button>
+        </div>
+      </form>
+      `,
+      { wide: true }
+    );
+
+    document.getElementById('ccl-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('ccl-client-select')?.addEventListener('change', (e) => {
+      selectedClientId = e.target.value;
+      if (selectedClientId !== '__new__') {
+        const cli = clients.find((c) => c.id === selectedClientId);
+        selectedCoupleId = cli?.couples?.[0]?.id || '__new__';
+      }
+      renderModal();
+    });
+    document.getElementById('ccl-couple-select')?.addEventListener('change', (e) => {
+      selectedCoupleId = e.target.value;
+      renderModal();
+    });
+    document.getElementById('ccl-new-client')?.addEventListener('input', (e) => (newClientName = e.target.value));
+    document.getElementById('ccl-new-couple')?.addEventListener('input', (e) => (newCoupleNames = e.target.value));
+    document.getElementById('ccl-style')?.addEventListener('change', (e) => (catalogStyle = e.target.value));
+    document.getElementById('ccl-month')?.addEventListener('change', (e) => (weddingMonth = e.target.value));
+    document.getElementById('ccl-year')?.addEventListener('change', (e) => (weddingYear = e.target.value));
+    document.getElementById('ccl-pin')?.addEventListener('input', (e) => (pin = e.target.value));
+    document.getElementById('ccl-msg')?.addEventListener('input', (e) => (editorMessage = e.target.value));
+
+    document.getElementById('create-couple-link-modal-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errorMsg = '';
+      const res = await store.createCouplePortal({
+        clientId: selectedClientId === '__new__' ? '' : selectedClientId,
+        newClientName,
+        coupleId: selectedCoupleId === '__new__' ? '' : selectedCoupleId,
+        newCoupleNames,
+        weddingMonth,
+        weddingYear,
+        catalogStyle,
+        pin,
+        editorMessage
+      });
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
 }
 
 export function openPrebuiltPlaylistModal(playlistId) {

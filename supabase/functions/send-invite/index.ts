@@ -208,8 +208,7 @@ Deno.serve(async (req) => {
     }
 
     // Opaque random token URL (never leaks email in URL)
-    const isStaff = finalRole === 'wedhub_admin' || finalRole === 'wedhub_team';
-    const inviteUrl = `${origin}/?${isStaff ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteRow.token)}`;
+    const inviteUrl = `${origin}/?invite=${encodeURIComponent(inviteRow.token)}`;
 
     const resendKey = Deno.env.get('RESEND_API_KEY');
     const resendFrom = Deno.env.get('RESEND_FROM') || 'WedHub <login@wedhubhq.com>';
@@ -225,8 +224,15 @@ Deno.serve(async (req) => {
           : finalRole === 'wedhub_team'
           ? 'WedHub Team'
           : finalRole === 'studio_admin'
-          ? 'Studio Admin'
+          ? 'Studio Manager'
           : 'Studio Editor';
+
+      const studioNoticeHtml =
+        finalRole === 'studio_editor' || finalRole === 'studio_admin'
+          ? `<p style="font-size:13px;line-height:1.5;margin:0 0 18px;padding:10px 12px;border-radius:8px;background:#fef3c7;color:#78350f;">
+              Accepting this invite will join <strong>${workspaceName}</strong> as <strong>${roleLabel}</strong>, automatically cancel your personal Individual Pro subscription, and issue a pro-rata refund.
+             </p>`
+          : '';
 
       const html = `
         <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#16181d;">
@@ -236,13 +242,14 @@ Deno.serve(async (req) => {
             <strong>${callerProfile.name || 'Your team'}</strong> invited you to join
             <strong>${workspaceName}</strong> as <strong>${roleLabel}</strong>.
           </p>
+          ${studioNoticeHtml}
           <p style="margin:0 0 22px;">
             <a href="${inviteUrl}" style="display:inline-block;background:#14161b;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700;font-size:14px;">
               Accept Invite &amp; Sign In →
             </a>
           </p>
           <p style="font-size:12.5px;color:#4e5666;line-height:1.5;">
-            Sign in with <strong>${email}</strong> to join automatically. This invite expires in 7 days.
+            Sign in with <strong>${email}</strong> to review and confirm this invitation. This invite expires in 7 days.
           </p>
         </div>
       `;
