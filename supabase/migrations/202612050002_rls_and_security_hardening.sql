@@ -110,6 +110,8 @@ security definer
 set search_path = ''
 as $$
 declare
+  v_row jsonb := to_jsonb(new);
+  v_ws_id uuid := nullif(v_row->>'workspace_id', '')::uuid;
   v_plan text;
   v_limits jsonb;
   v_max_clients integer;
@@ -117,10 +119,10 @@ declare
   v_max_playlists integer;
   v_count integer;
 begin
-  select plan into v_plan from public.workspaces where id = new.workspace_id;
+  select plan into v_plan from public.workspaces where id = v_ws_id;
   if v_plan is null or v_plan <> 'individual_free' then
     -- Also disallow shared playlists unless on studio plan
-    if tg_table_name = 'playlists' and new.scope = 'shared' and v_plan not in ('studio_trial', 'studio_paid') then
+    if tg_table_name = 'playlists' and coalesce(v_row->>'scope', '') = 'shared' and coalesce(v_plan, '') not in ('studio_trial', 'studio_paid') then
       raise exception 'Shared playlists require a Studio plan.' using errcode = '42501';
     end if;
     return new;
@@ -132,20 +134,20 @@ begin
   v_max_playlists := coalesce((v_limits->>'maxPlaylists')::int, 3);
 
   if tg_table_name = 'clients' then
-    select count(*) into v_count from public.clients where workspace_id = new.workspace_id;
+    select count(*) into v_count from public.clients where workspace_id = v_ws_id;
     if v_count >= v_max_clients then
       raise exception 'Free plan limit reached (% clients max).', v_max_clients using errcode = '42501';
     end if;
   elsif tg_table_name = 'couples' then
-    select count(*) into v_count from public.couples where client_id = new.client_id;
+    select count(*) into v_count from public.couples where client_id = nullif(v_row->>'client_id', '')::uuid;
     if v_count >= v_max_couples then
       raise exception 'Free plan limit reached (% couples per client max).', v_max_couples using errcode = '42501';
     end if;
   elsif tg_table_name = 'playlists' then
-    if new.scope = 'shared' then
+    if coalesce(v_row->>'scope', '') = 'shared' then
       raise exception 'Shared playlists require a Studio plan.' using errcode = '42501';
     end if;
-    select count(*) into v_count from public.playlists where owner_id = new.owner_id and scope = 'personal';
+    select count(*) into v_count from public.playlists where owner_id = nullif(v_row->>'owner_id', '')::uuid and scope = 'personal';
     if v_count >= v_max_playlists then
       raise exception 'Free plan limit reached (% personal playlists max).', v_max_playlists using errcode = '42501';
     end if;
