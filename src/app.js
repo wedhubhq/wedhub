@@ -428,13 +428,29 @@ document.addEventListener('click', (e) => {
   }
 });
 
-if (window.location.hash.startsWith('#couple/')) {
-  const slug = window.location.hash.replace('#couple/', '').trim();
+function syncCoupleRouteFromUrl() {
+  const queryCoupleSlug = new URLSearchParams(window.location.search).get('couple')?.trim() || '';
+  const hashCoupleSlug = window.location.hash.startsWith('#couple/')
+    ? window.location.hash.replace('#couple/', '').trim()
+    : '';
+  const slug = queryCoupleSlug || hashCoupleSlug;
   if (slug) {
     store.state.currentRoute = 'couple-view';
     store.state.activeCoupleSlug = slug;
+    return slug;
   }
+  return '';
 }
+
+syncCoupleRouteFromUrl();
+window.addEventListener('hashchange', () => {
+  const slug = syncCoupleRouteFromUrl();
+  if (slug) {
+    store.state.coupleViewUnlockedSlug = '';
+    store.notify();
+    store.loadPublicCouplePortal(slug);
+  }
+});
 
 store.subscribe(render);
 render(store.state);
