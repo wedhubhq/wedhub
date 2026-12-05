@@ -90,7 +90,7 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
             ? `
           <div class="field-group">
             <label class="field-label">One-Time Code</label>
-            <input class="field-input" type="text" id="auth-otp" maxlength="8" placeholder="Enter code from email" autocomplete="one-time-code" required />
+            <input class="field-input" type="text" inputmode="numeric" id="auth-otp" maxlength="8" placeholder="Enter 6-digit code from email" autocomplete="one-time-code" required />
             <div style="font-size:11.5px;opacity:0.72;margin-top:6px;">
               Check your inbox (and spam folder) — enter the verification code from your email.
             </div>
@@ -142,7 +142,7 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
         await requestOtp(typedEmail);
         return;
       }
-      const token = document.getElementById('auth-otp')?.value.trim() || '';
+      const token = (document.getElementById('auth-otp')?.value || '').replace(/\s+/g, '');
       if (!token) return;
       sending = true;
       renderInner();
@@ -245,7 +245,7 @@ export function openAccountModal(initialTab = 'account') {
           <div class="grid-2" style="gap:12px;">
             <div class="field-group">
               <label class="field-label">Email</label>
-              <input class="field-input" id="acc-email" value="${escapeHtml(user.email)}" required />
+              <input class="field-input" id="acc-email" value="${escapeHtml(user.email)}" disabled />
             </div>
             <div class="field-group">
               <label class="field-label">Studio / Brand</label>
@@ -275,7 +275,8 @@ export function openAccountModal(initialTab = 'account') {
             </div>`
               : ''
           }
-          <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-pill-outline btn-sm" id="delete-account-btn" style="color:var(--danger);">Delete Account</button>
             <button type="submit" class="btn-pill-dark">Save Changes</button>
           </div>
         </form>
@@ -364,12 +365,20 @@ export function openAccountModal(initialTab = 'account') {
       store.updateAccount({
         name: document.getElementById('acc-name').value.trim(),
         phone: document.getElementById('acc-phone').value.trim(),
-        email: document.getElementById('acc-email').value.trim(),
         agency: document.getElementById('acc-agency').value.trim(),
         avatar: draftAvatar,
         studioLogoUrl: draftStudioLogo
       });
       closeModal();
+    });
+
+    document.getElementById('delete-account-btn')?.addEventListener('click', async () => {
+      const typed = window.prompt(
+        'Permanent Action: This will delete your WedHub account, personal playlists, and favourites. Type DELETE to confirm:'
+      );
+      if (typed === null) return;
+      const res = await store.deleteMyAccount(typed);
+      if (res?.ok) closeModal();
     });
   };
 

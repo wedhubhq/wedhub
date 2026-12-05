@@ -432,6 +432,10 @@ if (inviteToken) {
   store.setPendingInviteToken(inviteToken);
 }
 
-if ((isStaffParam || inviteToken || initialEmail) && !store.state.isAuthenticated) {
+const hasAuthRedirectToken =
+  window.location.hash.includes('access_token=') ||
+  window.location.search.includes('code=');
+
+if ((isStaffParam || inviteToken || initialEmail) && !store.state.isAuthenticated && !hasAuthRedirectToken) {
   openSignInModal({ staffMode: isStaffParam, initialEmail, inviteToken });
 }

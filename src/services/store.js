@@ -259,11 +259,18 @@ class WedHubStore {
         }
         if (token) {
           this.setPendingInviteToken('');
+          if (typeof window !== 'undefined' && window.location.search.includes('invite=')) {
+            const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash || ''}`;
+            window.history.replaceState({}, '', cleanUrl);
+          }
           if (bundle.inviteResult?.error) {
             this.toast(bundle.inviteResult.error);
           } else if (bundle.inviteResult?.ok) {
             this.toast('Invite accepted! Added to your team workspace.');
           }
+        }
+        if (typeof document !== 'undefined' && document.getElementById('signin-form')) {
+          document.getElementById('modal-close-x')?.click();
         }
         this.session = session;
         this.userId = session.user.id;
@@ -609,6 +616,24 @@ class WedHubStore {
       await this.hydrateFromSupabase(this.session);
     }
     return data;
+  }
+
+  async deleteMyAccount(confirmPhrase = '') {
+    if (!this.userId) return { error: 'Not signed in.' };
+    if (String(confirmPhrase || '').trim() !== 'DELETE') {
+      return { error: 'Type DELETE to confirm account deletion.' };
+    }
+    const { data, error } = await supabase.rpc('delete_my_account', {
+      p_confirm: 'DELETE'
+    });
+    if (error || data?.error) {
+      const msg = data?.error || error?.message || 'Could not delete account.';
+      this.toast(msg);
+      return { error: msg };
+    }
+    this.signOut();
+    this.toast('Your WedHub account has been permanently deleted.');
+    return { ok: true };
   }
 
   updateAccount(details) {
