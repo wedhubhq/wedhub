@@ -19,32 +19,36 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get('Authorization') || '';
     const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
     const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 
-    if (!jwt || !supabaseUrl || !anonKey || !serviceKey) {
+    if (!jwt || !supabaseUrl || !serviceKey) {
       return new Response(JSON.stringify({ error: 'Authentication required' }), {
         status: 401,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
     }
 
-    const userClient = createClient(supabaseUrl, anonKey);
-    const { data: userData, error: userErr } = await userClient.auth.getUser(jwt);
+    const admin = createClient(supabaseUrl, serviceKey);
+    const { data: userData, error: userErr } = await admin.auth.getUser(jwt);
     if (userErr || !userData?.user) {
-      return new Response(JSON.stringify({ error: 'Invalid session' }), {
+      return new Response(JSON.stringify({ error: userErr?.message || 'Invalid session' }), {
         status: 401,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
     }
 
-    const admin = createClient(supabaseUrl, serviceKey);
     const callerId = userData.user.id;
-    const { data: callerProfile } = await admin
-      .from('profiles')
-      .select('id, name, role, workspace_id, agency')
-      .eq('id', callerId)
-      .maybeSingle();
+    const callerEmail = String(userData.user.email || '').toLowerCase();
+    const [{ data: callerProfile }, { data: platformRow }] = await Promise.all([
+      admin
+        .from('profiles')
+        .select('id, name, role, workspace_id, agency')
+        .eq('id', callerId)
+        .maybeSingle(),
+      callerEmail
+        ? admin.from('platform_admins').select('role').ilike('email', callerEmail).maybeSingle()
+        : Promise.resolve({ data: null })
+    ]);
 
     if (!callerProfile) {
       return new Response(JSON.stringify({ error: 'Profile not found' }), {
@@ -59,7 +63,7 @@ Deno.serve(async (req) => {
     const requestedRole = String(body?.role || 'studio_editor');
     const origin = String(body?.origin || 'https://wedhubhq.com').replace(/\/+$/, '');
 
-    const isPlatformAdmin = callerProfile.role === 'wedhub_admin';
+    const isPlatformAdmin = callerProfile.role === 'wedhub_admin' || platformRow?.role === 'wedhub_admin';
     const isStudioOwner = callerProfile.role === 'studio_admin';
 
     if (!isPlatformAdmin && !isStudioOwner) {
@@ -89,7 +93,30 @@ Deno.serve(async (req) => {
       });
     }
 
-    const studioId = callerProfile.workspace_id;
+    let studioId = callerProfile.workspace_id;
+    if (!studioId) {
+      const { data: ownedWs } = await admin
+        .from('workspaces')
+        .select('id')
+        .eq('owner_id', callerId)
+        .limit(1)
+        .maybeSingle();
+      studioId = ownedWs?.id || null;
+      if (!studioId) {
+        const { data: createdWs } = await admin
+          .from('workspaces')
+          .insert({
+            name: callerProfile.agency || 'WedHub Studio',
+            kind: 'studio',
+            plan: 'studio_paid',
+            owner_id: callerId,
+            billing: { status: 'Active' }
+          })
+          .select('id')
+          .single();
+        studioId = createdWs?.id || null;
+      }
+    }
     const { data: inviteRow, error: invErr } = await admin
       .from('invites')
       .insert({

@@ -162,7 +162,16 @@ export async function fetchTrackMetadata(rawUrl) {
         lengthBucket: computeLengthBucket(duration || '')
       };
     }
-    if (data?.error) {
+    let edgeErrMsg = data?.error || '';
+    if (!edgeErrMsg && error?.context && typeof error.context.json === 'function') {
+      try {
+        const errBody = await error.context.json();
+        edgeErrMsg = errBody?.error || errBody?.message || '';
+      } catch {
+        // Ignore
+      }
+    }
+    if (edgeErrMsg && /unsupported domain|invalid url|authentication/i.test(edgeErrMsg)) {
       return {
         source,
         url,
@@ -173,7 +182,7 @@ export async function fetchTrackMetadata(rawUrl) {
         genre: '',
         era: '2020s',
         lengthBucket: '3:00 - 3:45',
-        error: data.error
+        error: edgeErrMsg
       };
     }
   } catch {

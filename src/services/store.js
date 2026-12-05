@@ -34,6 +34,32 @@ import {
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
 
+async function readEdgeError(error, data, fallback = 'Edge function error.') {
+  if (data?.error) return data.error;
+  if (error?.context && typeof error.context.json === 'function') {
+    try {
+      const body = await error.context.json();
+      if (body?.error || body?.message || body?.msg) {
+        return body.error || body.message || body.msg;
+      }
+    } catch {
+      // Ignore JSON parse errors
+    }
+  }
+  return error?.message || fallback;
+}
+
+async function invokeAuthedFunction(fnName, body) {
+  let { data: sessData } = await supabase.auth.getSession();
+  let token = sessData?.session?.access_token || '';
+  if (!token) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    token = refreshed?.session?.access_token || '';
+  }
+  const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
+  return supabase.functions.invoke(fnName, { body, headers });
+}
+
 export function emptyFilters() {
   return {
     event: '',
@@ -329,12 +355,13 @@ class WedHubStore {
 
   async resetAllData(confirmToken = '') {
     if (this.userId && confirmToken === 'CONFIRM_RESET_ALL_DATA') {
-      const { data, error } = await supabase.functions.invoke('admin-reset', {
-        body: { confirm: confirmToken }
+      const { data, error } = await invokeAuthedFunction('admin-reset', {
+        confirm: confirmToken
       });
       if (error || data?.error) {
-        this.toast(data?.error || error?.message || 'Reset failed on server.');
-        return { error: data?.error || error?.message || 'Reset failed' };
+        const msg = await readEdgeError(error, data, 'Reset failed on server.');
+        this.toast(msg);
+        return { error: msg };
       }
       this.toast('Server workspace data reset cleanly.');
     } else {
@@ -552,11 +579,12 @@ class WedHubStore {
     const clean = String(rawCode || '').trim().toUpperCase();
     if (!clean) return { error: 'Enter a coupon code first.' };
     if (!this.userId) return { error: 'Please sign in first.' };
-    const { data, error } = await supabase.functions.invoke('redeem-coupon', {
-      body: { code: clean }
+    const { data, error } = await invokeAuthedFunction('redeem-coupon', {
+      code: clean
     });
     if (error || data?.error || !data?.ok) {
-      return { error: data?.error || error?.message || 'Invalid or inactive coupon code.' };
+      const msg = await readEdgeError(error, data, 'Invalid or inactive coupon code.');
+      return { error: msg };
     }
     if (this.session) {
       await this.hydrateFromSupabase(this.session);
@@ -971,16 +999,15 @@ class WedHubStore {
       this.toast(`Copied invite link for ${cleanEmail}.`);
       return url;
     }
-    const { data, error } = await supabase.functions.invoke('send-invite', {
-      body: {
-        email: cleanEmail,
-        name: name || existing?.name || '',
-        role,
-        origin: window.location.origin
-      }
+    const { data, error } = await invokeAuthedFunction('send-invite', {
+      email: cleanEmail,
+      name: name || existing?.name || '',
+      role,
+      origin: window.location.origin
     });
     if (error || !data?.inviteUrl) {
-      this.toast(error?.message || data?.error || 'Could not generate invite link.');
+      const msg = await readEdgeError(error, data, 'Could not generate invite link.');
+      this.toast(msg);
       return '';
     }
     if (staff) {
@@ -1019,19 +1046,18 @@ class WedHubStore {
     this.notify();
 
     if (this.workspaceId) {
-      const { data, error } = await supabase.functions.invoke('send-invite', {
-        body: {
-          email: cleanEmail,
-          name: member.name,
-          role: dbRole,
-          origin: window.location.origin
-        }
+      const { data, error } = await invokeAuthedFunction('send-invite', {
+        email: cleanEmail,
+        name: member.name,
+        role: dbRole,
+        origin: window.location.origin
       });
       if (error || data?.error) {
+        const msg = await readEdgeError(error, data, 'Could not send invite.');
         this.state.team = this.state.team.filter((m) => m.id !== member.id);
         this.notify();
-        this.toast(data?.error || error?.message || 'Could not send invite.');
-        return { error: data?.error || error?.message || 'Invite failed' };
+        this.toast(msg);
+        return { error: msg };
       }
       if (data?.token) {
         this.state.team = this.state.team.map((m) =>
@@ -1080,19 +1106,18 @@ class WedHubStore {
     this.state.curatorTeam = [...this.state.curatorTeam, member];
     this.notify();
 
-    const { data, error } = await supabase.functions.invoke('send-invite', {
-      body: {
-        email: cleanEmail,
-        name: member.name,
-        role: cleanRole,
-        origin: window.location.origin
-      }
+    const { data, error } = await invokeAuthedFunction('send-invite', {
+      email: cleanEmail,
+      name: member.name,
+      role: cleanRole,
+      origin: window.location.origin
     });
     if (error || data?.error) {
+      const msg = await readEdgeError(error, data, 'Could not send curator invite.');
       this.state.curatorTeam = this.state.curatorTeam.filter((m) => m.id !== member.id);
       this.notify();
-      this.toast(data?.error || error?.message || 'Could not send curator invite.');
-      return { error: data?.error || error?.message || 'Curator invite failed' };
+      this.toast(msg);
+      return { error: msg };
     }
     if (data?.token) {
       this.state.curatorTeam = this.state.curatorTeam.map((m) =>
