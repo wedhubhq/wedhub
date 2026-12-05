@@ -7,8 +7,18 @@ const runtimeEnv =
     ? window.__WEDHUB_ENV__
     : {};
 
-export const SUPABASE_URL = String(runtimeEnv.SUPABASE_URL || '').trim();
-export const SUPABASE_PUBLISHABLE_KEY = String(runtimeEnv.SUPABASE_PUBLISHABLE_KEY || '').trim();
+function normalizeSupabaseUrl(raw = '') {
+  const trimmed = String(raw || '').trim().replace(/^['"]|['"]$/g, '');
+  if (!trimmed) return '';
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return trimmed.replace(/\/+$/, '');
+  }
+}
+
+export const SUPABASE_URL = normalizeSupabaseUrl(runtimeEnv.SUPABASE_URL);
+export const SUPABASE_PUBLISHABLE_KEY = String(runtimeEnv.SUPABASE_PUBLISHABLE_KEY || '').trim().replace(/^['"]|['"]$/g, '');
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 
 export const supabase = isSupabaseConfigured
