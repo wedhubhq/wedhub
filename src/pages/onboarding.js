@@ -17,14 +17,15 @@ let draft = {
 
 export function resetOnboardingDraft() {
   step = 1;
+  const u = store.state.user || {};
   draft = {
-    workspaceType: 'individual',
-    role: 'individual_editor',
-    plan: 'individual_free',
-    name: store.state.user.name || '',
-    phone: store.state.user.phone || '',
-    agency: '',
-    avatar: store.state.user.avatar || { type: 'character', value: 'char-director' }
+    workspaceType: u.role?.startsWith('studio') || u.isInvited ? 'studio' : 'individual',
+    role: u.role || 'individual_editor',
+    plan: u.plan || 'individual_free',
+    name: u.name || '',
+    phone: u.phone || '',
+    agency: u.agency || '',
+    avatar: u.avatar || { type: 'character', value: 'char-director' }
   };
 }
 
@@ -42,9 +43,12 @@ function getEmbedVideoHtml(url = '') {
 
 export function renderOnboardingPage() {
   const videoUrl = store.state.siteConfig.onboardingVideoUrl;
-  const stepDots = [1, 2, 3]
+  const isInvited = Boolean(store.state.user?.isInvited);
+  if (isInvited && step === 2) step = 3;
+  const displaySteps = isInvited ? [1, 3] : [1, 2, 3];
+  const stepDots = displaySteps
     .map(
-      (n) => `<span class="onboard-step-dot ${step === n ? 'is-active' : step > n ? 'is-done' : ''}">${n}</span>`
+      (n, idx) => `<span class="onboard-step-dot ${step === n ? 'is-active' : step > n ? 'is-done' : ''}">${idx + 1}</span>`
     )
     .join('');
 
@@ -136,7 +140,12 @@ export function renderOnboardingPage() {
 
           <form id="ob-finish-form">
             ${
-              draft.workspaceType === 'studio'
+              isInvited
+                ? `
+              <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
+                <div>Joining <strong>${escapeHtml(store.state.user.agency || 'Your Studio')}</strong> as <strong>${escapeHtml(store.getRoleLabel())}</strong>.</div>
+              </div>`
+                : draft.workspaceType === 'studio'
                 ? `
               <div class="field-group">
                 <label class="field-label">Your Role in the Studio</label>
@@ -157,17 +166,22 @@ export function renderOnboardingPage() {
             <div class="grid-2" style="gap:10px;">
               <div class="field-group">
                 <label class="field-label">Your Name</label>
-                <input class="field-input" id="ob-name" value="${escapeHtml(draft.name)}" placeholder="Full name" required />
+                <input class="field-input" id="ob-name" value="${escapeHtml(draft.name || store.state.user.name || '')}" placeholder="Full name" required />
               </div>
               <div class="field-group">
                 <label class="field-label">Phone Number</label>
                 <input class="field-input" id="ob-phone" value="${escapeHtml(draft.phone)}" placeholder="+91 98..." />
               </div>
             </div>
+            ${
+              isInvited
+                ? `<input type="hidden" id="ob-agency" value="${escapeHtml(store.state.user.agency || '')}" />`
+                : `
             <div class="field-group">
               <label class="field-label">${draft.workspaceType === 'studio' ? 'Studio Name' : 'Brand / Freelance Name'}</label>
               <input class="field-input" id="ob-agency" value="${escapeHtml(draft.agency)}" placeholder="${draft.workspaceType === 'studio' ? 'e.g. Knot & Frame Studios' : 'e.g. Freelance Filmmaker'}" />
-            </div>
+            </div>`
+            }
 
             <div style="display:flex;justify-content:space-between;margin-top:8px;">
               <button type="button" class="btn-pill-outline" id="ob-back-3">← Back</button>
@@ -187,7 +201,7 @@ export function bindOnboardingEvents() {
   });
 
   document.getElementById('ob-next-1')?.addEventListener('click', () => {
-    step = 2;
+    step = store.state.user?.isInvited ? 3 : 2;
     store.notify();
   });
 
@@ -200,7 +214,7 @@ export function bindOnboardingEvents() {
     store.notify();
   });
   document.getElementById('ob-back-3')?.addEventListener('click', () => {
-    step = 2;
+    step = store.state.user?.isInvited ? 1 : 2;
     store.notify();
   });
 

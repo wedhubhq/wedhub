@@ -325,6 +325,11 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     collaborators: row.scope === 'shared' ? team.map((m) => m.name) : []
   }));
 
+  const isInvitedMember =
+    ['studio_editor', 'wedhub_admin', 'wedhub_team'].includes(profile.role) ||
+    Boolean(inviteResult?.ok) ||
+    Boolean(wsRes.data && wsRes.data.owner_id && wsRes.data.owner_id !== authUser.id);
+
   return {
     inviteResult,
     workspace: wsRes.data,
@@ -337,6 +342,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       studioLogoUrl: wsRes.data?.logo_url || '',
       role: profile.role || 'individual_editor',
       plan: wsRes.data?.plan || profile.plan || 'individual_free',
+      isInvited: isInvitedMember,
       avatar: profile.avatar || { type: 'character', value: 'char-director' },
       billing: wsRes.data?.billing || {
         status:

@@ -515,14 +515,26 @@ class WedHubStore {
   }
 
   completeOnboarding({ name, phone, agency, role, plan, avatar }) {
-    const allowedPlan = plan === 'studio_trial' ? 'studio_trial' : 'individual_free';
-    const allowedRole =
-      role === 'studio_admin' || role === 'studio_editor' ? role : 'individual_editor';
-    const cleanAgency = agency || (allowedRole === 'individual_editor' ? 'Freelance Filmmaker' : 'Wedding Studio');
-    const cleanBilling = {
-      ...this.state.user.billing,
-      status: allowedPlan === 'studio_trial' ? 'Trial Active (14 days left)' : 'Free Plan'
-    };
+    const isInvited = Boolean(this.state.user.isInvited);
+    const allowedPlan = isInvited
+      ? this.state.user.plan
+      : plan === 'studio_trial'
+      ? 'studio_trial'
+      : 'individual_free';
+    const allowedRole = isInvited
+      ? this.state.user.role
+      : role === 'studio_admin' || role === 'studio_editor'
+      ? role
+      : 'individual_editor';
+    const cleanAgency = isInvited
+      ? this.state.user.agency || agency || 'Wedding Studio'
+      : agency || (allowedRole === 'individual_editor' ? 'Freelance Filmmaker' : 'Wedding Studio');
+    const cleanBilling = isInvited
+      ? this.state.user.billing
+      : {
+          ...this.state.user.billing,
+          status: allowedPlan === 'studio_trial' ? 'Trial Active (14 days left)' : 'Free Plan'
+        };
     const nextAvatar = avatar || this.state.user.avatar;
 
     this.state.needsOnboarding = false;
