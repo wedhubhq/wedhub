@@ -15,15 +15,19 @@ import {
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
 import { supabase } from './supabaseClient.js';
 import {
+  acceptInviteTokenRpc,
+  completeOnboardingRpc,
   dbToTrack,
   fetchGlobalConfig,
   fetchPublicCoupleHeader,
   fetchUserBundle,
   genUuid,
+  getTrackHistoryRpc,
   isUuid,
   mutatePublicCoupleRpc,
   trackToDb,
   unlockPublicCoupleRpc,
+  uploadStudioLogoDataUrl,
   uploadThumbnailDataUrl,
   upsertGlobalConfig
 } from './supabaseSync.js';
@@ -106,20 +110,40 @@ class WedHubStore {
     this.userId = null;
     this.workspaceId = null;
     this.activeCouplePins = {};
+    this.pendingInviteToken =
+      typeof sessionStorage !== 'undefined'
+        ? sessionStorage.getItem('wedhub_pending_invite_token') || ''
+        : '';
     this._authBound = false;
     this._hydratingPromise = null;
   }
 
-  persist(fn) {
+  setPendingInviteToken(token) {
+    this.pendingInviteToken = String(token || '').trim();
+    if (typeof sessionStorage !== 'undefined') {
+      if (this.pendingInviteToken) {
+        sessionStorage.setItem('wedhub_pending_invite_token', this.pendingInviteToken);
+      } else {
+        sessionStorage.removeItem('wedhub_pending_invite_token');
+      }
+    }
+  }
+
+  persist(fn, onError = null) {
     if (!this.userId) return;
     Promise.resolve()
       .then(() => fn(supabase))
       .then((res) => {
         if (res?.error) {
           console.warn('[WedHub Supabase sync]', res.error.message);
+          this.toast(res.error.message || 'Could not save change.');
+          if (typeof onError === 'function') onError(res.error);
         }
       })
-      .catch((err) => console.warn('[WedHub Supabase sync]', err));
+      .catch((err) => {
+        console.warn('[WedHub Supabase sync]', err);
+        if (typeof onError === 'function') onError(err);
+      });
   }
 
   async init() {
@@ -194,10 +218,19 @@ class WedHubStore {
     }
     this._hydratingPromise = (async () => {
       try {
-        const bundle = await fetchUserBundle(session);
+        const token = this.pendingInviteToken;
+        const bundle = await fetchUserBundle(session, token);
         if (!bundle || bundle.error || !bundle.profile) {
           this.toast(`Sign-in issue: ${bundle?.error || 'Could not load your user profile.'}`);
           return false;
+        }
+        if (token) {
+          this.setPendingInviteToken('');
+          if (bundle.inviteResult?.error) {
+            this.toast(bundle.inviteResult.error);
+          } else if (bundle.inviteResult?.ok) {
+            this.toast('Invite accepted! Added to your team workspace.');
+          }
         }
         this.session = session;
         this.userId = session.user.id;
@@ -294,7 +327,19 @@ class WedHubStore {
     setTimeout(() => el.remove(), 3200);
   }
 
-  resetAllData() {
+  async resetAllData(confirmToken = '') {
+    if (this.userId && confirmToken === 'CONFIRM_RESET_ALL_DATA') {
+      const { data, error } = await supabase.functions.invoke('admin-reset', {
+        body: { confirm: confirmToken }
+      });
+      if (error || data?.error) {
+        this.toast(data?.error || error?.message || 'Reset failed on server.');
+        return { error: data?.error || error?.message || 'Reset failed' };
+      }
+      this.toast('Server workspace data reset cleanly.');
+    } else {
+      this.toast('Local session cleared.');
+    }
     localStorage.removeItem(STORAGE_KEY);
     supabase.auth.signOut().catch(() => {});
     this.session = null;
@@ -302,11 +347,11 @@ class WedHubStore {
     this.workspaceId = null;
     this.state = defaultState();
     this.notify({ playerChanged: true });
-    this.toast('Local session cleared.');
+    return { ok: true };
   }
 
   getAllPlans() {
-    return buildPlans(this.state.siteConfig.freeLimits, this.state.siteConfig.planPricing);
+    return buildPlans(this.state.siteConfig.freeLimits);
   }
 
   getPlan() {
@@ -477,32 +522,16 @@ class WedHubStore {
           this.state.user.avatar = finalAvatar;
           this.notify();
         }
-        await supabase
-          .from('profiles')
-          .update({
-            name: this.state.user.name,
-            phone: this.state.user.phone,
-            agency: cleanAgency,
-            role: allowedRole,
-            plan: allowedPlan,
-            avatar: finalAvatar,
-            needs_onboarding: false,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', this.userId);
-        if (this.workspaceId) {
-          await supabase
-            .from('workspaces')
-            .update({
-              name: cleanAgency,
-              kind: allowedPlan === 'studio_trial' ? 'studio' : 'individual',
-              plan: allowedPlan,
-              billing: cleanBilling,
-              trial_ends_at: allowedPlan === 'studio_trial'
-                ? new Date(Date.now() + 14 * 86400000).toISOString()
-                : null
-            })
-            .eq('id', this.workspaceId);
+        const rpcRes = await completeOnboardingRpc({
+          p_name: this.state.user.name,
+          p_phone: this.state.user.phone || '',
+          p_agency: cleanAgency,
+          p_workspace_type: allowedPlan === 'studio_trial' ? 'studio' : 'individual',
+          p_studio_role: allowedRole === 'studio_editor' ? 'studio_editor' : 'studio_admin',
+          p_avatar: finalAvatar
+        });
+        if (rpcRes?.error) {
+          this.toast(rpcRes.error);
         }
       })().catch(() => {});
     }
@@ -513,56 +542,26 @@ class WedHubStore {
     this.session = null;
     this.userId = null;
     this.workspaceId = null;
+    this.setPendingInviteToken('');
     localStorage.removeItem(STORAGE_KEY);
     this.state = defaultState();
     this.notify({ playerChanged: true });
   }
 
-  switchPlanAndRole(plan, role, customStatus = '') {
-    const plans = this.getAllPlans();
-    this.state.user.plan = plan;
-    if (role) this.state.user.role = role;
-    this.state.user.billing.status = customStatus || `${plans[plan].name} Active`;
-    if (this.countActiveFilters() > this.getLimits().maxFilters) {
-      const firstActive = Object.entries(this.state.filters).find(([, v]) => Boolean(v));
-      const next = emptyFilters();
-      if (firstActive) next[firstActive[0]] = firstActive[1];
-      this.state.filters = next;
-    }
-    if (this.state.currentRoute === 'admin' && !this.isCurator()) {
-      this.state.currentRoute = 'home';
-    }
-    this.notify();
-    this.toast(`Updated plan to ${plans[plan].name}`);
-    this.persist((sb) => sb.from('profiles').update({ plan: this.state.user.plan, role: this.state.user.role }).eq('id', this.userId));
-    if (this.workspaceId) {
-      this.persist((sb) =>
-        sb.from('workspaces').update({
-          plan,
-          kind: plan.startsWith('studio') ? 'studio' : 'individual',
-          billing: this.state.user.billing
-        }).eq('id', this.workspaceId)
-      );
-    }
-  }
-
-  redeemCoupon(rawCode = '') {
+  async redeemCoupon(rawCode = '') {
     const clean = String(rawCode || '').trim().toUpperCase();
-    if (!clean) {
-      return { error: 'Enter a coupon code first.' };
+    if (!clean) return { error: 'Enter a coupon code first.' };
+    if (!this.userId) return { error: 'Please sign in first.' };
+    const { data, error } = await supabase.functions.invoke('redeem-coupon', {
+      body: { code: clean }
+    });
+    if (error || data?.error || !data?.ok) {
+      return { error: data?.error || error?.message || 'Invalid or inactive coupon code.' };
     }
-    const coupons = this.state.siteConfig.coupons || DEFAULT_SITE_CONFIG.coupons;
-    const match = coupons.find((c) => c.code.toUpperCase() === clean && c.active !== false);
-    if (!match) {
-      return { error: 'Invalid or paused coupon code.' };
+    if (this.session) {
+      await this.hydrateFromSupabase(this.session);
     }
-    const targetPlan = match.plan || 'studio_paid';
-    const nextRole =
-      targetPlan.startsWith('studio') && this.state.user.role === 'individual_editor'
-        ? 'studio_admin'
-        : this.state.user.role;
-    this.switchPlanAndRole(targetPlan, nextRole, `Coupon (${match.code}) Active`);
-    return { coupon: match, plan: targetPlan };
+    return data;
   }
 
   updateAccount(details) {
@@ -581,6 +580,18 @@ class WedHubStore {
           this.state.user.avatar = av;
           this.notify();
         }
+        let studioLogoUrl = this.state.user.studioLogoUrl || '';
+        if (studioLogoUrl.startsWith('data:') && this.workspaceId) {
+          const logoRes = await uploadStudioLogoDataUrl(studioLogoUrl, this.workspaceId);
+          if (logoRes?.error) {
+            this.toast(`Studio logo upload skipped: ${logoRes.error}`);
+            studioLogoUrl = '';
+          } else if (logoRes?.url) {
+            studioLogoUrl = logoRes.url;
+            this.state.user.studioLogoUrl = studioLogoUrl;
+            this.notify();
+          }
+        }
         await supabase
           .from('profiles')
           .update({
@@ -591,6 +602,14 @@ class WedHubStore {
             updated_at: new Date().toISOString()
           })
           .eq('id', this.userId);
+        if (this.workspaceId && (details.agency !== undefined || details.studioLogoUrl !== undefined)) {
+          const wsPatch = {};
+          if (details.agency !== undefined) wsPatch.name = this.state.user.agency;
+          if (studioLogoUrl) wsPatch.logo_url = studioLogoUrl;
+          if (Object.keys(wsPatch).length > 0) {
+            await supabase.from('workspaces').update(wsPatch).eq('id', this.workspaceId);
+          }
+        }
       })().catch(() => {});
     }
   }
@@ -642,11 +661,25 @@ class WedHubStore {
     });
   }
 
-  isRecentRepeat(usedAtStr, daysThreshold = 90) {
+  isRecentRepeat(usedAtStr) {
+    const redDays = Number(this.state.siteConfig?.repeatRedDays ?? 30);
+    const amberDays = Number(this.state.siteConfig?.repeatAmberDays ?? 90);
     const usedTime = new Date(usedAtStr).getTime();
     const nowTime = Date.now();
-    const diffDays = Math.round((nowTime - usedTime) / (1000 * 60 * 60 * 24));
-    return { isRecent: diffDays <= daysThreshold, daysAgo: Math.max(0, diffDays) };
+    const diffDays = Math.max(0, Math.round((nowTime - usedTime) / (1000 * 60 * 60 * 24)));
+    const status = diffDays < redDays ? 'red' : diffDays < amberDays ? 'amber' : 'green';
+    return {
+      isRecent: diffDays < amberDays,
+      status,
+      daysAgo: diffDays,
+      redDays,
+      amberDays
+    };
+  }
+
+  async fetchServerTrackHistory(trackId, clientId) {
+    if (!this.userId || !isUuid(trackId) || !isUuid(clientId)) return null;
+    return getTrackHistoryRpc(trackId, clientId);
   }
 
   logTrackUsage({ trackId, trackObj, clientId, coupleId, event, filmNote }) {
@@ -670,24 +703,63 @@ class WedHubStore {
     this.toast('Track usage logged. Links unlocked.');
 
     if (this.workspaceId && isUuid(clientId)) {
-      this.persist((sb) =>
-        sb.from('usage_history').insert({
-          id: entry.id,
-          workspace_id: this.workspaceId,
-          track_id: isUuid(entry.trackId) ? entry.trackId : null,
-          custom_title: track?.title || '',
-          custom_urls: entry.urls,
-          normalized_title: entry.normalizedTitle,
-          client_id: clientId,
-          couple_id: isUuid(coupleId) ? coupleId : null,
-          event: entry.event,
-          film_note: entry.filmNote,
-          logged_by: entry.usedBy || '',
-          used_at: today
-        })
+      this.persist(
+        (sb) =>
+          sb.from('usage_history').insert({
+            id: entry.id,
+            workspace_id: this.workspaceId,
+            track_id: isUuid(entry.trackId) ? entry.trackId : null,
+            custom_title: track?.title || '',
+            custom_urls: entry.urls,
+            normalized_title: entry.normalizedTitle,
+            client_id: clientId,
+            couple_id: isUuid(coupleId) ? coupleId : null,
+            event: entry.event,
+            film_note: entry.filmNote,
+            logged_by: entry.usedBy || '',
+            used_at: today
+          }),
+        () => {
+          this.state.usageHistory = this.state.usageHistory.filter((u) => u.id !== entry.id);
+          this.notify();
+        }
       );
     }
     return entry;
+  }
+
+  updateUsageLog(usageId, patch = {}) {
+    const prev = this.state.usageHistory.find((u) => u.id === usageId);
+    if (!prev) return;
+    const nextEvent = patch.event !== undefined ? patch.event : prev.event;
+    const nextNote = patch.filmNote !== undefined ? patch.filmNote : prev.filmNote;
+    this.state.usageHistory = this.state.usageHistory.map((u) =>
+      u.id === usageId ? { ...u, event: nextEvent, filmNote: nextNote } : u
+    );
+    this.notify();
+    this.toast('Usage log updated.');
+    if (isUuid(usageId)) {
+      this.persist((sb) =>
+        sb.from('usage_history').update({ event: nextEvent, film_note: nextNote }).eq('id', usageId)
+      );
+    }
+  }
+
+  deleteUsageLog(usageId) {
+    const prev = this.state.usageHistory.find((u) => u.id === usageId);
+    if (!prev) return;
+    this.state.usageHistory = this.state.usageHistory.filter((u) => u.id !== usageId);
+    this.notify();
+    this.toast('Usage log entry removed.');
+    if (isUuid(usageId)) {
+      this.persist(
+        (sb) => sb.from('usage_history').delete().eq('id', usageId),
+        () => {
+          this.state.usageHistory = [prev, ...this.state.usageHistory];
+          this.notify();
+        }
+      );
+    }
   }
 
   createPlaylist({ name, type }) {
@@ -714,16 +786,21 @@ class WedHubStore {
     this.notify();
     this.toast(`Created "${pl.name}" playlist.`);
 
-    this.persist((sb) =>
-      sb.from('playlists').insert({
-        id: pl.id,
-        workspace_id: this.workspaceId,
-        owner_id: this.userId,
-        scope: pl.type === 'shared' ? 'shared' : 'personal',
-        title: pl.name,
-        tag: 'Custom',
-        track_ids: []
-      })
+    this.persist(
+      (sb) =>
+        sb.from('playlists').insert({
+          id: pl.id,
+          workspace_id: this.workspaceId,
+          owner_id: this.userId,
+          scope: pl.type === 'shared' ? 'shared' : 'personal',
+          title: pl.name,
+          tag: 'Custom',
+          track_ids: []
+        }),
+      () => {
+        this.state.playlists = this.state.playlists.filter((p) => p.id !== pl.id);
+        this.notify();
+      }
     );
     return { playlist: pl };
   }
@@ -781,14 +858,19 @@ class WedHubStore {
     this.notify();
     this.toast(`Added client "${client.name}".`);
     if (this.workspaceId) {
-      this.persist((sb) =>
-        sb.from('clients').insert({
-          id: client.id,
-          workspace_id: this.workspaceId,
-          owner_id: this.userId,
-          name: client.name,
-          contact_email: client.contact
-        })
+      this.persist(
+        (sb) =>
+          sb.from('clients').insert({
+            id: client.id,
+            workspace_id: this.workspaceId,
+            owner_id: this.userId,
+            name: client.name,
+            contact_email: client.contact
+          }),
+        () => {
+          this.state.clients = this.state.clients.filter((c) => c.id !== client.id);
+          this.notify();
+        }
       );
     }
     return { client };
@@ -814,14 +896,21 @@ class WedHubStore {
     this.notify();
     this.toast(`Added couple "${couple.names}".`);
     if (this.workspaceId) {
-      this.persist((sb) =>
-        sb.from('couples').insert({
-          id: couple.id,
-          client_id: clientId,
-          workspace_id: this.workspaceId,
-          names: couple.names,
-          wedding_date: `${couple.weddingMonth} ${couple.weddingYear}`
-        })
+      this.persist(
+        (sb) =>
+          sb.from('couples').insert({
+            id: couple.id,
+            client_id: clientId,
+            workspace_id: this.workspaceId,
+            names: couple.names,
+            wedding_date: `${couple.weddingMonth} ${couple.weddingYear}`
+          }),
+        () => {
+          this.state.clients = this.state.clients.map((c) =>
+            c.id === clientId ? { ...c, couples: c.couples.filter((cp) => cp.id !== couple.id) } : c
+          );
+          this.notify();
+        }
       );
     }
     return { couple };
@@ -867,41 +956,49 @@ class WedHubStore {
     return { ok: true };
   }
 
-  getInviteUrl(email, staff = false) {
-    const clean = encodeURIComponent(String(email || '').trim().toLowerCase());
-    return `${window.location.origin}/?${staff ? 'staff=1&' : ''}invite=${clean}`;
+  getInviteUrl(inviteToken = '', staff = false) {
+    if (!inviteToken) return '';
+    return `${window.location.origin}/?${staff ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteToken)}`;
   }
 
-  async sendInviteEmailAndCopy({ email, name, roleLabel, staff = false }) {
-    const inviteUrl = this.getInviteUrl(email, staff);
-    try {
-      navigator.clipboard?.writeText(inviteUrl).catch(() => {});
-    } catch {
-      // Clipboard optional
+  async copyMemberInviteLink(email, role = 'studio_editor', staff = false, name = '') {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    const list = staff ? this.state.curatorTeam : this.state.team;
+    const existing = list.find((m) => String(m.email || '').toLowerCase() === cleanEmail);
+    if (existing?.inviteToken) {
+      const url = this.getInviteUrl(existing.inviteToken, staff);
+      navigator.clipboard?.writeText(url).catch(() => {});
+      this.toast(`Copied invite link for ${cleanEmail}.`);
+      return url;
     }
-    try {
-      const { data } = await supabase.functions.invoke('send-invite', {
-        body: {
-          email,
-          name,
-          roleLabel,
-          workspaceName: this.state.user.agency || 'WedHub',
-          inviterName: this.state.user.name || 'WedHub Team',
-          inviteUrl
-        }
-      });
-      if (data?.sent) {
-        this.toast(`Invite emailed to ${email} (link also copied!).`);
-        return true;
+    const { data, error } = await supabase.functions.invoke('send-invite', {
+      body: {
+        email: cleanEmail,
+        name: name || existing?.name || '',
+        role,
+        origin: window.location.origin
       }
-    } catch {
-      // Optional edge function fallback
+    });
+    if (error || !data?.inviteUrl) {
+      this.toast(error?.message || data?.error || 'Could not generate invite link.');
+      return '';
     }
-    this.toast(`Invite saved for ${email} — invite link copied! Share it so they can sign in.`);
-    return false;
+    if (staff) {
+      this.state.curatorTeam = this.state.curatorTeam.map((m) =>
+        m.email?.toLowerCase() === cleanEmail ? { ...m, inviteToken: data.token } : m
+      );
+    } else {
+      this.state.team = this.state.team.map((m) =>
+        m.email?.toLowerCase() === cleanEmail ? { ...m, inviteToken: data.token } : m
+      );
+    }
+    this.notify();
+    navigator.clipboard?.writeText(data.inviteUrl).catch(() => {});
+    this.toast(`Invite link generated & copied for ${cleanEmail}.`);
+    return data.inviteUrl;
   }
 
-  inviteTeamMember({ name, email, role }) {
+  async inviteTeamMember({ name, email, role }) {
     if (!this.getLimits().studioTeam) {
       return { error: 'Team members require a Studio plan.' };
     }
@@ -909,39 +1006,47 @@ class WedHubStore {
     if (this.state.team.some((m) => m.email.toLowerCase() === cleanEmail)) {
       return { error: `${cleanEmail} is already on your studio team.` };
     }
+    const dbRole = role === 'Studio Admin' ? 'studio_admin' : 'studio_editor';
     const member = {
       id: genUuid(),
       name: name.trim(),
       email: cleanEmail,
       role: role || 'Studio Editor',
-      status: 'Invited'
+      status: 'Invited',
+      inviteToken: ''
     };
     this.state.team = [...this.state.team, member];
     this.notify();
 
     if (this.workspaceId) {
-      supabase
-        .from('studio_members')
-        .insert({
-          id: member.id,
-          workspace_id: this.workspaceId,
-          name: member.name,
+      const { data, error } = await supabase.functions.invoke('send-invite', {
+        body: {
           email: cleanEmail,
-          role: member.role === 'Studio Admin' ? 'studio_admin' : 'studio_editor',
-          status: 'Invited'
-        })
-        .then(({ error }) => {
-          if (error) {
-            this.toast(`Could not save invite: ${error.message}`);
-            return;
-          }
-          this.sendInviteEmailAndCopy({
-            email: cleanEmail,
-            name: member.name,
-            roleLabel: member.role,
-            staff: false
-          });
-        });
+          name: member.name,
+          role: dbRole,
+          origin: window.location.origin
+        }
+      });
+      if (error || data?.error) {
+        this.state.team = this.state.team.filter((m) => m.id !== member.id);
+        this.notify();
+        this.toast(data?.error || error?.message || 'Could not send invite.');
+        return { error: data?.error || error?.message || 'Invite failed' };
+      }
+      if (data?.token) {
+        this.state.team = this.state.team.map((m) =>
+          m.id === member.id ? { ...m, inviteToken: data.token } : m
+        );
+        this.notify();
+      }
+      if (data?.inviteUrl) {
+        navigator.clipboard?.writeText(data.inviteUrl).catch(() => {});
+      }
+      this.toast(
+        data?.sent
+          ? `Invite emailed to ${cleanEmail} (link also copied!).`
+          : `Invite created for ${cleanEmail} — link copied! Share it so they can sign in.`
+      );
     } else {
       this.toast(`Added ${member.name} to your studio team.`);
     }
@@ -955,7 +1060,7 @@ class WedHubStore {
     this.persist((sb) => sb.from('studio_members').delete().eq('id', id));
   }
 
-  inviteCuratorMember({ name, email, role }) {
+  async inviteCuratorMember({ name, email, role }) {
     if (!this.isWedHubAdmin()) {
       return { error: 'Only WedHub Admin can invite WedHub team members.' };
     }
@@ -969,26 +1074,40 @@ class WedHubStore {
       name: name.trim(),
       email: cleanEmail,
       role: cleanRole,
-      status: 'Invited'
+      status: 'Invited',
+      inviteToken: ''
     };
     this.state.curatorTeam = [...this.state.curatorTeam, member];
     this.notify();
 
-    supabase
-      .from('curator_team')
-      .insert(member)
-      .then(({ error }) => {
-        if (error) {
-          this.toast(`Could not save curator invite: ${error.message}`);
-          return;
-        }
-        this.sendInviteEmailAndCopy({
-          email: cleanEmail,
-          name: member.name,
-          roleLabel: cleanRole === 'wedhub_admin' ? 'WedHub Admin' : 'WedHub Team',
-          staff: true
-        });
-      });
+    const { data, error } = await supabase.functions.invoke('send-invite', {
+      body: {
+        email: cleanEmail,
+        name: member.name,
+        role: cleanRole,
+        origin: window.location.origin
+      }
+    });
+    if (error || data?.error) {
+      this.state.curatorTeam = this.state.curatorTeam.filter((m) => m.id !== member.id);
+      this.notify();
+      this.toast(data?.error || error?.message || 'Could not send curator invite.');
+      return { error: data?.error || error?.message || 'Curator invite failed' };
+    }
+    if (data?.token) {
+      this.state.curatorTeam = this.state.curatorTeam.map((m) =>
+        m.id === member.id ? { ...m, inviteToken: data.token } : m
+      );
+      this.notify();
+    }
+    if (data?.inviteUrl) {
+      navigator.clipboard?.writeText(data.inviteUrl).catch(() => {});
+    }
+    this.toast(
+      data?.sent
+        ? `Curator invite emailed to ${cleanEmail} (link also copied!).`
+        : `Curator invite created for ${cleanEmail} — link copied!`
+    );
     return { member };
   }
 
@@ -1050,13 +1169,13 @@ class WedHubStore {
   async unlockCouplePortal(slug, pinAttempt) {
     const cleanPin = pinAttempt.trim();
     const portal = this.state.couplePortals.find((p) => p.slug === slug);
-    if (portal && portal.pin && portal.pin === cleanPin) {
+    if (this.userId && portal && portal.pin && portal.pin !== '****' && portal.pin === cleanPin) {
       if (!this.state.unlockedCoupleSlugs.includes(slug)) {
         this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, slug];
       }
       this.activeCouplePins[slug] = cleanPin;
       this.notify();
-      return true;
+      return { ok: true };
     }
 
     try {
@@ -1074,12 +1193,12 @@ class WedHubStore {
           this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, slug];
         }
         this.notify();
-        return true;
+        return { ok: true };
       }
+      return { ok: false, locked: Boolean(res?.locked), error: res?.error || 'Incorrect PIN.' };
     } catch {
-      // Invalid PIN or unreachable
+      return { ok: false, error: 'Could not reach portal verification service.' };
     }
-    return false;
   }
 
   proposeTrackForCouple(portalId, trackId, { allowRepeat = false } = {}) {
@@ -1221,14 +1340,22 @@ class WedHubStore {
   }
 
   findDuplicateTrack(candidate, excludeId = null) {
-    const candTitle = (candidate.title || '').trim().toLowerCase();
+    const norm = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const candTitle = norm(candidate.title);
+    const candArtist = norm(candidate.artist);
     const candUrls = new Set(this.getTrackUrls(candidate));
 
     for (const existing of this.state.tracks) {
       if (excludeId && existing.id === excludeId) continue;
-      const exTitle = (existing.title || '').trim().toLowerCase();
+      const exTitle = norm(existing.title);
+      const exArtist = norm(existing.artist);
       if (candTitle && exTitle && candTitle === exTitle) {
-        return { existing, reason: `same track name ("${existing.title}")` };
+        if (!candArtist || !exArtist || candArtist === exArtist) {
+          return {
+            existing,
+            reason: exArtist ? `same song ("${existing.title}" by ${existing.artist})` : `same track name ("${existing.title}")`
+          };
+        }
       }
       const exUrls = this.getTrackUrls(existing);
       const matchedUrl = exUrls.find((u) => candUrls.has(u));
@@ -1243,6 +1370,7 @@ class WedHubStore {
     const primaryUrl = normalizeMediaUrl(trackData.url || '');
     const normalizedObj = {
       title: (trackData.title || '').trim(),
+      artist: (trackData.artist || '').trim(),
       url: primaryUrl,
       youtubeUrl: normalizeMediaUrl(trackData.youtubeUrl || '') || (trackData.source === 'YouTube' ? primaryUrl : ''),
       spotifyUrl: normalizeMediaUrl(trackData.spotifyUrl || '') || (trackData.source === 'Spotify' ? primaryUrl : ''),

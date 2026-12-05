@@ -331,9 +331,16 @@ export function bindCouplePortalManagerEvents() {
 
   document.querySelectorAll('.copy-portal-link-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const link = `${window.location.origin}/#couple/${btn.dataset.slug} (PIN: ${btn.dataset.pin})`;
+      const hasPlainPin = btn.dataset.pin && btn.dataset.pin !== '****';
+      const link = hasPlainPin
+        ? `${window.location.origin}/#couple/${btn.dataset.slug} (PIN: ${btn.dataset.pin})`
+        : `${window.location.origin}/#couple/${btn.dataset.slug}`;
       navigator.clipboard?.writeText(link).catch(() => {});
-      store.toast(`Copied portal link & PIN (${btn.dataset.pin}).`);
+      store.toast(
+        hasPlainPin
+          ? `Copied portal link & PIN (${btn.dataset.pin}).`
+          : 'Copied portal link! Use the 4-digit PIN set when creating it.'
+      );
     });
   });
 }
@@ -590,9 +597,9 @@ export function bindCoupleViewEvents() {
 
   document.getElementById('couple-pin-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const ok = await store.unlockCouplePortal(portal.slug, document.getElementById('couple-pin-input').value);
-    if (!ok) {
-      store.toast('Incorrect PIN.');
+    const res = await store.unlockCouplePortal(portal.slug, document.getElementById('couple-pin-input').value);
+    if (!res?.ok) {
+      store.toast(res?.error || 'Incorrect PIN.');
     }
   });
 

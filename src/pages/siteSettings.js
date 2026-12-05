@@ -16,14 +16,6 @@ export function renderSiteSettingsPage() {
   }
 
   const cfg = store.state.siteConfig;
-  const pricing = {
-    individual_free: '$0 / mo',
-    individual_paid: '$14 / mo',
-    studio_trial: 'Free 14 days, then $39 / mo',
-    studio_paid: '$39 / mo',
-    ...(cfg.planPricing || {})
-  };
-  const coupons = cfg.coupons || [];
   const activeLogo = draftLogoUrl || cfg.customLogoUrl || './assets/logo-black-trimmed.png';
 
   return `
@@ -107,65 +99,6 @@ export function renderSiteSettingsPage() {
           </div>
         </form>
       </div>
-
-      <div class="card-surface" style="margin-top:18px;">
-        <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">Plan Pricing &amp; Beta Coupons</h3>
-        <form id="pricing-form" style="margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid var(--line-soft);">
-          <div class="grid-3" style="gap:10px;">
-            <div class="field-group" style="margin:0;">
-              <label class="field-label">Individual (Pro) Price</label>
-              <input class="field-input" id="prc-ind-pro" value="${escapeHtml(pricing.individual_paid)}" placeholder="e.g. ₹499 / mo" />
-            </div>
-            <div class="field-group" style="margin:0;">
-              <label class="field-label">Studio (Trial) Label</label>
-              <input class="field-input" id="prc-stu-trial" value="${escapeHtml(pricing.studio_trial)}" placeholder="Free 14 days..." />
-            </div>
-            <div class="field-group" style="margin:0;">
-              <label class="field-label">Studio (Pro) Price</label>
-              <input class="field-input" id="prc-stu-pro" value="${escapeHtml(pricing.studio_paid)}" placeholder="e.g. ₹1,499 / mo" />
-            </div>
-          </div>
-          <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-            <button type="submit" class="btn-pill-outline btn-sm">Save Plan Pricing</button>
-          </div>
-        </form>
-
-        <div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">Invite &amp; Beta Coupon Codes</div>
-        <form id="add-coupon-form" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
-          <input class="field-input" id="cpn-code" placeholder="Code (e.g. BETA100)" style="flex:1;min-width:130px;text-transform:uppercase;" required />
-          <select class="field-select" id="cpn-plan" style="width:auto;">
-            <option value="studio_paid">Unlocks Studio (Pro)</option>
-            <option value="individual_paid">Unlocks Individual (Pro)</option>
-          </select>
-          <input class="field-input" id="cpn-label" placeholder="Note (e.g. Friends Testing)" style="flex:1.2;min-width:160px;" />
-          <button type="submit" class="btn-pill-dark btn-sm">+ Add Coupon</button>
-        </form>
-
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          ${
-            coupons.length === 0
-              ? `<div style="font-size:12.5px;color:var(--ink-soft);">No coupons created yet. Add one above for your team or friends.</div>`
-              : coupons
-                  .map(
-                    (c) => `
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);flex-wrap:wrap;">
-                    <div>
-                      <strong style="font-size:13.5px;letter-spacing:0.04em;">${escapeHtml(c.code)}</strong>
-                      <span class="mini-tag" style="margin-left:6px;">${c.plan === 'individual_paid' ? 'Individual Pro' : 'Studio Pro'}</span>
-                      <span class="mini-tag" style="${c.active === false ? 'color:var(--danger);' : 'color:var(--success);'}">${c.active === false ? 'Paused' : 'Active'}</span>
-                      ${c.label ? `<div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(c.label)}</div>` : ''}
-                    </div>
-                    <div style="display:flex;gap:6px;">
-                      <button type="button" class="btn-pill-outline btn-sm toggle-coupon-btn" data-code="${escapeHtml(c.code)}">${c.active === false ? 'Enable' : 'Pause'}</button>
-                      <button type="button" class="btn-pill-outline btn-sm remove-coupon-btn" data-code="${escapeHtml(c.code)}" style="color:var(--danger);">Remove</button>
-                    </div>
-                  </div>
-                `
-                  )
-                  .join('')
-          }
-        </div>
-      </div>
     </div>
   `;
 }
@@ -213,59 +146,15 @@ export function bindSiteSettingsEvents() {
     store.updateSiteConfig(patch);
   });
 
-  document.getElementById('reset-workspace-btn')?.addEventListener('click', () => {
-    if (!window.confirm('Clear local browser cache and sign out? Your Supabase database records will stay intact.')) {
+  document.getElementById('reset-workspace-btn')?.addEventListener('click', async () => {
+    const confirmation = window.prompt(
+      'PLATFORM ADMIN ONLY: Type CONFIRM_RESET_ALL_DATA to wipe all studio workspaces, clients, couples, playlists, and usage logs (curated tracks & site settings are preserved):'
+    );
+    if (confirmation !== 'CONFIRM_RESET_ALL_DATA') {
+      if (confirmation !== null) store.toast('Reset cancelled — confirmation did not match.');
       return;
     }
     draftLogoUrl = '';
-    store.resetAllData();
-  });
-
-  document.getElementById('pricing-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    store.updateSiteConfig({
-      planPricing: {
-        ...(store.state.siteConfig.planPricing || {}),
-        individual_free: '$0 / mo',
-        individual_paid: document.getElementById('prc-ind-pro').value.trim() || '$14 / mo',
-        studio_trial: document.getElementById('prc-stu-trial').value.trim() || 'Free 14 days, then $39 / mo',
-        studio_paid: document.getElementById('prc-stu-pro').value.trim() || '$39 / mo'
-      }
-    });
-  });
-
-  document.getElementById('add-coupon-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const code = document.getElementById('cpn-code').value.trim().toUpperCase().replace(/\s+/g, '');
-    if (!code) return;
-    const plan = document.getElementById('cpn-plan').value;
-    const label = document.getElementById('cpn-label').value.trim();
-    const existing = store.state.siteConfig.coupons || [];
-    if (existing.some((c) => c.code.toUpperCase() === code)) {
-      store.toast(`Coupon "${code}" already exists.`);
-      return;
-    }
-    store.updateSiteConfig({
-      coupons: [{ code, plan, label, active: true }, ...existing]
-    });
-    e.target.reset();
-  });
-
-  document.querySelectorAll('.toggle-coupon-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const code = btn.dataset.code;
-      const next = (store.state.siteConfig.coupons || []).map((c) =>
-        c.code === code ? { ...c, active: c.active === false } : c
-      );
-      store.updateSiteConfig({ coupons: next });
-    });
-  });
-
-  document.querySelectorAll('.remove-coupon-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const code = btn.dataset.code;
-      const next = (store.state.siteConfig.coupons || []).filter((c) => c.code !== code);
-      store.updateSiteConfig({ coupons: next });
-    });
+    await store.resetAllData(confirmation);
   });
 }

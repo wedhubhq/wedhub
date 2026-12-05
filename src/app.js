@@ -420,9 +420,18 @@ render(store.state);
 store.init();
 
 const urlParams = new URLSearchParams(window.location.search);
-const invitedEmailParam = urlParams.get('invite') || urlParams.get('email') || '';
+const inviteParam = urlParams.get('invite') || '';
+const legacyEmailParam = urlParams.get('email') || '';
 const isStaffParam = urlParams.get('staff') === '1';
 
-if ((isStaffParam || invitedEmailParam) && !store.state.isAuthenticated) {
-  openSignInModal({ staffMode: isStaffParam, initialEmail: invitedEmailParam });
+const isLegacyEmailInvite = inviteParam.includes('@');
+const inviteToken = inviteParam && !isLegacyEmailInvite ? inviteParam : '';
+const initialEmail = isLegacyEmailInvite ? inviteParam : legacyEmailParam;
+
+if (inviteToken) {
+  store.setPendingInviteToken(inviteToken);
+}
+
+if ((isStaffParam || inviteToken || initialEmail) && !store.state.isAuthenticated) {
+  openSignInModal({ staffMode: isStaffParam, initialEmail, inviteToken });
 }

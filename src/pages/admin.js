@@ -553,7 +553,7 @@ function renderTeamTab(curatorTeam, isAdmin) {
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="mini-tag">${m.role === 'wedhub_admin' ? 'WedHub Admin' : 'WedHub Team'}</span>
-              <button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}">${icons.copy} Invite Link</button>
+              <button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>
               ${
                 isAdmin && curatorTeam.length > 1
                   ? `<button type="button" class="btn-pill-outline btn-sm remove-curator-btn" data-id="${m.id}" style="color:var(--danger);">Remove</button>`
@@ -700,7 +700,7 @@ export function bindAdminEvents() {
         ...item,
         title: meta.title || item.title,
         artist: meta.artist || item.artist,
-        duration: meta.duration || item.duration || '3:30',
+        duration: meta.duration ?? item.duration ?? '',
         source: meta.source || item.source || 'Spotify',
         url: meta.url || item.url,
         genre: meta.genre || item.genre,
@@ -785,6 +785,10 @@ export function bindAdminEvents() {
     const base = snapshotSingleForm();
     store.toast('Fetching track details...');
     const meta = await fetchTrackMetadata(url);
+    if (meta.error) {
+      store.toast(meta.error);
+      return;
+    }
 
     singleDraft = {
       ...base,
@@ -792,8 +796,8 @@ export function bindAdminEvents() {
       source: meta.source || base.source || 'Spotify',
       url: meta.url || url,
       title: meta.title || base.title,
-      artist: meta.artist || base.artist,
-      duration: meta.duration || base.duration,
+      artist: meta.artist ?? base.artist,
+      duration: meta.duration ?? base.duration,
       genre: meta.genre || base.genre,
       era: meta.era || base.era,
       spotifyUrl: meta.source === 'Spotify' ? meta.url || url : base.spotifyUrl,
@@ -1036,9 +1040,9 @@ export function bindAdminEvents() {
     btn.addEventListener('click', () => store.removeTaxonomyItem(btn.dataset.taxKey, btn.dataset.taxVal));
   });
 
-  document.getElementById('invite-curator-form')?.addEventListener('submit', (e) => {
+  document.getElementById('invite-curator-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const res = store.inviteCuratorMember({
+    const res = await store.inviteCuratorMember({
       name: document.getElementById('cur-tm-name').value,
       email: document.getElementById('cur-tm-email').value,
       role: document.getElementById('cur-tm-role').value
@@ -1052,9 +1056,7 @@ export function bindAdminEvents() {
 
   document.querySelectorAll('.copy-cur-invite-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const url = store.getInviteUrl(btn.dataset.email, true);
-      navigator.clipboard?.writeText(url).catch(() => {});
-      store.toast(`Copied invite link for ${btn.dataset.email}.`);
+      store.copyMemberInviteLink(btn.dataset.email, btn.dataset.role || 'wedhub_team', true);
     });
   });
 

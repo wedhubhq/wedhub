@@ -13,6 +13,9 @@ export function normalizeMediaUrl(raw = '') {
   if (!trimmed) return '';
   try {
     const u = new URL(trimmed);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+      return '';
+    }
     if (u.hostname === 'music.youtube.com') {
       u.hostname = 'www.youtube.com';
     }
@@ -30,7 +33,7 @@ export function normalizeMediaUrl(raw = '') {
     }
     return u.toString().replace(/\/+$/, '');
   } catch {
-    return trimmed;
+    return '';
   }
 }
 
@@ -116,10 +119,24 @@ function cleanTitleForSearch(raw = '') {
 
 export async function fetchTrackMetadata(rawUrl) {
   const url = normalizeMediaUrl(rawUrl);
+  if (!url) {
+    return {
+      source: 'Spotify',
+      url: '',
+      title: '',
+      artist: null,
+      duration: null,
+      year: '',
+      genre: '',
+      era: '2020s',
+      lengthBucket: '3:00 - 3:45',
+      error: 'Please enter a valid http(s) URL.'
+    };
+  }
   const source = detectPlatform(url);
   let title = '';
-  let artist = '';
-  let duration = '';
+  let artist = null;
+  let duration = null;
   let year = '';
   let genre = '';
   let edgeEra = '';
@@ -130,19 +147,33 @@ export async function fetchTrackMetadata(rawUrl) {
       body: { url }
     });
     if (!error && data && data.kind === 'single' && data.title) {
-      duration = data.duration || '';
+      duration = data.duration || null;
       genre = data.genre || '';
       edgeEra = data.era || '2020s';
       return {
         source: data.source || source,
         url: data.url || url,
         title: data.title,
-        artist: data.artist || '',
+        artist: data.artist || null,
         duration,
         year: '',
         genre,
         era: edgeEra,
-        lengthBucket: computeLengthBucket(duration)
+        lengthBucket: computeLengthBucket(duration || '')
+      };
+    }
+    if (data?.error) {
+      return {
+        source,
+        url,
+        title: '',
+        artist: null,
+        duration: null,
+        year: '',
+        genre: '',
+        era: '2020s',
+        lengthBucket: '3:00 - 3:45',
+        error: data.error
       };
     }
   } catch {
@@ -158,11 +189,11 @@ export async function fetchTrackMetadata(rawUrl) {
         const rawTitle = data.title || '';
         if (rawTitle.includes(' - ')) {
           const [a, b] = rawTitle.split(' - ');
-          artist = data.author_name || a.trim();
+          artist = data.author_name || a.trim() || null;
           title = b.trim();
         } else {
           title = rawTitle;
-          artist = data.author_name || '';
+          artist = data.author_name || null;
         }
       }
     }
@@ -188,7 +219,7 @@ export async function fetchTrackMetadata(rawUrl) {
         const itunesData = await itunesRes.json();
         const hit = itunesData.results?.[0];
         if (hit) {
-          if (hit.trackTimeMillis) duration = formatMs(hit.trackTimeMillis);
+          if (hit.trackTimeMillis) duration = formatMs(hit.trackTimeMillis) || null;
           if (
             hit.artistName &&
             (!artist ||
@@ -211,12 +242,12 @@ export async function fetchTrackMetadata(rawUrl) {
     source,
     url,
     title,
-    artist,
-    duration,
+    artist: artist || null,
+    duration: duration || null,
     year,
     genre,
     era: yearToEra(year),
-    lengthBucket: computeLengthBucket(duration)
+    lengthBucket: computeLengthBucket(duration || '')
   };
 }
 

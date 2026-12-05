@@ -1,5 +1,5 @@
 import { DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES } from '../data/seed.js';
-import { supabase } from './supabaseClient.js';
+import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
 export function genUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -142,16 +142,22 @@ export async function fetchGlobalConfig() {
     .eq('id', 'global')
     .maybeSingle();
   if (error || !data) return null;
+  const rawCfg = { ...(data.site_config || {}) };
+  delete rawCfg.coupons;
+  delete rawCfg.planPricing;
   return {
-    siteConfig: { ...DEFAULT_SITE_CONFIG, ...(data.site_config || {}) },
+    siteConfig: { ...DEFAULT_SITE_CONFIG, ...rawCfg },
     taxonomies: { ...DEFAULT_TAXONOMIES, ...(data.taxonomies || {}) }
   };
 }
 
 export async function upsertGlobalConfig(siteConfig, taxonomies) {
+  const cleanCfg = { ...(siteConfig || {}) };
+  delete cleanCfg.coupons;
+  delete cleanCfg.planPricing;
   return supabase.from('app_config').upsert({
     id: 'global',
-    site_config: siteConfig,
+    site_config: cleanCfg,
     taxonomies,
     updated_at: new Date().toISOString()
   });
@@ -175,14 +181,64 @@ async function fetchProfileWithRetry(userId) {
   return { profile: null, error: lastError || rpcRes.error || new Error('Profile row missing in public.profiles') };
 }
 
-export async function fetchUserBundle(session) {
+export async function acceptInviteTokenRpc(token) {
+  if (!token) return { error: 'Missing invite token.' };
+  const { data, error } = await supabase.rpc('accept_invite', { p_token: String(token).trim() });
+  if (error) return { error: error.message };
+  return data || { ok: true };
+}
+
+export async function completeOnboardingRpc(payload) {
+  const { data, error } = await supabase.rpc('complete_user_onboarding', payload);
+  if (error) return { error: error.message };
+  return data || { ok: true };
+}
+
+export async function getTrackHistoryRpc(trackId, clientId) {
+  if (!isUuid(trackId) || !isUuid(clientId)) return null;
+  const { data, error } = await supabase.rpc('get_track_history', {
+    p_track_id: trackId,
+    p_client_id: clientId
+  });
+  if (error) return null;
+  return data || null;
+}
+
+export async function uploadStudioLogoDataUrl(dataUrl, workspaceId) {
+  if (!dataUrl || !dataUrl.startsWith('data:') || !isUuid(workspaceId)) return dataUrl;
+  try {
+    const res = await fetch(dataUrl);
+    const blob = await res.blob();
+    const ext = blob.type.includes('png') ? 'png' : 'jpg';
+    const path = `${workspaceId}/logo-${genUuid()}.${ext}`;
+    const { error } = await supabase.storage
+      .from('studio-logos')
+      .upload(path, blob, { contentType: blob.type, upsert: true });
+    if (error) return { error: error.message };
+    const { data } = supabase.storage.from('studio-logos').getPublicUrl(path);
+    return { url: data?.publicUrl || dataUrl };
+  } catch (err) {
+    return { error: String(err) };
+  }
+}
+
+export async function fetchUserBundle(session, pendingInviteToken = '') {
   const authUser = session?.user;
   if (!authUser) return { error: 'Missing authenticated user session.' };
 
-  try {
-    await supabase.rpc('sync_my_pending_invites');
-  } catch {
-    // Optional if SQL migration not yet run
+  let inviteResult = null;
+  if (pendingInviteToken) {
+    try {
+      inviteResult = await acceptInviteTokenRpc(pendingInviteToken);
+    } catch {
+      // Handled gracefully below
+    }
+  } else {
+    try {
+      await supabase.rpc('sync_my_pending_invites');
+    } catch {
+      // Optional if SQL migration not yet run
+    }
   }
 
   const { profile, error: profileErr } = await fetchProfileWithRetry(authUser.id);
@@ -204,6 +260,7 @@ export async function fetchUserBundle(session) {
     usageRes,
     portalsRes,
     studioRes,
+    invitesRes,
     curatorRes,
     cfg
   ] = await Promise.all([
@@ -217,6 +274,7 @@ export async function fetchUserBundle(session) {
     wsId ? supabase.from('usage_history').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     wsId ? supabase.from('couple_portals').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     wsId ? supabase.from('studio_members').select('*').eq('workspace_id', wsId).order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
+    wsId || isCurator ? supabase.from('invites').select('id, token, invited_email, role, accepted_at, expires_at').order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     isCurator ? supabase.from('curator_team').select('*').order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
     fetchGlobalConfig()
   ]);
@@ -240,12 +298,26 @@ export async function fetchUserBundle(session) {
       })
   }));
 
+  const inviteTokensByEmail = new Map();
+  (invitesRes.data || []).forEach((inv) => {
+    const em = String(inv.invited_email || '').toLowerCase();
+    if (em && !inv.accepted_at && !inviteTokensByEmail.has(em)) {
+      inviteTokensByEmail.set(em, inv.token);
+    }
+  });
+
   const team = (studioRes.data || []).map((m) => ({
     id: m.id,
     name: m.name,
     email: m.email,
     role: m.role === 'studio_admin' ? 'Studio Admin' : 'Studio Editor',
-    status: m.status || 'Active'
+    status: m.status || 'Active',
+    inviteToken: inviteTokensByEmail.get(String(m.email || '').toLowerCase()) || ''
+  }));
+
+  const curatorTeam = (curatorRes.data || []).map((m) => ({
+    ...m,
+    inviteToken: inviteTokensByEmail.get(String(m.email || '').toLowerCase()) || ''
   }));
 
   const playlists = (plRes.data || []).map((row) => ({
@@ -254,6 +326,7 @@ export async function fetchUserBundle(session) {
   }));
 
   return {
+    inviteResult,
     workspace: wsRes.data,
     config: cfg,
     profile: {
@@ -261,13 +334,17 @@ export async function fetchUserBundle(session) {
       email: profile.email || authUser.email || '',
       phone: profile.phone || '',
       agency: profile.agency || wsRes.data?.name || '',
+      studioLogoUrl: wsRes.data?.logo_url || '',
       role: profile.role || 'individual_editor',
       plan: wsRes.data?.plan || profile.plan || 'individual_free',
       avatar: profile.avatar || { type: 'character', value: 'char-director' },
       billing: wsRes.data?.billing || {
-        cardLast4: '4242',
-        nextBillingDate: '2026-12-11',
-        status: profile.plan === 'studio_paid' ? 'Studio Pro Active' : 'Free Plan'
+        status:
+          profile.plan === 'studio_paid'
+            ? 'Studio Pro Active'
+            : profile.plan === 'studio_trial'
+            ? 'Trial Active'
+            : 'Free Plan'
       }
     },
     needsOnboarding: Boolean(profile.needs_onboarding),
@@ -277,7 +354,7 @@ export async function fetchUserBundle(session) {
     likedTrackIds: (likedRes.data || []).map((l) => l.track_id),
     clients,
     team,
-    curatorTeam: curatorRes.data || [],
+    curatorTeam,
     usageHistory: (usageRes.data || []).map((u) => dbToUsage(u, tracks)),
     couplePortals: (portalsRes.data || []).map((p) => dbToPortal(p, clients))
   };
@@ -301,22 +378,38 @@ export async function uploadThumbnailDataUrl(dataUrl, prefix = 'cover') {
   }
 }
 
+async function invokeCouplePortalEdge(payload) {
+  if (!isSupabaseConfigured) return { error: 'Supabase not configured' };
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/couple-portal`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: SUPABASE_PUBLISHABLE_KEY,
+      Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+    },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({}));
+  return { ...data, status: res.status };
+}
+
 export async function fetchPublicCoupleHeader(slug) {
-  const { data } = await supabase.rpc('get_couple_portal_header', { p_slug: slug });
-  return data || null;
+  const data = await invokeCouplePortalEdge({ action: 'header', slug });
+  return data?.portal || null;
 }
 
 export async function unlockPublicCoupleRpc(slug, pin) {
-  const { data } = await supabase.rpc('unlock_couple_portal', { p_slug: slug, p_pin: pin });
+  const data = await invokeCouplePortalEdge({ action: 'unlock', slug, pin });
   return data || { ok: false };
 }
 
-export async function mutatePublicCoupleRpc(slug, pin, action, payload) {
-  const { data } = await supabase.rpc('couple_portal_mutate', {
-    p_slug: slug,
-    p_pin: pin,
-    p_action: action,
-    p_payload: payload
+export async function mutatePublicCoupleRpc(slug, pin, mutation, payload) {
+  const data = await invokeCouplePortalEdge({
+    action: 'mutate',
+    slug,
+    pin,
+    mutation,
+    payload
   });
   return data || {};
 }

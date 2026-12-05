@@ -47,20 +47,29 @@ function mountModal(html, { blurLanding = false, dark = false, wide = false } = 
   });
 }
 
-export function openSignInModal({ staffMode = false, initialEmail = '' } = {}) {
+export function openSignInModal({ staffMode = false, initialEmail = '', inviteToken = '' } = {}) {
   let otpSent = false;
   let sending = false;
   let typedEmail = initialEmail || (staffMode ? 'wedhubhq@gmail.com' : '');
+  if (inviteToken) {
+    store.setPendingInviteToken(inviteToken);
+  }
 
   const renderInner = () => {
     mountModal(
       `
       <div style="text-align:center;margin-bottom:20px;">
         <h2 style="margin:0;font-size:22px;font-weight:700;letter-spacing:-0.02em;">
-          ${staffMode ? 'WedHub Team Sign In' : 'Sign in to WedHub'}
+          ${staffMode ? 'WedHub Team Sign In' : inviteToken ? 'Accept Studio Invite' : 'Sign in to WedHub'}
         </h2>
         <p style="margin:6px 0 0;font-size:13px;opacity:0.75;">
-          ${staffMode ? 'Enter your invited WedHub team email for a login code.' : 'Enter your email to receive a one-time code or login link.'}
+          ${
+            inviteToken
+              ? 'Sign in with your invited email to join your team automatically.'
+              : staffMode
+              ? 'Enter your invited WedHub team email for a login code.'
+              : 'Enter your email to receive a one-time code or login link.'
+          }
         </p>
       </div>
 
@@ -173,12 +182,13 @@ export function openSignInModal({ staffMode = false, initialEmail = '' } = {}) {
 export function openAccountModal(initialTab = 'account') {
   let tab = initialTab;
   let draftAvatar = { ...(store.state.user.avatar || { type: 'character', value: 'char-director' }) };
-  let couponPromptPlan = '';
+  let draftStudioLogo = store.state.user.studioLogoUrl || '';
 
   const render = () => {
     const { user } = store.state;
     const plan = store.getPlan();
     const plans = store.getAllPlans();
+    const canEditStudioLogo = user.role === 'studio_admin' || user.role === 'individual_editor' || store.isWedHubAdmin();
 
     mountModal(
       `
@@ -243,6 +253,25 @@ export function openAccountModal(initialTab = 'account') {
             <label class="field-label">Current Plan</label>
             <input class="field-input" value="${escapeHtml(plan.name)}" disabled />
           </div>
+          ${
+            canEditStudioLogo
+              ? `
+            <div class="field-group">
+              <label class="field-label">Studio Logo</label>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+                ${
+                  draftStudioLogo
+                    ? `<img src="${escapeHtml(draftStudioLogo)}" alt="Studio logo" style="height:36px;width:36px;object-fit:cover;border-radius:8px;border:1px solid var(--line-soft);" />`
+                    : `<span style="font-size:12px;color:var(--ink-soft);">No studio logo uploaded</span>`
+                }
+                <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
+                  Upload Studio Logo
+                  <input type="file" id="acc-studio-logo-upload" accept="image/*" style="display:none;" />
+                </label>
+              </div>
+            </div>`
+              : ''
+          }
           <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
             <button type="submit" class="btn-pill-dark">Save Changes</button>
           </div>
@@ -253,45 +282,28 @@ export function openAccountModal(initialTab = 'account') {
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
             <div>
               <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);">Active Plan</div>
-              <div style="font-size:17px;font-weight:700;margin-top:2px;">${escapeHtml(plan.name)} — ${escapeHtml(plan.price)}</div>
+              <div style="font-size:17px;font-weight:700;margin-top:2px;">${escapeHtml(plan.name)}</div>
               <div style="font-size:12.5px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(plan.summary)}</div>
             </div>
             <span class="mini-tag">${escapeHtml(user.billing?.status || plan.shortLabel)}</span>
           </div>
         </div>
 
-        <div class="card-surface" id="coupon-redeem-box" style="margin-bottom:14px;${couponPromptPlan ? 'border-color:#14161b;background:rgba(255,255,255,0.88);' : ''}">
-          <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">
-            ${couponPromptPlan ? `Unlock ${escapeHtml(couponPromptPlan)} with a Beta Coupon` : 'Have a Team or Beta Coupon Code?'}
-          </div>
-          <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">
-            Online card &amp; UPI checkout is launching soon. Enter your WedHub beta coupon code to unlock Pro features immediately.
-          </div>
-          <form id="coupon-redeem-form" style="display:flex;gap:8px;flex-wrap:wrap;">
-            <input class="field-input" id="coupon-code-input" placeholder="Enter coupon code (e.g. VEDHASFNDS001)" style="flex:1;min-width:180px;text-transform:uppercase;" required />
-            <button type="submit" class="btn-pill-dark btn-sm">Apply Coupon</button>
-          </form>
-        </div>
-
         <div style="display:flex;flex-direction:column;gap:10px;">
           ${Object.values(plans)
             .map((p) => {
               const isActive = user.plan === p.id;
-              const isPaidTier = p.id === 'individual_paid' || p.id === 'studio_paid';
               return `
             <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:#14161b;background:rgba(255,255,255,0.85);' : ''}">
               <div>
-                <div style="font-weight:700;font-size:14px;">${escapeHtml(p.name)} <span style="font-weight:500;color:var(--ink-soft);font-size:12px;">(${escapeHtml(p.price)})</span></div>
+                <div style="font-weight:700;font-size:14px;">${escapeHtml(p.name)}</div>
                 <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(p.summary)}</div>
               </div>
               <div style="display:flex;gap:6px;flex-shrink:0;">
                 ${
                   isActive
                     ? `<button type="button" class="btn-pill-outline btn-sm" disabled>Active</button>`
-                    : isPaidTier
-                    ? `<button type="button" class="btn-pill-dark btn-sm buy-pro-btn" data-plan-name="${escapeHtml(p.name)}">Buy Pro</button>
-                       ${store.isWedHubAdmin() ? `<button type="button" class="btn-pill-outline btn-sm switch-plan-btn" data-plan="${p.id}" title="Admin preview switch">Test</button>` : ''}`
-                    : `<button type="button" class="btn-pill-outline btn-sm switch-plan-btn" data-plan="${p.id}">Select</button>`
+                    : `<button type="button" class="btn-pill-outline btn-sm" disabled>Coming Soon</button>`
                 }
               </div>
             </div>
@@ -333,6 +345,17 @@ export function openAccountModal(initialTab = 'account') {
       }
     });
 
+    document.getElementById('acc-studio-logo-upload')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        draftStudioLogo = await compressImageFile(file, 320, 0.85);
+        render();
+      } catch {
+        store.toast('Could not load studio logo.');
+      }
+    });
+
     document.getElementById('account-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       store.updateAccount({
@@ -340,37 +363,10 @@ export function openAccountModal(initialTab = 'account') {
         phone: document.getElementById('acc-phone').value.trim(),
         email: document.getElementById('acc-email').value.trim(),
         agency: document.getElementById('acc-agency').value.trim(),
-        avatar: draftAvatar
+        avatar: draftAvatar,
+        studioLogoUrl: draftStudioLogo
       });
       closeModal();
-    });
-    document.querySelectorAll('.switch-plan-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        store.switchPlanAndRole(btn.dataset.plan, store.state.user.role);
-        render();
-      });
-    });
-
-    document.querySelectorAll('.buy-pro-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        couponPromptPlan = btn.dataset.planName || 'Pro';
-        render();
-        requestAnimationFrame(() => {
-          document.getElementById('coupon-code-input')?.focus();
-        });
-      });
-    });
-
-    document.getElementById('coupon-redeem-form')?.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const code = document.getElementById('coupon-code-input')?.value || '';
-      const res = store.redeemCoupon(code);
-      if (res?.error) {
-        store.toast(res.error);
-        return;
-      }
-      couponPromptPlan = '';
-      render();
     });
   };
 
@@ -397,6 +393,19 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
   let selectedClientId = presetClient?.clientId || store.state.clients[0]?.id || '';
   let selectedCoupleId = presetClient?.coupleId || store.state.clients[0]?.couples[0]?.id || '';
   let loggedEntry = null;
+  let serverHistory = null;
+  let serverHistoryKey = '';
+
+  const loadServerHistory = async (clientId) => {
+    const key = `${track.id}:${clientId}`;
+    if (!clientId || serverHistoryKey === key) return;
+    serverHistoryKey = key;
+    const res = await store.fetchServerTrackHistory(track.id, clientId);
+    if (res && serverHistoryKey === key) {
+      serverHistory = res;
+      if (document.getElementById('use-track-form')) render();
+    }
+  };
 
   const render = () => {
     const clients = store.state.clients;
@@ -407,11 +416,27 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
       selectedCoupleId = couples[0]?.id || '';
     }
 
-    const clientUsages = selectedClientId
-      ? store.getClientUsageForTrack(track, selectedClientId)
-      : [];
+    if (selectedClientId && serverHistoryKey !== `${track.id}:${selectedClientId}`) {
+      loadServerHistory(selectedClientId);
+    }
+
+    const clientUsages =
+      serverHistory && serverHistoryKey === `${track.id}:${selectedClientId}` && Array.isArray(serverHistory.usages) && serverHistory.usages.length > 0
+        ? serverHistory.usages
+        : selectedClientId
+        ? store.getClientUsageForTrack(track, selectedClientId)
+        : [];
     const allUsages = store.getClientUsageForTrack(track);
-    const recentMatch = clientUsages.find((u) => store.isRecentRepeat(u.usedAt).isRecent);
+    const latestMatch = clientUsages[0] || null;
+    const repeatEval = latestMatch ? store.isRecentRepeat(latestMatch.usedAt) : null;
+    const effectiveStatus =
+      serverHistory && serverHistoryKey === `${track.id}:${selectedClientId}` && serverHistory.status
+        ? serverHistory.status
+        : repeatEval?.status || 'green';
+    const effectiveDays =
+      serverHistory && serverHistoryKey === `${track.id}:${selectedClientId}` && serverHistory.days_ago !== null && serverHistory.days_ago !== undefined
+        ? serverHistory.days_ago
+        : repeatEval?.daysAgo;
     const limits = store.getLimits();
 
     const ytLink = track.youtubeUrl || (track.source === 'YouTube' ? track.url : '');
@@ -458,25 +483,36 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
           ${
             !limits.repeatAvoidance
               ? ''
-              : recentMatch
+              : latestMatch && effectiveStatus === 'red'
+              ? `
+            <div class="alert-banner alert-banner--warn" style="margin-bottom:14px;border-color:var(--danger);background:rgba(217,45,32,0.08);">
+              <div style="display:flex;gap:10px;align-items:flex-start;">
+                <span style="margin-top:2px;color:var(--danger);">${icons.warn}</span>
+                <div>
+                  <strong style="color:var(--danger);">Red Alert · Used ${effectiveDays} days ago for ${escapeHtml(activeClient?.name || 'this client')}.</strong>
+                  <div style="font-size:12px;margin-top:2px;">Logged${latestMatch.coupleNames ? ` for ${escapeHtml(latestMatch.coupleNames)}` : ''} on ${escapeHtml(latestMatch.usedAt)} (${escapeHtml(latestMatch.event)}).</div>
+                </div>
+              </div>
+            </div>`
+              : latestMatch && effectiveStatus === 'amber'
               ? `
             <div class="alert-banner alert-banner--warn" style="margin-bottom:14px;">
               <div style="display:flex;gap:10px;align-items:flex-start;">
                 <span style="margin-top:2px;">${icons.warn}</span>
                 <div>
-                  <strong>Used recently (${store.isRecentRepeat(recentMatch.usedAt).daysAgo} days ago) for ${escapeHtml(activeClient?.name || 'this client')}.</strong>
-                  <div style="font-size:12px;margin-top:2px;">Logged by ${escapeHtml(recentMatch.usedBy)} on ${escapeHtml(recentMatch.usedAt)} (${escapeHtml(recentMatch.event)}).</div>
+                  <strong>Amber Notice · Used ${effectiveDays} days ago for ${escapeHtml(activeClient?.name || 'this client')}.</strong>
+                  <div style="font-size:12px;margin-top:2px;">Logged on ${escapeHtml(latestMatch.usedAt)} (${escapeHtml(latestMatch.event)}).</div>
                 </div>
               </div>
             </div>`
               : clientUsages.length > 0
               ? `
-            <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
-              <div>Previously used ${clientUsages.length} time(s) for <strong>${escapeHtml(activeClient?.name)}</strong>.</div>
+            <div class="alert-banner alert-banner--success" style="margin-bottom:14px;">
+              <div><strong>Green · Safe to reuse</strong> — last used ${effectiveDays ?? '90+'} days ago (${clientUsages.length} past log${clientUsages.length > 1 ? 's' : ''}) for <strong>${escapeHtml(activeClient?.name)}</strong>.</div>
             </div>`
               : `
             <div class="alert-banner alert-banner--success" style="margin-bottom:14px;">
-              <div>Not used before for <strong>${escapeHtml(activeClient?.name || 'this client')}</strong>.</div>
+              <div><strong>Green</strong> — Not used before for <strong>${escapeHtml(activeClient?.name || 'this client')}</strong>.</div>
             </div>`
           }
 
@@ -487,15 +523,19 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
               <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);margin-bottom:6px;">
                 Previous Uses (${allUsages.length})
               </div>
-              <div style="display:flex;flex-direction:column;gap:6px;max-height:120px;overflow-y:auto;">
+              <div style="display:flex;flex-direction:column;gap:6px;max-height:130px;overflow-y:auto;">
                 ${allUsages
                   .map((u) => {
                     const cl = clients.find((c) => c.id === u.clientId);
                     const cp = cl?.couples.find((x) => x.id === u.coupleId);
                     return `
-                      <div style="font-size:12px;display:flex;justify-content:space-between;gap:8px;padding-bottom:5px;border-bottom:1px solid rgba(22,24,29,0.08);">
-                        <div><strong>${escapeHtml(cl?.name || 'Client')}</strong>${cp ? ` · ${escapeHtml(cp.names)}` : ''} <span style="color:var(--ink-soft);">(${escapeHtml(u.event)})</span></div>
-                        <div style="white-space:nowrap;color:var(--ink-muted);">${escapeHtml(u.usedAt)}</div>
+                      <div style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding-bottom:5px;border-bottom:1px solid rgba(22,24,29,0.08);">
+                        <div><strong>${escapeHtml(cl?.name || 'Client')}</strong>${cp ? ` · ${escapeHtml(cp.names)}` : ''} <span style="color:var(--ink-soft);">(${escapeHtml(u.event)}${u.filmNote ? ` — ${escapeHtml(u.filmNote)}` : ''})</span></div>
+                        <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
+                          <span style="color:var(--ink-muted);">${escapeHtml(u.usedAt)}</span>
+                          <button type="button" class="btn-pill-outline btn-sm edit-usage-btn" data-usage-id="${u.id}" data-note="${escapeHtml(u.filmNote || '')}" style="padding:2px 6px;font-size:10.5px;">Edit</button>
+                          <button type="button" class="btn-pill-outline btn-sm delete-usage-btn" data-usage-id="${u.id}" style="padding:2px 6px;font-size:10.5px;color:var(--danger);">Delete</button>
+                        </div>
                       </div>
                     `;
                   })
@@ -577,7 +617,24 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
         event: document.getElementById('use-event-select')?.value,
         filmNote: document.getElementById('use-note-input')?.value
       });
+      serverHistoryKey = '';
       render();
+    });
+    document.querySelectorAll('.edit-usage-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextNote = window.prompt('Update film note:', btn.dataset.note || '');
+        if (nextNote === null) return;
+        store.updateUsageLog(btn.dataset.usageId, { filmNote: nextNote.trim() });
+        serverHistoryKey = '';
+        render();
+      });
+    });
+    document.querySelectorAll('.delete-usage-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.deleteUsageLog(btn.dataset.usageId);
+        serverHistoryKey = '';
+        render();
+      });
     });
     document.querySelectorAll('.copy-link-btn').forEach((btn) => {
       btn.addEventListener('click', () => {

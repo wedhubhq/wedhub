@@ -63,7 +63,7 @@ export function renderStudioPage() {
                         </div>
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                           <span class="mini-tag">${escapeHtml(m.role)}</span>
-                          <button type="button" class="btn-pill-outline btn-sm copy-tm-invite-btn" data-email="${escapeHtml(m.email)}">${icons.copy} Invite Link</button>
+                          <button type="button" class="btn-pill-outline btn-sm copy-tm-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>
                           ${isStudioAdmin ? `<button type="button" class="btn-pill-outline btn-sm remove-tm-btn" data-id="${m.id}" style="color:var(--danger);">Remove</button>` : ''}
                         </div>
                       </div>
@@ -176,9 +176,9 @@ export function bindStudioEvents() {
     btn.addEventListener('click', () => openAccountModal('billing'));
   });
 
-  document.getElementById('invite-team-form')?.addEventListener('submit', (e) => {
+  document.getElementById('invite-team-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const res = store.inviteTeamMember({
+    const res = await store.inviteTeamMember({
       name: document.getElementById('tm-name').value,
       email: document.getElementById('tm-email').value,
       role: 'Studio Editor'
@@ -192,9 +192,8 @@ export function bindStudioEvents() {
 
   document.querySelectorAll('.copy-tm-invite-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const url = store.getInviteUrl(btn.dataset.email, false);
-      navigator.clipboard?.writeText(url).catch(() => {});
-      store.toast(`Copied invite link for ${btn.dataset.email}.`);
+      const dbRole = btn.dataset.role === 'Studio Admin' ? 'studio_admin' : 'studio_editor';
+      store.copyMemberInviteLink(btn.dataset.email, dbRole, false);
     });
   });
 

@@ -1,5 +1,8 @@
-// Supabase Edge Function: send-invite
-// Optional secret: RESEND_API_KEY (same re_... API key from Resend)
+// Supabase Edge Function: send-invite (verify_jwt = true)
+// Generates an opaque random invite token in public.invites (never putting email in URLs)
+// and emails the invite via Resend when RESEND_API_KEY is configured.
+
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -13,63 +16,178 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const resendKey = Deno.env.get('RESEND_API_KEY');
-    const { email, name, roleLabel, workspaceName, inviterName, inviteUrl } = await req.json();
+    const authHeader = req.headers.get('Authorization') || '';
+    const jwt = authHeader.replace(/^Bearer\s+/i, '').trim();
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
+    const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 
-    if (!email || !inviteUrl) {
-      return new Response(JSON.stringify({ sent: false, reason: 'Missing email or inviteUrl' }), {
+    if (!jwt || !supabaseUrl || !anonKey || !serviceKey) {
+      return new Response(JSON.stringify({ error: 'Authentication required' }), {
+        status: 401,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
     }
 
-    if (!resendKey) {
-      return new Response(
-        JSON.stringify({ sent: false, reason: 'RESEND_API_KEY not configured in Edge Function Secrets' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    const userClient = createClient(supabaseUrl, anonKey);
+    const { data: userData, error: userErr } = await userClient.auth.getUser(jwt);
+    if (userErr || !userData?.user) {
+      return new Response(JSON.stringify({ error: 'Invalid session' }), {
+        status: 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
     }
 
-    const html = `
-      <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#16181d;">
-        <h2 style="margin:0 0 12px;">You're invited to WedHub</h2>
-        <p style="font-size:15px;line-height:1.55;margin:0 0 16px;">
-          Hi ${name || 'there'},<br/><br/>
-          <strong>${inviterName || 'Your team'}</strong> invited you to join
-          <strong>${workspaceName || 'WedHub'}</strong> as <strong>${roleLabel || 'Team Member'}</strong>.
-        </p>
-        <p style="margin:0 0 22px;">
-          <a href="${inviteUrl}" style="display:inline-block;background:#14161b;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700;font-size:14px;">
-            Accept Invite &amp; Sign In →
-          </a>
-        </p>
-        <p style="font-size:12.5px;color:#4e5666;line-height:1.5;">
-          Sign in with <strong>${email}</strong> to automatically access your workspace.<br/>
-          Direct link: <a href="${inviteUrl}">${inviteUrl}</a>
-        </p>
-      </div>
-    `;
+    const admin = createClient(supabaseUrl, serviceKey);
+    const callerId = userData.user.id;
+    const { data: callerProfile } = await admin
+      .from('profiles')
+      .select('id, name, role, workspace_id, agency')
+      .eq('id', callerId)
+      .maybeSingle();
 
-    const res = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        from: 'WedHub <login@wedhubhq.com>',
-        to: [email],
-        subject: `You're invited to ${workspaceName || 'WedHub'}`,
-        html
+    if (!callerProfile) {
+      return new Response(JSON.stringify({ error: 'Profile not found' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    const body = await req.json();
+    const email = String(body?.email || '').trim().toLowerCase();
+    const name = String(body?.name || '').trim();
+    const requestedRole = String(body?.role || 'studio_editor');
+    const origin = String(body?.origin || 'https://wedhubhq.com').replace(/\/+$/, '');
+
+    const isPlatformAdmin = callerProfile.role === 'wedhub_admin';
+    const isStudioOwner = callerProfile.role === 'studio_admin';
+
+    if (!isPlatformAdmin && !isStudioOwner) {
+      return new Response(JSON.stringify({ error: 'Only Studio Owners or Platform Admins can send invites.' }), {
+        status: 403,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    let finalRole = 'studio_editor';
+    if (requestedRole === 'wedhub_admin' || requestedRole === 'wedhub_team') {
+      if (!isPlatformAdmin) {
+        return new Response(JSON.stringify({ error: 'Only Platform Admins can invite WedHub staff.' }), {
+          status: 403,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      }
+      finalRole = requestedRole;
+    } else if (requestedRole === 'studio_admin') {
+      finalRole = 'studio_admin';
+    }
+
+    if (!email || !email.includes('@')) {
+      return new Response(JSON.stringify({ error: 'Valid invite email required.' }), {
+        status: 400,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    const studioId = callerProfile.workspace_id;
+    const { data: inviteRow, error: invErr } = await admin
+      .from('invites')
+      .insert({
+        studio_id: studioId,
+        role: finalRole,
+        invited_name: name,
+        invited_email: email,
+        created_by: callerId
       })
-    });
+      .select('id, token')
+      .single();
 
-    const data = await res.json();
-    return new Response(JSON.stringify({ sent: res.ok, data }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' }
-    });
+    if (invErr || !inviteRow) {
+      return new Response(JSON.stringify({ error: invErr?.message || 'Failed to create invite.' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    // Keep track in studio_members or curator_team UI list cleanly
+    if (finalRole === 'wedhub_admin' || finalRole === 'wedhub_team') {
+      await admin.from('curator_team').upsert(
+        { name: name || email.split('@')[0], email, role: finalRole, status: 'Invited' },
+        { onConflict: 'email' }
+      );
+      await admin.from('platform_admins').upsert(
+        { email, role: finalRole },
+        { onConflict: 'email' }
+      );
+    } else {
+      await admin.from('studio_members').insert({
+        workspace_id: studioId,
+        name: name || email.split('@')[0],
+        email,
+        role: finalRole,
+        status: 'Invited'
+      });
+    }
+
+    // Opaque random token URL (never leaks email in URL)
+    const isStaff = finalRole === 'wedhub_admin' || finalRole === 'wedhub_team';
+    const inviteUrl = `${origin}/?${isStaff ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteRow.token)}`;
+
+    const resendKey = Deno.env.get('RESEND_API_KEY');
+    let sent = false;
+    if (resendKey) {
+      const workspaceName = callerProfile.agency || 'WedHub';
+      const roleLabel =
+        finalRole === 'wedhub_admin'
+          ? 'WedHub Admin'
+          : finalRole === 'wedhub_team'
+          ? 'WedHub Team'
+          : finalRole === 'studio_admin'
+          ? 'Studio Admin'
+          : 'Studio Editor';
+
+      const html = `
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#16181d;">
+          <h2 style="margin:0 0 12px;">You're invited to WedHub</h2>
+          <p style="font-size:15px;line-height:1.55;margin:0 0 16px;">
+            Hi ${name || 'there'},<br/><br/>
+            <strong>${callerProfile.name || 'Your team'}</strong> invited you to join
+            <strong>${workspaceName}</strong> as <strong>${roleLabel}</strong>.
+          </p>
+          <p style="margin:0 0 22px;">
+            <a href="${inviteUrl}" style="display:inline-block;background:#14161b;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700;font-size:14px;">
+              Accept Invite &amp; Sign In →
+            </a>
+          </p>
+          <p style="font-size:12.5px;color:#4e5666;line-height:1.5;">
+            Sign in with <strong>${email}</strong> to join automatically. This invite expires in 7 days.
+          </p>
+        </div>
+      `;
+
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          from: 'WedHub <login@wedhubhq.com>',
+          to: [email],
+          subject: `You're invited to ${workspaceName} on WedHub`,
+          html
+        })
+      });
+      sent = res.ok;
+    }
+
+    return new Response(
+      JSON.stringify({ ok: true, sent, token: inviteRow.token, inviteUrl }),
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+    );
   } catch (err) {
-    return new Response(JSON.stringify({ sent: false, reason: String(err) }), {
-      status: 200,
+    return new Response(JSON.stringify({ error: String(err) }), {
+      status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });
   }
