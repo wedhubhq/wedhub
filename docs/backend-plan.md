@@ -4,7 +4,7 @@
 > Branch: `backup/antigravity` (never touch `main`, `backup/mvp-v1-2026-12-05`, or `v1.0-mvp-backup`)
 
 ## 1. Current Audit Summary
-- **Live Hosting & DB:** Vercel serves static ES6 modules from `main` -> `wedhubhq.com`; Supabase Mumbai project `ykydevkykmusjultutcm` holds `tracks` (existing user tracks), `prebuilt_playlists` (e.g. Upbeat), `app_config`, `profiles`, `workspaces`, `curator_team`, `studio_members`, `clients`, `couples`, `usage_history`, `couple_portals`, `playlists`, `liked_tracks`.
+- **Live Hosting & DB:** Vercel serves static ES6 modules from `main` -> `wedhubhq.com` (`SUPABASE_URL`: `https://auth.wedhubhq.com`); Supabase Mumbai project `ykydevkykmusjultutcm` holds `tracks` (existing user tracks), `prebuilt_playlists` (e.g. Upbeat), `app_config`, `profiles`, `workspaces`, `curator_team`, `studio_members`, `clients`, `couples`, `usage_history`, `couple_portals`, `playlists`, `liked_tracks`.
 - **Gaps & Security Issues Found:**
   1. Coupon codes (`VEDHASFNDS001`, `VEDHASFNDS002`) & pricing are exposed in `src/data/seed.js`, `src/pages/siteSettings.js`, `src/components/modals.js`, and public `app_config`. (User wants active coupons & visible pricing removed for now.)
   2. `profiles_own_update` and `workspaces_owner_update` allow authenticated users to self-modify `role`, `plan`, or `workspace_id` via direct REST API calls. Free-plan caps (`clients`, `playlists`, `couples`) are enforced only in browser JS.

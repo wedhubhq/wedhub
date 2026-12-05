@@ -32,7 +32,7 @@ def load_env():
     url = env.get("SUPABASE_URL", "").rstrip("/")
     pub = env.get("SUPABASE_PUBLISHABLE_KEY", "")
     sec = env.get("SUPABASE_SERVICE_ROLE_KEY", "")
-    if EXPECTED_STAGING_HOST not in url or "ykydevkykmusjultutcm" in url:
+    if EXPECTED_STAGING_HOST not in url or "ykydevkykmusjultutcm" in url or "auth.wedhubhq.com" in url:
         raise RuntimeError(f"SAFETY ABORT: Unexpected SUPABASE_URL host: {url}")
     if not pub or not sec:
         raise RuntimeError("Missing SUPABASE_PUBLISHABLE_KEY or SUPABASE_SERVICE_ROLE_KEY in .env.test")
