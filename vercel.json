@@ -1,4 +1,4 @@
 {
-  "buildCommand": "node -e \"const fs=require('fs'); const u=process.env.SUPABASE_URL||process.env.VITE_SUPABASE_URL||''; const k=process.env.SUPABASE_PUBLISHABLE_KEY||process.env.VITE_SUPABASE_PUBLISHABLE_KEY||process.env.SUPABASE_ANON_KEY||''; fs.writeFileSync('src/env.js','window.__WEDHUB_ENV__='+JSON.stringify({SUPABASE_URL:u,SUPABASE_PUBLISHABLE_KEY:k})+';\\n');\"",
+  "buildCommand": "node scripts/build-env.mjs",
   "outputDirectory": "."
 }
