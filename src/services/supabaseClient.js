@@ -1,14 +1,43 @@
 // Supabase Client Configuration for WedHub
-// Safe public configuration (RLS enforces per-user & per-role access)
+// Reads public URL & publishable/anon key injected at deploy time via Vercel env vars (src/env.js)
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-export const SUPABASE_URL = 'https://ykydevkykmusjultutcm.supabase.co';
-export const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_8uEtuygkp8LUZCEVzEyOKQ_NBvPfwIG';
+const runtimeEnv =
+  typeof window !== 'undefined' && window.__WEDHUB_ENV__
+    ? window.__WEDHUB_ENV__
+    : {};
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
-  auth: {
-    persistSession: true,
-    autoRefreshToken: true,
-    detectSessionInUrl: true
-  }
-});
+export const SUPABASE_URL = String(runtimeEnv.SUPABASE_URL || '').trim();
+export const SUPABASE_PUBLISHABLE_KEY = String(runtimeEnv.SUPABASE_PUBLISHABLE_KEY || '').trim();
+export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+
+export const supabase = isSupabaseConfigured
+  ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true
+      }
+    })
+  : {
+      auth: {
+        onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
+        getSession: async () => ({ data: { session: null }, error: null }),
+        signInWithOtp: async () => ({ error: new Error('Supabase environment variables are not configured.') }),
+        verifyOtp: async () => ({ error: new Error('Supabase environment variables are not configured.') }),
+        signOut: async () => ({ error: null })
+      },
+      from: () => ({
+        select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }), order: async () => ({ data: [], error: null }) }), order: async () => ({ data: [], error: null }) })
+      }),
+      rpc: async () => ({ data: null, error: new Error('Supabase environment variables are not configured.') }),
+      functions: {
+        invoke: async () => ({ data: null, error: new Error('Supabase environment variables are not configured.') })
+      },
+      storage: {
+        from: () => ({
+          upload: async () => ({ error: new Error('Supabase environment variables are not configured.') }),
+          getPublicUrl: () => ({ data: { publicUrl: '' } })
+        })
+      }
+    };
