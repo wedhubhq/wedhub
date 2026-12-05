@@ -7,7 +7,7 @@ import {
   openSignInModal,
   openUseTrackModal
 } from './components/modals.js';
-import { bindNowPlayingEvents, renderNowPlayingPanelHtml, syncNowPlayingPauseState } from './components/nowPlayingPanel.js';
+import { bindNowPlayingEvents, cleanupNowPlayingEmbeds, renderNowPlayingPanelHtml, syncNowPlayingPauseState } from './components/nowPlayingPanel.js';
 import { escapeHtml } from './components/trackRow.js';
 import { bindAdminEvents, renderAdminPage } from './pages/admin.js';
 import {
@@ -32,6 +32,7 @@ let profileMenuOpen = false;
 let renderedPlayerKey = '';
 let lastRenderedRoute = '';
 let lastPromptedInviteToken = '';
+let lastPromptedCouponCode = '';
 
 function maybePromptPendingInvite() {
   const pending = store.state.pendingStudioInvite;
@@ -47,6 +48,29 @@ function maybePromptPendingInvite() {
         openAcceptInviteModal(pending);
       }
     }, 80);
+    return;
+  }
+
+  let pendingCoupon = '';
+  try {
+    pendingCoupon = sessionStorage.getItem('wedhub_pending_coupon_code') || '';
+  } catch {
+    pendingCoupon = '';
+  }
+  if (
+    pendingCoupon &&
+    store.state.isAuthenticated &&
+    !store.state.needsOnboarding &&
+    store.state.currentRoute !== 'couple-view' &&
+    lastPromptedCouponCode !== pendingCoupon
+  ) {
+    lastPromptedCouponCode = pendingCoupon;
+    try {
+      sessionStorage.removeItem('wedhub_pending_coupon_code');
+    } catch {
+      // Ignore
+    }
+    setTimeout(() => openAccountModal('billing', pendingCoupon), 120);
   }
 }
 
@@ -153,8 +177,8 @@ function renderSidebarSlot() {
         ${isPaid ? 'Manage Plan' : 'Upgrade Plan'}
       </button>
     </div>
-    <button type="button" class="btn-pill-outline btn-sm" id="sidebar-feedback-btn" style="width:100%;margin-top:8px;font-size:11px;padding:7px 10px;">
-      Report an issue / Share Feedback
+    <button type="button" class="sidebar-feedback-link" id="sidebar-feedback-btn">
+      Report an issue
     </button>
   </div>
   `;
@@ -345,6 +369,33 @@ function render(state, meta = {}) {
   lastRenderedRoute = currentRoute;
 
   if (currentRoute === 'couple-view') {
+    if ((meta.playerChanged || meta.playStateToggled) && document.querySelector('.couple-view-shell')) {
+      const portal = store.state.couplePortals.find((p) => p.slug === store.state.activeCoupleSlug);
+      const bodySlot = document.querySelector('.couple-view-body');
+      const npSlot = document.getElementById('couple-now-playing-slot');
+      if (bodySlot) bodySlot.classList.toggle('has-now-playing', Boolean(nowPlayingTrackId));
+
+      document.querySelectorAll('.track-row').forEach((row) => {
+        const isRowTrack = row.dataset.trackId === nowPlayingTrackId;
+        const isActivelyPlaying = isRowTrack && !nowPlayingPaused;
+        row.classList.toggle('is-playing', isRowTrack);
+        const playBtn = row.querySelector('[data-cv-play]');
+        if (playBtn) {
+          playBtn.innerHTML = isActivelyPlaying ? icons.pause : icons.play;
+          playBtn.title = isActivelyPlaying ? 'Pause' : 'Play in Now Playing';
+        }
+      });
+
+      if (meta.playStateToggled && !meta.fromEmbed) {
+        syncNowPlayingPauseState(Boolean(nowPlayingPaused));
+      } else if (meta.playerChanged && npSlot) {
+        npSlot.innerHTML = nowPlayingTrackId ? renderNowPlayingPanelHtml({ couplePortal: portal }) : '';
+        npSlot.style.display = nowPlayingTrackId ? 'block' : 'none';
+        if (nowPlayingTrackId) bindNowPlayingEvents({ couplePortal: portal });
+      }
+      return;
+    }
+
     renderedPlayerKey = '';
     root.innerHTML = renderCoupleViewPage();
     bindCoupleViewEvents();
@@ -414,7 +465,7 @@ function render(state, meta = {}) {
   }
 
   if (meta.playStateToggled) {
-    syncNowPlayingPauseState(Boolean(nowPlayingPaused));
+    if (!meta.fromEmbed) syncNowPlayingPauseState(Boolean(nowPlayingPaused));
   } else {
     syncNowPlayingSlot(Boolean(meta.playerChanged));
   }
@@ -446,8 +497,8 @@ syncCoupleRouteFromUrl();
 window.addEventListener('hashchange', () => {
   const slug = syncCoupleRouteFromUrl();
   if (slug) {
-    store.state.coupleViewUnlockedSlug = '';
-    store.notify();
+    cleanupNowPlayingEmbeds();
+    store.closeNowPlaying();
     store.loadPublicCouplePortal(slug);
   }
 });
@@ -457,6 +508,17 @@ render(store.state);
 store.init();
 
 const urlParams = new URLSearchParams(window.location.search);
+const couponParam = (urlParams.get('coupon') || '').trim().toUpperCase();
+if (couponParam) {
+  try {
+    sessionStorage.setItem('wedhub_pending_coupon_code', couponParam);
+  } catch {
+    // Ignore
+  }
+  const cleanCouponUrl = new URL(window.location.href);
+  cleanCouponUrl.searchParams.delete('coupon');
+  window.history.replaceState({}, '', `${cleanCouponUrl.pathname}${cleanCouponUrl.search}${cleanCouponUrl.hash}`);
+}
 const inviteParam = urlParams.get('invite') || '';
 const legacyEmailParam = urlParams.get('email') || '';
 

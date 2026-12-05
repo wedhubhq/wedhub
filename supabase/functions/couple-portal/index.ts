@@ -240,10 +240,15 @@ Deno.serve(async (req) => {
       }
     }
 
-    const { data: trackRows } = await admin
-      .from('tracks')
-      .select('id, title, artist, duration, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, catalog_style, hidden_tags')
-      .order('created_at', { ascending: false });
+    const [{ data: trackRows }, { data: configRow }] = await Promise.all([
+      admin
+        .from('tracks')
+        .select('id, title, artist, duration, length_bucket, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, video_types, pace, era, vocal_type, notes, catalog_style, hidden_tags')
+        .order('created_at', { ascending: false }),
+      admin.from('app_config').select('taxonomies').eq('id', 'global').maybeSingle()
+    ]);
+
+    const taxonomies = configRow?.taxonomies || {};
 
     return new Response(
       JSON.stringify({
@@ -261,7 +266,8 @@ Deno.serve(async (req) => {
           wishlistTrackIds,
           customLinks
         },
-        tracks: trackRows || []
+        tracks: trackRows || [],
+        taxonomies
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

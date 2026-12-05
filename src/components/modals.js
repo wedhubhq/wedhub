@@ -1,9 +1,9 @@
 import { resetOnboardingDraft } from '../pages/onboarding.js';
-import { store } from '../services/store.js';
+import { generateCryptoPin, store } from '../services/store.js';
 import { supabase } from '../services/supabaseClient.js';
+import { checkAuthProviderForOtp } from '../services/supabaseSync.js';
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
 import { icons } from '../utils/icons.js';
-import { compressImageFile } from '../utils/imageCompress.js';
 import { escapeHtml } from './trackRow.js';
 
 const modalRoot = () => document.getElementById('modal-root');
@@ -150,6 +150,16 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
       authError = '';
       sending = true;
       renderInner();
+      const providerCheck = await checkAuthProviderForOtp(email);
+      if (!providerCheck?.allowOtp) {
+        sending = false;
+        authError =
+          providerCheck?.message ||
+          'This email is registered with Google. Please continue with Google instead.';
+        store.toast(authError);
+        renderInner();
+        return;
+      }
       const { error } = await supabase.auth.signInWithOtp({
         email,
         options: {
@@ -221,15 +231,21 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
   renderInner();
 }
 
-export function openAccountModal(initialTab = 'account') {
+export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
+  const initialUser = store.state.user || {};
   let tab = initialTab;
-  let draftAvatar = { ...(store.state.user.avatar || { type: 'character', value: 'char-director' }) };
-  let draftStudioLogo = store.state.user.studioLogoUrl || '';
+  let draftAvatar =
+    initialUser.avatar?.type === 'character' && initialUser.avatar?.value
+      ? { ...initialUser.avatar }
+      : { type: 'character', value: 'char-director' };
+  let draftName = initialUser.name || '';
+  let draftPhone = initialUser.phone || '';
+  let draftAgency = initialUser.agency || '';
   let deleteConfirmOpen = false;
   let deleteConfirmText = '';
   let deleteError = '';
   let deletingAccount = false;
-  let betaCodeInput = '';
+  let betaCodeInput = String(initialBetaCode || '').trim().toUpperCase();
   let betaCodeStatus = null;
   let redeemingCode = false;
 
@@ -237,7 +253,6 @@ export function openAccountModal(initialTab = 'account') {
     const { user } = store.state;
     const plan = store.getPlan();
     const plans = store.getAllPlans();
-    const canEditStudioLogo = user.role === 'studio_admin' || user.role === 'individual_editor' || store.isWedHubAdmin();
 
     mountModal(
       `
@@ -258,17 +273,14 @@ export function openAccountModal(initialTab = 'account') {
           ? `
         <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap;">
           <div class="avatar-preview-ring">
-            ${renderUserAvatar({ name: user.name, avatar: draftAvatar }, 56)}
+            ${renderUserAvatar({ name: draftName || user.name, avatar: draftAvatar }, 56)}
           </div>
           <div style="flex:1;min-width:200px;">
-            <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
-              Upload Photo
-              <input type="file" id="acc-avatar-upload" accept="image/*" style="display:none;" />
-            </label>
-            <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;">
+            <div style="font-size:11.5px;font-weight:700;color:var(--ink-soft);margin-bottom:6px;">Choose Profile Icon</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${ANIMATED_CHARACTERS.map(
                 (ch) => `
-                <button type="button" class="char-mini-btn ${draftAvatar.type === 'character' && draftAvatar.value === ch.id ? 'is-selected' : ''}" data-char-id="${ch.id}">
+                <button type="button" class="char-mini-btn ${draftAvatar.type === 'character' && draftAvatar.value === ch.id ? 'is-selected' : ''}" data-char-id="${ch.id}" title="${escapeHtml(ch.label)}">
                   <span class="avatar-char-wrap" style="width:32px;height:32px;background:${ch.bg};">${ch.svg}</span>
                 </button>
               `
@@ -281,11 +293,11 @@ export function openAccountModal(initialTab = 'account') {
           <div class="grid-2" style="gap:12px;">
             <div class="field-group">
               <label class="field-label">Name</label>
-              <input class="field-input" id="acc-name" value="${escapeHtml(user.name)}" required />
+              <input class="field-input" id="acc-name" value="${escapeHtml(draftName)}" required />
             </div>
             <div class="field-group">
               <label class="field-label">Phone Number</label>
-              <input class="field-input" id="acc-phone" value="${escapeHtml(user.phone)}" />
+              <input class="field-input" id="acc-phone" value="${escapeHtml(draftPhone)}" />
             </div>
           </div>
           <div class="grid-2" style="gap:12px;">
@@ -295,32 +307,13 @@ export function openAccountModal(initialTab = 'account') {
             </div>
             <div class="field-group">
               <label class="field-label">Studio / Brand</label>
-              <input class="field-input" id="acc-agency" value="${escapeHtml(user.agency)}" />
+              <input class="field-input" id="acc-agency" value="${escapeHtml(draftAgency)}" />
             </div>
           </div>
           <div class="field-group">
             <label class="field-label">Current Plan</label>
             <input class="field-input" value="${escapeHtml(plan.name)}" disabled />
           </div>
-          ${
-            canEditStudioLogo
-              ? `
-            <div class="field-group">
-              <label class="field-label">Studio Logo</label>
-              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-                ${
-                  draftStudioLogo
-                    ? `<img src="${escapeHtml(draftStudioLogo)}" alt="Studio logo" style="height:36px;width:36px;object-fit:cover;border-radius:8px;border:1px solid var(--line-soft);" />`
-                    : `<span style="font-size:12px;color:var(--ink-soft);">No studio logo uploaded</span>`
-                }
-                <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
-                  Upload Studio Logo
-                  <input type="file" id="acc-studio-logo-upload" accept="image/*" style="display:none;" />
-                </label>
-              </div>
-            </div>`
-              : ''
-          }
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:8px;flex-wrap:wrap;">
             <button type="button" class="btn-pill-outline btn-sm" id="delete-account-btn" style="color:var(--danger);">Delete Account</button>
             <button type="submit" class="btn-pill-dark">Save Changes</button>
@@ -414,6 +407,16 @@ export function openAccountModal(initialTab = 'account') {
       render();
     });
 
+    document.getElementById('acc-name')?.addEventListener('input', (e) => {
+      draftName = e.target.value;
+    });
+    document.getElementById('acc-phone')?.addEventListener('input', (e) => {
+      draftPhone = e.target.value;
+    });
+    document.getElementById('acc-agency')?.addEventListener('input', (e) => {
+      draftAgency = e.target.value;
+    });
+
     document.querySelectorAll('.char-mini-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         draftAvatar = { type: 'character', value: btn.dataset.charId };
@@ -421,37 +424,13 @@ export function openAccountModal(initialTab = 'account') {
       });
     });
 
-    document.getElementById('acc-avatar-upload')?.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        const compressed = await compressImageFile(file, 240, 0.8);
-        draftAvatar = { type: 'upload', value: compressed };
-        render();
-      } catch {
-        store.toast('Could not load image.');
-      }
-    });
-
-    document.getElementById('acc-studio-logo-upload')?.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      try {
-        draftStudioLogo = await compressImageFile(file, 320, 0.85);
-        render();
-      } catch {
-        store.toast('Could not load studio logo.');
-      }
-    });
-
     document.getElementById('account-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       store.updateAccount({
-        name: document.getElementById('acc-name').value.trim(),
-        phone: document.getElementById('acc-phone').value.trim(),
-        agency: document.getElementById('acc-agency').value.trim(),
-        avatar: draftAvatar,
-        studioLogoUrl: draftStudioLogo
+        name: draftName.trim(),
+        phone: draftPhone.trim(),
+        agency: draftAgency.trim(),
+        avatar: draftAvatar
       });
       closeModal();
     });
@@ -1285,16 +1264,20 @@ export function openWishlistNoteModal(portalSlug, track) {
 
 export function openCreateCoupleLinkModal() {
   const clients = store.state.clients || [];
+  const existingPortalCoupleIds = new Set((store.state.couplePortals || []).map((p) => p.coupleId));
   let selectedClientId = clients[0]?.id || '__new__';
+  const initialClient = clients.find((c) => c.id === selectedClientId);
+  const initialUnlinkedCouple = (initialClient?.couples || []).find((cp) => !existingPortalCoupleIds.has(cp.id));
+  let selectedCoupleId = initialUnlinkedCouple?.id || '__new__';
   let newClientName = '';
-  let selectedCoupleId = clients[0]?.couples?.[0]?.id || '__new__';
   let newCoupleNames = '';
   let weddingMonth = '12';
   let weddingYear = '2026';
   let catalogStyle = store.state.user?.weddingFocus || 'western';
-  let pin = String(Math.floor(1000 + Math.random() * 9000));
+  let pin = generateCryptoPin();
   let editorMessage = 'Review our song suggestions below, explore songs, or share links you love!';
   let errorMsg = '';
+  let submitting = false;
 
   const MONTHS_OPT = [
     ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
@@ -1378,8 +1361,8 @@ export function openCreateCoupleLinkModal() {
         </div>
 
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
-          <button type="button" class="btn-pill-outline btn-sm" id="ccl-cancel">Cancel</button>
-          <button type="submit" class="btn-pill-dark btn-sm">Generate Link &amp; PIN</button>
+          <button type="button" class="btn-pill-outline btn-sm" id="ccl-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="btn-pill-dark btn-sm" id="ccl-submit" ${submitting ? 'disabled' : ''}>${submitting ? 'Generating...' : 'Generate Link &amp; PIN'}</button>
         </div>
       </form>
       `,
@@ -1391,7 +1374,8 @@ export function openCreateCoupleLinkModal() {
       selectedClientId = e.target.value;
       if (selectedClientId !== '__new__') {
         const cli = clients.find((c) => c.id === selectedClientId);
-        selectedCoupleId = cli?.couples?.[0]?.id || '__new__';
+        const unlinked = (cli?.couples || []).find((cp) => !existingPortalCoupleIds.has(cp.id));
+        selectedCoupleId = unlinked?.id || '__new__';
       }
       renderModal();
     });
@@ -1409,7 +1393,10 @@ export function openCreateCoupleLinkModal() {
 
     document.getElementById('create-couple-link-modal-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (submitting) return;
       errorMsg = '';
+      submitting = true;
+      renderModal();
       const res = await store.createCouplePortal({
         clientId: selectedClientId === '__new__' ? '' : selectedClientId,
         newClientName,
@@ -1421,6 +1408,136 @@ export function openCreateCoupleLinkModal() {
         pin,
         editorMessage
       });
+      submitting = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openEditCouplePortalModal(portal) {
+  if (!portal) return;
+  let coupleNames = portal.coupleNames || '';
+  let catalogStyle = portal.catalogStyle || 'western';
+  let weddingMonth = String(portal.weddingMonth || '12');
+  let weddingYear = String(portal.weddingYear || '2026');
+  let editorMessage = portal.editorMessage || '';
+  let saving = false;
+  let errorMsg = '';
+
+  const MONTHS_OPT = [
+    ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
+    ['7', 'Jul'], ['8', 'Aug'], ['9', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
+  ];
+  const YEARS_OPT = ['2025', '2026', '2027', '2028', '2029'];
+
+  const renderModal = () => {
+    mountModal(`
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">Edit Couple Portal</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Update the couple name and portal settings cleanly.</p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="edit-couple-portal-form">
+        <div class="field-group">
+          <label class="field-label">Couple Name</label>
+          <input class="field-input" id="ecp-name" value="${escapeHtml(coupleNames)}" required />
+        </div>
+        <div class="grid-3" style="gap:10px;">
+          <div class="field-group">
+            <label class="field-label">Music Style</label>
+            <select class="field-select" id="ecp-style">
+              <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Month</label>
+            <select class="field-select" id="ecp-month">
+              ${MONTHS_OPT.map(([num, lbl]) => `<option value="${num}" ${weddingMonth === num ? 'selected' : ''}>${lbl}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Year</label>
+            <select class="field-select" id="ecp-year">
+              ${YEARS_OPT.map((y) => `<option value="${y}" ${weddingYear === y ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Note for Couple</label>
+          <input class="field-input" id="ecp-msg" value="${escapeHtml(editorMessage)}" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="ecp-cancel" ${saving ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="btn-pill-dark btn-sm" id="ecp-save" ${saving ? 'disabled' : ''}>${saving ? 'Saving...' : 'Save Changes'}</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('ecp-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('ecp-name')?.addEventListener('input', (e) => (coupleNames = e.target.value));
+    document.getElementById('ecp-style')?.addEventListener('change', (e) => (catalogStyle = e.target.value));
+    document.getElementById('ecp-month')?.addEventListener('change', (e) => (weddingMonth = e.target.value));
+    document.getElementById('ecp-year')?.addEventListener('change', (e) => (weddingYear = e.target.value));
+    document.getElementById('ecp-msg')?.addEventListener('input', (e) => (editorMessage = e.target.value));
+
+    document.getElementById('edit-couple-portal-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (saving) return;
+      saving = true;
+      errorMsg = '';
+      renderModal();
+      const res = await store.editCouplePortal(portal.id, {
+        coupleNames,
+        weddingMonth,
+        weddingYear,
+        editorMessage,
+        catalogStyle
+      });
+      saving = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openDeleteCouplePortalModal(portal) {
+  if (!portal) return;
+  let deleting = false;
+  let errorMsg = '';
+
+  const renderModal = () => {
+    mountModal(`
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--danger);">Delete Couple Portal?</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);line-height:1.5;">
+        This will permanently remove the Couple Portal link for <strong>${escapeHtml(portal.coupleNames)}</strong> (${escapeHtml(portal.slug)}), including their proposed songs, wishlist tracks, and custom links.
+      </p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button type="button" class="btn-pill-outline btn-sm" id="dcp-cancel" ${deleting ? 'disabled' : ''}>Cancel</button>
+        <button type="button" class="btn-pill-dark btn-sm" id="dcp-confirm" style="background:var(--danger);border-color:var(--danger);" ${deleting ? 'disabled' : ''}>${deleting ? 'Deleting...' : 'Delete Portal'}</button>
+      </div>
+    `);
+
+    document.getElementById('dcp-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('dcp-confirm')?.addEventListener('click', async () => {
+      if (deleting) return;
+      deleting = true;
+      errorMsg = '';
+      renderModal();
+      const res = await store.deleteCouplePortal(portal.id);
+      deleting = false;
       if (res?.error) {
         errorMsg = res.error;
         renderModal();

@@ -37,11 +37,40 @@ import {
   toggleBetaCouponRpc,
   trackToDb,
   unlockPublicCoupleRpc,
-  uploadStudioLogoDataUrl,
   uploadThumbnailDataUrl,
   upsertBetaCouponRpc,
   upsertGlobalConfig
 } from './supabaseSync.js';
+
+export function generateCryptoPin() {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    let val = 0;
+    do {
+      crypto.getRandomValues(buf);
+      val = buf[0];
+    } while (val >= 0xfffffff0 - (0xfffffff0 % 9000));
+    return String(1000 + (val % 9000));
+  }
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+function generateCryptoSlug(coupleNames) {
+  const base = String(coupleNames || 'couple')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40) || 'couple';
+  let suffix = '';
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(4);
+    crypto.getRandomValues(bytes);
+    suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  } else {
+    suffix = Math.random().toString(36).slice(2, 10);
+  }
+  return `${base}-${suffix}`;
+}
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
 
@@ -94,6 +123,8 @@ function defaultState() {
     needsOnboarding: false,
     currentRoute: 'landing',
     activeCoupleSlug: '',
+    couplePortalLoading: false,
+    couplePortalNotFoundSlug: '',
     unlockedCoupleSlugs: [],
     sidebarCollapsed: false,
     exploreFiltersOpen: false,
@@ -191,21 +222,6 @@ class WedHubStore {
   }
 
   async init() {
-    try {
-      const cfg = await fetchGlobalConfig();
-      if (cfg) {
-        this.state.siteConfig = cfg.siteConfig;
-        this.state.taxonomies = cfg.taxonomies;
-        this.notify();
-      }
-    } catch {
-      // Optional on cold offline start
-    }
-
-    if (this.state.currentRoute === 'couple-view' && this.state.activeCoupleSlug) {
-      await this.loadPublicCouplePortal(this.state.activeCoupleSlug);
-    }
-
     if (!this._authBound) {
       this._authBound = true;
       supabase.auth.onAuthStateChange(async (event, session) => {
@@ -224,21 +240,74 @@ class WedHubStore {
     }
 
     try {
-      const { data } = await supabase.auth.getSession();
-      if (data?.session?.user?.id) {
-        await this.hydrateFromSupabase(data.session);
+      const cfg = await fetchGlobalConfig();
+      if (cfg) {
+        this.state.siteConfig = cfg.siteConfig;
+        this.state.taxonomies = cfg.taxonomies;
+        this.notify();
       }
     } catch {
-      // Safe fallback
+      // Optional on cold offline start
+    }
+
+    if (this.state.currentRoute === 'couple-view' && this.state.activeCoupleSlug) {
+      await this.loadPublicCouplePortal(this.state.activeCoupleSlug);
+    }
+
+    try {
+      let { data } = await supabase.auth.getSession();
+      if (!data?.session?.user?.id && typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
+        const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const accessToken = hashParams.get('access_token') || '';
+        const refreshToken = hashParams.get('refresh_token') || '';
+        if (accessToken && refreshToken) {
+          const setRes = await supabase.auth.setSession({
+            access_token: accessToken,
+            refresh_token: refreshToken
+          });
+          if (setRes?.data?.session?.user?.id) {
+            data = setRes.data;
+          } else if (setRes?.error) {
+            console.warn('[WedHub setSession]', setRes.error);
+            this.toast(`Session sign-in error: ${setRes.error.message || 'Could not verify token.'}`);
+          }
+          if (window.history?.replaceState) {
+            window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+          }
+        }
+      }
+      if (data?.session?.user?.id && (!this.userId || this.userId !== data.session.user.id)) {
+        await this.hydrateFromSupabase(data.session);
+      }
+    } catch (err) {
+      console.warn('[WedHub init session]', err);
     }
   }
 
   async loadPublicCouplePortal(slug) {
+    const cleanSlug = String(slug || '').trim();
+    if (!cleanSlug) return;
+    this.state.couplePortalLoading = true;
+    this.state.couplePortalNotFoundSlug = '';
+    this.notify();
     try {
-      const header = await fetchPublicCoupleHeader(slug);
-      if (!header) return;
-      const existing = this.state.couplePortals.find((p) => p.slug === slug);
-      if (!existing) {
+      const header = await fetchPublicCoupleHeader(cleanSlug);
+      this.state.couplePortalLoading = false;
+      if (!header) {
+        if (!this.userId) {
+          this.state.couplePortals = this.state.couplePortals.filter((p) => p.slug !== cleanSlug);
+        }
+        this.state.couplePortalNotFoundSlug = cleanSlug;
+        this.notify();
+        return;
+      }
+      this.state.couplePortalNotFoundSlug = '';
+      const existing = this.state.couplePortals.find((p) => p.slug === cleanSlug);
+      if (existing) {
+        this.state.couplePortals = this.state.couplePortals.map((p) =>
+          p.slug === cleanSlug ? { ...p, ...header } : p
+        );
+      } else {
         this.state.couplePortals = [
           {
             ...header,
@@ -249,10 +318,12 @@ class WedHubStore {
           },
           ...this.state.couplePortals
         ];
-        this.notify();
       }
+      this.notify();
     } catch {
-      // Ignore
+      this.state.couplePortalLoading = false;
+      this.state.couplePortalNotFoundSlug = cleanSlug;
+      this.notify();
     }
   }
 
@@ -347,9 +418,14 @@ class WedHubStore {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
+      const restoredRoute = parsed.currentRoute === 'couple-view' ? 'landing' : parsed.currentRoute;
       return {
         ...defaultState(),
         ...parsed,
+        currentRoute: restoredRoute || 'landing',
+        activeCoupleSlug: parsed.currentRoute === 'couple-view' ? '' : parsed.activeCoupleSlug || '',
+        couplePortalLoading: false,
+        couplePortalNotFoundSlug: '',
         siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
         taxonomies: { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) },
         filters: { ...emptyFilters(), ...(parsed.filters || {}) }
@@ -494,6 +570,13 @@ class WedHubStore {
     this.notify({ playStateToggled: true });
   }
 
+  setNowPlayingPaused(paused, { fromEmbed = false } = {}) {
+    const nextPaused = Boolean(paused);
+    if (!this.state.nowPlayingTrackId || this.state.nowPlayingPaused === nextPaused) return;
+    this.state.nowPlayingPaused = nextPaused;
+    this.notify({ playStateToggled: true, fromEmbed });
+  }
+
   closeNowPlaying() {
     this.state.nowPlayingTrackId = null;
     this.state.nowPlayingPaused = false;
@@ -548,16 +631,16 @@ class WedHubStore {
     }
   }
 
-  completeOnboarding({ name, phone, agency, role, plan, avatar, weddingFocus, termsAccepted }) {
+  async completeOnboarding({ name, phone, agency, role, plan, avatar, weddingFocus, termsAccepted }) {
     if (!termsAccepted) {
       this.toast('You must agree to the Terms & Beta Agreement and Privacy Policy.');
-      return;
+      return { error: 'Terms acceptance required.' };
     }
     if (this.isCurator()) {
       this.state.needsOnboarding = false;
       this.state.currentRoute = 'admin';
       this.notify();
-      return;
+      return { ok: true };
     }
     const isInvited = Boolean(this.state.user.isInvited);
     const cleanFocus = weddingFocus === 'south_asian' ? 'south_asian' : 'western';
@@ -580,7 +663,28 @@ class WedHubStore {
           ...this.state.user.billing,
           status: allowedPlan === 'studio_trial' ? 'Trial Active (14 days left)' : 'Free Plan'
         };
-    const nextAvatar = avatar || this.state.user.avatar;
+    const requestedAvatar = avatar || this.state.user.avatar;
+    const nextAvatar =
+      requestedAvatar?.type === 'character' && requestedAvatar?.value
+        ? requestedAvatar
+        : { type: 'character', value: 'char-director' };
+
+    if (this.userId) {
+      const rpcRes = await completeOnboardingRpc({
+        p_name: name || this.state.user.name,
+        p_phone: phone || this.state.user.phone || '',
+        p_agency: cleanAgency,
+        p_workspace_type: allowedPlan === 'studio_trial' ? 'studio' : 'individual',
+        p_studio_role: allowedRole === 'studio_editor' ? 'studio_editor' : 'studio_admin',
+        p_avatar: nextAvatar,
+        p_wedding_focus: cleanFocus,
+        p_terms_accepted: true
+      });
+      if (rpcRes?.error) {
+        this.toast(rpcRes.error);
+        return { error: rpcRes.error };
+      }
+    }
 
     this.state.needsOnboarding = false;
     this.state.user = {
@@ -598,31 +702,7 @@ class WedHubStore {
     this.state.currentRoute = 'home';
     this.notify();
     this.toast(`Welcome to WedHub, ${this.state.user.name}!`);
-
-    if (this.userId) {
-      (async () => {
-        let finalAvatar = nextAvatar;
-        if (nextAvatar?.type === 'upload' && nextAvatar.value?.startsWith('data:')) {
-          const uploadedUrl = await uploadThumbnailDataUrl(nextAvatar.value, 'avatars');
-          finalAvatar = { type: 'upload', value: uploadedUrl };
-          this.state.user.avatar = finalAvatar;
-          this.notify();
-        }
-        const rpcRes = await completeOnboardingRpc({
-          p_name: this.state.user.name,
-          p_phone: this.state.user.phone || '',
-          p_agency: cleanAgency,
-          p_workspace_type: allowedPlan === 'studio_trial' ? 'studio' : 'individual',
-          p_studio_role: allowedRole === 'studio_editor' ? 'studio_editor' : 'studio_admin',
-          p_avatar: finalAvatar,
-          p_wedding_focus: cleanFocus,
-          p_terms_accepted: true
-        });
-        if (rpcRes?.error) {
-          this.toast(rpcRes.error);
-        }
-      })().catch(() => {});
-    }
+    return { ok: true };
   }
 
   signOut() {
@@ -756,7 +836,12 @@ class WedHubStore {
   }
 
   updateAccount(details) {
-    this.state.user = { ...this.state.user, ...details };
+    const cleanDetails = { ...details };
+    delete cleanDetails.studioLogoUrl;
+    if (cleanDetails.avatar && cleanDetails.avatar.type !== 'character') {
+      cleanDetails.avatar = { type: 'character', value: 'char-director' };
+    }
+    this.state.user = { ...this.state.user, ...cleanDetails };
     if (this.state.currentRoute === 'admin' && !this.isCurator()) {
       this.state.currentRoute = 'home';
     }
@@ -764,25 +849,10 @@ class WedHubStore {
     this.toast('Account details updated.');
     if (this.userId) {
       (async () => {
-        let av = this.state.user.avatar;
-        if (av?.type === 'upload' && av.value?.startsWith('data:')) {
-          const uploadedUrl = await uploadThumbnailDataUrl(av.value, 'avatars');
-          av = { type: 'upload', value: uploadedUrl };
-          this.state.user.avatar = av;
-          this.notify();
-        }
-        let studioLogoUrl = this.state.user.studioLogoUrl || '';
-        if (studioLogoUrl.startsWith('data:') && this.workspaceId) {
-          const logoRes = await uploadStudioLogoDataUrl(studioLogoUrl, this.workspaceId);
-          if (logoRes?.error) {
-            this.toast(`Studio logo upload skipped: ${logoRes.error}`);
-            studioLogoUrl = '';
-          } else if (logoRes?.url) {
-            studioLogoUrl = logoRes.url;
-            this.state.user.studioLogoUrl = studioLogoUrl;
-            this.notify();
-          }
-        }
+        const av =
+          this.state.user.avatar?.type === 'character'
+            ? this.state.user.avatar
+            : { type: 'character', value: 'char-director' };
         await supabase
           .from('profiles')
           .update({
@@ -793,13 +863,11 @@ class WedHubStore {
             updated_at: new Date().toISOString()
           })
           .eq('id', this.userId);
-        if (this.workspaceId && (details.agency !== undefined || details.studioLogoUrl !== undefined)) {
-          const wsPatch = {};
-          if (details.agency !== undefined) wsPatch.name = this.state.user.agency;
-          if (studioLogoUrl) wsPatch.logo_url = studioLogoUrl;
-          if (Object.keys(wsPatch).length > 0) {
-            await supabase.from('workspaces').update(wsPatch).eq('id', this.workspaceId);
-          }
+        if (this.workspaceId && cleanDetails.agency !== undefined) {
+          await supabase
+            .from('workspaces')
+            .update({ name: this.state.user.agency })
+            .eq('id', this.workspaceId);
         }
       })().catch(() => {});
     }
@@ -1480,28 +1548,73 @@ class WedHubStore {
     const monthNum = Math.max(1, Math.min(12, Number(weddingMonth) || 12));
     const yearNum = Number(weddingYear) || 2026;
     const monthLabel = MONTHS_SHORT[monthNum - 1] || 'Dec';
+    const limits = this.getLimits();
 
     let finalClientId = clientId;
     let client = this.state.clients.find((c) => c.id === finalClientId);
+    let createdNewClient = false;
     if (!client && newClientName.trim()) {
-      const res = this.addClient({ name: newClientName.trim(), contact: '' });
-      if (res?.error) return res;
-      client = res.client;
-      finalClientId = client.id;
+      if (this.state.clients.length >= limits.maxClients) {
+        return { error: `Individual (Free) allows up to ${limits.maxClients} clients. Upgrade to add more.` };
+      }
+      const newClient = {
+        id: genUuid(),
+        name: newClientName.trim(),
+        contact: '',
+        couples: []
+      };
+      if (this.workspaceId) {
+        const { error: cliErr } = await supabase.from('clients').insert({
+          id: newClient.id,
+          workspace_id: this.workspaceId,
+          owner_id: this.userId,
+          name: newClient.name,
+          contact_email: ''
+        });
+        if (cliErr) return { error: cliErr.message || 'Could not save new client.' };
+      }
+      client = newClient;
+      finalClientId = newClient.id;
+      createdNewClient = true;
+      this.state.clients = [newClient, ...this.state.clients];
     }
     if (!client) return { error: 'Please select or enter a Client Name.' };
 
     let finalCoupleId = coupleId;
     let couple = client.couples.find((cp) => cp.id === finalCoupleId);
+    let createdNewCouple = false;
     if (!couple && newCoupleNames.trim()) {
-      const res = this.addCoupleToClient(finalClientId, {
+      if (client.couples.length >= limits.maxCouplesPerClient) {
+        return { error: `Individual (Free) allows up to ${limits.maxCouplesPerClient} couples per client.` };
+      }
+      const newCouple = {
+        id: genUuid(),
         names: newCoupleNames.trim(),
         weddingMonth: monthLabel,
-        weddingYear: String(yearNum)
-      });
-      if (res?.error) return res;
-      couple = res.couple;
-      finalCoupleId = couple.id;
+        weddingYear: String(yearNum),
+        lockedOnFree: this.isFreePlan()
+      };
+      if (this.workspaceId) {
+        const { error: cplErr } = await supabase.from('couples').insert({
+          id: newCouple.id,
+          client_id: finalClientId,
+          workspace_id: this.workspaceId,
+          names: newCouple.names,
+          wedding_date: `${newCouple.weddingMonth} ${newCouple.weddingYear}`
+        });
+        if (cplErr) {
+          if (createdNewClient) {
+            this.state.clients = this.state.clients.filter((c) => c.id !== finalClientId);
+          }
+          return { error: cplErr.message || 'Could not save couple.' };
+        }
+      }
+      couple = newCouple;
+      finalCoupleId = newCouple.id;
+      createdNewCouple = true;
+      this.state.clients = this.state.clients.map((c) =>
+        c.id === finalClientId ? { ...c, couples: [...c.couples, newCouple] } : c
+      );
     }
     if (!couple) return { error: 'Please select a couple or enter Couple Names.' };
 
@@ -1510,8 +1623,12 @@ class WedHubStore {
         ? catalogStyle
         : this.state.user.weddingFocus || 'western';
 
-    const slug = `${couple.names.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${Math.floor(10 + Math.random() * 89)}`;
+    const cleanPin = /^\d{4}$/.test(String(pin || '').trim())
+      ? String(pin).trim()
+      : generateCryptoPin();
+    const slug = generateCryptoSlug(couple.names);
     const today = new Date().toISOString().slice(0, 10);
+
     const portal = {
       id: genUuid(),
       slug,
@@ -1522,38 +1639,146 @@ class WedHubStore {
       catalogStyle: chosenStyle,
       weddingMonth: monthNum,
       weddingYear: yearNum,
-      pin: pin || String(Math.floor(1000 + Math.random() * 9000)),
+      pin: cleanPin,
       editorMessage: editorMessage || 'Review our song suggestions below, explore songs, or share links you love!',
       proposedTracks: [],
       wishlistTrackIds: [],
       customLinks: [],
       updatedAt: today
     };
+
+    if (this.workspaceId) {
+      const { error: portalErr } = await supabase.from('couple_portals').insert({
+        id: portal.id,
+        workspace_id: this.workspaceId,
+        client_id: finalClientId,
+        couple_id: finalCoupleId,
+        client_name: client.name,
+        catalog_style: chosenStyle,
+        wedding_month: monthNum,
+        wedding_year: yearNum,
+        slug: portal.slug,
+        pin: portal.pin,
+        editor_message: portal.editorMessage,
+        proposed_tracks: [],
+        wishlist_track_ids: [],
+        custom_links: []
+      });
+      if (portalErr) {
+        if (createdNewCouple && !createdNewClient) {
+          this.state.clients = this.state.clients.map((c) =>
+            c.id === finalClientId ? { ...c, couples: c.couples.filter((cp) => cp.id !== finalCoupleId) } : c
+          );
+        }
+        if (createdNewClient) {
+          this.state.clients = this.state.clients.filter((c) => c.id !== finalClientId);
+        }
+        return { error: portalErr.message || 'Could not create couple portal in database.' };
+      }
+    }
+
     this.state.couplePortals = [portal, ...this.state.couplePortals];
     this.notify();
     this.toast(`Couple Portal created for ${couple.names} (PIN: ${portal.pin})`);
+    return { portal };
+  }
+
+  canManageCouplePortal() {
+    return (
+      this.isWedHubAdmin() ||
+      this.state.user?.role === 'studio_admin' ||
+      this.state.user?.role === 'individual_editor'
+    );
+  }
+
+  async editCouplePortal(portalId, { coupleNames, weddingMonth, weddingYear, editorMessage, catalogStyle }) {
+    if (!this.canManageCouplePortal()) {
+      return { error: 'Only the studio owner or platform admin can edit couple portals.' };
+    }
+    const portal = this.state.couplePortals.find((p) => p.id === portalId);
+    if (!portal) return { error: 'Couple portal not found.' };
+    const trimmed = String(coupleNames || '').trim();
+    if (!trimmed) return { error: 'Couple name cannot be empty.' };
+
+    const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthNum = Math.max(1, Math.min(12, Number(weddingMonth) || portal.weddingMonth || 12));
+    const yearNum = Number(weddingYear) || portal.weddingYear || 2026;
+    const monthLabel = MONTHS_SHORT[monthNum - 1] || 'Dec';
+    const nextStyle =
+      catalogStyle === 'south_asian' || catalogStyle === 'western' || catalogStyle === 'both'
+        ? catalogStyle
+        : portal.catalogStyle || 'western';
+    const nextMsg =
+      editorMessage !== undefined ? String(editorMessage || '').trim() : portal.editorMessage || '';
 
     if (this.workspaceId) {
-      this.persist((sb) =>
-        sb.from('couple_portals').insert({
-          id: portal.id,
-          workspace_id: this.workspaceId,
-          client_id: finalClientId,
-          couple_id: finalCoupleId,
-          client_name: client.name,
-          catalog_style: chosenStyle,
+      if (isUuid(portal.coupleId)) {
+        const { error: cplErr } = await supabase
+          .from('couples')
+          .update({ names: trimmed, wedding_date: `${monthLabel} ${yearNum}` })
+          .eq('id', portal.coupleId);
+        if (cplErr) return { error: cplErr.message || 'Could not update couple name.' };
+      }
+      const { error: portErr } = await supabase
+        .from('couple_portals')
+        .update({
           wedding_month: monthNum,
           wedding_year: yearNum,
-          slug: portal.slug,
-          pin: portal.pin,
-          editor_message: portal.editorMessage,
-          proposed_tracks: [],
-          wishlist_track_ids: [],
-          custom_links: []
+          editor_message: nextMsg,
+          catalog_style: nextStyle
         })
-      );
+        .eq('id', portal.id);
+      if (portErr) return { error: portErr.message || 'Could not update couple portal.' };
     }
-    return { portal };
+
+    const today = new Date().toISOString().slice(0, 10);
+    this.state.clients = this.state.clients.map((c) => ({
+      ...c,
+      couples: c.couples.map((cp) =>
+        cp.id === portal.coupleId
+          ? { ...cp, names: trimmed, weddingMonth: monthLabel, weddingYear: String(yearNum) }
+          : cp
+      )
+    }));
+    this.state.couplePortals = this.state.couplePortals.map((p) =>
+      p.id === portal.id
+        ? {
+            ...p,
+            coupleNames: trimmed,
+            weddingMonth: monthNum,
+            weddingYear: yearNum,
+            editorMessage: nextMsg,
+            catalogStyle: nextStyle,
+            updatedAt: today
+          }
+        : p
+    );
+    this.notify();
+    this.toast(`Updated couple portal for "${trimmed}".`);
+    return { ok: true };
+  }
+
+  async deleteCouplePortal(portalId) {
+    if (!this.canManageCouplePortal()) {
+      return { error: 'Only the studio owner or platform admin can delete couple portals.' };
+    }
+    const portal = this.state.couplePortals.find((p) => p.id === portalId);
+    if (!portal) return { error: 'Couple portal not found.' };
+
+    if (this.workspaceId) {
+      const { error } = await supabase.from('couple_portals').delete().eq('id', portal.id);
+      if (error) return { error: error.message || 'Could not delete couple portal.' };
+    }
+
+    this.state.couplePortals = this.state.couplePortals.filter((p) => p.id !== portal.id);
+    this.state.unlockedCoupleSlugs = this.state.unlockedCoupleSlugs.filter((s) => s !== portal.slug);
+    delete this.activeCouplePins[portal.slug];
+    if (this.state.activeCoupleSlug === portal.slug) {
+      this.state.activeCoupleSlug = '';
+    }
+    this.notify();
+    this.toast(`Removed couple portal for ${portal.coupleNames}.`);
+    return { ok: true };
   }
 
   async unlockCouplePortal(slug, pinAttempt) {
@@ -1577,6 +1802,9 @@ class WedHubStore {
         this.activeCouplePins[slug] = cleanPin;
         if (Array.isArray(res.tracks) && res.tracks.length > 0) {
           this.state.tracks = res.tracks.map(dbToTrack);
+        }
+        if (res.taxonomies && typeof res.taxonomies === 'object') {
+          this.state.taxonomies = { ...this.state.taxonomies, ...res.taxonomies };
         }
         if (Array.isArray(res.events) && res.events.length > 0) {
           this.state.taxonomies.events = res.events;

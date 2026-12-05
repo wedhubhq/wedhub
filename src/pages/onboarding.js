@@ -3,7 +3,6 @@ import { escapeHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
 import { brandLogo, icons } from '../utils/icons.js';
-import { compressImageFile } from '../utils/imageCompress.js';
 
 let step = 1;
 let draft = {
@@ -30,7 +29,10 @@ export function resetOnboardingDraft() {
     name: u.name || '',
     phone: u.phone || '',
     agency: u.agency || '',
-    avatar: u.avatar || { type: 'character', value: 'char-director' }
+    avatar:
+      u.avatar?.type === 'character' && u.avatar?.value
+        ? u.avatar
+        : { type: 'character', value: 'char-director' }
   };
 }
 
@@ -79,13 +81,19 @@ export function renderOnboardingPage() {
           <div class="field-group" style="margin-bottom:20px;">
             <label class="field-label">Primary Wedding Focus</label>
             <div class="grid-2" style="gap:12px;">
-              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'western' ? 'is-selected' : ''}" data-focus="western" style="padding:12px 14px;text-align:left;">
-                <div style="font-weight:700;font-size:13.5px;">Western Weddings</div>
-                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">US, UK, Europe, Australia, NZ &amp; Christian ceremonies</div>
+              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'western' ? 'is-selected' : ''}" data-focus="western" aria-pressed="${draft.weddingFocus === 'western' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <div style="font-weight:700;font-size:13.5px;">Western Weddings</div>
+                  ${draft.weddingFocus === 'western' ? '<span class="mini-tag" style="background:#14161b;color:#fff;border-color:#14161b;">Selected ✓</span>' : ''}
+                </div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">US, UK, Europe, Australia, NZ &amp; Christian ceremonies</div>
               </button>
-              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" style="padding:12px 14px;text-align:left;">
-                <div style="font-weight:700;font-size:13.5px;">South Asian Weddings</div>
-                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">Indian, Pakistani, Nepali, Sri Lankan &amp; multi-day celebrations</div>
+              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" aria-pressed="${draft.weddingFocus === 'south_asian' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <div style="font-weight:700;font-size:13.5px;">South Asian Weddings</div>
+                  ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:#14161b;color:#fff;border-color:#14161b;">Selected ✓</span>' : ''}
+                </div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian, Pakistani, Nepali, Sri Lankan &amp; multi-day celebrations</div>
               </button>
             </div>
           </div>
@@ -97,18 +105,12 @@ export function renderOnboardingPage() {
             : `
           <div style="text-align:center;margin-bottom:18px;">
             <h1 style="margin:0 0 6px;font-size:24px;font-weight:700;">Personalize your profile</h1>
-            <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">Pick a character or upload your own photo.</p>
+            <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">Pick a character icon and complete your studio profile.</p>
           </div>
 
           <div style="display:flex;align-items:center;gap:16px;justify-content:center;margin-bottom:16px;flex-wrap:wrap;">
             <div class="avatar-preview-ring">
               ${renderUserAvatar({ name: draft.name || 'You', avatar: draft.avatar }, 64)}
-            </div>
-            <div>
-              <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
-                Upload Photo
-                <input type="file" id="ob-avatar-upload" accept="image/*" style="display:none;" />
-              </label>
             </div>
           </div>
 
@@ -272,25 +274,15 @@ export function bindOnboardingEvents() {
     });
   });
 
-  document.getElementById('ob-avatar-upload')?.addEventListener('change', async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const compressed = await compressImageFile(file, 240, 0.8);
-      draft.avatar = { type: 'upload', value: compressed };
-      store.notify();
-    } catch {
-      store.toast('Could not load image.');
-    }
-  });
-
-  document.getElementById('ob-finish-form')?.addEventListener('submit', (e) => {
+  document.getElementById('ob-finish-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!draft.termsAccepted && !document.getElementById('ob-terms-checkbox')?.checked) {
       store.toast('Please accept the Terms & Beta Agreement and Privacy Policy to continue.');
       return;
     }
-    store.completeOnboarding({
+    const submitBtn = document.getElementById('ob-submit-btn');
+    if (submitBtn) submitBtn.disabled = true;
+    await store.completeOnboarding({
       name: document.getElementById('ob-name').value.trim(),
       phone: document.getElementById('ob-phone').value.trim(),
       agency: document.getElementById('ob-agency').value.trim(),
@@ -300,5 +292,6 @@ export function bindOnboardingEvents() {
       weddingFocus: document.getElementById('ob-focus-select')?.value || draft.weddingFocus,
       termsAccepted: true
     });
+    if (submitBtn) submitBtn.disabled = false;
   });
 }

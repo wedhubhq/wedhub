@@ -1,6 +1,6 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { openAddToCoupleListModal, openAddToPlaylistModal, openUseTrackModal } from './modals.js';
+import { openAddToCoupleListModal, openAddToPlaylistModal, openUseTrackModal, openWishlistNoteModal } from './modals.js';
 import { escapeHtml } from './trackRow.js';
 
 function getYouTubeId(url = '') {
@@ -16,6 +16,22 @@ function getSpotifyTrackId(url = '') {
 // Loads Spotify Embed IFrame API once and triggers EmbedController.play() when ready
 let spotifyApiPromise = null;
 let activeSpotifyController = null;
+let activeEmbedMountToken = 0;
+let activeWindowMessageHandler = null;
+
+function detachEmbedWindowListener() {
+  if (activeWindowMessageHandler && typeof window !== 'undefined') {
+    window.removeEventListener('message', activeWindowMessageHandler);
+    activeWindowMessageHandler = null;
+  }
+}
+
+export function cleanupNowPlayingEmbeds() {
+  activeEmbedMountToken += 1;
+  activeSpotifyController = null;
+  detachEmbedWindowListener();
+}
+
 function loadSpotifyIframeApi() {
   if (window.SpotifyIframeApi) return Promise.resolve(window.SpotifyIframeApi);
   if (spotifyApiPromise) return spotifyApiPromise;
@@ -40,9 +56,11 @@ function loadSpotifyIframeApi() {
 export function mountSpotifyAutoPlayer(spId) {
   const host = document.getElementById('np-spotify-mount');
   activeSpotifyController = null;
+  const mountToken = ++activeEmbedMountToken;
   if (!host || !spId) return;
 
   loadSpotifyIframeApi().then((IFrameAPI) => {
+    if (mountToken !== activeEmbedMountToken) return;
     const stillHost = document.getElementById('np-spotify-mount');
     if (!stillHost) return;
     if (!IFrameAPI) {
@@ -50,11 +68,34 @@ export function mountSpotifyAutoPlayer(spId) {
       return;
     }
     stillHost.innerHTML = '';
+    let hasPlayed = false;
     IFrameAPI.createController(
       stillHost,
       { uri: `spotify:track:${spId}`, height: '152' },
       (EmbedController) => {
+        if (mountToken !== activeEmbedMountToken) return;
         activeSpotifyController = EmbedController;
+        if (typeof EmbedController.addListener === 'function') {
+          EmbedController.addListener('playback_update', (e) => {
+            if (mountToken !== activeEmbedMountToken) return;
+            const d = e?.data;
+            if (!d) return;
+            const pos = Number(d.position || 0);
+            const dur = Number(d.duration || 0);
+            if (d.isPaused === false) {
+              hasPlayed = true;
+              if (store.state.nowPlayingPaused) {
+                store.setNowPlayingPaused(false, { fromEmbed: true });
+              }
+            } else if (d.isPaused === true) {
+              const reachedEnd = dur > 0 && pos >= dur - 450;
+              const endedAndReset = hasPlayed && pos === 0;
+              if (hasPlayed || reachedEnd || endedAndReset) {
+                store.setNowPlayingPaused(true, { fromEmbed: true });
+              }
+            }
+          });
+        }
         try {
           if (!store.state.nowPlayingPaused) EmbedController.play();
         } catch {
@@ -93,11 +134,41 @@ export function syncNowPlayingPauseState(paused) {
   }
 }
 
-export function renderNowPlayingPanelHtml() {
-  const { nowPlayingTrackId, nowPlayingPlatform, tracks, likedTrackIds } = store.state;
+function resolveNowPlayingTrack(couplePortal = null) {
+  const { nowPlayingTrackId, tracks } = store.state;
+  if (!nowPlayingTrackId) return null;
+  const catalogMatch = tracks.find((t) => t.id === nowPlayingTrackId);
+  if (catalogMatch) return catalogMatch;
+  if (couplePortal && Array.isArray(couplePortal.customLinks)) {
+    const cl = couplePortal.customLinks.find((l) => l.id === nowPlayingTrackId);
+    if (cl) {
+      return {
+        id: cl.id,
+        title: cl.title || 'Custom Song',
+        artist: cl.meta?.artist || 'Shared Link',
+        duration: cl.meta?.duration || '',
+        language: cl.event || 'Custom',
+        genre: cl.meta?.genre || '',
+        pace: '',
+        source: cl.url?.includes('spotify.com')
+          ? 'Spotify'
+          : cl.url?.includes('soundcloud.com')
+          ? 'SoundCloud'
+          : 'YouTube',
+        url: cl.url || '',
+        notes: cl.note || '',
+        isCustomLink: true
+      };
+    }
+  }
+  return null;
+}
+
+export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
+  const { nowPlayingTrackId, nowPlayingPlatform, likedTrackIds } = store.state;
   if (!nowPlayingTrackId) return '';
 
-  const track = tracks.find((t) => t.id === nowPlayingTrackId);
+  const track = resolveNowPlayingTrack(couplePortal);
   if (!track) return '';
 
   const ytUrl = track.youtubeUrl || (track.source === 'YouTube' ? track.url : '');
@@ -143,10 +214,10 @@ export function renderNowPlayingPanelHtml() {
         ${ytId ? `<button class="np-mode-btn ${mode === 'youtube' ? 'is-active' : ''}" data-np-mode="youtube">YouTube</button>` : ''}
       </div>
 
-      <div class="np-embed-box">
+      <div class="np-embed-box ${mode === 'spotify' && spId ? 'np-embed-box--spotify' : ''}">
         ${
           mode === 'spotify' && spId
-            ? `<div id="np-spotify-mount" style="min-height:152px;">
+            ? `<div id="np-spotify-mount">
                 <iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
               </div>`
             : mode === 'soundcloud' && scUrl
@@ -184,12 +255,26 @@ export function renderNowPlayingPanelHtml() {
         track.notes
           ? `
         <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);font-size:12px;line-height:1.45;color:var(--ink);">
-          <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:2px;">Editor Cue Note</strong>
+          <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:2px;">${couplePortal ? 'Note' : 'Editor Cue Note'}</strong>
           ${escapeHtml(track.notes)}
         </div>`
           : ''
       }
 
+      ${
+        couplePortal
+          ? track.isCustomLink
+            ? ''
+            : `
+        <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
+          ${(() => {
+            const inWish = (couplePortal.wishlistTrackIds || []).includes(track.id);
+            return `<button type="button" class="${inWish ? 'btn-pill-outline' : 'btn-pill-dark'}" id="np-couple-wishlist-btn" data-in-wish="${inWish ? '1' : '0'}" style="width:100%;">
+              ${inWish ? 'In Wishlist ✓ (Click to Remove)' : '+ Add to Wishlist'}
+            </button>`;
+          })()}
+        </div>`
+          : `
       <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
         <button class="btn-pill-dark" id="np-use-track" style="width:100%;">
           ${icons.checkCircle} USE THIS TRACK
@@ -199,7 +284,8 @@ export function renderNowPlayingPanelHtml() {
           <button class="btn-pill-outline btn-sm" id="np-add-playlist" style="flex:1;">${icons.plusCircle} Playlist</button>
           <button class="icon-action-btn ${isLiked ? 'is-liked' : ''}" id="np-toggle-like" style="color:${isLiked ? '#dc2626' : 'var(--ink)'};border-color:rgba(22,24,29,0.2);" title="Like">${icons.heart(isLiked)}</button>
         </div>
-      </div>
+      </div>`
+      }
 
       <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft);display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);font-weight:600;">
         ${spUrl ? `<a href="${escapeHtml(spUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on Spotify ↗</a>` : ''}
@@ -210,16 +296,100 @@ export function renderNowPlayingPanelHtml() {
   `;
 }
 
-export function bindNowPlayingEvents() {
+function bindEmbedPlaybackSync(trackId) {
+  detachEmbedWindowListener();
+  const yt = document.getElementById('np-yt-iframe');
+  const sc = document.getElementById('np-sc-iframe');
+  if (!yt && !sc) return;
+
+  let ytHasStarted = false;
+  const subscribeYt = () => {
+    try {
+      yt?.contentWindow?.postMessage(JSON.stringify({ event: 'listening' }), '*');
+      yt?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'command', func: 'addEventListener', args: ['onStateChange'] }),
+        '*'
+      );
+    } catch {
+      // Ignore cross-origin frame post errors
+    }
+  };
+  const subscribeSc = () => {
+    try {
+      sc?.contentWindow?.postMessage(JSON.stringify({ method: 'addEventListener', value: 'finish' }), '*');
+      sc?.contentWindow?.postMessage(JSON.stringify({ method: 'addEventListener', value: 'pause' }), '*');
+      sc?.contentWindow?.postMessage(JSON.stringify({ method: 'addEventListener', value: 'play' }), '*');
+    } catch {
+      // Ignore cross-origin frame post errors
+    }
+  };
+
+  if (yt) {
+    yt.addEventListener('load', subscribeYt);
+    subscribeYt();
+  }
+  if (sc) {
+    sc.addEventListener('load', subscribeSc);
+    subscribeSc();
+  }
+
+  activeWindowMessageHandler = (event) => {
+    if (store.state.nowPlayingTrackId !== trackId) return;
+    let payload = event.data;
+    if (typeof payload === 'string') {
+      try {
+        payload = JSON.parse(payload);
+      } catch {
+        return;
+      }
+    }
+    if (!payload || typeof payload !== 'object') return;
+
+    const origin = String(event.origin || '');
+    if (origin.includes('youtube.com') || origin.includes('youtube-nocookie.com')) {
+      const playerState =
+        typeof payload.info === 'number'
+          ? payload.info
+          : typeof payload.info?.playerState === 'number'
+          ? payload.info.playerState
+          : null;
+      if (playerState === 1) {
+        ytHasStarted = true;
+        if (store.state.nowPlayingPaused) store.setNowPlayingPaused(false, { fromEmbed: true });
+      } else if (playerState === 0 || (playerState === 2 && ytHasStarted)) {
+        store.setNowPlayingPaused(true, { fromEmbed: true });
+      }
+    } else if (origin.includes('soundcloud.com')) {
+      if (payload.event === 'play') {
+        if (store.state.nowPlayingPaused) store.setNowPlayingPaused(false, { fromEmbed: true });
+      } else if (payload.event === 'finish' || payload.event === 'pause') {
+        store.setNowPlayingPaused(true, { fromEmbed: true });
+      }
+    }
+  };
+
+  window.addEventListener('message', activeWindowMessageHandler);
+}
+
+export function bindNowPlayingEvents({ couplePortal = null } = {}) {
   const id = store.state.nowPlayingTrackId;
-  if (!id) return;
+  if (!id) {
+    cleanupNowPlayingEmbeds();
+    return;
+  }
 
   const panel = document.querySelector('.now-playing-panel');
   if (panel?.dataset.npMode === 'spotify' && panel?.dataset.spId) {
+    detachEmbedWindowListener();
     mountSpotifyAutoPlayer(panel.dataset.spId);
+  } else {
+    activeEmbedMountToken += 1;
+    activeSpotifyController = null;
+    bindEmbedPlaybackSync(id);
   }
 
   document.getElementById('close-now-playing')?.addEventListener('click', () => {
+    cleanupNowPlayingEmbeds();
     store.closeNowPlaying();
   });
 
@@ -228,6 +398,20 @@ export function bindNowPlayingEvents() {
       store.openNowPlaying(id, btn.dataset.npMode);
     });
   });
+
+  if (couplePortal) {
+    document.getElementById('np-couple-wishlist-btn')?.addEventListener('click', () => {
+      const inWish = (couplePortal.wishlistTrackIds || []).includes(id);
+      if (inWish) {
+        store.toggleCoupleWishlistTrack(couplePortal.slug, id);
+        store.toast('Removed from wishlist.');
+      } else {
+        const track = store.state.tracks.find((t) => t.id === id);
+        if (track) openWishlistNoteModal(couplePortal.slug, track);
+      }
+    });
+    return;
+  }
 
   document.getElementById('np-use-track')?.addEventListener('click', () => openUseTrackModal(id));
   document.getElementById('np-add-couple')?.addEventListener('click', () => openAddToCoupleListModal(id));

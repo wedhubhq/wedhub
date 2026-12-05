@@ -464,8 +464,50 @@ async function invokeCouplePortalEdge(payload) {
   return { ...data, status: res.status };
 }
 
+export async function checkAuthProviderForOtp(email) {
+  if (!isSupabaseConfigured || !email) return { allowOtp: true };
+  try {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/check-auth-provider`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`
+      },
+      body: JSON.stringify({ email: String(email).trim().toLowerCase() })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        allowOtp: false,
+        rateLimited: res.status === 429,
+        message: data?.message || 'Unable to verify sign-in method right now. Please try again.'
+      };
+    }
+    return {
+      allowOtp: data?.allowOtp !== false,
+      message: data?.message || ''
+    };
+  } catch {
+    return {
+      allowOtp: false,
+      message: 'Unable to verify sign-in method right now. Please check your connection and try again.'
+    };
+  }
+}
+
 export async function fetchPublicCoupleHeader(slug) {
-  const data = await invokeCouplePortalEdge({ action: 'header', slug });
+  try {
+    const data = await invokeCouplePortalEdge({ action: 'header', slug });
+    if (data?.portal) return data.portal;
+  } catch {
+    // Fallback below
+  }
+  if (!isSupabaseConfigured || !slug) return null;
+  const { data, error } = await supabase.rpc('get_public_couple_portal_header', {
+    p_slug: String(slug).trim()
+  });
+  if (error) return null;
   return data?.portal || null;
 }
 
@@ -494,7 +536,17 @@ export async function checkStaffLoginRouteRpc(email) {
   return data || { is_staff: false };
 }
 
+async function ensureFreshAdminSession() {
+  if (!isSupabaseConfigured) return false;
+  const { data } = await supabase.auth.getSession();
+  if (data?.session?.access_token) return true;
+  const { data: refreshed } = await supabase.auth.refreshSession();
+  return Boolean(refreshed?.session?.access_token);
+}
+
 export async function fetchBetaCouponStatsRpc() {
+  const hasSession = await ensureFreshAdminSession();
+  if (!hasSession) return { error: 'Admin session expired. Please refresh and sign in again.' };
   const { data, error } = await supabase.rpc('get_beta_coupon_stats');
   if (error) return { error: error.message };
   return data || { individualClaimed: 0, studioClaimed: 0, coupons: [] };
@@ -550,12 +602,16 @@ export async function submitFeedbackRpc({ userId, comment, pageUrl }) {
 }
 
 export async function adminListUsersRpc() {
+  const hasSession = await ensureFreshAdminSession();
+  if (!hasSession) return { error: 'Admin session expired. Please refresh and sign in again.' };
   const { data, error } = await supabase.rpc('admin_list_users');
   if (error) return { error: error.message };
   return { users: Array.isArray(data) ? data : [] };
 }
 
 export async function adminListFeedbackRpc() {
+  const hasSession = await ensureFreshAdminSession();
+  if (!hasSession) return { error: 'Admin session expired. Please refresh and sign in again.' };
   const { data, error } = await supabase.rpc('admin_list_feedback');
   if (error) return { error: error.message };
   return { items: Array.isArray(data) ? data : [] };

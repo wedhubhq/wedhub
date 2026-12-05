@@ -1,13 +1,27 @@
 import {
   openAccountModal,
   openCreateCoupleLinkModal,
+  openDeleteCouplePortalModal,
+  openEditCouplePortalModal,
   openUseTrackModal,
   openWishlistNoteModal
 } from '../components/modals.js';
+import {
+  bindNowPlayingEvents,
+  cleanupNowPlayingEmbeds,
+  renderNowPlayingPanelHtml
+} from '../components/nowPlayingPanel.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { brandLogo, icons } from '../utils/icons.js';
 import { fetchTrackMetadata, getEmbedHtml } from '../utils/metadataFetcher.js';
+import {
+  buildExploreFilterOptions,
+  filterExploreTracks,
+  getExploreSessionSeed,
+  renderExploreFilterGridHtml,
+  seededRank
+} from './explore.js';
 
 let couplePendingMeta = null;
 let playingInlineId = null;
@@ -18,11 +32,24 @@ let filterYear = '';
 let filterMonth = '';
 let groupByClient = true;
 
-// Couple View catalog filters & pagination
+// Couple View Explore state & pagination (matching main Explore layout)
 let coupleCatalogVisible = 20;
 let coupleSearchText = '';
-let coupleFilterEvent = '';
-let coupleFilterFeel = '';
+let coupleFiltersOpen = false;
+let coupleFilters = {
+  event: '',
+  feel: '',
+  language: '',
+  source: '',
+  era: '',
+  genre: '',
+  culture: '',
+  videoType: '',
+  pace: '',
+  vocalType: '',
+  lengthBucket: '',
+  likedOnly: false
+};
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -31,10 +58,62 @@ export function resetCoupleInlinePlayer() {
   coupleCatalogVisible = 20;
 }
 
+function emptyCoupleFilters() {
+  return {
+    event: '',
+    feel: '',
+    language: '',
+    source: '',
+    era: '',
+    genre: '',
+    culture: '',
+    videoType: '',
+    pace: '',
+    vocalType: '',
+    lengthBucket: '',
+    likedOnly: false
+  };
+}
+
+function countCoupleActiveFilters() {
+  return Object.values(coupleFilters).filter(Boolean).length;
+}
+
 function matchesStyle(itemStyle, targetStyle) {
   const style = itemStyle || 'both';
   if (style === 'both' || targetStyle === 'both') return true;
   return style === targetStyle;
+}
+
+function renderCoupleTrackRow(track, portal) {
+  const isNowPlaying = store.state.nowPlayingTrackId === track.id;
+  const isActivelyPlaying = isNowPlaying && !store.state.nowPlayingPaused;
+  const inWish = (portal.wishlistTrackIds || []).includes(track.id);
+
+  return `
+    <div class="track-row ${isNowPlaying ? 'is-playing' : ''}" data-track-id="${track.id}">
+      <div class="track-row-left">
+        <button type="button" class="play-circle-btn" data-cv-play="${track.id}" title="${isActivelyPlaying ? 'Pause' : 'Play in Now Playing'}">
+          ${isActivelyPlaying ? icons.pause : icons.play}
+        </button>
+        <div class="track-main-info">
+          <div class="track-title-line">
+            <span class="track-title">${escapeHtml(track.title)}</span>
+          </div>
+          <div class="track-artist">${escapeHtml(track.artist)}${track.events?.length ? ` · ${escapeHtml(track.events[0])}` : ''}</div>
+        </div>
+      </div>
+      <div class="track-row-right">
+        <span class="track-duration">${escapeHtml(track.duration)}</span>
+        <button type="button" class="${inWish ? 'btn-pill-outline btn-sm couple-wish-remove' : 'btn-pill-dark btn-sm couple-wish-add-modal'}" data-track-id="${track.id}">
+          ${inWish ? 'In Wishlist ✓' : '+ Add to Wishlist'}
+        </button>
+        <button type="button" class="icon-action-btn" data-cv-open="${track.id}" title="Open player">
+          ${icons.external}
+        </button>
+      </div>
+    </div>
+  `;
 }
 
 function renderPortalCardHtml(portal, tracks) {
@@ -52,22 +131,34 @@ function renderPortalCardHtml(portal, tracks) {
   const monthLabel = portal.weddingMonth ? MONTH_LABELS[Number(portal.weddingMonth) - 1] || '' : '';
   const dateLabel = [monthLabel, portal.weddingYear].filter(Boolean).join(' ');
   const styleLabel = portal.catalogStyle === 'south_asian' ? 'South Asian' : 'Western';
+  const hasVisiblePin = Boolean(portal.pin && portal.pin !== '****');
+  const canManage = store.canManageCouplePortal();
 
   return `
-    <div class="card-surface">
+    <div class="card-surface" data-portal-card="${portal.id}">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px;">
         <div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px;">
-            <span class="mini-tag">PIN: ${escapeHtml(portal.pin)}</span>
+            <span class="mini-tag">${hasVisiblePin ? `PIN: ${escapeHtml(portal.pin)}` : 'PIN Protected'}</span>
             <span class="mini-tag">${escapeHtml(styleLabel)}</span>
             ${dateLabel ? `<span style="font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">${escapeHtml(dateLabel)}</span>` : ''}
             <span style="font-size:11.5px;color:var(--ink-muted);">${escapeHtml(portal.clientName)}</span>
           </div>
           <h3 style="margin:0;font-size:17px;font-weight:700;">${escapeHtml(portal.coupleNames)}</h3>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <button type="button" class="btn-pill-dark btn-sm copy-portal-link-btn" data-slug="${portal.slug}" data-pin="${portal.pin}">${icons.copy} Copy Link</button>
-          <button type="button" class="btn-pill-outline btn-sm copy-portal-pin-btn" data-pin="${portal.pin}">PIN: ${escapeHtml(portal.pin)}</button>
+          ${
+            hasVisiblePin
+              ? `<button type="button" class="btn-pill-outline btn-sm copy-portal-pin-btn" data-pin="${portal.pin}">PIN: ${escapeHtml(portal.pin)}</button>`
+              : ''
+          }
+          ${
+            canManage
+              ? `<button type="button" class="btn-pill-outline btn-sm edit-portal-btn" data-portal-id="${portal.id}">Edit</button>
+                 <button type="button" class="btn-pill-outline btn-sm delete-portal-btn" data-portal-id="${portal.id}" style="color:var(--danger);">Delete</button>`
+              : ''
+          }
         </div>
       </div>
 
@@ -378,7 +469,7 @@ export function bindCouplePortalManagerEvents() {
     btn.addEventListener('click', () => {
       const url = `${window.location.origin}/#couple/${btn.dataset.slug}`;
       navigator.clipboard?.writeText(url).catch(() => {});
-      store.toast(`Copied portal link!`);
+      store.toast('Copied portal link!');
     });
   });
 
@@ -391,12 +482,51 @@ export function bindCouplePortalManagerEvents() {
       }
     });
   });
+
+  document.querySelectorAll('.edit-portal-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const portal = store.state.couplePortals.find((p) => p.id === btn.dataset.portalId);
+      if (portal) openEditCouplePortalModal(portal);
+    });
+  });
+
+  document.querySelectorAll('.delete-portal-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const portal = store.state.couplePortals.find((p) => p.id === btn.dataset.portalId);
+      if (portal) openDeleteCouplePortalModal(portal);
+    });
+  });
 }
 
 // Couple-Facing View (PIN Protected)
 export function renderCoupleViewPage() {
-  const { activeCoupleSlug, couplePortals, unlockedCoupleSlugs, tracks, isAuthenticated, taxonomies } = store.state;
-  const portal = couplePortals.find((p) => p.slug === activeCoupleSlug) || couplePortals[0];
+  const {
+    activeCoupleSlug,
+    couplePortals,
+    couplePortalLoading,
+    unlockedCoupleSlugs,
+    tracks,
+    isAuthenticated,
+    taxonomies,
+    nowPlayingTrackId,
+    nowPlayingPaused
+  } = store.state;
+
+  // Strictly match the requested slug — never fall back to a previous couple portal
+  const portal = couplePortals.find((p) => p.slug === activeCoupleSlug);
+
+  if (!portal && couplePortalLoading) {
+    return `
+      <div style="min-height:100vh;padding:32px;max-width:640px;margin:0 auto;">
+        <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
+        <div class="card-surface" style="margin-top:24px;text-align:center;padding:34px;">
+          <h2 style="margin:0 0 8px;">Loading Couple Portal...</h2>
+          <p style="margin:0;color:var(--ink-soft);">Verifying your portal link securely.</p>
+        </div>
+      </div>
+    `;
+  }
+
   if (!portal) {
     return `
       <div style="min-height:100vh;padding:32px;max-width:640px;margin:0 auto;">
@@ -411,57 +541,16 @@ export function renderCoupleViewPage() {
   }
 
   const isUnlocked = unlockedCoupleSlugs.includes(portal.slug);
-  const proposed = (portal.proposedTracks || [])
-    .map((item) => ({ ...item, track: tracks.find((t) => t.id === item.trackId) }))
-    .filter((item) => item.track);
-  const noteByTrackId = new Map();
-  (portal.proposedTracks || []).forEach((p) => {
-    if (p.trackId && p.note) noteByTrackId.set(p.trackId, p.note);
-  });
-  const wishlistTracks = portal.wishlistTrackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
 
-  // Filter initial catalog by portal.catalogStyle when search is empty; keep Search open to full catalog
-  const portalStyle = portal.catalogStyle || 'western';
-  const q = coupleSearchText.trim().toLowerCase();
-  const eventOpts = Array.from(new Set([...(taxonomies.events || []).map((e) => e.id), ...tracks.flatMap((t) => t.events || [])]));
-  const feelOpts = Array.from(new Set([...(taxonomies.feels || []), ...tracks.flatMap((t) => t.feels || [])]));
-
-  const filteredCatalog = tracks.filter((t) => {
-    if (!q && !matchesStyle(t.catalogStyle, portalStyle)) return false;
-    if (coupleFilterEvent && !(t.events || []).includes(coupleFilterEvent)) return false;
-    if (coupleFilterFeel && !(t.feels || []).includes(coupleFilterFeel)) return false;
-    if (q) {
-      const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-      const hay = `${t.title} ${t.artist} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-
-  const visibleCatalog = filteredCatalog.slice(0, coupleCatalogVisible);
-  const remainingCount = Math.max(0, filteredCatalog.length - coupleCatalogVisible);
-
-  return `
-    <div style="min-height:100vh;padding:24px 28px 90px;max-width:1080px;margin:0 auto;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:22px;flex-wrap:wrap;gap:12px;">
-        <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          ${
-            couplePortals.length > 1 && isAuthenticated
-              ? `<select class="filter-select" id="switch-couple-portal" style="width:auto;">
-                  ${couplePortals.map((p) => `<option value="${p.slug}" ${p.slug === portal.slug ? 'selected' : ''}>${escapeHtml(p.coupleNames)} (PIN: ${escapeHtml(p.pin)})</option>`).join('')}
-                </select>`
-              : ''
-          }
+  if (!isUnlocked) {
+    return `
+      <div style="min-height:100vh;padding:24px 28px 60px;max-width:720px;margin:0 auto;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:28px;flex-wrap:wrap;gap:12px;">
+          <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
           <button class="btn-pill-outline btn-sm" id="back-from-couple-view">
             ${isAuthenticated ? '← Back to Studio' : '← Back to WedHub'}
           </button>
         </div>
-      </div>
-
-      ${
-        !isUnlocked
-          ? `
         <div class="pin-gate-card">
           <h1 style="margin:0 0 6px;font-size:26px;font-weight:700;">${escapeHtml(portal.coupleNames)}</h1>
           <p style="margin:0 0 18px;font-size:13px;color:var(--ink-soft);">Music wishlist by ${escapeHtml(portal.clientName)}. Enter your 4-digit PIN.</p>
@@ -471,223 +560,260 @@ export function renderCoupleViewPage() {
               <button type="submit" class="btn-pill-dark">Unlock Portal</button>
             </div>
           </form>
-        </div>`
-          : `
-        <div class="card-surface" style="margin-bottom:22px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-            <div>
-              <h1 style="margin:0 0 4px;font-size:23px;font-weight:700;">${escapeHtml(portal.coupleNames)} · Music Wishlist</h1>
-              <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">${escapeHtml(portal.editorMessage)}</p>
-            </div>
-            <span class="mini-tag">${wishlistTracks.length + portal.customLinks.length} Songs Selected</span>
-          </div>
         </div>
+      </div>
+    `;
+  }
 
-        ${
-          proposed.some((p) => p.status === 'pending' || p.status === 'rejected')
-            ? `
-          <div class="card-surface" style="margin-bottom:22px;">
-            <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">Suggested by Your Editor</h3>
-            <div style="display:flex;flex-direction:column;gap:10px;">
-              ${proposed
-                .map((item) => {
-                  const isOpen = playingInlineId === `prop-${item.trackId}`;
-                  return `
-                    <div style="padding:10px 12px;border-radius:9px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                        <div style="display:flex;align-items:center;gap:10px;">
-                          <button type="button" class="play-circle-btn toggle-inline-embed" data-embed-id="prop-${item.trackId}" style="width:32px;height:32px;">${icons.play}</button>
-                          <div>
-                            <div style="font-weight:700;font-size:13.5px;">${escapeHtml(item.track.title)}</div>
-                            <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(item.track.artist)} · ${escapeHtml(item.track.events.join(', '))}</div>
-                          </div>
-                        </div>
-                        <div style="display:flex;gap:6px;align-items:center;">
-                          <button type="button" class="${item.status === 'approved' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="approved">Approve ✓</button>
-                          <button type="button" class="${item.status === 'rejected' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="rejected">Decline ✕</button>
-                        </div>
-                      </div>
-                      ${
-                        isOpen
-                          ? `<div class="np-embed-box" style="margin-top:10px;">${getEmbedHtml(item.track.url, item.track.title, { autoplay: false })}</div>`
-                          : ''
-                      }
-                    </div>
-                  `;
-                })
-                .join('')}
-            </div>
-          </div>`
-            : ''
-        }
+  const proposed = (portal.proposedTracks || [])
+    .map((item) => ({ ...item, track: tracks.find((t) => t.id === item.trackId) }))
+    .filter((item) => item.track);
+  const noteByTrackId = new Map();
+  (portal.proposedTracks || []).forEach((p) => {
+    if (p.trackId && p.note) noteByTrackId.set(p.trackId, p.note);
+  });
+  const wishlistTracks = portal.wishlistTrackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
 
-        <div class="grid-2" style="margin-bottom:22px;align-items:start;">
-          <div class="card-surface">
-            <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">Your Wishlist (${wishlistTracks.length + portal.customLinks.length})</h3>
-            ${
-              wishlistTracks.length === 0 && portal.customLinks.length === 0
-                ? `<div style="font-size:13px;color:var(--ink-soft);">No tracks wishlisted yet. Explore songs below or paste your favorite links.</div>`
-                : `<div style="display:flex;flex-direction:column;gap:8px;">
-                    ${wishlistTracks
-                      .map((t) => {
-                        const isOpen = playingInlineId === `wish-${t.id}`;
-                        const note = noteByTrackId.get(t.id) || '';
-                        return `
-                          <div style="padding:9px 12px;border-radius:9px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);">
-                            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-                              <div style="display:flex;align-items:center;gap:10px;">
-                                <button type="button" class="play-circle-btn toggle-inline-embed" data-embed-id="wish-${t.id}" style="width:30px;height:30px;">${icons.play}</button>
-                                <div>
-                                  <div style="font-weight:700;font-size:13px;">${escapeHtml(t.title)}</div>
-                                  <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(t.artist)}${note ? ` · "${escapeHtml(note)}"` : ''}</div>
-                                </div>
-                              </div>
-                              <button class="btn-pill-outline btn-sm couple-wish-remove" data-track-id="${t.id}">Remove</button>
-                            </div>
-                            ${
-                              isOpen
-                                ? `<div class="np-embed-box" style="margin-top:8px;">${getEmbedHtml(t.url, t.title, { autoplay: false })}</div>`
-                                : ''
-                            }
-                          </div>
-                        `;
-                      })
-                      .join('')}
-                    ${portal.customLinks
-                      .map((cl) => {
-                        const isOpen = playingInlineId === cl.id;
-                        return `
-                          <div style="padding:9px 12px;border-radius:9px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);font-size:12.5px;">
-                            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                              <div style="display:flex;align-items:center;gap:10px;">
-                                <button type="button" class="play-circle-btn toggle-inline-embed" data-embed-id="${cl.id}" style="width:30px;height:30px;">${icons.play}</button>
-                                <div>
-                                  <strong>${escapeHtml(cl.title)}</strong>
-                                  <div style="font-size:11px;color:var(--ink-soft);">${escapeHtml(cl.event)}${cl.note ? ` · "${escapeHtml(cl.note)}"` : ''}</div>
-                                </div>
-                              </div>
-                              <span class="mini-tag">Your Link</span>
-                            </div>
-                            ${
-                              isOpen
-                                ? `<div class="np-embed-box" style="margin-top:8px;">${getEmbedHtml(cl.url, cl.title, { autoplay: false }) || `<a href="${escapeHtml(cl.url)}" target="_blank" rel="noopener noreferrer" style="display:block;padding:10px;color:#fff;">Open Song Link ↗</a>`}</div>`
-                                : ''
-                            }
-                          </div>
-                        `;
-                      })
-                      .join('')}
-                  </div>`
-            }
-          </div>
+  // Default catalog matches portal.catalogStyle when search & filters are empty; search accesses all tracks
+  const portalStyle = portal.catalogStyle || 'western';
+  const q = coupleSearchText.trim().toLowerCase();
+  const activeCount = countCoupleActiveFilters();
+  const seed = getExploreSessionSeed();
 
-          <div class="card-surface">
-            <h3 style="margin:0 0 10px;font-size:15px;font-weight:700;">Add Your Own Song Link (YouTube / SoundCloud / Spotify)</h3>
-            <form id="couple-custom-link-form">
-              <div style="margin-bottom:8px;">
-                <input class="field-input" id="cl-url" type="url" placeholder="Paste YouTube, SoundCloud, or Spotify link (title &amp; artist auto-fill)..." required />
-                <div id="cl-autofill-hint" style="font-size:11px;color:var(--ink-soft);margin-top:4px;min-height:15px;"></div>
-              </div>
-              <div class="grid-2" style="gap:8px;">
-                <input class="field-input" id="cl-title" placeholder="Song name" required />
-                <input class="field-input" id="cl-artist" placeholder="Artist (optional)" />
-              </div>
-              <div class="grid-2" style="gap:8px;margin-top:8px;">
-                <select class="field-select" id="cl-event">
-                  ${(taxonomies.events || []).map((ev) => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.id)}</option>`).join('')}
-                </select>
-                <input class="field-input" id="cl-note" placeholder="Where should we use it?" />
-              </div>
-              <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-                <button type="submit" class="btn-pill-dark btn-sm">Add to Wishlist</button>
-              </div>
-            </form>
-          </div>
+  const styleBaseTracks = q ? tracks : tracks.filter((t) => matchesStyle(t.catalogStyle, portalStyle));
+  const filterOpts = buildExploreFilterOptions(styleBaseTracks.length ? styleBaseTracks : tracks, taxonomies);
+  const filteredCatalog = filterExploreTracks(styleBaseTracks, coupleFilters, q, [])
+    .slice()
+    .sort((a, b) => seededRank(seed, a.id) - seededRank(seed, b.id));
+
+  const visibleCatalog = filteredCatalog.slice(0, coupleCatalogVisible);
+  const remainingCount = Math.max(0, filteredCatalog.length - coupleCatalogVisible);
+
+  return `
+    <div class="app-shell couple-view-shell">
+      <header class="topbar" style="grid-template-columns: auto 1fr auto;">
+        <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
+        <div class="search-pill-wrap">
+          ${icons.search}
+          <input
+            class="search-pill-input"
+            id="couple-catalogue-search"
+            type="text"
+            placeholder="Search songs, artists, moods, or events..."
+            value="${escapeHtml(coupleSearchText)}"
+          />
+          ${coupleSearchText ? `<button type="button" class="search-clear-btn" id="clear-cv-search" aria-label="Clear search">✕</button>` : ''}
         </div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          ${
+            couplePortals.length > 1 && isAuthenticated
+              ? `<select class="filter-select" id="switch-couple-portal" style="width:auto;">
+                  ${couplePortals.map((p) => `<option value="${p.slug}" ${p.slug === portal.slug ? 'selected' : ''}>${escapeHtml(p.coupleNames)}${p.pin && p.pin !== '****' ? ` (PIN: ${escapeHtml(p.pin)})` : ''}</option>`).join('')}
+                </select>`
+              : ''
+          }
+          <button class="btn-pill-outline btn-sm" id="back-from-couple-view">
+            ${isAuthenticated ? '← Back to Studio' : '← Back to WedHub'}
+          </button>
+        </div>
+      </header>
 
-        <div class="card-surface">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
-            <div>
-              <h3 style="margin:0;font-size:16px;font-weight:700;">Explore Songs</h3>
-              <div style="font-size:12px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">${filteredCatalog.length} songs</div>
+      <div class="app-body couple-view-body ${nowPlayingTrackId ? 'has-now-playing' : ''}">
+        <div class="workspace-stage">
+          <main class="main-content">
+            <div class="card-surface" style="margin-bottom:20px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+                <div>
+                  <h1 style="margin:0 0 4px;font-size:22px;font-weight:700;">${escapeHtml(portal.coupleNames)} · Music Wishlist</h1>
+                  <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">${escapeHtml(portal.editorMessage)}</p>
+                </div>
+                <span class="mini-tag">${wishlistTracks.length + portal.customLinks.length} Songs Selected</span>
+              </div>
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-              <select class="field-select" id="cv-flt-event" style="width:auto;padding:7px 10px;font-size:12.5px;">
-                <option value="">All Events</option>
-                ${eventOpts.map((ev) => `<option value="${escapeHtml(ev)}" ${coupleFilterEvent === ev ? 'selected' : ''}>${escapeHtml(ev)}</option>`).join('')}
-              </select>
-              <select class="field-select" id="cv-flt-feel" style="width:auto;padding:7px 10px;font-size:12.5px;">
-                <option value="">All Feels</option>
-                ${feelOpts.map((f) => `<option value="${escapeHtml(f)}" ${coupleFilterFeel === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
-              </select>
-              <input class="search-pill-input" id="couple-catalogue-search" value="${escapeHtml(coupleSearchText)}" placeholder="Search all songs, artists, moods..." style="max-width:260px;" />
-            </div>
-          </div>
-          <div class="track-list" id="couple-catalogue-list">
+
             ${
-              visibleCatalog.length === 0
-                ? `<div style="font-size:13px;color:var(--ink-soft);">${tracks.length === 0 ? 'No songs in the catalogue yet — paste your own song link above.' : 'No songs match your search or filters.'}</div>`
-                : `${visibleCatalog
-                    .map((t) => {
-                      const inWish = portal.wishlistTrackIds.includes(t.id);
-                      const isOpen = playingInlineId === `cat-${t.id}`;
+              proposed.some((p) => p.status === 'pending' || p.status === 'rejected')
+                ? `
+              <div class="card-surface" style="margin-bottom:20px;">
+                <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">Suggested by Your Editor</h3>
+                <div style="display:flex;flex-direction:column;gap:8px;">
+                  ${proposed
+                    .map((item) => {
+                      const isPlay = store.state.nowPlayingTrackId === item.trackId && !nowPlayingPaused;
                       return `
-                        <div class="couple-cat-row">
-                          <div class="track-row">
-                            <div class="track-row-left">
-                              <button type="button" class="play-circle-btn toggle-inline-embed" data-embed-id="cat-${t.id}" title="Play">${icons.play}</button>
-                              <div>
-                                <div class="track-title">${escapeHtml(t.title)}</div>
-                                <div class="track-artist">${escapeHtml(t.artist)} · ${escapeHtml((t.events || []).join(', '))}</div>
-                              </div>
-                            </div>
-                            <div class="track-row-right">
-                              <span class="track-duration">${escapeHtml(t.duration)}</span>
-                              <button type="button" class="${inWish ? 'btn-pill-outline btn-sm couple-wish-remove' : 'btn-pill-dark btn-sm couple-wish-add-modal'}" data-track-id="${t.id}">
-                                ${inWish ? 'In Wishlist ✓' : '+ Add to Wishlist'}
-                              </button>
+                        <div class="track-row ${store.state.nowPlayingTrackId === item.trackId ? 'is-playing' : ''}" data-track-id="${item.trackId}" style="padding:10px 12px;">
+                          <div class="track-row-left">
+                            <button type="button" class="play-circle-btn" data-cv-play="${item.trackId}" title="${isPlay ? 'Pause' : 'Play in Now Playing'}">${isPlay ? icons.pause : icons.play}</button>
+                            <div class="track-main-info">
+                              <div class="track-title">${escapeHtml(item.track.title)}</div>
+                              <div class="track-artist">${escapeHtml(item.track.artist)} · ${escapeHtml((item.track.events || []).join(', '))}</div>
                             </div>
                           </div>
-                          ${
-                            isOpen
-                              ? `<div class="np-embed-box" style="margin:8px 0 6px;">${getEmbedHtml(t.url, t.title, { autoplay: false })}</div>`
-                              : ''
-                          }
+                          <div class="track-row-right">
+                            <button type="button" class="${item.status === 'approved' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="approved">Approve ✓</button>
+                            <button type="button" class="${item.status === 'rejected' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="rejected">Decline ✕</button>
+                          </div>
                         </div>
                       `;
                     })
                     .join('')}
-                  ${
-                    remainingCount > 0
-                      ? `<div style="text-align:center;margin-top:14px;">
-                           <button type="button" class="btn-pill-outline btn-sm" id="cv-view-more-btn">View More (${remainingCount} remaining)</button>
-                         </div>`
-                      : ''
-                  }`
+                </div>
+              </div>`
+                : ''
             }
-          </div>
+
+            <div class="grid-2" style="margin-bottom:24px;align-items:start;">
+              <div class="card-surface">
+                <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">Your Wishlist (${wishlistTracks.length + portal.customLinks.length})</h3>
+                ${
+                  wishlistTracks.length === 0 && portal.customLinks.length === 0
+                    ? `<div style="font-size:13px;color:var(--ink-soft);">No tracks wishlisted yet. Explore songs below or paste your favorite links.</div>`
+                    : `<div style="display:flex;flex-direction:column;gap:8px;">
+                        ${wishlistTracks
+                          .map((t) => {
+                            const isPlay = store.state.nowPlayingTrackId === t.id && !nowPlayingPaused;
+                            const note = noteByTrackId.get(t.id) || '';
+                            return `
+                              <div class="track-row ${store.state.nowPlayingTrackId === t.id ? 'is-playing' : ''}" data-track-id="${t.id}" style="padding:9px 12px;">
+                                <div class="track-row-left">
+                                  <button type="button" class="play-circle-btn" data-cv-play="${t.id}" style="width:30px;height:30px;">${isPlay ? icons.pause : icons.play}</button>
+                                  <div class="track-main-info">
+                                    <div class="track-title" style="font-size:13px;">${escapeHtml(t.title)}</div>
+                                    <div class="track-artist">${escapeHtml(t.artist)}${note ? ` · "${escapeHtml(note)}"` : ''}</div>
+                                  </div>
+                                </div>
+                                <button type="button" class="btn-pill-outline btn-sm couple-wish-remove" data-track-id="${t.id}">Remove</button>
+                              </div>
+                            `;
+                          })
+                          .join('')}
+                        ${portal.customLinks
+                          .map((cl) => {
+                            const isPlay = store.state.nowPlayingTrackId === cl.id && !nowPlayingPaused;
+                            return `
+                              <div class="track-row ${store.state.nowPlayingTrackId === cl.id ? 'is-playing' : ''}" data-track-id="${cl.id}" style="padding:9px 12px;font-size:12.5px;">
+                                <div class="track-row-left">
+                                  <button type="button" class="play-circle-btn" data-cv-play="${cl.id}" style="width:30px;height:30px;">${isPlay ? icons.pause : icons.play}</button>
+                                  <div class="track-main-info">
+                                    <div class="track-title" style="font-size:13px;">${escapeHtml(cl.title)}</div>
+                                    <div class="track-artist">${escapeHtml(cl.event)}${cl.note ? ` · "${escapeHtml(cl.note)}"` : ''}</div>
+                                  </div>
+                                </div>
+                                <span class="mini-tag">Your Link</span>
+                              </div>
+                            `;
+                          })
+                          .join('')}
+                      </div>`
+                }
+              </div>
+
+              <div class="card-surface">
+                <h3 style="margin:0 0 10px;font-size:15px;font-weight:700;">Add Your Own Song Link (YouTube / SoundCloud / Spotify)</h3>
+                <form id="couple-custom-link-form">
+                  <div style="margin-bottom:8px;">
+                    <input class="field-input" id="cl-url" type="url" placeholder="Paste YouTube, SoundCloud, or Spotify link (title &amp; artist auto-fill)..." required />
+                    <div id="cl-autofill-hint" style="font-size:11px;color:var(--ink-soft);margin-top:4px;min-height:15px;"></div>
+                  </div>
+                  <div class="grid-2" style="gap:8px;">
+                    <input class="field-input" id="cl-title" placeholder="Song name" required />
+                    <input class="field-input" id="cl-artist" placeholder="Artist (optional)" />
+                  </div>
+                  <div class="grid-2" style="gap:8px;margin-top:8px;">
+                    <select class="field-select" id="cl-event">
+                      ${(taxonomies.events || []).map((ev) => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.id)}</option>`).join('')}
+                    </select>
+                    <input class="field-input" id="cl-note" placeholder="Where should we use it?" />
+                  </div>
+                  <div style="display:flex;justify-content:flex-end;margin-top:10px;">
+                    <button type="submit" class="btn-pill-dark btn-sm">Add to Wishlist</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <!-- Rebuilt Explore Songs section matching main Explore UI & Filter Bar -->
+            <div id="couple-explore-section">
+              <div class="section-header" style="margin-bottom:14px;">
+                <div>
+                  <h2 class="section-title" style="font-size:18px;">Explore Songs</h2>
+                  <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
+                    ${filteredCatalog.length} song${filteredCatalog.length === 1 ? '' : 's'}
+                    ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
+                  </div>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  ${activeCount > 0 || q ? `<button type="button" class="btn-pill-outline btn-sm" id="cv-clear-all-filters">Clear</button>` : ''}
+                  <button type="button" class="${coupleFiltersOpen || activeCount > 0 ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'}" id="toggle-cv-filters">
+                    ${icons.filter}
+                    <span>Filters${activeCount > 0 ? ` (${activeCount})` : ''}</span>
+                  </button>
+                </div>
+              </div>
+
+              ${
+                coupleFiltersOpen
+                  ? `
+                <div class="filter-panel">
+                  ${renderExploreFilterGridHtml(coupleFilters, filterOpts, { idPrefix: 'cv-flt', includeLiked: false })}
+                </div>`
+                  : ''
+              }
+
+              <div class="track-list" id="couple-catalogue-list">
+                ${
+                  visibleCatalog.length === 0
+                    ? `
+                  <div class="card-surface" style="text-align:center;padding:34px;">
+                    <div style="font-weight:700;font-size:15px;margin-bottom:6px;">
+                      ${tracks.length === 0 ? 'No songs in the catalogue yet' : 'No songs match those filters'}
+                    </div>
+                    <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">
+                      ${tracks.length === 0 ? 'Paste your favorite YouTube, Spotify, or SoundCloud link above.' : 'Try clearing a filter or searching across all songs.'}
+                    </div>
+                    ${activeCount > 0 || q ? `<button type="button" class="btn-pill-dark btn-sm" id="cv-empty-clear-filters">Reset Filters</button>` : ''}
+                  </div>`
+                    : `${visibleCatalog.map((t) => renderCoupleTrackRow(t, portal)).join('')}
+                       ${
+                         remainingCount > 0
+                           ? `<div style="text-align:center;margin-top:14px;">
+                                <button type="button" class="btn-pill-outline btn-sm" id="cv-view-more-btn">View More (${remainingCount} remaining)</button>
+                              </div>`
+                           : ''
+                       }`
+                }
+              </div>
+            </div>
+          </main>
+
+          <aside class="now-playing-host" id="couple-now-playing-slot" style="display:${nowPlayingTrackId ? 'block' : 'none'};">
+            ${nowPlayingTrackId ? renderNowPlayingPanelHtml({ couplePortal: portal }) : ''}
+          </aside>
         </div>
-      `
-      }
+      </div>
     </div>
   `;
 }
 
 export function bindCoupleViewEvents() {
-  const portal =
-    store.state.couplePortals.find((p) => p.slug === store.state.activeCoupleSlug) ||
-    store.state.couplePortals[0];
+  const portal = store.state.couplePortals.find((p) => p.slug === store.state.activeCoupleSlug);
 
   document.getElementById('cv-logo-btn')?.addEventListener('click', () => {
+    cleanupNowPlayingEmbeds();
+    store.closeNowPlaying();
     store.navigate(store.state.isAuthenticated ? 'home' : 'landing');
   });
 
   document.getElementById('switch-couple-portal')?.addEventListener('change', (e) => {
     coupleCatalogVisible = 20;
+    cleanupNowPlayingEmbeds();
+    store.closeNowPlaying();
     store.navigate('couple-view', { coupleSlug: e.target.value });
   });
 
   document.getElementById('back-from-couple-view')?.addEventListener('click', () => {
+    cleanupNowPlayingEmbeds();
+    store.closeNowPlaying();
     store.navigate(store.state.isAuthenticated ? 'couple-portal' : 'landing');
   });
 
@@ -721,12 +847,22 @@ export function bindCoupleViewEvents() {
     });
   });
 
-  document.querySelectorAll('.toggle-inline-embed').forEach((btn) => {
+  // Right-side Now Playing Panel bindings in Couple View
+  document.querySelectorAll('[data-cv-play]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      playingInlineId = playingInlineId === btn.dataset.embedId ? null : btn.dataset.embedId;
-      store.notify();
+      store.togglePlayPauseTrack(btn.dataset.cvPlay);
     });
   });
+
+  document.querySelectorAll('[data-cv-open]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.openNowPlaying(btn.dataset.cvOpen, 'auto');
+    });
+  });
+
+  if (store.state.nowPlayingTrackId) {
+    bindNowPlayingEvents({ couplePortal: portal });
+  }
 
   const runCoupleAutoFill = async () => {
     const url = document.getElementById('cl-url')?.value.trim() || '';
@@ -773,14 +909,45 @@ export function bindCoupleViewEvents() {
     couplePendingMeta = null;
   });
 
-  document.getElementById('cv-flt-event')?.addEventListener('change', (e) => {
-    coupleFilterEvent = e.target.value;
-    coupleCatalogVisible = 20;
+  document.getElementById('toggle-cv-filters')?.addEventListener('click', () => {
+    coupleFiltersOpen = !coupleFiltersOpen;
     store.notify();
   });
 
-  document.getElementById('cv-flt-feel')?.addEventListener('change', (e) => {
-    coupleFilterFeel = e.target.value;
+  const bindCoupleFilterSelect = (id, key) => {
+    document.getElementById(id)?.addEventListener('change', (e) => {
+      coupleFilters = { ...coupleFilters, [key]: e.target.value };
+      coupleCatalogVisible = 20;
+      store.notify();
+    });
+  };
+
+  bindCoupleFilterSelect('cv-flt-event', 'event');
+  bindCoupleFilterSelect('cv-flt-feel', 'feel');
+  bindCoupleFilterSelect('cv-flt-genre', 'genre');
+  bindCoupleFilterSelect('cv-flt-culture', 'culture');
+  bindCoupleFilterSelect('cv-flt-language', 'language');
+  bindCoupleFilterSelect('cv-flt-video', 'videoType');
+  bindCoupleFilterSelect('cv-flt-pace', 'pace');
+  bindCoupleFilterSelect('cv-flt-era', 'era');
+  bindCoupleFilterSelect('cv-flt-vocal', 'vocalType');
+  bindCoupleFilterSelect('cv-flt-length', 'lengthBucket');
+  bindCoupleFilterSelect('cv-flt-source', 'source');
+
+  document.getElementById('cv-clear-all-filters')?.addEventListener('click', () => {
+    coupleSearchText = '';
+    coupleFilters = emptyCoupleFilters();
+    coupleCatalogVisible = 20;
+    store.notify();
+  });
+  document.getElementById('cv-empty-clear-filters')?.addEventListener('click', () => {
+    coupleSearchText = '';
+    coupleFilters = emptyCoupleFilters();
+    coupleCatalogVisible = 20;
+    store.notify();
+  });
+  document.getElementById('clear-cv-search')?.addEventListener('click', () => {
+    coupleSearchText = '';
     coupleCatalogVisible = 20;
     store.notify();
   });

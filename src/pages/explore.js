@@ -9,7 +9,7 @@ export function resetExplorePagination() {
   exploreVisibleLimit = 20;
 }
 
-function getExploreSessionSeed() {
+export function getExploreSessionSeed() {
   try {
     let seed = sessionStorage.getItem('wedhub_explore_seed');
     if (!seed) {
@@ -23,7 +23,7 @@ function getExploreSessionSeed() {
 }
 
 // Deterministic FNV-1a hash per track ID + per-session seed so View More pagination never shifts, skips, or duplicates.
-function seededRank(seed, trackId) {
+export function seededRank(seed, trackId) {
   const input = `${seed}:${trackId}`;
   let h = 2166136261;
   for (let i = 0; i < input.length; i++) {
@@ -45,32 +45,29 @@ function uniqueMerged(baseList, extractedValues) {
   return Array.from(set);
 }
 
-export function renderExplorePage() {
-  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, taxonomies, user } = store.state;
-  const limits = store.getLimits();
-  const activeCount = store.countActiveFilters();
-  const q = searchQuery.trim().toLowerCase();
-  const focus = user?.weddingFocus || 'western';
-  const sessionSeed = getExploreSessionSeed();
+export function buildExploreFilterOptions(tracks, taxonomies = {}) {
+  return {
+    eventOpts: uniqueMerged(
+      (taxonomies.events || []).map((e) => e.id),
+      tracks.flatMap((t) => t.events || [])
+    ),
+    feelOpts: uniqueMerged(taxonomies.feels, tracks.flatMap((t) => t.feels || [])),
+    genreOpts: uniqueMerged(taxonomies.genres, tracks.map((t) => t.genre)),
+    cultureOpts: uniqueMerged(taxonomies.cultures, tracks.map((t) => t.culture)),
+    langOpts: uniqueMerged(taxonomies.languages, tracks.map((t) => t.language)),
+    videoOpts: uniqueMerged(taxonomies.videoTypes, tracks.flatMap((t) => t.videoTypes || [])),
+    paceOpts: uniqueMerged(taxonomies.paces, tracks.map((t) => t.pace)),
+    eraOpts: uniqueMerged(taxonomies.eras, tracks.map((t) => t.era)),
+    vocalOpts: uniqueMerged(taxonomies.vocalTypes, tracks.map((t) => t.vocalType)),
+    lengthOpts: uniqueMerged(taxonomies.lengthBuckets, tracks.map((t) => t.lengthBucket)),
+    sourceOpts: uniqueMerged(taxonomies.sources, tracks.map((t) => t.source))
+  };
+}
 
-  const eventOpts = uniqueMerged(
-    (taxonomies.events || []).map((e) => e.id),
-    tracks.flatMap((t) => t.events || [])
-  );
-  const feelOpts = uniqueMerged(taxonomies.feels, tracks.flatMap((t) => t.feels || []));
-  const genreOpts = uniqueMerged(taxonomies.genres, tracks.map((t) => t.genre));
-  const cultureOpts = uniqueMerged(taxonomies.cultures, tracks.map((t) => t.culture));
-  const langOpts = uniqueMerged(taxonomies.languages, tracks.map((t) => t.language));
-  const videoOpts = uniqueMerged(taxonomies.videoTypes, tracks.flatMap((t) => t.videoTypes || []));
-  const paceOpts = uniqueMerged(taxonomies.paces, tracks.map((t) => t.pace));
-  const eraOpts = uniqueMerged(taxonomies.eras, tracks.map((t) => t.era));
-  const vocalOpts = uniqueMerged(taxonomies.vocalTypes, tracks.map((t) => t.vocalType));
-  const lengthOpts = uniqueMerged(taxonomies.lengthBuckets, tracks.map((t) => t.lengthBucket));
-  const sourceOpts = uniqueMerged(taxonomies.sources, tracks.map((t) => t.source));
-
-  const filtered = tracks.filter((t) => {
-    if (filters.event && !t.events.includes(filters.event)) return false;
-    if (filters.feel && !t.feels.includes(filters.feel)) return false;
+export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = []) {
+  return tracks.filter((t) => {
+    if (filters.event && !(t.events || []).includes(filters.event)) return false;
+    if (filters.feel && !(t.feels || []).includes(filters.feel)) return false;
     if (filters.language && t.language !== filters.language) return false;
     if (filters.source && t.source !== filters.source) return false;
     if (filters.era && t.era !== filters.era) return false;
@@ -83,11 +80,64 @@ export function renderExplorePage() {
     if (filters.likedOnly && !likedTrackIds.includes(t.id)) return false;
     if (q) {
       const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-      const hay = `${t.title} ${t.artist} ${t.language} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${t.events.join(' ')} ${t.feels.join(' ')} ${hidden}`.toLowerCase();
+      const hay = `${t.title} ${t.artist} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+}
+
+export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt', includeLiked = true } = {}) {
+  const selectBox = (suffix, label, key, vals) => `
+    <div>
+      <label class="filter-label">${label}</label>
+      <select class="filter-select" id="${idPrefix}-${suffix}">
+        <option value="">All</option>
+        ${(vals || [])
+          .map((val) => `<option value="${escapeHtml(val)}" ${filters[key] === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
+          .join('')}
+      </select>
+    </div>
+  `;
+
+  return `
+    <div class="filter-groups">
+      ${selectBox('event', 'Event', 'event', options.eventOpts)}
+      ${selectBox('feel', 'Feel / Mood', 'feel', options.feelOpts)}
+      ${selectBox('genre', 'Genre', 'genre', options.genreOpts)}
+      ${selectBox('culture', 'Cultural / Religion', 'culture', options.cultureOpts)}
+      ${selectBox('language', 'Language', 'language', options.langOpts)}
+      ${selectBox('video', 'Video Type', 'videoType', options.videoOpts)}
+      ${selectBox('pace', 'Pace / Tempo', 'pace', options.paceOpts)}
+      ${selectBox('era', 'Year / Era', 'era', options.eraOpts)}
+      ${selectBox('vocal', 'Vocal / Instrumental', 'vocalType', options.vocalOpts)}
+      ${selectBox('length', 'Track Length', 'lengthBucket', options.lengthOpts)}
+      ${selectBox('source', 'Platform', 'source', options.sourceOpts)}
+      ${
+        includeLiked
+          ? `
+        <div style="display:flex;align-items:flex-end;">
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:pointer;padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
+            <input type="checkbox" id="${idPrefix}-liked" ${filters.likedOnly ? 'checked' : ''} />
+            Liked Only
+          </label>
+        </div>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+export function renderExplorePage() {
+  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, taxonomies, user } = store.state;
+  const limits = store.getLimits();
+  const activeCount = store.countActiveFilters();
+  const q = searchQuery.trim().toLowerCase();
+  const focus = user?.weddingFocus || 'western';
+  const sessionSeed = getExploreSessionSeed();
+
+  const filterOpts = buildExploreFilterOptions(tracks, taxonomies);
+  const filtered = filterExploreTracks(tracks, filters, q, likedTrackIds);
 
   // Sequence matching Wedding Focus (+ both) first, randomized per session within each bucket
   const sequenced = filtered.slice().sort((a, b) => {
@@ -96,18 +146,6 @@ export function renderExplorePage() {
     if (aFocus !== bFocus) return aFocus - bFocus;
     return seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id);
   });
-
-  const selectBox = (id, label, key, options) => `
-    <div>
-      <label class="filter-label">${label}</label>
-      <select class="filter-select" id="${id}">
-        <option value="">All</option>
-        ${options
-          .map((val) => `<option value="${escapeHtml(val)}" ${filters[key] === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
-          .join('')}
-      </select>
-    </div>
-  `;
 
   const remaining = Math.max(0, sequenced.length - exploreVisibleLimit);
 
@@ -145,25 +183,7 @@ export function renderExplorePage() {
             </div>`
               : ''
           }
-          <div class="filter-groups">
-            ${selectBox('flt-event', 'Event', 'event', eventOpts)}
-            ${selectBox('flt-feel', 'Feel / Mood', 'feel', feelOpts)}
-            ${selectBox('flt-genre', 'Genre', 'genre', genreOpts)}
-            ${selectBox('flt-culture', 'Cultural / Religion', 'culture', cultureOpts)}
-            ${selectBox('flt-language', 'Language', 'language', langOpts)}
-            ${selectBox('flt-video', 'Video Type', 'videoType', videoOpts)}
-            ${selectBox('flt-pace', 'Pace / Tempo', 'pace', paceOpts)}
-            ${selectBox('flt-era', 'Year / Era', 'era', eraOpts)}
-            ${selectBox('flt-vocal', 'Vocal / Instrumental', 'vocalType', vocalOpts)}
-            ${selectBox('flt-length', 'Track Length', 'lengthBucket', lengthOpts)}
-            ${selectBox('flt-source', 'Platform', 'source', sourceOpts)}
-            <div style="display:flex;align-items:flex-end;">
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:pointer;padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
-                <input type="checkbox" id="flt-liked" ${filters.likedOnly ? 'checked' : ''} />
-                Liked Only
-              </label>
-            </div>
-          </div>
+          ${renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true })}
         </div>`
           : ''
       }

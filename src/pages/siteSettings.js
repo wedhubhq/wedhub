@@ -7,13 +7,25 @@ import { compressImageFile } from '../utils/imageCompress.js';
 let draftLogoUrl = '';
 let activeAdminTab = 'settings'; // settings | users | feedback | coupons
 let usersSearchQuery = '';
+let loadedForUserId = '';
 
 let adminUsersState = { loaded: false, loading: false, error: '', rows: [] };
 let adminFeedbackState = { loaded: false, loading: false, error: '', rows: [] };
-let betaStats = { loaded: false, loading: false, error: '', individualClaimed: 0, studioClaimed: 0, coupons: [] };
+let betaStats = { loaded: false, loading: false, error: '', coupons: [] };
+
+function syncAdminCacheIdentity() {
+  const uid = store.userId || '';
+  if (loadedForUserId !== uid) {
+    loadedForUserId = uid;
+    adminUsersState = { loaded: false, loading: false, error: '', rows: [] };
+    adminFeedbackState = { loaded: false, loading: false, error: '', rows: [] };
+    betaStats = { loaded: false, loading: false, error: '', coupons: [] };
+  }
+}
 
 async function loadBetaStats(force = false) {
-  if (!store.isWedHubAdmin() || betaStats.loading) return;
+  syncAdminCacheIdentity();
+  if (!store.userId || !store.isWedHubAdmin() || betaStats.loading) return;
   if (betaStats.loaded && !force) return;
   betaStats.loading = true;
   betaStats.error = '';
@@ -22,15 +34,14 @@ async function loadBetaStats(force = false) {
   betaStats.loaded = true;
   if (res?.error) betaStats.error = res.error;
   else {
-    betaStats.individualClaimed = Number(res?.individualClaimed || 0);
-    betaStats.studioClaimed = Number(res?.studioClaimed || 0);
     betaStats.coupons = Array.isArray(res?.coupons) ? res.coupons : [];
   }
   if (store.state.currentRoute === 'site-settings') store.notify();
 }
 
 async function loadAdminUsers(force = false) {
-  if (!store.isWedHubAdmin() || adminUsersState.loading) return;
+  syncAdminCacheIdentity();
+  if (!store.userId || !store.isWedHubAdmin() || adminUsersState.loading) return;
   if (adminUsersState.loaded && !force) return;
   adminUsersState.loading = true;
   adminUsersState.error = '';
@@ -43,7 +54,8 @@ async function loadAdminUsers(force = false) {
 }
 
 async function loadAdminFeedback(force = false) {
-  if (!store.isWedHubAdmin() || adminFeedbackState.loading) return;
+  syncAdminCacheIdentity();
+  if (!store.userId || !store.isWedHubAdmin() || adminFeedbackState.loading) return;
   if (adminFeedbackState.loaded && !force) return;
   adminFeedbackState.loading = true;
   adminFeedbackState.error = '';
@@ -257,57 +269,45 @@ function renderFeedbackTab() {
 }
 
 function renderCouponsTab() {
-  const cfg = store.state.siteConfig;
-  const indCap = Number(cfg.maxBetaIndividualPro ?? 25);
-  const stuCap = Number(cfg.maxBetaStudioPro ?? 25);
-  const indRem = Math.max(0, indCap - betaStats.individualClaimed);
-  const stuRem = Math.max(0, stuCap - betaStats.studioClaimed);
-
   return `
     <div>
       <div class="section-header" style="margin:0 0 12px;">
-        <h3 class="section-title" style="font-size:16px;">Beta Testing Caps</h3>
+        <div>
+          <h3 class="section-title" style="font-size:16px;">Beta Coupons</h3>
+          <div style="font-size:12px;color:var(--ink-soft);">Create coupon codes &amp; shareable invite links for Pro plans.</div>
+        </div>
         <button type="button" class="btn-pill-outline btn-sm" id="refresh-beta-stats-btn">${betaStats.loading ? 'Refreshing...' : 'Refresh'}</button>
       </div>
 
-      <div class="card-surface" style="margin-bottom:18px;">
-        <form id="beta-caps-form">
-          <div class="grid-2" style="gap:12px;">
-            <div class="field-group" style="margin-bottom:6px;">
-              <label class="field-label">Max Beta Individual Pro</label>
-              <input class="field-input" type="number" min="0" max="10000" id="cfg-beta-ind-cap" value="${indCap}" required />
-              <div style="font-size:11.5px;color:var(--ink-soft);margin-top:5px;font-variant-numeric:tabular-nums;">
-                ${betaStats.individualClaimed} claimed · ${indRem} remaining
-              </div>
+      <div class="card-surface" style="margin-bottom:16px;">
+        ${betaStats.error ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(betaStats.error)}</div>` : ''}
+        <form id="create-beta-coupon-form">
+          <div class="grid-3" style="gap:10px;">
+            <div class="field-group" style="margin-bottom:8px;">
+              <label class="field-label">Coupon Name</label>
+              <input class="field-input" id="cpn-code" placeholder="e.g. BETA25" style="text-transform:uppercase;" required />
             </div>
-            <div class="field-group" style="margin-bottom:6px;">
-              <label class="field-label">Max Beta Studio Pro</label>
-              <input class="field-input" type="number" min="0" max="10000" id="cfg-beta-stu-cap" value="${stuCap}" required />
-              <div style="font-size:11.5px;color:var(--ink-soft);margin-top:5px;font-variant-numeric:tabular-nums;">
-                ${betaStats.studioClaimed} claimed · ${stuRem} remaining
-              </div>
+            <div class="field-group" style="margin-bottom:8px;">
+              <label class="field-label">Plan</label>
+              <select class="field-select" id="cpn-plan">
+                <option value="individual_paid">Individual (Pro)</option>
+                <option value="studio_paid">Studio (Pro)</option>
+              </select>
+            </div>
+            <div class="field-group" style="margin-bottom:8px;">
+              <label class="field-label">Max Redemptions</label>
+              <input class="field-input" id="cpn-max-uses" type="number" min="1" max="5000" value="25" required />
             </div>
           </div>
-          <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-            <button type="submit" class="btn-pill-dark btn-sm">Save Beta Caps</button>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;">
+            <input class="field-input" id="cpn-label" placeholder="Note (optional)" style="flex:1;min-width:180px;" />
+            <button type="submit" class="btn-pill-dark btn-sm">Create Coupon Link</button>
           </div>
         </form>
       </div>
 
       <div class="card-surface">
-        <div style="font-weight:700;font-size:14px;margin-bottom:10px;">Promo &amp; Beta Invite Codes</div>
-        ${betaStats.error ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(betaStats.error)}</div>` : ''}
-        <form id="create-beta-coupon-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;">
-          <input class="field-input" id="cpn-code" placeholder="CODE NAME (e.g. BETA25)" style="flex:1.2;min-width:140px;text-transform:uppercase;" required />
-          <select class="field-select" id="cpn-plan" style="width:auto;">
-            <option value="individual_paid">Individual (Pro)</option>
-            <option value="studio_paid">Studio (Pro)</option>
-          </select>
-          <input class="field-input" id="cpn-max-uses" type="number" min="1" max="5000" value="25" placeholder="Max users" style="width:105px;" required />
-          <input class="field-input" id="cpn-label" placeholder="Note (optional)" style="flex:1;min-width:130px;" />
-          <button type="submit" class="btn-pill-dark btn-sm">+ Create Coupon</button>
-        </form>
-
+        <div style="font-weight:700;font-size:14px;margin-bottom:10px;">Created Coupon Links</div>
         ${
           betaStats.coupons.length === 0
             ? `<div style="font-size:13px;color:var(--ink-soft);">No coupons created yet.</div>`
@@ -325,11 +325,12 @@ function renderCouponsTab() {
                           <span class="mini-tag" style="color:${c.active ? 'var(--success)' : 'var(--ink-muted)'};">${c.active ? 'Active' : 'Paused'}</span>
                         </div>
                         <div style="font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;margin-top:2px;">
-                          ${Number(c.used_count || 0)} / ${Number(c.max_uses || 0)} used${c.label ? ` · ${escapeHtml(c.label)}` : ''}
+                          ${Number(c.used_count || 0)} / ${Number(c.max_uses || 0)} redeemed${c.label ? ` · ${escapeHtml(c.label)}` : ''}
                         </div>
                       </div>
-                      <div style="display:flex;gap:6px;">
-                        <button type="button" class="btn-pill-outline btn-sm toggle-cpn-btn" data-id="${c.id}" data-next-active="${c.active ? '0' : '1'}">${c.active ? 'Deactivate' : 'Activate'}</button>
+                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <button type="button" class="btn-pill-dark btn-sm copy-cpn-link-btn" data-code="${escapeHtml(c.code)}">${icons.copy} Copy Link</button>
+                        <button type="button" class="btn-pill-outline btn-sm toggle-cpn-btn" data-id="${c.id}" data-next-active="${c.active ? '0' : '1'}">${c.active ? 'Pause' : 'Activate'}</button>
                         <button type="button" class="btn-pill-outline btn-sm delete-cpn-btn" data-id="${c.id}" style="color:var(--danger);">Remove</button>
                       </div>
                     </div>
@@ -374,7 +375,7 @@ export function renderSiteSettingsPage() {
   return `
     <div style="max-width:860px;">
       <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;gap:12px;">
-        <h2 class="section-title" style="font-size:18px;">Site Settings &amp; Admin</h2>
+        <h2 class="section-title" style="font-size:18px;">Site Settings</h2>
         <div class="segmented-tabs">
           <button type="button" class="segmented-tab ${activeAdminTab === 'settings' ? 'is-active' : ''}" data-admin-subtab="settings">General</button>
           <button type="button" class="segmented-tab ${activeAdminTab === 'users' ? 'is-active' : ''}" data-admin-subtab="users">Users</button>
@@ -485,16 +486,6 @@ export function bindSiteSettingsEvents() {
     store.updateSiteConfig(patch);
   });
 
-  document.getElementById('beta-caps-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const indCap = Math.max(0, Number(document.getElementById('cfg-beta-ind-cap').value) || 0);
-    const stuCap = Math.max(0, Number(document.getElementById('cfg-beta-stu-cap').value) || 0);
-    store.updateSiteConfig({
-      maxBetaIndividualPro: indCap,
-      maxBetaStudioPro: stuCap
-    });
-  });
-
   document.getElementById('create-beta-coupon-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = document.getElementById('cpn-code')?.value.trim() || '';
@@ -505,6 +496,15 @@ export function bindSiteSettingsEvents() {
     if (res?.ok) {
       await loadBetaStats(true);
     }
+  });
+
+  document.querySelectorAll('.copy-cpn-link-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const code = btn.dataset.code || '';
+      const url = `${window.location.origin}/?coupon=${encodeURIComponent(code)}`;
+      navigator.clipboard?.writeText(url).catch(() => {});
+      store.toast(`Copied coupon link for ${code}!`);
+    });
   });
 
   document.querySelectorAll('.toggle-cpn-btn').forEach((btn) => {
