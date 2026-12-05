@@ -38,7 +38,9 @@ export function dbToTrack(row) {
     feels: row.feels || ['Romantic'],
     videoTypes: row.video_types || ['Highlight Film'],
     notes: row.notes || '',
-    trending: row.trending !== false
+    trending: row.trending !== false,
+    catalogStyle: row.catalog_style || 'both',
+    hiddenTags: Array.isArray(row.hidden_tags) ? row.hidden_tags : []
   };
 }
 
@@ -64,7 +66,9 @@ export function trackToDb(track, userId = null) {
     feels: track.feels || ['Romantic'],
     video_types: track.videoTypes || ['Highlight Film'],
     notes: track.notes || '',
-    trending: track.trending !== false
+    trending: track.trending !== false,
+    catalog_style: track.catalogStyle || 'both',
+    hidden_tags: Array.isArray(track.hiddenTags) ? track.hiddenTags : []
   };
   if (isUuid(userId)) row.created_by = userId;
   return row;
@@ -80,6 +84,7 @@ export function dbToPrebuilt(row, idx = 0) {
     id: row.id,
     title: row.title || '',
     tag: row.tag || 'WEDDING',
+    catalogStyle: row.catalog_style || 'both',
     thumbnail: row.thumbnail || './assets/thumbnails/ev-teaser.jpg',
     gradient: gradients[idx % gradients.length],
     subtitle: `Curated by WedHub · ${trackIds.length} tracks`,
@@ -87,14 +92,26 @@ export function dbToPrebuilt(row, idx = 0) {
   };
 }
 
-export function dbToPlaylist(row, fallbackOwner = 'You') {
+export function dbToPlaylist(row, fallbackOwner = 'You', items = []) {
+  const orderedItems = (items || [])
+    .slice()
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  const mappedItems = orderedItems.map((it) => ({
+    id: it.id,
+    trackId: it.track_id,
+    addedBy: it.added_by || row.owner_id
+  }));
   return {
     id: row.id,
     name: row.title || row.name || '',
     type: row.scope || row.type || 'personal',
+    ownerId: row.owner_id,
     owner: fallbackOwner,
+    catalogStyle: row.catalog_style || 'both',
     collaborators: [],
-    trackIds: row.track_ids || [],
+    trackItems: mappedItems,
+    trackIds: mappedItems.length ? mappedItems.map((m) => m.trackId) : row.track_ids || [],
+    createdAt: row.created_at || new Date().toISOString(),
     updatedAt: (row.created_at || new Date().toISOString()).slice(0, 10)
   };
 }
@@ -124,8 +141,11 @@ export function dbToPortal(row, clients = []) {
     slug: row.slug,
     clientId: row.client_id,
     coupleId: row.couple_id,
-    clientName: row.clientName || cli?.name || 'Studio',
+    clientName: row.client_name || row.clientName || cli?.name || 'Studio',
     coupleNames: row.coupleNames || cpl?.names || 'Couple',
+    catalogStyle: row.catalog_style || row.catalogStyle || 'western',
+    weddingMonth: Number(row.wedding_month || row.weddingMonth) || (cpl ? Number(new Date(`1 ${cpl.weddingMonth} 2000`).getMonth() + 1) || 12 : 12),
+    weddingYear: Number(row.wedding_year || row.weddingYear || cpl?.weddingYear) || 2026,
     pin: row.pin || '',
     editorMessage: row.editor_message ?? row.editorMessage ?? '',
     proposedTracks: row.proposed_tracks ?? row.proposedTracks ?? [],
@@ -232,32 +252,44 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
   }
 
   let inviteResult = null;
-  if (pendingInviteToken) {
-    try {
-      inviteResult = await acceptInviteTokenRpc(pendingInviteToken);
-      if (inviteResult?.ok) {
-        const { data: refreshedProfile } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', authUser.id)
-          .maybeSingle();
-        if (refreshedProfile) profile = refreshedProfile;
+  let pendingStudioInvite = null;
+  try {
+    await supabase.rpc('sync_my_pending_invites');
+    const { data: refreshedProfile } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('id', authUser.id)
+      .maybeSingle();
+    if (refreshedProfile) profile = refreshedProfile;
+  } catch {
+    // Optional fallback
+  }
+
+  try {
+    const { data: pendingData } = await supabase.rpc('get_pending_invite_details', {
+      p_token: pendingInviteToken || ''
+    });
+    if (pendingData?.mismatchError) {
+      inviteResult = { error: pendingData.mismatchError };
+    } else if (pendingData?.pending) {
+      const inv = pendingData.pending;
+      if (inv.role === 'wedhub_admin' || inv.role === 'wedhub_team') {
+        inviteResult = await acceptInviteTokenRpc(inv.token);
+        if (inviteResult?.ok) {
+          const { data: refreshedProfile } = await supabase
+            .from('profiles')
+            .select('*')
+            .eq('id', authUser.id)
+            .maybeSingle();
+          if (refreshedProfile) profile = refreshedProfile;
+        }
+      } else {
+        // Explicit confirmation required for studio invites (especially Individual Pro -> Studio Editor)
+        pendingStudioInvite = inv;
       }
-    } catch {
-      // Handled gracefully below
     }
-  } else {
-    try {
-      await supabase.rpc('sync_my_pending_invites');
-      const { data: refreshedProfile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', authUser.id)
-        .maybeSingle();
-      if (refreshedProfile) profile = refreshedProfile;
-    } catch {
-      // Optional if SQL migration not yet run
-    }
+  } catch {
+    // Ignore if RPC not yet loaded
   }
 
   const wsId = profile.workspace_id;
@@ -276,12 +308,13 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     studioRes,
     invitesRes,
     curatorRes,
+    plItemsRes,
     cfg
   ] = await Promise.all([
     wsId ? supabase.from('workspaces').select('*').eq('id', wsId).maybeSingle() : Promise.resolve({ data: null }),
     supabase.from('tracks').select('*').order('created_at', { ascending: false }),
     supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false }),
-    supabase.from('playlists').select('*').order('created_at', { ascending: false }),
+    supabase.from('playlists').select('*').order('created_at', { ascending: true }),
     supabase.from('liked_tracks').select('track_id').eq('user_id', authUser.id),
     wsId ? supabase.from('clients').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     wsId ? supabase.from('couples').select('*').eq('workspace_id', wsId).order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
@@ -290,6 +323,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     wsId ? supabase.from('studio_members').select('*').eq('workspace_id', wsId).order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
     wsId || isCurator ? supabase.from('invites').select('id, token, invited_email, role, accepted_at, expires_at').order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     isCurator ? supabase.from('curator_team').select('*').order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
+    supabase.from('playlist_items').select('*').order('position', { ascending: true }),
     fetchGlobalConfig()
   ]);
 
@@ -324,7 +358,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     id: m.id,
     name: m.name,
     email: m.email,
-    role: m.role === 'studio_admin' ? 'Studio Admin' : 'Studio Editor',
+    role: m.role === 'studio_admin' ? 'Studio Manager' : 'Studio Editor',
     status: m.status || 'Active',
     inviteToken: inviteTokensByEmail.get(String(m.email || '').toLowerCase()) || ''
   }));
@@ -334,8 +368,19 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     inviteToken: inviteTokensByEmail.get(String(m.email || '').toLowerCase()) || ''
   }));
 
+  const itemsByPl = new Map();
+  (plItemsRes?.data || []).forEach((it) => {
+    const arr = itemsByPl.get(it.playlist_id) || [];
+    arr.push(it);
+    itemsByPl.set(it.playlist_id, arr);
+  });
+
   const playlists = (plRes.data || []).map((row) => ({
-    ...dbToPlaylist(row, row.scope === 'shared' ? profile.agency || wsRes.data?.name || 'Studio' : profile.name || 'You'),
+    ...dbToPlaylist(
+      row,
+      row.scope === 'shared' ? profile.agency || wsRes.data?.name || 'Studio' : profile.name || 'You',
+      itemsByPl.get(row.id) || []
+    ),
     collaborators: row.scope === 'shared' ? team.map((m) => m.name) : []
   }));
 
@@ -346,6 +391,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
 
   return {
     inviteResult,
+    pendingStudioInvite,
     workspace: wsRes.data,
     config: cfg,
     profile: {
@@ -356,6 +402,11 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       studioLogoUrl: wsRes.data?.logo_url || '',
       role: profile.role || 'individual_editor',
       plan: wsRes.data?.plan || profile.plan || 'individual_free',
+      weddingFocus: profile.wedding_focus || wsRes.data?.wedding_focus || 'western',
+      termsAcceptedAt: profile.terms_accepted_at || null,
+      pendingManualRefund: Boolean(profile.pending_manual_refund),
+      couponCodeUsed: profile.coupon_code_used || '',
+      invoiceRefs: profile.invoice_refs || [],
       isInvited: isInvitedMember,
       avatar: profile.avatar || { type: 'character', value: 'char-director' },
       billing: wsRes.data?.billing || {
@@ -476,4 +527,62 @@ export async function deleteBetaCouponRpc(id) {
   });
   if (error) return { error: error.message };
   return data || { ok: true };
+}
+
+export async function redeemCouponRpc({ code, studioName = '', weddingFocus = '' }) {
+  const { data, error } = await supabase.rpc('redeem_coupon_code', {
+    p_code: String(code || '').trim().toUpperCase(),
+    p_studio_name: String(studioName || '').trim(),
+    p_wedding_focus: weddingFocus || ''
+  });
+  if (error) return { error: error.message };
+  return data || { error: 'Invalid promo or beta code.' };
+}
+
+export async function submitFeedbackRpc({ userId, comment, pageUrl }) {
+  const { error } = await supabase.from('feedback').insert({
+    user_id: userId,
+    page_url: String(pageUrl || '').slice(0, 260),
+    comment: String(comment || '').trim()
+  });
+  if (error) return { error: error.message };
+  return { ok: true };
+}
+
+export async function adminListUsersRpc() {
+  const { data, error } = await supabase.rpc('admin_list_users');
+  if (error) return { error: error.message };
+  return { users: Array.isArray(data) ? data : [] };
+}
+
+export async function adminListFeedbackRpc() {
+  const { data, error } = await supabase.rpc('admin_list_feedback');
+  if (error) return { error: error.message };
+  return { items: Array.isArray(data) ? data : [] };
+}
+
+export async function adminRevokeCouponRedemptionRpc(redemptionId) {
+  const { data, error } = await supabase.rpc('admin_revoke_coupon_redemption', {
+    p_redemption_id: redemptionId
+  });
+  if (error) return { error: error.message };
+  return data || { ok: true };
+}
+
+export async function adminMarkRefundResolvedRpc(userId) {
+  const { data, error } = await supabase.rpc('admin_mark_refund_resolved', {
+    p_user_id: userId
+  });
+  if (error) return { error: error.message };
+  return data || { ok: true };
+}
+
+export async function fetchCouplePortalCatalogRpc(slug, pin) {
+  if (!isSupabaseConfigured || !slug || !pin) return { ok: false };
+  const { data, error } = await supabase.rpc('fetch_couple_portal_catalog', {
+    p_slug: String(slug).trim(),
+    p_pin: String(pin).trim()
+  });
+  if (error) return { ok: false, error: error.message };
+  return data || { ok: false };
 }

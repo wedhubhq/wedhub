@@ -1,7 +1,9 @@
 import {
+  openAcceptInviteModal,
   openAccountModal,
   openAddToCoupleListModal,
   openAddToPlaylistModal,
+  openFeedbackModal,
   openSignInModal,
   openUseTrackModal
 } from './components/modals.js';
@@ -29,6 +31,24 @@ import { brandLogo, icons } from './utils/icons.js';
 let profileMenuOpen = false;
 let renderedPlayerKey = '';
 let lastRenderedRoute = '';
+let lastPromptedInviteToken = '';
+
+function maybePromptPendingInvite() {
+  const pending = store.state.pendingStudioInvite;
+  if (
+    pending?.token &&
+    store.state.isAuthenticated &&
+    !store.state.needsOnboarding &&
+    lastPromptedInviteToken !== pending.token
+  ) {
+    lastPromptedInviteToken = pending.token;
+    setTimeout(() => {
+      if (store.state.pendingStudioInvite?.token === pending.token) {
+        openAcceptInviteModal(pending);
+      }
+    }, 80);
+  }
+}
 
 function renderTopbarSlot() {
   const { searchQuery, user } = store.state;
@@ -398,6 +418,7 @@ function render(state, meta = {}) {
   } else {
     syncNowPlayingSlot(Boolean(meta.playerChanged));
   }
+  maybePromptPendingInvite();
 }
 
 document.addEventListener('click', (e) => {
@@ -422,7 +443,6 @@ store.init();
 const urlParams = new URLSearchParams(window.location.search);
 const inviteParam = urlParams.get('invite') || '';
 const legacyEmailParam = urlParams.get('email') || '';
-const isStaffParam = urlParams.get('staff') === '1';
 
 const isLegacyEmailInvite = inviteParam.includes('@');
 const inviteToken = inviteParam && !isLegacyEmailInvite ? inviteParam : '';
@@ -436,6 +456,6 @@ const hasAuthRedirectToken =
   window.location.hash.includes('access_token=') ||
   window.location.search.includes('code=');
 
-if ((isStaffParam || inviteToken || initialEmail) && !store.state.isAuthenticated && !hasAuthRedirectToken) {
-  openSignInModal({ staffMode: isStaffParam, initialEmail, inviteToken });
+if ((inviteToken || initialEmail) && !store.state.isAuthenticated && !hasAuthRedirectToken) {
+  openSignInModal({ initialEmail, inviteToken });
 }

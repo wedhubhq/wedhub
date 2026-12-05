@@ -47,48 +47,60 @@ function mountModal(html, { blurLanding = false, dark = false, wide = false } = 
   });
 }
 
-export function openSignInModal({ staffMode = false, initialEmail = '', inviteToken = '' } = {}) {
+export function openSignInModal({ initialEmail = '', inviteToken = '' } = {}) {
   let otpSent = false;
   let sending = false;
-  let routeError = '';
-  let typedEmail = initialEmail || (staffMode ? 'wedhubhq@gmail.com' : '');
+  let authError = '';
+  let typedEmail = initialEmail || '';
   if (inviteToken) {
     store.setPendingInviteToken(inviteToken);
   }
 
+  const getRedirectUrl = () =>
+    inviteToken
+      ? `${window.location.origin}/?invite=${encodeURIComponent(inviteToken)}`
+      : window.location.origin;
+
   const renderInner = () => {
     mountModal(
       `
-      <div style="text-align:center;margin-bottom:20px;">
+      <div style="text-align:center;margin-bottom:18px;">
         <h2 style="margin:0;font-size:22px;font-weight:700;letter-spacing:-0.02em;">
-          ${staffMode ? 'WedHub Team Sign In' : inviteToken ? 'Accept Studio Invite' : 'Sign in to WedHub'}
+          ${inviteToken ? 'Accept Studio Invite' : 'Sign in to WedHub'}
         </h2>
         <p style="margin:6px 0 0;font-size:13px;opacity:0.75;">
           ${
             inviteToken
-              ? 'Sign in with your invited email to join your team automatically.'
-              : staffMode
-              ? 'Enter your invited WedHub team email for a login code.'
-              : 'Enter your email to receive a one-time code or login link.'
+              ? 'Sign in with your invited email to review and accept your studio invite.'
+              : 'Continue with Google or enter your email for a one-time code.'
           }
         </p>
       </div>
 
       ${
-        routeError
+        authError
           ? `
-        <div style="padding:12px 14px;border-radius:10px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.35);color:#fef3c7;font-size:12.5px;line-height:1.5;margin-bottom:14px;">
-          <div>${escapeHtml(routeError)}</div>
-          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
-            ${
-              !staffMode
-                ? `<button type="button" class="btn-pill-dark btn-sm" id="switch-to-staff-login" style="background:#ffffff;color:#14161b;border-color:#ffffff;">Use Staff Login</button>`
-                : `<button type="button" class="btn-pill-dark btn-sm" id="switch-to-customer-login" style="background:#ffffff;color:#14161b;border-color:#ffffff;">Use Get Started</button>`
-            }
-          </div>
+        <div style="padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.18);border:1px solid rgba(248,113,113,0.4);color:#fee2e2;font-size:12.5px;line-height:1.45;margin-bottom:14px;">
+          ${escapeHtml(authError)}
         </div>`
           : ''
       }
+
+      <button type="button" id="google-oauth-btn" class="btn-pill-dark" style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px;background:#ffffff;color:#14161b;border-color:#ffffff;margin-bottom:14px;" ${sending ? 'disabled' : ''}>
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.84z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.28v3.11A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.28 14.27A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.27V6.62H1.28a12 12 0 0 0 0 10.76l4-3.11z"/>
+          <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.62l4 3.11c.95-2.85 3.6-4.96 6.72-4.96z"/>
+        </svg>
+        <span>Continue with Google</span>
+      </button>
+
+      <div style="display:flex;align-items:center;gap:10px;margin:4px 0 14px;opacity:0.45;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;">
+        <span style="flex:1;height:1px;background:rgba(255,255,255,0.35);"></span>
+        <span>or email code</span>
+        <span style="flex:1;height:1px;background:rgba(255,255,255,0.35);"></span>
+      </div>
 
       <form id="signin-form">
         <div class="field-group">
@@ -114,7 +126,7 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
           </div>`
             : ''
         }
-        <button type="submit" class="btn-pill-dark" id="auth-submit-btn" style="width:100%;margin-top:6px;background:#ffffff;color:#14161b;border-color:#ffffff;" ${sending ? 'disabled' : ''}>
+        <button type="submit" class="btn-pill-dark" id="auth-submit-btn" style="width:100%;margin-top:6px;background:rgba(255,255,255,0.14);color:#ffffff;border-color:rgba(255,255,255,0.35);" ${sending ? 'disabled' : ''}>
           ${sending ? 'Please wait...' : otpSent ? 'Verify & Continue' : 'Send Login Code'}
         </button>
       </form>
@@ -122,57 +134,40 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
       { blurLanding: true, dark: true }
     );
 
-    document.getElementById('switch-to-staff-login')?.addEventListener('click', () => {
-      openSignInModal({ staffMode: true, initialEmail: typedEmail, inviteToken });
-    });
-    document.getElementById('switch-to-customer-login')?.addEventListener('click', () => {
-      openSignInModal({ staffMode: false, initialEmail: '', inviteToken: '' });
+    document.getElementById('google-oauth-btn')?.addEventListener('click', async () => {
+      if (sending) return;
+      sending = true;
+      authError = '';
+      renderInner();
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: getRedirectUrl()
+        }
+      });
+      if (error) {
+        sending = false;
+        authError = error.message || 'Could not start Google sign-in.';
+        renderInner();
+      }
     });
 
     const requestOtp = async (email) => {
       if (!email || sending) return;
-      routeError = '';
+      authError = '';
       sending = true;
       renderInner();
-
-      const staffCheck = await store.checkStaffLoginRoute(email);
-      if (!staffMode && !inviteToken && staffCheck?.is_staff) {
-        sending = false;
-        routeError =
-          'This email is registered as Wedhub Curator Staff. Please use the Staff Login portal. To create a customer studio account, sign up with a different email.';
-        renderInner();
-        return;
-      }
-      if (staffMode && staffCheck && !staffCheck.is_staff) {
-        sending = false;
-        routeError =
-          'This email is not registered as WedHub Curator Staff. Please use Get Started to sign in as a customer or studio.';
-        renderInner();
-        return;
-      }
-
-      try {
-        if (staffMode) sessionStorage.setItem('wedhub_staff_login', '1');
-        else sessionStorage.removeItem('wedhub_staff_login');
-      } catch {
-        // Ignore storage restrictions
-      }
-
-      const redirectUrl = inviteToken
-        ? `${window.location.origin}/?${staffMode ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteToken)}`
-        : staffMode
-        ? `${window.location.origin}/?staff=1`
-        : window.location.origin;
       const { error } = await supabase.auth.signInWithOtp({
         email,
         options: {
           shouldCreateUser: true,
-          emailRedirectTo: redirectUrl
+          emailRedirectTo: getRedirectUrl()
         }
       });
       sending = false;
       if (error) {
-        store.toast(error.message || 'Could not send login email.');
+        authError = error.message || 'Could not send login email.';
+        store.toast(authError);
         renderInner();
         return;
       }
@@ -513,6 +508,10 @@ export function openAccountModal(initialTab = 'account') {
       render();
       const res = await store.redeemCoupon(betaCodeInput);
       redeemingCode = false;
+      if (res?.needsStudioSetup) {
+        openStudioUpgradeSetupModal(res.code || betaCodeInput);
+        return;
+      }
       if (res?.ok) {
         betaCodeInput = '';
         betaCodeStatus = { ok: true, text: 'Beta invite code applied. Your plan is now active.' };
@@ -524,6 +523,239 @@ export function openAccountModal(initialTab = 'account') {
   };
 
   render();
+}
+
+// PLACEHOLDER DRAFT LEGAL TEXT — have legal counsel review before general release.
+export function openLegalDocumentModal(section = 'terms') {
+  let activeSection = section === 'privacy' ? 'privacy' : 'terms';
+  const renderLegal = () => {
+    mountModal(
+      `
+      <div style="margin-bottom:14px;padding-right:28px;">
+        <h2 style="margin:0;font-size:20px;font-weight:700;">WedHub Beta Legal &amp; Privacy</h2>
+        <p style="margin:4px 0 0;font-size:12px;color:var(--ink-soft);">Draft Beta Terms &amp; Privacy Policy</p>
+      </div>
+      <div class="segmented-tabs" style="margin-bottom:14px;">
+        <button type="button" class="segmented-tab ${activeSection === 'terms' ? 'is-active' : ''}" id="legal-tab-terms">Terms &amp; Beta Agreement</button>
+        <button type="button" class="segmented-tab ${activeSection === 'privacy' ? 'is-active' : ''}" id="legal-tab-privacy">Privacy Policy</button>
+      </div>
+      <div class="card-surface" style="max-height:360px;overflow-y:auto;font-size:13px;line-height:1.6;color:var(--ink);">
+        ${
+          activeSection === 'terms'
+            ? `
+          <h4 style="margin:0 0 6px;">1. Copyright &amp; Music Licensing Disclaimer</h4>
+          <p style="margin:0 0 12px;color:var(--ink-soft);">
+            WedHub is strictly a music discovery, workflow, and client-history organization tool.
+            Logging, previewing, bookmarking, or selecting a track inside WedHub (or via a Couple Portal) does
+            <strong>not</strong> grant copyright ownership or commercial synchronization, master, or public-performance licenses.
+            Individual filmmakers and studios remain solely responsible for acquiring valid music licenses directly from rights holders or licensing platforms before publishing films.
+          </p>
+          <h4 style="margin:0 0 6px;">2. Beta Testing Terms</h4>
+          <p style="margin:0;color:var(--ink-soft);">
+            WedHub is provided <strong>"as-is"</strong> and <strong>"as-available"</strong> during beta testing.
+            Features, catalog tracks, plan limits, pricing, and access tokens may be modified, reset, or discontinued at any time without prior notice or liability.
+          </p>`
+            : `
+          <h4 style="margin:0 0 6px;">Data &amp; Privacy</h4>
+          <p style="margin:0 0 12px;color:var(--ink-soft);">
+            We collect only the information needed to operate WedHub: your account details (name, email, optional phone number),
+            studio/client/couple workspace metadata, playlists, song usage history, couple portal wishlists, and payment gateway invoice or beta code references.
+          </p>
+          <p style="margin:0 0 12px;color:var(--ink-soft);">
+            WedHub does <strong>not</strong> store raw credit card numbers, UPI handles, or bank account details on our servers.
+          </p>
+          <p style="margin:0;color:var(--ink-soft);">
+            We never sell user, studio, client, or couple data to third parties. For privacy or billing requests, contact <strong>support@wedhubhq.com</strong>.
+          </p>`
+        }
+      </div>
+      `,
+      { wide: true }
+    );
+    document.getElementById('legal-tab-terms')?.addEventListener('click', () => {
+      activeSection = 'terms';
+      renderLegal();
+    });
+    document.getElementById('legal-tab-privacy')?.addEventListener('click', () => {
+      activeSection = 'privacy';
+      renderLegal();
+    });
+  };
+  renderLegal();
+}
+
+export function openStudioUpgradeSetupModal(code) {
+  let studioName = store.state.user.agency && !store.state.user.agency.endsWith('Workspace') ? store.state.user.agency : '';
+  let weddingFocus = store.state.user.weddingFocus || 'western';
+  let errorMsg = '';
+  let submitting = false;
+
+  const renderSetup = () => {
+    mountModal(`
+      <h2 style="margin:0 0 6px;font-size:20px;font-weight:700;">Complete Your Studio Setup</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">
+        Code <strong>${escapeHtml(code)}</strong> upgrades your account to <strong>Studio Manager (Pro)</strong>. Tell us about your studio before activating.
+      </p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="studio-setup-upgrade-form">
+        <div class="field-group">
+          <label class="field-label">Studio Name</label>
+          <input class="field-input" id="su-studio-name" value="${escapeHtml(studioName)}" placeholder="e.g. Knot &amp; Frame Studios" required />
+        </div>
+        <div class="field-group">
+          <label class="field-label">Primary Wedding Focus</label>
+          <select class="field-select" id="su-wedding-focus">
+            <option value="western" ${weddingFocus === 'western' ? 'selected' : ''}>Western Weddings</option>
+            <option value="south_asian" ${weddingFocus === 'south_asian' ? 'selected' : ''}>South Asian Weddings</option>
+          </select>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="su-cancel-btn">Cancel</button>
+          <button type="submit" class="btn-pill-dark" ${submitting ? 'disabled' : ''}>${submitting ? 'Upgrading...' : 'Activate Studio Pro'}</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('su-cancel-btn')?.addEventListener('click', closeModal);
+    document.getElementById('studio-setup-upgrade-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (submitting) return;
+      studioName = document.getElementById('su-studio-name')?.value.trim() || '';
+      weddingFocus = document.getElementById('su-wedding-focus')?.value || 'western';
+      if (!studioName) {
+        errorMsg = 'Please enter a Studio Name.';
+        renderSetup();
+        return;
+      }
+      submitting = true;
+      errorMsg = '';
+      renderSetup();
+      const res = await store.redeemCoupon(code, studioName, weddingFocus);
+      submitting = false;
+      if (res?.ok) {
+        store.toast('Studio Pro activated! Welcome, Studio Manager.');
+        closeModal();
+      } else {
+        errorMsg = res?.error || 'Could not complete Studio upgrade.';
+        renderSetup();
+      }
+    });
+  };
+  renderSetup();
+}
+
+export function openAcceptInviteModal(pendingInvite) {
+  if (!pendingInvite?.token) return;
+  let submitting = false;
+  let errorMsg = '';
+
+  const renderInvite = () => {
+    const roleLabel = pendingInvite.role === 'studio_admin' ? 'Studio Manager' : 'Studio Editor';
+    mountModal(`
+      <h2 style="margin:0 0 6px;font-size:20px;font-weight:700;">Studio Invitation</h2>
+      <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);">
+        You've been invited to join <strong>${escapeHtml(pendingInvite.studioName)}</strong> as <strong>${roleLabel}</strong>.
+      </p>
+      ${
+        pendingInvite.wouldCancelIndividualPro
+          ? `
+        <div class="alert-banner alert-banner--warn" style="margin-bottom:14px;">
+          <div>
+            <strong>Subscription Notice:</strong> Accepting this invite will join <strong>${escapeHtml(pendingInvite.studioName)}</strong> as ${roleLabel},
+            automatically cancel your personal <strong>Individual (Pro)</strong> subscription, and mark your pro-rata refund as <strong>pending manual refund</strong>.
+          </div>
+        </div>`
+          : ''
+      }
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px;">
+        <button type="button" class="btn-pill-outline btn-sm" id="decline-inv-btn" ${submitting ? 'disabled' : ''}>Not Now</button>
+        <button type="button" class="btn-pill-dark" id="confirm-accept-inv-btn" ${submitting ? 'disabled' : ''}>
+          ${submitting ? 'Joining...' : 'Accept Invite'}
+        </button>
+      </div>
+    `);
+
+    document.getElementById('decline-inv-btn')?.addEventListener('click', () => {
+      store.dismissPendingInvite();
+      closeModal();
+    });
+
+    document.getElementById('confirm-accept-inv-btn')?.addEventListener('click', async () => {
+      if (submitting) return;
+      submitting = true;
+      errorMsg = '';
+      renderInvite();
+      const res = await store.acceptPendingInvite(pendingInvite.token);
+      submitting = false;
+      if (res?.ok) {
+        mountModal(`
+          <h2 style="margin:0 0 6px;font-size:20px;font-weight:700;">Welcome to ${escapeHtml(res.studioName || pendingInvite.studioName)}</h2>
+          <p style="margin:0 0 16px;font-size:13.5px;color:var(--ink-soft);">
+            You have joined as <strong>${roleLabel}</strong>.${
+              res.cancelledPro
+                ? ' Your personal Individual Pro plan has been cancelled and queued for manual pro-rata refund.'
+                : ''
+            }
+          </p>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" class="btn-pill-dark" id="inv-done-ok">Continue</button>
+          </div>
+        `);
+        document.getElementById('inv-done-ok')?.addEventListener('click', closeModal);
+      } else {
+        errorMsg = res?.error || 'Could not accept studio invite.';
+        renderInvite();
+      }
+    });
+  };
+  renderInvite();
+}
+
+export function openFeedbackModal() {
+  let sending = false;
+  let errorMsg = '';
+
+  const renderFeedback = () => {
+    mountModal(`
+      <h2 style="margin:0 0 6px;font-size:20px;font-weight:700;">Report an Issue / Share Feedback</h2>
+      <div class="alert-banner alert-banner--info" style="margin:10px 0 14px;font-size:12.5px;">
+        <div>
+          This form is for product feedback and bug reports. For urgent complaints or billing support, email us at <strong>support@wedhubhq.com</strong>.
+        </div>
+      </div>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="feedback-submit-form">
+        <div class="field-group">
+          <label class="field-label">Your Feedback</label>
+          <textarea class="field-textarea" id="fb-comment-input" rows="4" placeholder="Tell us what happened or what could work better..." required></textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="fb-cancel-btn">Cancel</button>
+          <button type="submit" class="btn-pill-dark" ${sending ? 'disabled' : ''}>${sending ? 'Submitting...' : 'Submit Feedback'}</button>
+        </div>
+      </form>
+    `);
+    document.getElementById('fb-cancel-btn')?.addEventListener('click', closeModal);
+    document.getElementById('feedback-submit-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (sending) return;
+      const comment = document.getElementById('fb-comment-input')?.value.trim() || '';
+      if (!comment) return;
+      sending = true;
+      errorMsg = '';
+      renderFeedback();
+      const res = await store.submitFeedback(comment);
+      sending = false;
+      if (res?.ok) {
+        closeModal();
+      } else {
+        errorMsg = res?.error || 'Could not submit feedback.';
+        renderFeedback();
+      }
+    });
+  };
+  renderFeedback();
 }
 
 // Supports both catalogue tracks (trackId) AND client-added custom links (customTrack object)

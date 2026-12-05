@@ -1,3 +1,4 @@
+import { openLegalDocumentModal } from '../components/modals.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
@@ -9,6 +10,8 @@ let draft = {
   workspaceType: 'individual',
   role: 'individual_editor',
   plan: 'individual_free',
+  weddingFocus: 'western',
+  termsAccepted: false,
   name: '',
   phone: '',
   agency: '',
@@ -22,6 +25,8 @@ export function resetOnboardingDraft() {
     workspaceType: u.role?.startsWith('studio') || u.isInvited ? 'studio' : 'individual',
     role: u.role || 'individual_editor',
     plan: u.plan || 'individual_free',
+    weddingFocus: u.weddingFocus || 'western',
+    termsAccepted: Boolean(u.termsAcceptedAt),
     name: u.name || '',
     phone: u.phone || '',
     agency: u.agency || '',
@@ -29,23 +34,10 @@ export function resetOnboardingDraft() {
   };
 }
 
-function getEmbedVideoHtml(url = '') {
-  if (!url) return '';
-  const yt = url.match(/(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{6,})/);
-  if (yt) {
-    return `<iframe src="https://www.youtube-nocookie.com/embed/${yt[1]}?rel=0" style="width:100%;height:300px;border:none;border-radius:14px;" allowfullscreen></iframe>`;
-  }
-  if (url.endsWith('.mp4') || url.endsWith('.webm')) {
-    return `<video src="${escapeHtml(url)}" controls style="width:100%;max-height:320px;border-radius:14px;"></video>`;
-  }
-  return `<iframe src="${escapeHtml(url)}" style="width:100%;height:300px;border:none;border-radius:14px;" allowfullscreen></iframe>`;
-}
-
 export function renderOnboardingPage() {
-  const videoUrl = store.state.siteConfig.onboardingVideoUrl;
   const isInvited = Boolean(store.state.user?.isInvited);
-  if (isInvited && step === 2) step = 3;
-  const displaySteps = isInvited ? [1, 3] : [1, 2, 3];
+  if (isInvited && step === 1) step = 2;
+  const displaySteps = isInvited ? [2] : [1, 2];
   const stepDots = displaySteps
     .map(
       (n, idx) => `<span class="onboard-step-dot ${step === n ? 'is-active' : step > n ? 'is-done' : ''}">${idx + 1}</span>`
@@ -66,32 +58,11 @@ export function renderOnboardingPage() {
           step === 1
             ? `
           <div style="text-align:center;margin-bottom:20px;">
-            <h1 style="margin:0 0 6px;font-size:24px;font-weight:700;">How WedHub Works</h1>
-          </div>
-
-          ${
-            videoUrl
-              ? `<div style="margin-bottom:22px;">${getEmbedVideoHtml(videoUrl)}</div>`
-              : `
-            <div class="onboard-video-box" style="margin-bottom:22px;padding:64px 24px;">
-              <div class="onboard-video-pulse">▶</div>
-              <div style="font-weight:700;font-size:15px;">Intro Video</div>
-              <div style="font-size:12.5px;opacity:0.75;margin-top:4px;">Studio walkthrough coming soon.</div>
-            </div>`
-          }
-
-          <div style="display:flex;justify-content:flex-end;">
-            <button class="btn-pill-dark" id="ob-next-1">Continue ${icons.arrowRight}</button>
-          </div>
-          `
-            : step === 2
-            ? `
-          <div style="text-align:center;margin-bottom:20px;">
             <h1 style="margin:0 0 6px;font-size:24px;font-weight:700;">How will you use WedHub?</h1>
-            <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">Choose your workspace to get started.</p>
+            <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">Choose your workspace &amp; primary wedding style to tailor your feed.</p>
           </div>
 
-          <div class="grid-2" style="gap:14px;margin-bottom:20px;">
+          <div class="grid-2" style="gap:14px;margin-bottom:18px;">
             <button type="button" class="card-surface ob-choice-card ${draft.workspaceType === 'individual' ? 'is-selected' : ''}" data-ws="individual" style="text-align:left;">
               <span class="mini-tag">INDIVIDUAL · FREE</span>
               <h3 style="margin:10px 0 4px;font-size:17px;font-weight:700;">Solo / Individual Editor</h3>
@@ -105,9 +76,22 @@ export function renderOnboardingPage() {
             </button>
           </div>
 
-          <div style="display:flex;justify-content:space-between;">
-            <button class="btn-pill-outline" id="ob-back-2">← Back</button>
-            <button class="btn-pill-dark" id="ob-next-2">Continue ${icons.arrowRight}</button>
+          <div class="field-group" style="margin-bottom:20px;">
+            <label class="field-label">Primary Wedding Focus</label>
+            <div class="grid-2" style="gap:12px;">
+              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'western' ? 'is-selected' : ''}" data-focus="western" style="padding:12px 14px;text-align:left;">
+                <div style="font-weight:700;font-size:13.5px;">Western Weddings</div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">US, UK, Europe, Australia, NZ &amp; Christian ceremonies</div>
+              </button>
+              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" style="padding:12px 14px;text-align:left;">
+                <div style="font-weight:700;font-size:13.5px;">South Asian Weddings</div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">Indian, Pakistani, Nepali, Sri Lankan &amp; multi-day celebrations</div>
+              </button>
+            </div>
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" class="btn-pill-dark" id="ob-next-1">Continue ${icons.arrowRight}</button>
           </div>
           `
             : `
@@ -144,6 +128,13 @@ export function renderOnboardingPage() {
                 ? `
               <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
                 <div>Joining <strong>${escapeHtml(store.state.user.agency || 'Your Studio')}</strong> as <strong>${escapeHtml(store.getRoleLabel())}</strong>.</div>
+              </div>
+              <div class="field-group">
+                <label class="field-label">Primary Wedding Focus</label>
+                <select class="field-select" id="ob-focus-select">
+                  <option value="western" ${draft.weddingFocus === 'western' ? 'selected' : ''}>Western Weddings</option>
+                  <option value="south_asian" ${draft.weddingFocus === 'south_asian' ? 'selected' : ''}>South Asian Weddings</option>
+                </select>
               </div>`
                 : draft.workspaceType === 'studio'
                 ? `
@@ -151,7 +142,7 @@ export function renderOnboardingPage() {
                 <label class="field-label">Your Role in the Studio</label>
                 <div class="grid-2" style="gap:10px;">
                   <button type="button" class="card-surface ob-role-pick ${draft.role === 'studio_admin' ? 'is-selected' : ''}" data-role-pick="studio_admin" style="padding:12px;text-align:left;">
-                    <div style="font-weight:700;font-size:13.5px;">Studio Admin</div>
+                    <div style="font-weight:700;font-size:13.5px;">Studio Manager</div>
                     <div style="font-size:11.5px;color:var(--ink-soft);">Manages studio team, billing &amp; clients</div>
                   </button>
                   <button type="button" class="card-surface ob-role-pick ${draft.role === 'studio_editor' ? 'is-selected' : ''}" data-role-pick="studio_editor" style="padding:12px;text-align:left;">
@@ -179,13 +170,25 @@ export function renderOnboardingPage() {
                 : `
             <div class="field-group">
               <label class="field-label">${draft.workspaceType === 'studio' ? 'Studio Name' : 'Brand / Freelance Name'}</label>
-              <input class="field-input" id="ob-agency" value="${escapeHtml(draft.agency)}" placeholder="${draft.workspaceType === 'studio' ? 'e.g. Knot & Frame Studios' : 'e.g. Freelance Filmmaker'}" />
+              <input class="field-input" id="ob-agency" value="${escapeHtml(draft.agency)}" placeholder="${draft.workspaceType === 'studio' ? 'e.g. Knot & Frame Studios' : 'e.g. Freelance Filmmaker'}" required />
             </div>`
             }
 
-            <div style="display:flex;justify-content:space-between;margin-top:8px;">
-              <button type="button" class="btn-pill-outline" id="ob-back-3">← Back</button>
-              <button type="submit" class="btn-pill-dark">Enter WedHub ${icons.arrowRight}</button>
+            <div class="field-group" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.62);border:1px solid var(--line-soft);">
+              <label style="display:flex;align-items:flex-start;gap:10px;font-size:12.5px;line-height:1.45;cursor:pointer;">
+                <input type="checkbox" id="ob-terms-checkbox" ${draft.termsAccepted ? 'checked' : ''} style="margin-top:2px;" required />
+                <span>
+                  I agree to WedHub’s
+                  <button type="button" class="legal-inline-link" id="ob-open-terms" style="background:none;border:none;padding:0;font:inherit;font-weight:700;text-decoration:underline;color:var(--ink);">Terms &amp; Beta Agreement</button>
+                  and
+                  <button type="button" class="legal-inline-link" id="ob-open-privacy" style="background:none;border:none;padding:0;font:inherit;font-weight:700;text-decoration:underline;color:var(--ink);">Privacy Policy</button>.
+                </span>
+              </label>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;margin-top:10px;">
+              ${isInvited ? `<span></span>` : `<button type="button" class="btn-pill-outline" id="ob-back-2">← Back</button>`}
+              <button type="submit" class="btn-pill-dark" id="ob-submit-btn">Enter WedHub ${icons.arrowRight}</button>
             </div>
           </form>
           `
@@ -201,7 +204,7 @@ export function bindOnboardingEvents() {
   });
 
   document.getElementById('ob-next-1')?.addEventListener('click', () => {
-    step = store.state.user?.isInvited ? 3 : 2;
+    step = 2;
     store.notify();
   });
 
@@ -209,16 +212,7 @@ export function bindOnboardingEvents() {
     step = 1;
     store.notify();
   });
-  document.getElementById('ob-next-2')?.addEventListener('click', () => {
-    step = 3;
-    store.notify();
-  });
-  document.getElementById('ob-back-3')?.addEventListener('click', () => {
-    step = store.state.user?.isInvited ? 1 : 2;
-    store.notify();
-  });
 
-  // Preserve typed text in draft immediately so avatar/role switches never reset inputs!
   document.getElementById('ob-name')?.addEventListener('input', (e) => {
     draft.name = e.target.value;
   });
@@ -227,6 +221,19 @@ export function bindOnboardingEvents() {
   });
   document.getElementById('ob-agency')?.addEventListener('input', (e) => {
     draft.agency = e.target.value;
+  });
+  document.getElementById('ob-focus-select')?.addEventListener('change', (e) => {
+    draft.weddingFocus = e.target.value;
+  });
+  document.getElementById('ob-terms-checkbox')?.addEventListener('change', (e) => {
+    draft.termsAccepted = Boolean(e.target.checked);
+  });
+
+  document.getElementById('ob-open-terms')?.addEventListener('click', () => {
+    openLegalDocumentModal('terms');
+  });
+  document.getElementById('ob-open-privacy')?.addEventListener('click', () => {
+    openLegalDocumentModal('privacy');
   });
 
   document.querySelectorAll('.ob-choice-card').forEach((btn) => {
@@ -240,6 +247,13 @@ export function bindOnboardingEvents() {
         draft.role = 'studio_admin';
         draft.plan = 'studio_trial';
       }
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.ob-focus-card').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      draft.weddingFocus = btn.dataset.focus === 'south_asian' ? 'south_asian' : 'western';
       store.notify();
     });
   });
@@ -272,13 +286,19 @@ export function bindOnboardingEvents() {
 
   document.getElementById('ob-finish-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (!draft.termsAccepted && !document.getElementById('ob-terms-checkbox')?.checked) {
+      store.toast('Please accept the Terms & Beta Agreement and Privacy Policy to continue.');
+      return;
+    }
     store.completeOnboarding({
       name: document.getElementById('ob-name').value.trim(),
       phone: document.getElementById('ob-phone').value.trim(),
       agency: document.getElementById('ob-agency').value.trim(),
       role: draft.role,
       plan: draft.plan,
-      avatar: draft.avatar
+      avatar: draft.avatar,
+      weddingFocus: document.getElementById('ob-focus-select')?.value || draft.weddingFocus,
+      termsAccepted: true
     });
   });
 }

@@ -110,7 +110,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
 
 export const ROLES = [
   { id: 'individual_editor', label: 'Individual Editor' },
-  { id: 'studio_admin', label: 'Studio Admin' },
+  { id: 'studio_admin', label: 'Studio Manager' },
   { id: 'studio_editor', label: 'Studio Editor' },
   { id: 'wedhub_admin', label: 'WedHub Admin' },
   { id: 'wedhub_team', label: 'WedHub Team' }

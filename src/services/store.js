@@ -16,11 +16,15 @@ import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
 import { supabase } from './supabaseClient.js';
 import {
   acceptInviteTokenRpc,
-  checkStaffLoginRouteRpc,
+  adminListFeedbackRpc,
+  adminListUsersRpc,
+  adminMarkRefundResolvedRpc,
+  adminRevokeCouponRedemptionRpc,
   completeOnboardingRpc,
   dbToTrack,
   deleteBetaCouponRpc,
   fetchBetaCouponStatsRpc,
+  fetchCouplePortalCatalogRpc,
   fetchGlobalConfig,
   fetchPublicCoupleHeader,
   fetchUserBundle,
@@ -28,6 +32,8 @@ import {
   getTrackHistoryRpc,
   isUuid,
   mutatePublicCoupleRpc,
+  redeemCouponRpc,
+  submitFeedbackRpc,
   toggleBetaCouponRpc,
   trackToDb,
   unlockPublicCoupleRpc,
@@ -36,8 +42,6 @@ import {
   upsertBetaCouponRpc,
   upsertGlobalConfig
 } from './supabaseSync.js';
-
-const STAFF_LOGIN_KEY = 'wedhub_staff_login';
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
 
@@ -285,24 +289,6 @@ class WedHubStore {
 
         const isStaffProfile =
           bundle.profile.role === 'wedhub_admin' || bundle.profile.role === 'wedhub_team';
-        let staffFlag = false;
-        try {
-          staffFlag =
-            sessionStorage.getItem(STAFF_LOGIN_KEY) === '1' ||
-            (typeof window !== 'undefined' && window.location.search.includes('staff=1'));
-          sessionStorage.removeItem(STAFF_LOGIN_KEY);
-          if (
-            typeof window !== 'undefined' &&
-            window.location.search.includes('staff=1') &&
-            !window.location.search.includes('invite=')
-          ) {
-            const cleanStaffUrl = `${window.location.origin}${window.location.pathname}${window.location.hash || ''}`;
-            window.history.replaceState({}, '', cleanStaffUrl);
-          }
-        } catch {
-          // Ignore storage restrictions
-        }
-
         const effectiveNeedsOnboarding = isStaffProfile ? false : Boolean(bundle.needsOnboarding);
         const targetRoute =
           this.state.currentRoute === 'couple-view'
@@ -310,7 +296,7 @@ class WedHubStore {
             : effectiveNeedsOnboarding
             ? 'onboarding'
             : isStaffProfile &&
-              (staffFlag || this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding')
+              (this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding')
             ? 'admin'
             : this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding'
             ? 'home'
@@ -320,6 +306,7 @@ class WedHubStore {
           ...this.state,
           isAuthenticated: true,
           needsOnboarding: effectiveNeedsOnboarding,
+          pendingStudioInvite: bundle.pendingStudioInvite || null,
           currentRoute: targetRoute,
           user: bundle.profile,
           siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
@@ -561,15 +548,19 @@ class WedHubStore {
     }
   }
 
-  completeOnboarding({ name, phone, agency, role, plan, avatar }) {
+  completeOnboarding({ name, phone, agency, role, plan, avatar, weddingFocus, termsAccepted }) {
+    if (!termsAccepted) {
+      this.toast('You must agree to the Terms & Beta Agreement and Privacy Policy.');
+      return;
+    }
     if (this.isCurator()) {
       this.state.needsOnboarding = false;
       this.state.currentRoute = 'admin';
       this.notify();
-      this.toast('This email is registered as Wedhub Curator Staff. Please use the Staff Login portal.');
       return;
     }
     const isInvited = Boolean(this.state.user.isInvited);
+    const cleanFocus = weddingFocus === 'south_asian' ? 'south_asian' : 'western';
     const allowedPlan = isInvited
       ? this.state.user.plan
       : plan === 'studio_trial'
@@ -599,6 +590,8 @@ class WedHubStore {
       agency: cleanAgency,
       role: allowedRole,
       plan: allowedPlan,
+      weddingFocus: cleanFocus,
+      termsAcceptedAt: new Date().toISOString(),
       avatar: nextAvatar,
       billing: cleanBilling
     };
@@ -621,7 +614,9 @@ class WedHubStore {
           p_agency: cleanAgency,
           p_workspace_type: allowedPlan === 'studio_trial' ? 'studio' : 'individual',
           p_studio_role: allowedRole === 'studio_editor' ? 'studio_editor' : 'studio_admin',
-          p_avatar: finalAvatar
+          p_avatar: finalAvatar,
+          p_wedding_focus: cleanFocus,
+          p_terms_accepted: true
         });
         if (rpcRes?.error) {
           this.toast(rpcRes.error);
@@ -636,23 +631,72 @@ class WedHubStore {
     this.userId = null;
     this.workspaceId = null;
     this.setPendingInviteToken('');
-    try {
-      sessionStorage.removeItem(STAFF_LOGIN_KEY);
-    } catch {
-      // Ignore
-    }
     localStorage.removeItem(STORAGE_KEY);
     this.state = defaultState();
     this.notify({ playerChanged: true });
   }
 
-  async checkStaffLoginRoute(email) {
-    return checkStaffLoginRouteRpc(email);
+  dismissPendingInvite() {
+    this.state.pendingStudioInvite = null;
+    this.setPendingInviteToken('');
+    this.notify();
+  }
+
+  async acceptPendingInvite(token) {
+    if (!token || !this.userId) return { error: 'Missing invite token or session.' };
+    const res = await acceptInviteTokenRpc(token);
+    if (res?.error) {
+      this.toast(res.error);
+      return res;
+    }
+    this.state.pendingStudioInvite = null;
+    this.setPendingInviteToken('');
+    if (this.session) {
+      await this.hydrateFromSupabase(this.session);
+    }
+    return res;
+  }
+
+  async submitFeedback(comment) {
+    const clean = String(comment || '').trim();
+    if (!clean) return { error: 'Please enter a comment.' };
+    if (!this.userId) return { error: 'Sign in required.' };
+    const res = await submitFeedbackRpc({
+      userId: this.userId,
+      comment: clean,
+      pageUrl: `${window.location.pathname}#${this.state.currentRoute || 'home'}`
+    });
+    if (res?.error) {
+      this.toast(res.error);
+      return res;
+    }
+    this.toast('Feedback sent — thank you!');
+    return { ok: true };
   }
 
   async fetchBetaCouponStats() {
     if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
     return fetchBetaCouponStatsRpc();
+  }
+
+  async fetchAdminUsers() {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return adminListUsersRpc();
+  }
+
+  async fetchAdminFeedback() {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return adminListFeedbackRpc();
+  }
+
+  async revokeCouponRedemption(redemptionId) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return adminRevokeCouponRedemptionRpc(redemptionId);
+  }
+
+  async markManualRefundResolved(userId) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return adminMarkRefundResolvedRpc(userId);
   }
 
   async saveBetaCoupon(payload) {
@@ -676,21 +720,21 @@ class WedHubStore {
     return deleteBetaCouponRpc(id);
   }
 
-  async redeemCoupon(rawCode = '') {
+  async redeemCoupon(rawCode = '', studioName = '', weddingFocus = '') {
     const clean = String(rawCode || '').trim().toUpperCase();
-    if (!clean) return { error: 'Enter a coupon code first.' };
+    if (!clean) return { error: 'Enter a promo or beta code first.' };
     if (!this.userId) return { error: 'Please sign in first.' };
-    const { data, error } = await invokeAuthedFunction('redeem-coupon', {
-      code: clean
-    });
-    if (error || data?.error || !data?.ok) {
-      const msg = await readEdgeError(error, data, 'Invalid or inactive coupon code.');
-      return { error: msg };
+    const res = await redeemCouponRpc({ code: clean, studioName, weddingFocus });
+    if (res?.needsStudioSetup) {
+      return res;
+    }
+    if (res?.error || !res?.ok) {
+      return { error: res?.error || 'Invalid or inactive promo code.' };
     }
     if (this.session) {
       await this.hydrateFromSupabase(this.session);
     }
-    return data;
+    return res;
   }
 
   async deleteMyAccount(confirmPhrase = '') {
@@ -909,27 +953,48 @@ class WedHubStore {
     }
   }
 
-  createPlaylist({ name, type }) {
+  canManageSharedPlaylist(pl) {
+    if (!pl) return false;
+    if (pl.type === 'personal') return !pl.ownerId || pl.ownerId === this.userId;
+    return this.state.user.role === 'studio_admin' || this.isCurator();
+  }
+
+  canRemovePlaylistItem(pl, item) {
+    if (!pl) return false;
+    if (this.canManageSharedPlaylist(pl)) return true;
+    return Boolean(item?.addedBy && item.addedBy === this.userId);
+  }
+
+  createPlaylist({ name, type, catalogStyle = 'both' }) {
     const limits = this.getLimits();
     if (type === 'shared' && !limits.sharedPlaylists) {
       this.toast('Shared playlists require a Studio plan.');
       return { error: 'Shared playlists require a Studio plan.' };
+    }
+    if (type === 'shared' && this.state.user.role === 'studio_editor') {
+      this.toast('Only Studio Managers can create shared studio playlists.');
+      return { error: 'Only Studio Managers can create shared studio playlists.' };
     }
     const personalCount = this.state.playlists.filter((p) => p.type === 'personal').length;
     if (type === 'personal' && personalCount >= limits.maxPlaylists) {
       this.toast(`Individual (Free) allows up to ${limits.maxPlaylists} personal playlists.`);
       return { error: `Free plan limit reached (${limits.maxPlaylists} playlists).` };
     }
+    const nowIso = new Date().toISOString();
     const pl = {
       id: genUuid(),
       name: name.trim(),
       type,
+      ownerId: this.userId,
       owner: type === 'shared' ? this.state.user.agency : this.state.user.name,
+      catalogStyle: catalogStyle || 'both',
       collaborators: type === 'shared' ? this.state.team.map((m) => m.name) : [],
+      trackItems: [],
       trackIds: [],
-      updatedAt: new Date().toISOString().slice(0, 10)
+      createdAt: nowIso,
+      updatedAt: nowIso.slice(0, 10)
     };
-    this.state.playlists = [pl, ...this.state.playlists];
+    this.state.playlists = [...this.state.playlists, pl];
     this.notify();
     this.toast(`Created "${pl.name}" playlist.`);
 
@@ -942,6 +1007,7 @@ class WedHubStore {
           scope: pl.type === 'shared' ? 'shared' : 'personal',
           title: pl.name,
           tag: 'Custom',
+          catalog_style: pl.catalogStyle,
           track_ids: []
         }),
       () => {
@@ -950,6 +1016,57 @@ class WedHubStore {
       }
     );
     return { playlist: pl };
+  }
+
+  renamePlaylist(playlistId, nextName) {
+    const pl = this.state.playlists.find((p) => p.id === playlistId);
+    if (!pl) return { error: 'Playlist not found.' };
+    if (!this.canManageSharedPlaylist(pl)) {
+      this.toast('Only Studio Managers can rename shared playlists.');
+      return { error: 'Permission denied.' };
+    }
+    const trimmed = String(nextName || '').trim();
+    if (!trimmed) return { error: 'Playlist name cannot be empty.' };
+    const prevName = pl.name;
+    this.state.playlists = this.state.playlists.map((p) =>
+      p.id === playlistId ? { ...p, name: trimmed, updatedAt: new Date().toISOString().slice(0, 10) } : p
+    );
+    this.notify();
+    this.toast(`Renamed playlist to "${trimmed}".`);
+    this.persist(
+      (sb) => sb.from('playlists').update({ title: trimmed }).eq('id', playlistId),
+      () => {
+        this.state.playlists = this.state.playlists.map((p) =>
+          p.id === playlistId ? { ...p, name: prevName } : p
+        );
+        this.notify();
+      }
+    );
+    return { ok: true };
+  }
+
+  deletePlaylist(playlistId) {
+    const pl = this.state.playlists.find((p) => p.id === playlistId);
+    if (!pl) return { error: 'Playlist not found.' };
+    if (!this.canManageSharedPlaylist(pl)) {
+      this.toast('Only Studio Managers can delete shared playlists.');
+      return { error: 'Permission denied.' };
+    }
+    const prevList = [...this.state.playlists];
+    this.state.playlists = this.state.playlists.filter((p) => p.id !== playlistId);
+    if (this.state.selectedPlaylistId === playlistId) {
+      this.state.selectedPlaylistId = null;
+    }
+    this.notify();
+    this.toast(`Deleted playlist "${pl.name}".`);
+    this.persist(
+      (sb) => sb.from('playlists').delete().eq('id', playlistId),
+      () => {
+        this.state.playlists = prevList;
+        this.notify();
+      }
+    );
+    return { ok: true };
   }
 
   isTrackInPlaylist(playlistId, trackId) {
@@ -963,31 +1080,74 @@ class WedHubStore {
       return { duplicate: true };
     }
     const today = new Date().toISOString().slice(0, 10);
-    let nextIds = [];
+    const itemId = genUuid();
+    let position = 0;
     this.state.playlists = this.state.playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
-      nextIds = [...pl.trackIds, trackId];
-      return { ...pl, trackIds: nextIds, updatedAt: today };
+      const prevItems = Array.isArray(pl.trackItems)
+        ? pl.trackItems
+        : pl.trackIds.map((id) => ({ id: '', trackId: id, addedBy: pl.ownerId || this.userId }));
+      position = prevItems.length;
+      const nextItems = [...prevItems, { id: itemId, trackId, addedBy: this.userId }];
+      return {
+        ...pl,
+        trackItems: nextItems,
+        trackIds: nextItems.map((m) => m.trackId),
+        updatedAt: today
+      };
     });
     this.notify();
     this.toast(already ? 'Added track again to playlist.' : 'Added track to playlist.');
-    this.persist((sb) => sb.from('playlists').update({ track_ids: nextIds }).eq('id', playlistId));
+    this.persist((sb) =>
+      sb.from('playlist_items').insert({
+        id: itemId,
+        playlist_id: playlistId,
+        track_id: trackId,
+        added_by: this.userId,
+        position
+      })
+    );
     return { added: true };
   }
 
-  removeTrackFromPlaylist(playlistId, trackId) {
+  removeTrackFromPlaylist(playlistId, trackId, itemIdx = -1) {
+    const targetPl = this.state.playlists.find((p) => p.id === playlistId);
+    if (!targetPl) return;
+    const prevItems = Array.isArray(targetPl.trackItems)
+      ? targetPl.trackItems
+      : targetPl.trackIds.map((id) => ({ id: '', trackId: id, addedBy: targetPl.ownerId }));
+    const idx =
+      itemIdx >= 0 && itemIdx < prevItems.length && prevItems[itemIdx].trackId === trackId
+        ? itemIdx
+        : prevItems.findIndex((m) => m.trackId === trackId && this.canRemovePlaylistItem(targetPl, m));
+    if (idx === -1) {
+      this.toast('You can only remove songs you personally added to this shared playlist.');
+      return;
+    }
+    const item = prevItems[idx];
+    if (!this.canRemovePlaylistItem(targetPl, item)) {
+      this.toast('You can only remove songs you personally added to this shared playlist.');
+      return;
+    }
+
     const today = new Date().toISOString().slice(0, 10);
-    let nextIds = [];
     this.state.playlists = this.state.playlists.map((pl) => {
       if (pl.id !== playlistId) return pl;
-      const idx = pl.trackIds.indexOf(trackId);
-      if (idx === -1) return pl;
-      nextIds = [...pl.trackIds];
-      nextIds.splice(idx, 1);
-      return { ...pl, trackIds: nextIds, updatedAt: today };
+      const nextItems = [...prevItems];
+      nextItems.splice(idx, 1);
+      return {
+        ...pl,
+        trackItems: nextItems,
+        trackIds: nextItems.map((m) => m.trackId),
+        updatedAt: today
+      };
     });
     this.notify();
-    this.persist((sb) => sb.from('playlists').update({ track_ids: nextIds }).eq('id', playlistId));
+    this.persist((sb) =>
+      isUuid(item.id)
+        ? sb.from('playlist_items').delete().eq('id', item.id)
+        : sb.from('playlist_items').delete().eq('playlist_id', playlistId).eq('track_id', trackId)
+    );
   }
 
   addClient({ name, contact }) {

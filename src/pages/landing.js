@@ -40,7 +40,6 @@ export function renderLandingPage() {
       <footer class="landing-footer">
         <div>
           <span>${escapeHtml(cfg.footerLeft)}</span>
-          <button type="button" id="landing-staff-link" style="background:none;border:none;font-size:10.5px;opacity:0.45;margin-left:10px;text-transform:uppercase;font-weight:700;color:inherit;">Staff</button>
         </div>
         <div class="landing-footer-right">
           <div>${escapeHtml(cfg.footerRightTop)}</div>
@@ -53,11 +52,7 @@ export function renderLandingPage() {
 
 export function bindLandingEvents() {
   document.getElementById('get-started-btn')?.addEventListener('click', () => {
-    openSignInModal({ staffMode: false });
-  });
-
-  document.getElementById('landing-staff-link')?.addEventListener('click', () => {
-    openSignInModal({ staffMode: true });
+    openSignInModal();
   });
 
   document.getElementById('landing-couple-demo')?.addEventListener('click', () => {
