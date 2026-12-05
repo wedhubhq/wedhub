@@ -1,5 +1,4 @@
 # WedHub Supabase & Vercel Local Environment
 .DS_Store
-.env
-.env.local
+.env*
 supabase/.temp/
