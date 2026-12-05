@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+const { writeFileSync } = require('fs');
 
 const url =
   process.env.SUPABASE_URL ||

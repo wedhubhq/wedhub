@@ -1,4 +1,4 @@
 {
-  "buildCommand": "node scripts/build-env.mjs",
+  "buildCommand": "node scripts/build-env.cjs",
   "outputDirectory": "."
 }
