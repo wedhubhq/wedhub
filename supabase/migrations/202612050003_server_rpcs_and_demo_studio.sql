@@ -296,13 +296,26 @@ grant execute on function public.get_track_history(uuid, uuid) to authenticated;
 revoke all on function public.redeem_coupon_code(text) from anon, public;
 grant execute on function public.redeem_coupon_code(text) to authenticated;
 
-revoke all on function public.apply_invite_for_email(text) from anon, public;
-revoke all on function public.handle_invite_inserted() from anon, public;
-revoke all on function public.provision_user_profile(uuid, text, jsonb) from anon, public;
-revoke all on function public.hash_couple_portal_pin_fn() from anon, public;
-revoke all on function public.guard_profile_sensitive_columns_fn() from anon, public;
-revoke all on function public.guard_workspace_sensitive_columns_fn() from anon, public;
-revoke all on function public.enforce_free_plan_limits_fn() from anon, public;
+do $$
+declare
+  v_sig text;
+begin
+  foreach v_sig in array array[
+    'public.apply_invite_for_email(text)',
+    'public.handle_invite_inserted()',
+    'public.provision_user_profile(uuid, text, jsonb)',
+    'public.hash_couple_portal_pin_fn()',
+    'public.guard_profile_sensitive_columns_fn()',
+    'public.guard_workspace_sensitive_columns_fn()',
+    'public.enforce_free_plan_limits_fn()'
+  ]
+  loop
+    if to_regprocedure(v_sig) is not null then
+      execute format('revoke all on function %s from anon, public', v_sig);
+    end if;
+  end loop;
+end;
+$$;
 
 -- 5. Non-destructive Demo Studio (2 clients, 3 couples) without touching existing tracks or Upbeat playlist
 do $$
