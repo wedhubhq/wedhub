@@ -63,7 +63,11 @@ export function renderStudioPage() {
                         </div>
                         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                           <span class="mini-tag">${escapeHtml(m.role)}</span>
-                          <button type="button" class="btn-pill-outline btn-sm copy-tm-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>
+                          ${
+                            m.status === 'Active'
+                              ? `<span class="mini-tag" style="color:var(--success);">Joined</span>`
+                              : `<button type="button" class="btn-pill-outline btn-sm copy-tm-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>`
+                          }
                           ${isStudioAdmin ? `<button type="button" class="btn-pill-outline btn-sm remove-tm-btn" data-id="${m.id}" style="color:var(--danger);">Remove</button>` : ''}
                         </div>
                       </div>

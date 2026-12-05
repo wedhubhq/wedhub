@@ -553,7 +553,11 @@ function renderTeamTab(curatorTeam, isAdmin) {
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="mini-tag">${m.role === 'wedhub_admin' ? 'WedHub Admin' : 'WedHub Team'}</span>
-              <button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>
+              ${
+                m.status === 'Active'
+                  ? `<span class="mini-tag" style="color:var(--success);">Joined</span>`
+                  : `<button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>`
+              }
               ${
                 isAdmin && curatorTeam.length > 1
                   ? `<button type="button" class="btn-pill-outline btn-sm remove-curator-btn" data-id="${m.id}" style="color:var(--danger);">Remove</button>`
