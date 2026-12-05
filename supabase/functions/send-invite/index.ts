@@ -142,6 +142,9 @@ Deno.serve(async (req) => {
           .select('id')
           .single();
         studioId = createdWs?.id || null;
+        if (studioId) {
+          await admin.from('profiles').update({ workspace_id: studioId }).eq('id', callerId);
+        }
       }
     }
     const { data: inviteRow, error: invErr } = await admin
@@ -163,24 +166,45 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Keep track in studio_members or curator_team UI list cleanly
+    // Keep track in studio_members or curator_team UI list cleanly and return memberId
+    let memberId = '';
     if (finalRole === 'wedhub_admin' || finalRole === 'wedhub_team') {
-      await admin.from('curator_team').upsert(
-        { name: name || email.split('@')[0], email, role: finalRole, status: 'Invited' },
-        { onConflict: 'email' }
-      );
+      const { data: curRow } = await admin
+        .from('curator_team')
+        .upsert(
+          { name: name || email.split('@')[0], email, role: finalRole, status: 'Invited' },
+          { onConflict: 'email' }
+        )
+        .select('id')
+        .maybeSingle();
+      memberId = curRow?.id || '';
       await admin.from('platform_admins').upsert(
         { email, role: finalRole },
         { onConflict: 'email' }
       );
     } else {
-      await admin.from('studio_members').insert({
-        workspace_id: studioId,
-        name: name || email.split('@')[0],
-        email,
-        role: finalRole,
-        status: 'Invited'
-      });
+      const { data: existingSm } = await admin
+        .from('studio_members')
+        .select('id')
+        .eq('workspace_id', studioId)
+        .ilike('email', email)
+        .maybeSingle();
+      if (existingSm?.id) {
+        memberId = existingSm.id;
+      } else {
+        const { data: smRow } = await admin
+          .from('studio_members')
+          .insert({
+            workspace_id: studioId,
+            name: name || email.split('@')[0],
+            email,
+            role: finalRole,
+            status: 'Invited'
+          })
+          .select('id')
+          .maybeSingle();
+        memberId = smRow?.id || '';
+      }
     }
 
     // Opaque random token URL (never leaks email in URL)
@@ -244,7 +268,7 @@ Deno.serve(async (req) => {
     }
 
     return new Response(
-      JSON.stringify({ ok: true, sent, emailError, token: inviteRow.token, inviteUrl }),
+      JSON.stringify({ ok: true, sent, emailError, token: inviteRow.token, inviteUrl, memberId }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err) {

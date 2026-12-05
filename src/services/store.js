@@ -1078,9 +1078,15 @@ class WedHubStore {
         this.toast(msg);
         return { error: msg };
       }
-      if (data?.token) {
+      if (data?.token || data?.memberId) {
         this.state.team = this.state.team.map((m) =>
-          m.id === member.id ? { ...m, inviteToken: data.token } : m
+          m.id === member.id
+            ? {
+                ...m,
+                id: data.memberId || m.id,
+                inviteToken: data.token || m.inviteToken
+              }
+            : m
         );
         this.notify();
       }
@@ -1104,18 +1110,25 @@ class WedHubStore {
     const target = this.state.team.find((m) => m.id === id);
     this.state.team = this.state.team.filter((m) => m.id !== id);
     this.notify();
-    this.toast('Studio team member removed.');
-    this.persist((sb) => sb.from('studio_members').delete().eq('id', id));
-    if (this.workspaceId && target?.email) {
-      this.persist((sb) =>
-        sb
-          .from('invites')
-          .delete()
-          .eq('studio_id', this.workspaceId)
-          .eq('invited_email', target.email.toLowerCase())
-          .is('accepted_at', null)
-      );
+    if (!this.userId) {
+      this.toast('Studio team member removed.');
+      return;
     }
+    (async () => {
+      const { data, error } = await supabase.rpc('remove_studio_member', {
+        p_member_id: isUuid(id) ? id : null,
+        p_email: target?.email || ''
+      });
+      if (error || data?.error) {
+        if (target) {
+          this.state.team = [...this.state.team, target];
+          this.notify();
+        }
+        this.toast(data?.error || error?.message || 'Could not remove team member.');
+        return;
+      }
+      this.toast('Studio team member removed.');
+    })().catch(() => {});
   }
 
   async inviteCuratorMember({ name, email, role }) {
@@ -1151,9 +1164,15 @@ class WedHubStore {
       this.toast(msg);
       return { error: msg };
     }
-    if (data?.token) {
+    if (data?.token || data?.memberId) {
       this.state.curatorTeam = this.state.curatorTeam.map((m) =>
-        m.id === member.id ? { ...m, inviteToken: data.token } : m
+        m.id === member.id
+          ? {
+              ...m,
+              id: data.memberId || m.id,
+              inviteToken: data.token || m.inviteToken
+            }
+          : m
       );
       this.notify();
     }
@@ -1172,10 +1191,15 @@ class WedHubStore {
 
   removeCuratorMember(id) {
     if (!this.isWedHubAdmin()) return;
+    const target = this.state.curatorTeam.find((m) => m.id === id);
     this.state.curatorTeam = this.state.curatorTeam.filter((m) => m.id !== id);
     this.notify();
     this.toast('Team member removed.');
     this.persist((sb) => sb.from('curator_team').delete().eq('id', id));
+    if (target?.email) {
+      this.persist((sb) => sb.from('platform_admins').delete().ilike('email', target.email));
+      this.persist((sb) => sb.from('invites').delete().ilike('invited_email', target.email).is('accepted_at', null));
+    }
   }
 
   createCouplePortal({ clientId, coupleId, pin, editorMessage }) {
