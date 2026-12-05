@@ -16,8 +16,11 @@ import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
 import { supabase } from './supabaseClient.js';
 import {
   acceptInviteTokenRpc,
+  checkStaffLoginRouteRpc,
   completeOnboardingRpc,
   dbToTrack,
+  deleteBetaCouponRpc,
+  fetchBetaCouponStatsRpc,
   fetchGlobalConfig,
   fetchPublicCoupleHeader,
   fetchUserBundle,
@@ -25,12 +28,16 @@ import {
   getTrackHistoryRpc,
   isUuid,
   mutatePublicCoupleRpc,
+  toggleBetaCouponRpc,
   trackToDb,
   unlockPublicCoupleRpc,
   uploadStudioLogoDataUrl,
   uploadThumbnailDataUrl,
+  upsertBetaCouponRpc,
   upsertGlobalConfig
 } from './supabaseSync.js';
+
+const STAFF_LOGIN_KEY = 'wedhub_staff_login';
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
 
@@ -276,18 +283,44 @@ class WedHubStore {
         this.userId = session.user.id;
         this.workspaceId = bundle.workspace?.id || null;
 
+        const isStaffProfile =
+          bundle.profile.role === 'wedhub_admin' || bundle.profile.role === 'wedhub_team';
+        let staffFlag = false;
+        try {
+          staffFlag =
+            sessionStorage.getItem(STAFF_LOGIN_KEY) === '1' ||
+            (typeof window !== 'undefined' && window.location.search.includes('staff=1'));
+          sessionStorage.removeItem(STAFF_LOGIN_KEY);
+          if (
+            typeof window !== 'undefined' &&
+            window.location.search.includes('staff=1') &&
+            !window.location.search.includes('invite=')
+          ) {
+            const cleanStaffUrl = `${window.location.origin}${window.location.pathname}${window.location.hash || ''}`;
+            window.history.replaceState({}, '', cleanStaffUrl);
+          }
+        } catch {
+          // Ignore storage restrictions
+        }
+
+        const effectiveNeedsOnboarding = isStaffProfile ? false : Boolean(bundle.needsOnboarding);
+        const targetRoute =
+          this.state.currentRoute === 'couple-view'
+            ? 'couple-view'
+            : effectiveNeedsOnboarding
+            ? 'onboarding'
+            : isStaffProfile &&
+              (staffFlag || this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding')
+            ? 'admin'
+            : this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding'
+            ? 'home'
+            : this.state.currentRoute;
+
         this.state = {
           ...this.state,
           isAuthenticated: true,
-          needsOnboarding: bundle.needsOnboarding,
-          currentRoute:
-            this.state.currentRoute === 'couple-view'
-              ? 'couple-view'
-              : bundle.needsOnboarding
-              ? 'onboarding'
-              : this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding'
-              ? 'home'
-              : this.state.currentRoute,
+          needsOnboarding: effectiveNeedsOnboarding,
+          currentRoute: targetRoute,
           user: bundle.profile,
           siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
           taxonomies: bundle.config?.taxonomies || this.state.taxonomies,
@@ -307,7 +340,7 @@ class WedHubStore {
         }
 
         this.notify({ playerChanged: true });
-        if (!bundle.needsOnboarding) {
+        if (!effectiveNeedsOnboarding) {
           this.toast(`Welcome back, ${this.state.user.name}!`);
         }
         return true;
@@ -529,6 +562,13 @@ class WedHubStore {
   }
 
   completeOnboarding({ name, phone, agency, role, plan, avatar }) {
+    if (this.isCurator()) {
+      this.state.needsOnboarding = false;
+      this.state.currentRoute = 'admin';
+      this.notify();
+      this.toast('This email is registered as Wedhub Curator Staff. Please use the Staff Login portal.');
+      return;
+    }
     const isInvited = Boolean(this.state.user.isInvited);
     const allowedPlan = isInvited
       ? this.state.user.plan
@@ -596,9 +636,44 @@ class WedHubStore {
     this.userId = null;
     this.workspaceId = null;
     this.setPendingInviteToken('');
+    try {
+      sessionStorage.removeItem(STAFF_LOGIN_KEY);
+    } catch {
+      // Ignore
+    }
     localStorage.removeItem(STORAGE_KEY);
     this.state = defaultState();
     this.notify({ playerChanged: true });
+  }
+
+  async checkStaffLoginRoute(email) {
+    return checkStaffLoginRouteRpc(email);
+  }
+
+  async fetchBetaCouponStats() {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return fetchBetaCouponStatsRpc();
+  }
+
+  async saveBetaCoupon(payload) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const res = await upsertBetaCouponRpc(payload);
+    if (res?.error) {
+      this.toast(res.error);
+      return res;
+    }
+    this.toast(`Beta code ${res.code} saved.`);
+    return res;
+  }
+
+  async toggleBetaCoupon(id, active) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return toggleBetaCouponRpc(id, active);
+  }
+
+  async deleteBetaCoupon(id) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return deleteBetaCouponRpc(id);
   }
 
   async redeemCoupon(rawCode = '') {

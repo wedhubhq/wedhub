@@ -76,7 +76,7 @@ export function renderOnboardingPage() {
             <div class="onboard-video-box" style="margin-bottom:22px;padding:64px 24px;">
               <div class="onboard-video-pulse">▶</div>
               <div style="font-weight:700;font-size:15px;">Intro Video</div>
-              <div style="font-size:12.5px;opacity:0.75;margin-top:4px;">Walkthrough video can be linked anytime from Site Settings.</div>
+              <div style="font-size:12.5px;opacity:0.75;margin-top:4px;">Studio walkthrough coming soon.</div>
             </div>`
           }
 

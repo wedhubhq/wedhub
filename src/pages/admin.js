@@ -132,7 +132,7 @@ function getFilteredAdminTracks(tracks) {
 
 function renderAdminTrackRowsHtml(tracks) {
   if (tracks.length === 0) {
-    return `<div style="font-size:13px;color:var(--ink-soft);">No tracks published yet. Use the form above to add tracks or upload a CSV.</div>`;
+    return `<div style="font-size:13px;color:var(--ink-soft);">No tracks published yet.</div>`;
   }
   const filtered = getFilteredAdminTracks(tracks);
   if (filtered.length === 0) {
@@ -408,7 +408,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
             )
             .join('')}
         </div>`
-          : `<div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">No pre-built playlists yet.${isAdmin ? ' Create one below.' : ' Ask WedHub Admin to create a pre-built playlist.'}</div>`
+          : `<div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">No pre-built playlists yet.</div>`
       }
 
       ${
@@ -556,7 +556,9 @@ function renderTeamTab(curatorTeam, isAdmin) {
               ${
                 m.status === 'Active'
                   ? `<span class="mini-tag" style="color:var(--success);">Joined</span>`
-                  : `<button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>`
+                  : isAdmin
+                  ? `<button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>`
+                  : `<span class="mini-tag">Pending</span>`
               }
               ${
                 isAdmin && curatorTeam.length > 1

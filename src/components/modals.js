@@ -50,6 +50,7 @@ function mountModal(html, { blurLanding = false, dark = false, wide = false } = 
 export function openSignInModal({ staffMode = false, initialEmail = '', inviteToken = '' } = {}) {
   let otpSent = false;
   let sending = false;
+  let routeError = '';
   let typedEmail = initialEmail || (staffMode ? 'wedhubhq@gmail.com' : '');
   if (inviteToken) {
     store.setPendingInviteToken(inviteToken);
@@ -73,6 +74,22 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
         </p>
       </div>
 
+      ${
+        routeError
+          ? `
+        <div style="padding:12px 14px;border-radius:10px;background:rgba(245,158,11,0.16);border:1px solid rgba(251,191,36,0.35);color:#fef3c7;font-size:12.5px;line-height:1.5;margin-bottom:14px;">
+          <div>${escapeHtml(routeError)}</div>
+          <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;">
+            ${
+              !staffMode
+                ? `<button type="button" class="btn-pill-dark btn-sm" id="switch-to-staff-login" style="background:#ffffff;color:#14161b;border-color:#ffffff;">Use Staff Login</button>`
+                : `<button type="button" class="btn-pill-dark btn-sm" id="switch-to-customer-login" style="background:#ffffff;color:#14161b;border-color:#ffffff;">Use Get Started</button>`
+            }
+          </div>
+        </div>`
+          : ''
+      }
+
       <form id="signin-form">
         <div class="field-group">
           <label class="field-label">Email Address</label>
@@ -92,7 +109,7 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
             <label class="field-label">One-Time Code</label>
             <input class="field-input" type="text" inputmode="numeric" id="auth-otp" maxlength="8" placeholder="Enter 6-digit code from email" autocomplete="one-time-code" required />
             <div style="font-size:11.5px;opacity:0.72;margin-top:6px;">
-              Check your inbox (and spam folder) — enter the verification code from your email.
+              Check your inbox (and spam folder) and enter the verification code.
             </div>
           </div>`
             : ''
@@ -105,12 +122,46 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
       { blurLanding: true, dark: true }
     );
 
+    document.getElementById('switch-to-staff-login')?.addEventListener('click', () => {
+      openSignInModal({ staffMode: true, initialEmail: typedEmail, inviteToken });
+    });
+    document.getElementById('switch-to-customer-login')?.addEventListener('click', () => {
+      openSignInModal({ staffMode: false, initialEmail: '', inviteToken: '' });
+    });
+
     const requestOtp = async (email) => {
       if (!email || sending) return;
+      routeError = '';
       sending = true;
       renderInner();
+
+      const staffCheck = await store.checkStaffLoginRoute(email);
+      if (!staffMode && !inviteToken && staffCheck?.is_staff) {
+        sending = false;
+        routeError =
+          'This email is registered as Wedhub Curator Staff. Please use the Staff Login portal. To create a customer studio account, sign up with a different email.';
+        renderInner();
+        return;
+      }
+      if (staffMode && staffCheck && !staffCheck.is_staff) {
+        sending = false;
+        routeError =
+          'This email is not registered as WedHub Curator Staff. Please use Get Started to sign in as a customer or studio.';
+        renderInner();
+        return;
+      }
+
+      try {
+        if (staffMode) sessionStorage.setItem('wedhub_staff_login', '1');
+        else sessionStorage.removeItem('wedhub_staff_login');
+      } catch {
+        // Ignore storage restrictions
+      }
+
       const redirectUrl = inviteToken
         ? `${window.location.origin}/?${staffMode ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteToken)}`
+        : staffMode
+        ? `${window.location.origin}/?staff=1`
         : window.location.origin;
       const { error } = await supabase.auth.signInWithOtp({
         email,
@@ -186,6 +237,13 @@ export function openAccountModal(initialTab = 'account') {
   let tab = initialTab;
   let draftAvatar = { ...(store.state.user.avatar || { type: 'character', value: 'char-director' }) };
   let draftStudioLogo = store.state.user.studioLogoUrl || '';
+  let deleteConfirmOpen = false;
+  let deleteConfirmText = '';
+  let deleteError = '';
+  let deletingAccount = false;
+  let betaCodeInput = '';
+  let betaCodeStatus = null;
+  let redeemingCode = false;
 
   const render = () => {
     const { user } = store.state;
@@ -280,6 +338,25 @@ export function openAccountModal(initialTab = 'account') {
             <button type="submit" class="btn-pill-dark">Save Changes</button>
           </div>
         </form>
+        ${
+          deleteConfirmOpen
+            ? `
+          <div id="delete-account-panel" class="alert-banner alert-banner--danger" style="margin-top:14px;display:block;">
+            <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Delete Account Permanently</div>
+            <div style="font-size:12px;line-height:1.45;margin-bottom:10px;">
+              This permanently removes your login, profile, personal playlists, and favourites. Studio owners must remove other team members before deleting.
+            </div>
+            ${deleteError ? `<div style="font-size:12px;font-weight:700;margin-bottom:8px;">${escapeHtml(deleteError)}</div>` : ''}
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input class="field-input" id="delete-account-confirm-input" value="${escapeHtml(deleteConfirmText)}" placeholder="Type DELETE to confirm" style="flex:1;min-width:170px;" autocomplete="off" />
+              <button type="button" class="btn-pill-dark btn-sm" id="confirm-delete-account-btn" style="background:var(--danger);border-color:var(--danger);" ${deletingAccount || deleteConfirmText.trim() !== 'DELETE' ? 'disabled' : ''}>
+                ${deletingAccount ? 'Deleting...' : 'Confirm Delete'}
+              </button>
+              <button type="button" class="btn-pill-outline btn-sm" id="cancel-delete-account-btn" ${deletingAccount ? 'disabled' : ''}>Cancel</button>
+            </div>
+          </div>`
+            : ''
+        }
         `
           : `
         <div class="card-surface" style="margin-bottom:14px;">
@@ -292,6 +369,25 @@ export function openAccountModal(initialTab = 'account') {
             <span class="mini-tag">${escapeHtml(user.billing?.status || plan.shortLabel)}</span>
           </div>
         </div>
+
+        ${
+          !store.isCurator()
+            ? `
+          <form id="redeem-beta-code-form" class="card-surface" style="margin-bottom:14px;padding:14px;">
+            <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">Beta Invite Code</div>
+            <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">Have a beta invite code? Enter it below to unlock your Pro beta tier.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <input class="field-input" id="beta-code-input" value="${escapeHtml(betaCodeInput)}" placeholder="Enter invite code" style="flex:1;min-width:170px;text-transform:uppercase;" autocomplete="off" required />
+              <button type="submit" class="btn-pill-dark btn-sm" ${redeemingCode ? 'disabled' : ''}>${redeemingCode ? 'Applying...' : 'Redeem Code'}</button>
+            </div>
+            ${
+              betaCodeStatus
+                ? `<div style="margin-top:8px;font-size:12px;font-weight:600;color:${betaCodeStatus.ok ? 'var(--success)' : 'var(--danger)'};">${escapeHtml(betaCodeStatus.text)}</div>`
+                : ''
+            }
+          </form>`
+            : ''
+        }
 
         <div style="display:flex;flex-direction:column;gap:10px;">
           ${Object.values(plans)
@@ -372,13 +468,58 @@ export function openAccountModal(initialTab = 'account') {
       closeModal();
     });
 
-    document.getElementById('delete-account-btn')?.addEventListener('click', async () => {
-      const typed = window.prompt(
-        'Permanent Action: This will delete your WedHub account, personal playlists, and favourites. Type DELETE to confirm:'
-      );
-      if (typed === null) return;
-      const res = await store.deleteMyAccount(typed);
-      if (res?.ok) closeModal();
+    document.getElementById('delete-account-btn')?.addEventListener('click', () => {
+      deleteConfirmOpen = !deleteConfirmOpen;
+      deleteConfirmText = '';
+      deleteError = '';
+      render();
+    });
+
+    document.getElementById('cancel-delete-account-btn')?.addEventListener('click', () => {
+      deleteConfirmOpen = false;
+      deleteConfirmText = '';
+      deleteError = '';
+      render();
+    });
+
+    document.getElementById('delete-account-confirm-input')?.addEventListener('input', (e) => {
+      deleteConfirmText = e.target.value || '';
+      const confirmBtn = document.getElementById('confirm-delete-account-btn');
+      if (confirmBtn) confirmBtn.disabled = deletingAccount || deleteConfirmText.trim() !== 'DELETE';
+    });
+
+    document.getElementById('confirm-delete-account-btn')?.addEventListener('click', async () => {
+      if (deletingAccount || deleteConfirmText.trim() !== 'DELETE') return;
+      deletingAccount = true;
+      deleteError = '';
+      render();
+      const res = await store.deleteMyAccount(deleteConfirmText);
+      deletingAccount = false;
+      if (res?.ok) {
+        closeModal();
+      } else {
+        deleteError = res?.error || 'Could not delete account.';
+        render();
+      }
+    });
+
+    document.getElementById('redeem-beta-code-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (redeemingCode) return;
+      betaCodeInput = document.getElementById('beta-code-input')?.value.trim() || '';
+      if (!betaCodeInput) return;
+      redeemingCode = true;
+      betaCodeStatus = null;
+      render();
+      const res = await store.redeemCoupon(betaCodeInput);
+      redeemingCode = false;
+      if (res?.ok) {
+        betaCodeInput = '';
+        betaCodeStatus = { ok: true, text: 'Beta invite code applied. Your plan is now active.' };
+      } else {
+        betaCodeStatus = { ok: false, text: res?.error || 'Could not apply invite code.' };
+      }
+      render();
     });
   };
 

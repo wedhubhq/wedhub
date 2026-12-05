@@ -433,3 +433,47 @@ export async function mutatePublicCoupleRpc(slug, pin, mutation, payload) {
   });
   return data || {};
 }
+
+export async function checkStaffLoginRouteRpc(email) {
+  if (!isSupabaseConfigured || !email) return { is_staff: false };
+  const { data, error } = await supabase.rpc('check_staff_login_route', {
+    p_email: String(email).trim().toLowerCase()
+  });
+  if (error) return { is_staff: false, error: error.message };
+  return data || { is_staff: false };
+}
+
+export async function fetchBetaCouponStatsRpc() {
+  const { data, error } = await supabase.rpc('get_beta_coupon_stats');
+  if (error) return { error: error.message };
+  return data || { individualClaimed: 0, studioClaimed: 0, coupons: [] };
+}
+
+export async function upsertBetaCouponRpc({ code, planUnlocked, maxUses, label, active = true }) {
+  const { data, error } = await supabase.rpc('upsert_beta_coupon', {
+    p_code: String(code || ''),
+    p_plan_unlocked: planUnlocked,
+    p_max_uses: Number(maxUses) || 25,
+    p_label: String(label || ''),
+    p_active: Boolean(active)
+  });
+  if (error) return { error: error.message };
+  return data || { ok: true };
+}
+
+export async function toggleBetaCouponRpc(id, active) {
+  const { data, error } = await supabase.rpc('toggle_beta_coupon', {
+    p_id: id,
+    p_active: Boolean(active)
+  });
+  if (error) return { error: error.message };
+  return data || { ok: true };
+}
+
+export async function deleteBetaCouponRpc(id) {
+  const { data, error } = await supabase.rpc('delete_beta_coupon', {
+    p_id: id
+  });
+  if (error) return { error: error.message };
+  return data || { ok: true };
+}

@@ -19,12 +19,12 @@
   --danger-bg: rgba(239, 68, 68, 0.14);
   --success: #047857;
   --success-bg: rgba(16, 185, 129, 0.15);
-  --shadow-soft: 0 18px 45px rgba(24, 34, 58, 0.1);
-  --shadow-modal: 0 30px 70px rgba(10, 14, 24, 0.38);
+  --shadow-soft: 0 4px 16px rgba(24, 34, 58, 0.06);
+  --shadow-modal: 0 20px 50px rgba(10, 14, 24, 0.28);
   --radius-pill: 9999px;
-  --radius-lg: 22px;
-  --radius-md: 14px;
-  --radius-sm: 10px;
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
   --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
@@ -287,8 +287,8 @@ a {
   max-width: 480px;
   max-height: 90vh;
   overflow-y: auto;
-  border-radius: 22px;
-  padding: 28px;
+  border-radius: 16px;
+  padding: 26px;
   box-shadow: var(--shadow-modal);
   position: relative;
   animation: slowBlurPopIn 0.62s cubic-bezier(0.16, 1, 0.3, 1) forwards;
@@ -360,15 +360,14 @@ a {
 
 /* App Shell */
 .app-shell {
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding-bottom: 84px;
 }
 
 .topbar {
-  position: sticky;
-  top: 0;
+  flex-shrink: 0;
   z-index: 40;
   display: grid;
   grid-template-columns: 230px 1fr auto;
@@ -705,8 +704,10 @@ a {
 .app-body {
   display: flex;
   flex: 1;
-  padding: 22px 28px 36px;
+  min-height: 0;
+  padding: 22px 28px 0;
   gap: 28px;
+  overflow: hidden;
 }
 
 .sidebar {
@@ -717,9 +718,8 @@ a {
   justify-content: space-between;
   border-right: 1px solid rgba(22, 24, 29, 0.14);
   padding-right: 18px;
-  position: sticky;
-  top: 88px;
-  height: calc(100vh - 110px);
+  padding-bottom: 24px;
+  height: 100%;
   overflow-y: auto;
 }
 
@@ -766,23 +766,31 @@ a {
 .sidebar-quota-card {
   margin-top: 24px;
   padding: 14px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.48);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.56);
   border: 1px solid var(--line-soft);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .workspace-stage {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
   display: flex;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 24px;
+  overflow: hidden;
 }
 
 .main-content {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  padding-bottom: 84px;
 }
 
 /* Section Headers */
@@ -836,9 +844,9 @@ a {
 .square-tile {
   position: relative;
   aspect-ratio: 1 / 1;
-  border-radius: 16px;
+  border-radius: 12px;
   overflow: hidden;
-  border: 1.5px solid rgba(22, 24, 29, 0.16);
+  border: 1px solid rgba(22, 24, 29, 0.18);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -846,12 +854,12 @@ a {
   text-align: left;
   color: #ffffff;
   transition: transform 0.2s ease, box-shadow 0.2s ease;
-  box-shadow: 0 10px 26px rgba(24, 34, 58, 0.12);
+  box-shadow: 0 4px 14px rgba(24, 34, 58, 0.08);
 }
 
 .square-tile--compact {
   padding: 12px;
-  border-radius: 14px;
+  border-radius: 10px;
 }
 
 .square-tile-img {
@@ -913,21 +921,21 @@ a {
 .now-playing-host {
   width: 330px;
   flex-shrink: 0;
-  position: sticky;
-  top: 88px;
-  max-height: calc(100vh - 110px);
+  height: 100%;
+  max-height: 100%;
   overflow-y: auto;
+  padding-bottom: 24px;
 }
 
 .now-playing-panel {
   width: 100%;
-  border-radius: 20px;
+  border-radius: 14px;
   padding: 18px;
-  background: linear-gradient(165deg, rgba(255, 255, 255, 0.82) 0%, rgba(235, 241, 252, 0.76) 100%);
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(235, 241, 252, 0.8) 100%);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   color: var(--ink);
-  border: 1.5px solid var(--line-soft);
+  border: 1px solid var(--line-soft);
   box-shadow: var(--shadow-soft);
 }
 
@@ -1012,19 +1020,20 @@ a {
   gap: 10px 14px;
   max-width: 100%;
   padding: 9px 14px 9px 10px;
-  border: 1.5px solid var(--line);
-  border-radius: 24px;
-  background: rgba(255, 255, 255, 0.34);
-  transition: background 0.16s ease, transform 0.16s ease;
+  border: 1px solid rgba(22, 24, 29, 0.22);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.4);
+  transition: background 0.16s ease, border-color 0.16s ease;
 }
 
 .track-row:hover {
-  background: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.72);
 }
 
 .track-row.is-playing {
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 6px 20px rgba(34, 48, 86, 0.12);
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(22, 24, 29, 0.35);
+  box-shadow: 0 3px 10px rgba(34, 48, 86, 0.08);
 }
 
 .track-row-left {
@@ -1099,6 +1108,7 @@ a {
   color: var(--ink-soft);
   text-transform: uppercase;
   letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
   display: inline-block;
   flex-shrink: 0;
@@ -1119,6 +1129,7 @@ a {
 .track-duration {
   font-size: 12px;
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
   margin-right: 4px;
 }
@@ -1202,9 +1213,9 @@ a {
 
 /* Cards & Grids */
 .card-surface {
-  background: rgba(255, 255, 255, 0.56);
-  border: 1px solid rgba(22, 24, 29, 0.12);
-  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.62);
+  border: 1px solid rgba(22, 24, 29, 0.14);
+  border-radius: 12px;
   padding: 18px;
 }
 
@@ -1497,16 +1508,31 @@ a {
 @media (max-width: 1060px) {
   .workspace-stage {
     flex-direction: column;
+    overflow-y: auto;
+  }
+  .main-content {
+    height: auto;
+    overflow-y: visible;
+    padding-bottom: 24px;
   }
   .now-playing-host {
     width: 100%;
-    position: static;
+    height: auto;
     max-height: none;
+    overflow-y: visible;
   }
 }
 
 @media (max-width: 980px) {
+  .app-shell {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+    padding-bottom: 84px;
+  }
   .topbar {
+    position: sticky;
+    top: 0;
     grid-template-columns: auto 1fr auto;
     padding: 14px 18px;
   }
@@ -1522,6 +1548,11 @@ a {
   .app-body {
     padding: 16px 18px;
     gap: 18px;
+    overflow: visible;
+  }
+  .workspace-stage {
+    height: auto;
+    overflow: visible;
   }
   .sidebar {
     position: fixed;

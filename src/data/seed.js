@@ -25,6 +25,8 @@ export const DEFAULT_SITE_CONFIG = {
   homeInitialCount: 4,
   repeatRedDays: 30,
   repeatAmberDays: 90,
+  maxBetaIndividualPro: 25,
+  maxBetaStudioPro: 25,
   freeLimits: {
     maxFilters: 1,
     maxPlaylists: 3,
