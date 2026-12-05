@@ -226,24 +226,38 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
   const authUser = session?.user;
   if (!authUser) return { error: 'Missing authenticated user session.' };
 
+  let { profile, error: profileErr } = await fetchProfileWithRetry(authUser.id);
+  if (!profile) {
+    return { error: profileErr?.message || 'Profile could not be loaded.' };
+  }
+
   let inviteResult = null;
   if (pendingInviteToken) {
     try {
       inviteResult = await acceptInviteTokenRpc(pendingInviteToken);
+      if (inviteResult?.ok) {
+        const { data: refreshedProfile } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', authUser.id)
+          .maybeSingle();
+        if (refreshedProfile) profile = refreshedProfile;
+      }
     } catch {
       // Handled gracefully below
     }
   } else {
     try {
       await supabase.rpc('sync_my_pending_invites');
+      const { data: refreshedProfile } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (refreshedProfile) profile = refreshedProfile;
     } catch {
       // Optional if SQL migration not yet run
     }
-  }
-
-  const { profile, error: profileErr } = await fetchProfileWithRetry(authUser.id);
-  if (!profile) {
-    return { error: profileErr?.message || 'Profile could not be loaded.' };
   }
 
   const wsId = profile.workspace_id;

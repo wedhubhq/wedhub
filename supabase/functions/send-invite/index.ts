@@ -188,8 +188,12 @@ Deno.serve(async (req) => {
     const inviteUrl = `${origin}/?${isStaff ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteRow.token)}`;
 
     const resendKey = Deno.env.get('RESEND_API_KEY');
+    const resendFrom = Deno.env.get('RESEND_FROM') || 'WedHub <login@wedhubhq.com>';
     let sent = false;
-    if (resendKey) {
+    let emailError = '';
+    if (!resendKey) {
+      emailError = 'RESEND_API_KEY secret is not added in Supabase Edge Functions -> Secrets.';
+    } else {
       const workspaceName = callerProfile.agency || 'WedHub';
       const roleLabel =
         finalRole === 'wedhub_admin'
@@ -226,17 +230,21 @@ Deno.serve(async (req) => {
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
-          from: 'WedHub <login@wedhubhq.com>',
+          from: resendFrom,
           to: [email],
           subject: `You're invited to ${workspaceName} on WedHub`,
           html
         })
       });
       sent = res.ok;
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        emailError = `Resend rejected email (${res.status}): ${errBody.slice(0, 180)}`;
+      }
     }
 
     return new Response(
-      JSON.stringify({ ok: true, sent, token: inviteRow.token, inviteUrl }),
+      JSON.stringify({ ok: true, sent, emailError, token: inviteRow.token, inviteUrl }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err) {

@@ -109,11 +109,14 @@ export function openSignInModal({ staffMode = false, initialEmail = '', inviteTo
       if (!email || sending) return;
       sending = true;
       renderInner();
+      const redirectUrl = inviteToken
+        ? `${window.location.origin}/?${staffMode ? 'staff=1&' : ''}invite=${encodeURIComponent(inviteToken)}`
+        : window.location.origin;
       const { error } = await supabase.auth.signInWithOtp({
         email,
         options: {
           shouldCreateUser: true,
-          emailRedirectTo: window.location.origin
+          emailRedirectTo: redirectUrl
         }
       });
       sending = false;

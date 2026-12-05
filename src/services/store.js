@@ -137,9 +137,9 @@ class WedHubStore {
     this.workspaceId = null;
     this.activeCouplePins = {};
     this.pendingInviteToken =
-      typeof sessionStorage !== 'undefined'
-        ? sessionStorage.getItem('wedhub_pending_invite_token') || ''
-        : '';
+      (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('wedhub_pending_invite_token')) ||
+      (typeof localStorage !== 'undefined' && localStorage.getItem('wedhub_pending_invite_token')) ||
+      '';
     this._authBound = false;
     this._hydratingPromise = null;
   }
@@ -151,6 +151,13 @@ class WedHubStore {
         sessionStorage.setItem('wedhub_pending_invite_token', this.pendingInviteToken);
       } else {
         sessionStorage.removeItem('wedhub_pending_invite_token');
+      }
+    }
+    if (typeof localStorage !== 'undefined') {
+      if (this.pendingInviteToken) {
+        localStorage.setItem('wedhub_pending_invite_token', this.pendingInviteToken);
+      } else {
+        localStorage.removeItem('wedhub_pending_invite_token');
       }
     }
   }
@@ -1083,6 +1090,8 @@ class WedHubStore {
       this.toast(
         data?.sent
           ? `Invite emailed to ${cleanEmail} (link also copied!).`
+          : data?.emailError
+          ? `Invite link copied — email not sent (${data.emailError}).`
           : `Invite created for ${cleanEmail} — link copied! Share it so they can sign in.`
       );
     } else {
@@ -1092,10 +1101,21 @@ class WedHubStore {
   }
 
   removeTeamMember(id) {
+    const target = this.state.team.find((m) => m.id === id);
     this.state.team = this.state.team.filter((m) => m.id !== id);
     this.notify();
     this.toast('Studio team member removed.');
     this.persist((sb) => sb.from('studio_members').delete().eq('id', id));
+    if (this.workspaceId && target?.email) {
+      this.persist((sb) =>
+        sb
+          .from('invites')
+          .delete()
+          .eq('studio_id', this.workspaceId)
+          .eq('invited_email', target.email.toLowerCase())
+          .is('accepted_at', null)
+      );
+    }
   }
 
   async inviteCuratorMember({ name, email, role }) {
@@ -1143,6 +1163,8 @@ class WedHubStore {
     this.toast(
       data?.sent
         ? `Curator invite emailed to ${cleanEmail} (link also copied!).`
+        : data?.emailError
+        ? `Curator invite link copied — email not sent (${data.emailError}).`
         : `Curator invite created for ${cleanEmail} — link copied!`
     );
     return { member };
