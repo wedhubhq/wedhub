@@ -39,10 +39,10 @@ Deno.serve(async (req) => {
 
     const callerId = userData.user.id;
     const callerEmail = String(userData.user.email || '').toLowerCase();
-    const [{ data: callerProfile }, { data: platformRow }] = await Promise.all([
+    const [{ data: profileById, error: profErr }, { data: platformRow }] = await Promise.all([
       admin
         .from('profiles')
-        .select('id, name, role, workspace_id, agency')
+        .select('*')
         .eq('id', callerId)
         .maybeSingle(),
       callerEmail
@@ -50,8 +50,35 @@ Deno.serve(async (req) => {
         : Promise.resolve({ data: null })
     ]);
 
+    if (profErr) {
+      return new Response(JSON.stringify({ error: `Profile lookup failed: ${profErr.message}` }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+
+    let callerProfile = profileById;
+    if (!callerProfile && callerEmail) {
+      const { data: profileByEmail } = await admin
+        .from('profiles')
+        .select('*')
+        .ilike('email', callerEmail)
+        .maybeSingle();
+      callerProfile = profileByEmail || null;
+    }
+
+    if (!callerProfile && platformRow) {
+      callerProfile = {
+        id: callerId,
+        name: callerEmail.split('@')[0],
+        role: platformRow.role,
+        workspace_id: null,
+        agency: 'WedHub'
+      };
+    }
+
     if (!callerProfile) {
-      return new Response(JSON.stringify({ error: 'Profile not found' }), {
+      return new Response(JSON.stringify({ error: `Profile not found for ${callerEmail || callerId}` }), {
         status: 403,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
