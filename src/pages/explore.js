@@ -3,7 +3,41 @@ import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
-let exploreVisibleLimit = 50;
+let exploreVisibleLimit = 20;
+
+export function resetExplorePagination() {
+  exploreVisibleLimit = 20;
+}
+
+function getExploreSessionSeed() {
+  try {
+    let seed = sessionStorage.getItem('wedhub_explore_seed');
+    if (!seed) {
+      seed = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      sessionStorage.setItem('wedhub_explore_seed', seed);
+    }
+    return seed;
+  } catch {
+    return 'wedhub-session-default';
+  }
+}
+
+// Deterministic FNV-1a hash per track ID + per-session seed so View More pagination never shifts, skips, or duplicates.
+function seededRank(seed, trackId) {
+  const input = `${seed}:${trackId}`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function matchesFocusPriority(track, focus) {
+  const style = track.catalogStyle || 'both';
+  if (style === 'both') return true;
+  return style === (focus === 'south_asian' ? 'south_asian' : 'western');
+}
 
 function uniqueMerged(baseList, extractedValues) {
   const set = new Set(baseList || []);
@@ -12,10 +46,12 @@ function uniqueMerged(baseList, extractedValues) {
 }
 
 export function renderExplorePage() {
-  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, taxonomies } = store.state;
+  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, taxonomies, user } = store.state;
   const limits = store.getLimits();
   const activeCount = store.countActiveFilters();
   const q = searchQuery.trim().toLowerCase();
+  const focus = user?.weddingFocus || 'western';
+  const sessionSeed = getExploreSessionSeed();
 
   const eventOpts = uniqueMerged(
     (taxonomies.events || []).map((e) => e.id),
@@ -46,10 +82,19 @@ export function renderExplorePage() {
     if (filters.lengthBucket && t.lengthBucket !== filters.lengthBucket) return false;
     if (filters.likedOnly && !likedTrackIds.includes(t.id)) return false;
     if (q) {
-      const hay = `${t.title} ${t.artist} ${t.language} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${t.events.join(' ')} ${t.feels.join(' ')}`.toLowerCase();
+      const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
+      const hay = `${t.title} ${t.artist} ${t.language} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${t.events.join(' ')} ${t.feels.join(' ')} ${hidden}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
+  });
+
+  // Sequence matching Wedding Focus (+ both) first, randomized per session within each bucket
+  const sequenced = filtered.slice().sort((a, b) => {
+    const aFocus = matchesFocusPriority(a, focus) ? 0 : 1;
+    const bFocus = matchesFocusPriority(b, focus) ? 0 : 1;
+    if (aFocus !== bFocus) return aFocus - bFocus;
+    return seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id);
   });
 
   const selectBox = (id, label, key, options) => `
@@ -64,13 +109,15 @@ export function renderExplorePage() {
     </div>
   `;
 
+  const remaining = Math.max(0, sequenced.length - exploreVisibleLimit);
+
   return `
     <div>
       <div class="section-header" style="margin-bottom:14px;">
         <div>
-          <h2 class="section-title" style="font-size:18px;">Explore tracks</h2>
-          <div style="font-size:12.5px;color:var(--ink-soft);">
-            ${filtered.length} of ${tracks.length} tracks
+          <h2 class="section-title" style="font-size:18px;">Explore</h2>
+          <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
+            ${sequenced.length} of ${tracks.length} tracks
             ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
           </div>
         </div>
@@ -111,7 +158,7 @@ export function renderExplorePage() {
             ${selectBox('flt-length', 'Track Length', 'lengthBucket', lengthOpts)}
             ${selectBox('flt-source', 'Platform', 'source', sourceOpts)}
             <div style="display:flex;align-items:flex-end;">
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:pointer;padding:8px 12px;border-radius:12px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:pointer;padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
                 <input type="checkbox" id="flt-liked" ${filters.likedOnly ? 'checked' : ''} />
                 Liked Only
               </label>
@@ -128,16 +175,16 @@ export function renderExplorePage() {
           <div class="card-surface" style="text-align:center;padding:34px;">
             <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No tracks in the catalogue yet</div>
             <div style="font-size:13px;color:var(--ink-soft);">
-              ${store.isCurator() ? 'Head to Curator Console to import tracks or albums.' : 'Curators are adding tracks soon.'}
+              ${store.isCurator() ? 'Head to Curator Console to import tracks.' : 'Curators are adding tracks soon.'}
             </div>
           </div>`
-            : filtered.length
-            ? `${filtered.slice(0, exploreVisibleLimit).map((t) => renderTrackRow(t)).join('')}
+            : sequenced.length
+            ? `${sequenced.slice(0, exploreVisibleLimit).map((t) => renderTrackRow(t)).join('')}
                ${
-                 filtered.length > exploreVisibleLimit
-                   ? `<div style="text-align:center;margin-top:12px;">
+                 remaining > 0
+                   ? `<div style="text-align:center;margin-top:14px;">
                         <button type="button" class="btn-pill-outline btn-sm" id="explore-load-more">
-                          Load More (${filtered.length - exploreVisibleLimit} remaining)
+                          View More (${remaining} remaining)
                         </button>
                       </div>`
                    : ''
@@ -199,7 +246,7 @@ export function bindExploreEvents() {
   });
 
   document.getElementById('explore-load-more')?.addEventListener('click', () => {
-    exploreVisibleLimit += 50;
+    exploreVisibleLimit += 20;
     store.notify();
   });
 }

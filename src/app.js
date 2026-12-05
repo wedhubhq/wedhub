@@ -76,10 +76,6 @@ function renderTopbarSlot() {
     </div>
 
     <div class="topbar-right">
-      <button class="plan-status-pill ${isPaid ? 'plan-status-pill--paid' : ''}" id="plan-pill-btn" title="View subscription &amp; billing">
-        ${escapeHtml(plan.shortLabel)}
-      </button>
-
       <button class="avatar-btn" id="avatar-menu-btn" title="${escapeHtml(user.name)}">
         ${renderUserAvatar(user, 36)}
       </button>
@@ -111,7 +107,7 @@ function renderSidebarSlot() {
 
   const navItems = [
     { id: 'home', label: 'HOME', icon: icons.home },
-    { id: 'explore', label: 'EXPLORE TRACKS', icon: icons.music },
+    { id: 'explore', label: 'EXPLORE', icon: icons.music },
     { id: 'playlists', label: 'PLAYLISTS', icon: icons.list },
     { id: 'studio', label: 'STUDIO', icon: icons.users },
     { id: 'couple-portal', label: 'COUPLE PORTAL', icon: icons.couple }
@@ -138,7 +134,8 @@ function renderSidebarSlot() {
         .join('')}
     </nav>
 
-    <div class="sidebar-quota-card">
+    <div class="sidebar-bottom">
+      <div class="sidebar-quota-card">
       <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
         ${escapeHtml(plan.name)}
       </div>
@@ -156,6 +153,10 @@ function renderSidebarSlot() {
         ${isPaid ? 'Manage Plan' : 'Upgrade Plan'}
       </button>
     </div>
+    <button type="button" class="btn-pill-outline btn-sm" id="sidebar-feedback-btn" style="width:100%;margin-top:8px;font-size:11px;padding:7px 10px;">
+      Report an issue / Share Feedback
+    </button>
+  </div>
   `;
 }
 
@@ -245,8 +246,6 @@ function bindTopbarEvents() {
     store.setSearchQuery('');
   });
 
-  document.getElementById('plan-pill-btn')?.addEventListener('click', () => openAccountModal('billing'));
-
   document.getElementById('avatar-menu-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     profileMenuOpen = !profileMenuOpen;
@@ -284,6 +283,7 @@ function bindSidebarEvents() {
     });
   });
   document.getElementById('sidebar-plan-btn')?.addEventListener('click', () => openAccountModal('billing'));
+  document.getElementById('sidebar-feedback-btn')?.addEventListener('click', () => openFeedbackModal());
 }
 
 function bindPageEvents() {

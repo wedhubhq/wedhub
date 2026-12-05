@@ -25,7 +25,7 @@ export function renderTrackRow(track) {
         <span class="track-duration">${escapeHtml(track.duration)}</span>
         <button class="use-track-btn" data-action="use-track" data-track-id="${track.id}">
           ${icons.checkCircle}
-          <span>USE THIS TRACK</span>
+          <span>USE</span>
         </button>
         <button class="icon-action-btn" data-action="add-to-couple" data-track-id="${track.id}" title="Add to Couple's List">
           ${icons.coupleAdd}

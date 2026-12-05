@@ -3,44 +3,56 @@ import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
+function matchesFocus(itemStyle, userFocus) {
+  const style = itemStyle || 'both';
+  if (style === 'both') return true;
+  return style === (userFocus === 'south_asian' ? 'south_asian' : 'western');
+}
+
 export function renderHomePage() {
-  const { tracks, prebuiltPlaylists, searchQuery, showAllPrebuilt, showAllEvents, taxonomies, siteConfig } = store.state;
+  const { tracks, prebuiltPlaylists, searchQuery, showAllPrebuilt, showAllEvents, taxonomies, siteConfig, user } = store.state;
   const limits = store.getLimits();
   const limitCount = Number(siteConfig.homeInitialCount) || 4;
-  const events = taxonomies.events || [];
+  const focus = user?.weddingFocus || 'western';
 
-  const visiblePrebuilt = showAllPrebuilt ? prebuiltPlaylists : prebuiltPlaylists.slice(0, limitCount);
-  const visibleEvents = showAllEvents ? events : events.slice(0, limitCount);
+  const focusPrebuilt = (prebuiltPlaylists || []).filter((pl) => matchesFocus(pl.catalogStyle, focus));
+  const focusEvents = (taxonomies.events || []).filter((ev) => matchesFocus(ev.catalogStyle, focus));
+  const focusTracks = (tracks || []).filter((t) => matchesFocus(t.catalogStyle, focus));
+
+  const visiblePrebuilt = showAllPrebuilt ? focusPrebuilt : focusPrebuilt.slice(0, limitCount);
+  const visibleEvents = showAllEvents ? focusEvents : focusEvents.slice(0, limitCount);
 
   const q = searchQuery.trim().toLowerCase();
-  const recentTracks = tracks
+  const recentTracks = focusTracks
     .filter((t) => {
       if (!q) return true;
+      const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
       return (
         t.title.toLowerCase().includes(q) ||
         t.artist.toLowerCase().includes(q) ||
         t.language.toLowerCase().includes(q) ||
         (t.genre || '').toLowerCase().includes(q) ||
         t.events.some((e) => e.toLowerCase().includes(q)) ||
-        t.feels.some((f) => f.toLowerCase().includes(q))
+        t.feels.some((f) => f.toLowerCase().includes(q)) ||
+        hidden.toLowerCase().includes(q)
       );
     })
-    .slice(0, 6);
+    .slice(0, 10);
 
   return `
     <div>
       <section class="section-block">
         <div class="section-header">
-          <h2 class="section-title">Pre-built playlists</h2>
+          <h2 class="section-title">Pre-Built Playlists</h2>
           ${
-            prebuiltPlaylists.length > limitCount
+            focusPrebuilt.length > limitCount
               ? `<button class="see-all-link" id="home-toggle-prebuilt">${showAllPrebuilt ? 'see less' : 'see all'}</button>`
               : ''
           }
         </div>
         ${
-          prebuiltPlaylists.length === 0
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No pre-built playlists yet.${store.isCurator() ? ' Create one in Playlists or Curator Console.' : ''}</div>`
+          focusPrebuilt.length === 0
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No pre-built playlists for this focus yet.${store.isCurator() ? ' Create one in Curator Console.' : ''}</div>`
             : `
           <div class="tile-grid-compact">
             ${visiblePrebuilt
@@ -64,9 +76,9 @@ export function renderHomePage() {
 
       <section class="section-block">
         <div class="section-header">
-          <h2 class="section-title">Explore event wise</h2>
+          <h2 class="section-title">Explore Events</h2>
           ${
-            events.length > limitCount
+            focusEvents.length > limitCount
               ? `<button class="see-all-link" id="home-toggle-events">${showAllEvents ? 'see less' : 'see all'}</button>`
               : ''
           }
@@ -88,12 +100,12 @@ export function renderHomePage() {
 
       <section class="section-block">
         <div class="section-header">
-          <h2 class="section-title">Recently added songs</h2>
+          <h2 class="section-title">Recently Added Songs</h2>
           ${tracks.length > 0 ? `<button class="see-all-link" id="home-see-all-tracks">explore all →</button>` : ''}
         </div>
         ${
-          tracks.length === 0
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">Catalogue is empty.${store.isCurator() ? ' Add tracks in Curator Console to populate Home & Explore.' : ''}</div>`
+          focusTracks.length === 0
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">Catalogue is empty.${store.isCurator() ? ' Add tracks in Curator Console.' : ''}</div>`
             : `
           <div class="track-list">
             ${

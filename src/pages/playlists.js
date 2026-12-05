@@ -3,88 +3,201 @@ import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
+let playlistSearchQuery = '';
+let renamingPlaylist = false;
+
+function matchesSearch(itemTitle = '', itemSub = '', trackIds = [], tracks = [], q = '') {
+  if (!q) return true;
+  if (itemTitle.toLowerCase().includes(q) || itemSub.toLowerCase().includes(q)) return true;
+  return trackIds.some((tid) => {
+    const t = tracks.find((tr) => tr.id === tid);
+    if (!t) return false;
+    const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
+    return `${t.title} ${t.artist} ${hidden}`.toLowerCase().includes(q);
+  });
+}
+
 export function renderPlaylistsPage() {
   const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks } = store.state;
   const limits = store.getLimits();
   const isCurator = store.isCurator();
+  const isManager = store.state.user.role === 'studio_admin' || isCurator;
+  const activeTab = ['all', 'personal', 'shared', 'prebuilt'].includes(playlistTab) ? playlistTab : 'all';
 
-  const personal = playlists.filter((p) => p.type === 'personal');
-  const shared = playlists.filter((p) => p.type === 'shared');
+  const sortAsc = (arr) =>
+    arr.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+  const personal = sortAsc(playlists.filter((p) => p.type === 'personal'));
+  const shared = sortAsc(playlists.filter((p) => p.type === 'shared'));
+  const prebuilt = sortAsc(prebuiltPlaylists);
   const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId);
 
   if (activePlaylist) {
-    const plTracks = activePlaylist.trackIds
-      .map((id) => tracks.find((t) => t.id === id))
-      .filter(Boolean);
+    const items = Array.isArray(activePlaylist.trackItems)
+      ? activePlaylist.trackItems
+      : activePlaylist.trackIds.map((id) => ({ id: '', trackId: id, addedBy: activePlaylist.ownerId }));
+    const resolvedItems = items
+      .map((item, idx) => ({ item, idx, track: tracks.find((t) => t.id === item.trackId) }))
+      .filter((x) => Boolean(x.track));
+    const canManage = store.canManageSharedPlaylist(activePlaylist);
 
     return `
       <div>
         <button class="see-all-link" id="back-to-playlists" style="margin-bottom:12px;">← Back to Playlists</button>
-        <div class="card-surface" style="margin-bottom:20px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
-          <div>
+        <div class="card-surface" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
+          <div style="flex:1;min-width:220px;">
             <span class="mini-tag">${escapeHtml(activePlaylist.type)} PLAYLIST</span>
-            <h2 style="margin:6px 0 4px;font-size:21px;font-weight:700;">${escapeHtml(activePlaylist.name)}</h2>
+            ${
+              renamingPlaylist && canManage
+                ? `
+              <form id="rename-playlist-form" style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap;">
+                <input class="field-input" id="rename-pl-input" value="${escapeHtml(activePlaylist.name)}" style="max-width:280px;" required />
+                <button type="submit" class="btn-pill-dark btn-sm">Save</button>
+                <button type="button" class="btn-pill-outline btn-sm" id="cancel-rename-pl">Cancel</button>
+              </form>`
+                : `<h2 style="margin:6px 0 4px;font-size:21px;font-weight:700;">${escapeHtml(activePlaylist.name)}</h2>`
+            }
             <div style="font-size:13px;color:var(--ink-soft);">
-              ${escapeHtml(activePlaylist.owner)} · ${plTracks.length} track(s)
+              ${escapeHtml(activePlaylist.owner)} · ${resolvedItems.length} track(s)
               ${activePlaylist.collaborators?.length ? ` · ${escapeHtml(activePlaylist.collaborators.join(', '))}` : ''}
             </div>
           </div>
-          <button class="btn-pill-outline btn-sm" id="add-more-from-explore">+ Browse Tracks</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn-pill-outline btn-sm" id="add-more-from-explore">+ Explore Songs</button>
+            ${
+              canManage && !renamingPlaylist
+                ? `
+              <button type="button" class="btn-pill-outline btn-sm" id="start-rename-pl-btn">Rename</button>
+              <button type="button" class="btn-pill-outline btn-sm" id="delete-active-pl-btn" style="color:var(--danger);">Delete</button>`
+                : ''
+            }
+          </div>
         </div>
 
         <div class="track-list">
           ${
-            plTracks.length
-              ? plTracks
+            resolvedItems.length
+              ? resolvedItems
                   .map(
-                    (t, idx) => `
+                    ({ item, idx, track }) => `
                   <div>
-                    ${renderTrackRow(t)}
-                    <div style="text-align:right;margin:4px 12px 0;">
-                      <button class="see-all-link remove-pl-track" data-track-id="${t.id}" data-idx="${idx}" style="font-size:11.5px;color:var(--danger);">Remove</button>
-                    </div>
+                    ${renderTrackRow(track)}
+                    ${
+                      store.canRemovePlaylistItem(activePlaylist, item)
+                        ? `
+                      <div style="text-align:right;margin:4px 12px 0;">
+                        <button class="see-all-link remove-pl-track" data-track-id="${track.id}" data-idx="${idx}" style="font-size:11.5px;color:var(--danger);">Remove</button>
+                      </div>`
+                        : ''
+                    }
                   </div>
                 `
                   )
                   .join('')
-              : `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">This playlist is empty. Open Explore Tracks and click "+" on any track.</div>`
+              : `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">This playlist is empty. Open Explore and click "+" on any track.</div>`
           }
         </div>
       </div>
     `;
   }
 
+  const q = playlistSearchQuery.trim().toLowerCase();
+  const showOriginBadge = activeTab === 'all';
+  const canSeeShared = limits.sharedPlaylists || isCurator;
+  const canSeePrebuilt = limits.prebuiltPlaylists || isCurator;
+
+  const allEntries = [
+    ...personal.map((pl) => ({
+      kind: 'personal',
+      badge: 'Personal',
+      id: pl.id,
+      title: pl.name,
+      sub: `Updated ${pl.updatedAt}`,
+      trackIds: pl.trackIds || [],
+      createdAt: pl.createdAt || '',
+      pl
+    })),
+    ...(canSeeShared
+      ? shared.map((pl) => ({
+          kind: 'shared',
+          badge: 'Shared',
+          id: pl.id,
+          title: pl.name,
+          sub: pl.collaborators?.length ? `Team: ${pl.collaborators.join(', ')}` : `Studio Shared`,
+          trackIds: pl.trackIds || [],
+          createdAt: pl.createdAt || '',
+          pl
+        }))
+      : []),
+    ...(canSeePrebuilt
+      ? prebuilt.map((pl) => ({
+          kind: 'prebuilt',
+          badge: 'Pre-Built',
+          id: pl.id,
+          title: pl.title,
+          sub: pl.tag || 'Curated by WedHub',
+          trackIds: pl.trackIds || [],
+          createdAt: pl.createdAt || '',
+          pl
+        }))
+      : [])
+  ].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+
+  const rowsForTab =
+    activeTab === 'all'
+      ? allEntries
+      : activeTab === 'personal'
+      ? allEntries.filter((r) => r.kind === 'personal')
+      : activeTab === 'shared'
+      ? allEntries.filter((r) => r.kind === 'shared')
+      : allEntries.filter((r) => r.kind === 'prebuilt');
+
+  const filteredRows = rowsForTab.filter((r) => matchesSearch(r.title, r.sub, r.trackIds, tracks, q));
+
   return `
     <div>
-      <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;">
+      <div class="section-header" style="margin-bottom:14px;flex-wrap:wrap;gap:12px;">
         <div class="segmented-tabs">
-          <button class="segmented-tab ${playlistTab === 'personal' ? 'is-active' : ''}" data-pl-tab="personal">Personal (${personal.length})</button>
-          <button class="segmented-tab ${playlistTab === 'shared' ? 'is-active' : ''}" data-pl-tab="shared">Shared (${shared.length})</button>
-          <button class="segmented-tab ${playlistTab === 'prebuilt' ? 'is-active' : ''}" data-pl-tab="prebuilt">Pre-built (${prebuiltPlaylists.length})</button>
+          <button class="segmented-tab ${activeTab === 'all' ? 'is-active' : ''}" data-pl-tab="all">All (${allEntries.length})</button>
+          <button class="segmented-tab ${activeTab === 'personal' ? 'is-active' : ''}" data-pl-tab="personal">Personal (${personal.length})</button>
+          <button class="segmented-tab ${activeTab === 'shared' ? 'is-active' : ''}" data-pl-tab="shared">Shared (${shared.length})</button>
+          <button class="segmented-tab ${activeTab === 'prebuilt' ? 'is-active' : ''}" data-pl-tab="prebuilt">Pre-Built (${prebuilt.length})</button>
         </div>
 
-        ${
-          playlistTab !== 'prebuilt'
-            ? `
-          <form id="create-playlist-form" style="display:flex;gap:8px;align-items:center;">
-            <input class="field-input" id="new-pl-name" placeholder="New ${playlistTab} playlist name..." style="width:220px;padding:8px 14px;border-radius:999px;" required />
-            <button type="submit" class="btn-pill-dark btn-sm">+ Create</button>
-          </form>`
-            : store.isWedHubAdmin()
-            ? `
-          <form id="create-prebuilt-inline-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <input class="field-input" id="new-pre-name" placeholder="New pre-built playlist..." style="width:200px;padding:8px 14px;border-radius:999px;" required />
-            <input class="field-input" id="new-pre-tag" placeholder="Tag (e.g. HALDI)" style="width:130px;padding:8px 14px;border-radius:999px;" required />
-            <button type="submit" class="btn-pill-dark btn-sm">+ Create Pre-Built</button>
-          </form>`
-            : ''
-        }
+        <div class="search-pill-wrap" style="max-width:260px;margin:0;">
+          ${icons.search}
+          <input
+            class="search-pill-input"
+            id="playlist-search-input"
+            type="text"
+            placeholder="Search playlists or tracks..."
+            value="${escapeHtml(playlistSearchQuery)}"
+          />
+          ${playlistSearchQuery ? `<button type="button" class="search-clear-btn" id="clear-pl-search">✕</button>` : ''}
+        </div>
       </div>
 
       ${
-        playlistTab === 'personal' && limits.maxPlaylists !== Infinity
+        activeTab === 'personal' || (activeTab === 'shared' && isManager && canSeeShared)
           ? `
-        <div class="alert-banner alert-banner--info" style="margin-bottom:16px;">
+        <form id="create-playlist-form" class="card-surface" style="display:flex;gap:8px;align-items:center;padding:12px 14px;margin-bottom:14px;flex-wrap:wrap;">
+          <input class="field-input" id="new-pl-name" placeholder="New ${activeTab} playlist name..." style="flex:1;min-width:200px;" required />
+          <button type="submit" class="btn-pill-dark btn-sm">+ Create ${activeTab === 'shared' ? 'Shared' : 'Personal'} Playlist</button>
+        </form>`
+          : activeTab === 'prebuilt' && store.isWedHubAdmin()
+          ? `
+        <form id="create-prebuilt-inline-form" class="card-surface" style="display:flex;gap:8px;align-items:center;padding:12px 14px;margin-bottom:14px;flex-wrap:wrap;">
+          <input class="field-input" id="new-pre-name" placeholder="New pre-built playlist..." style="flex:1;min-width:180px;" required />
+          <input class="field-input" id="new-pre-tag" placeholder="Tag (e.g. HALDI)" style="width:140px;" required />
+          <button type="submit" class="btn-pill-dark btn-sm">+ Create Pre-Built</button>
+        </form>`
+          : ''
+      }
+
+      ${
+        activeTab === 'personal' && limits.maxPlaylists !== Infinity
+          ? `
+        <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
           <div><strong>Free Plan:</strong> ${personal.length} of ${limits.maxPlaylists} personal playlists used.</div>
           <button class="btn-pill-dark btn-sm pl-upgrade-btn">Upgrade</button>
         </div>`
@@ -92,69 +205,53 @@ export function renderPlaylistsPage() {
       }
 
       ${
-        playlistTab === 'shared' && !limits.sharedPlaylists
+        activeTab === 'shared' && !canSeeShared
           ? `
-        <div class="card-surface" style="text-align:center;padding:38px;">
+        <div class="card-surface" style="text-align:center;padding:34px;">
           <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Shared Studio Playlists</div>
           <p style="font-size:13.5px;color:var(--ink-soft);max-width:460px;margin:0 auto 18px;">
-            Shared playlists let your studio team collaborate on wedding vaults together. Switch to a Studio plan to unlock.
+            Shared playlists let your studio team collaborate together. Switch to a Studio plan to unlock.
           </p>
           <button class="btn-pill-dark pl-upgrade-btn">View Studio Plan</button>
         </div>`
-          : playlistTab === 'prebuilt'
+          : activeTab === 'prebuilt' && !canSeePrebuilt
           ? `
-        ${
-          !limits.prebuiltPlaylists && !isCurator
-            ? `<div class="alert-banner alert-banner--warn" style="margin-bottom:16px;">
-                <div><strong>Locked on Free Plan:</strong> Upgrade to Individual Pro or Studio to open WedHub's Pre-built Playlists.</div>
-                <button class="btn-pill-dark btn-sm pl-upgrade-btn">Upgrade</button>
-              </div>`
-            : ''
-        }
-        ${
-          prebuiltPlaylists.length === 0
-            ? `<div class="card-surface" style="font-size:13.5px;color:var(--ink-soft);">No pre-built playlists yet.${isCurator ? ' Create one above, then add songs from Explore Tracks.' : ''}</div>`
-            : `
-          <div class="tile-grid-compact">
-            ${prebuiltPlaylists
-              .map(
-                (pl) => `
-              <button class="square-tile square-tile--compact prebuilt-open-btn" data-prebuilt-id="${pl.id}" style="background:${pl.gradient};">
-                ${pl.thumbnail ? `<img src="${escapeHtml(pl.thumbnail)}" alt="${escapeHtml(pl.title)}" class="square-tile-img" />` : ''}
-                <div class="square-tile-overlay"></div>
-                ${!limits.prebuiltPlaylists && !isCurator ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
-                <div class="square-tile-meta">
-                  <div class="square-tile-title">${escapeHtml(pl.title)}</div>
-                  <div class="square-tile-sub">${pl.trackIds.length} tracks</div>
-                </div>
-              </button>
-            `
-              )
-              .join('')}
-          </div>`
-        }`
-          : (playlistTab === 'personal' ? personal : shared).length === 0
-          ? `<div class="card-surface" style="font-size:13.5px;color:var(--ink-soft);">No ${playlistTab} playlists yet. Create your first one above.</div>`
+        <div class="card-surface" style="text-align:center;padding:34px;">
+          <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Pre-Built Playlists</div>
+          <p style="font-size:13.5px;color:var(--ink-soft);max-width:460px;margin:0 auto 18px;">
+            Upgrade to Individual (Pro) or Studio to access WedHub's curated Pre-Built Playlists.
+          </p>
+          <button class="btn-pill-dark pl-upgrade-btn">Upgrade Plan</button>
+        </div>`
+          : filteredRows.length === 0
+          ? `<div class="card-surface" style="font-size:13.5px;color:var(--ink-soft);">${playlistSearchQuery ? `No playlists match "${escapeHtml(playlistSearchQuery)}".` : 'No playlists here yet.'}</div>`
           : `
-        <div class="grid-3">
-          ${(playlistTab === 'personal' ? personal : shared)
-            .map(
-              (pl) => `
-            <div class="card-surface" style="display:flex;flex-direction:column;justify-content:space-between;gap:14px;">
-              <div>
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                  <span class="mini-tag">${escapeHtml(pl.type)}</span>
-                  <span style="font-size:11.5px;color:var(--ink-muted);">${pl.trackIds.length} tracks</span>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${filteredRows
+            .map((row) => {
+              const isPre = row.kind === 'prebuilt';
+              const canManageRow = !isPre && store.canManageSharedPlaylist(row.pl);
+              return `
+                <div class="card-surface" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                  <div style="min-width:0;flex:1;">
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <strong style="font-size:14.5px;">${escapeHtml(row.title)}</strong>
+                      ${showOriginBadge ? `<span class="mini-tag">${row.badge}</span>` : ''}
+                      <span style="font-size:11.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums;">${row.trackIds.length} tracks</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(row.sub)}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+                    ${
+                      canManageRow
+                        ? `<button type="button" class="btn-pill-outline btn-sm delete-row-pl-btn" data-pl-id="${row.id}" style="color:var(--danger);">Delete</button>`
+                        : ''
+                    }
+                    <button type="button" class="btn-pill-dark btn-sm ${isPre ? 'prebuilt-open-btn' : 'open-pl-btn'}" ${isPre ? `data-prebuilt-id="${row.id}"` : `data-pl-id="${row.id}"`}>Open →</button>
+                  </div>
                 </div>
-                <h3 style="margin:0 0 4px;font-size:16px;font-weight:700;">${escapeHtml(pl.name)}</h3>
-                <div style="font-size:12px;color:var(--ink-soft);">
-                  ${pl.collaborators?.length ? `Team: ${escapeHtml(pl.collaborators.join(', '))}` : `Updated ${escapeHtml(pl.updatedAt)}`}
-                </div>
-              </div>
-              <button class="btn-pill-dark btn-sm open-pl-btn" data-pl-id="${pl.id}">Open Playlist →</button>
-            </div>
-          `
-            )
+              `;
+            })
             .join('')}
         </div>`
       }
@@ -165,8 +262,28 @@ export function renderPlaylistsPage() {
 export function bindPlaylistsEvents() {
   document.querySelectorAll('[data-pl-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      renamingPlaylist = false;
       store.navigate('playlists', { playlistTab: btn.dataset.plTab, selectedPlaylistId: null });
     });
+  });
+
+  const plSearch = document.getElementById('playlist-search-input');
+  plSearch?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    playlistSearchQuery = val;
+    store.notify();
+    requestAnimationFrame(() => {
+      const next = document.getElementById('playlist-search-input');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(val.length, val.length);
+      }
+    });
+  });
+
+  document.getElementById('clear-pl-search')?.addEventListener('click', () => {
+    playlistSearchQuery = '';
+    store.notify();
   });
 
   document.getElementById('create-playlist-form')?.addEventListener('submit', (e) => {
@@ -186,12 +303,39 @@ export function bindPlaylistsEvents() {
 
   document.querySelectorAll('.open-pl-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
+      renamingPlaylist = false;
       store.navigate('playlists', { selectedPlaylistId: btn.dataset.plId });
     });
   });
 
   document.getElementById('back-to-playlists')?.addEventListener('click', () => {
+    renamingPlaylist = false;
     store.navigate('playlists', { selectedPlaylistId: null });
+  });
+
+  document.getElementById('start-rename-pl-btn')?.addEventListener('click', () => {
+    renamingPlaylist = true;
+    store.notify();
+  });
+
+  document.getElementById('cancel-rename-pl')?.addEventListener('click', () => {
+    renamingPlaylist = false;
+    store.notify();
+  });
+
+  document.getElementById('rename-playlist-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const nextName = document.getElementById('rename-pl-input')?.value || '';
+    const res = store.renamePlaylist(store.state.selectedPlaylistId, nextName);
+    if (res?.ok) renamingPlaylist = false;
+  });
+
+  document.getElementById('delete-active-pl-btn')?.addEventListener('click', () => {
+    store.deletePlaylist(store.state.selectedPlaylistId);
+  });
+
+  document.querySelectorAll('.delete-row-pl-btn').forEach((btn) => {
+    btn.addEventListener('click', () => store.deletePlaylist(btn.dataset.plId));
   });
 
   document.getElementById('add-more-from-explore')?.addEventListener('click', () => {
@@ -200,7 +344,11 @@ export function bindPlaylistsEvents() {
 
   document.querySelectorAll('.remove-pl-track').forEach((btn) => {
     btn.addEventListener('click', () => {
-      store.removeTrackFromPlaylist(store.state.selectedPlaylistId, btn.dataset.trackId);
+      store.removeTrackFromPlaylist(
+        store.state.selectedPlaylistId,
+        btn.dataset.trackId,
+        Number(btn.dataset.idx ?? -1)
+      );
     });
   });
 

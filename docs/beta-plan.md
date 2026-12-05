@@ -20,15 +20,15 @@ Supabase Project: `ykydevkykmusjultutcm` (Note: `list_projects` / `list_branches
 - [x] Verify Phase 1 DB/RLS/API checks & JS syntax; commit Phase 1.
 
 ## Phase 2: Global UI, Home, Explore, Playlists
-- [ ] Tighten card border radius by ~25% (`styles/main.css`) and keep left sidebar locked on scroll.
-- [ ] Rename `Explore Tracks` -> `Explore` (sidebar + page heading).
-- [ ] Rename `Use this track` -> `USE` on track rows (`src/components/trackRow.js`) with compact pill styling.
-- [ ] Remove duplicate top-right header plan badge; keep plan badge in bottom-left sidebar.
-- [ ] Add **Report an issue / Share Feedback** button below sidebar plan card + Feedback modal writing to `public.feedback`.
-- [ ] Update **Home**: section order (1. Pre-Built Playlists, 2. Explore Events, 3. Recently Added Songs top 10), filtered by `wedding_focus`.
-- [ ] Update **Explore**: per-session seeded randomization (`View More` +20 at a time without skips/duplicates), `wedding_focus` prioritization (no hidden gated content), hidden `hidden_tags` search matching.
-- [ ] Update **Playlists**: List View sorted by `created_at ASC`, **All** tab + Search bar, conditional origin badges (`Personal`/`Shared`/`Pre-Built` shown only in **All** tab), `added_by` attribution enforcement on shared playlist track removal & rename/delete guards.
-- [ ] Verify Phase 2 UI/API/syntax; commit Phase 2.
+- [x] Tighten card border radius by ~25% (`styles/main.css`) and keep left sidebar locked on scroll.
+- [x] Rename `Explore Tracks` -> `Explore` (sidebar + page heading).
+- [x] Rename `Use this track` -> `USE` on track rows (`src/components/trackRow.js`) with compact pill styling.
+- [x] Remove duplicate top-right header plan badge; keep plan badge in bottom-left sidebar.
+- [x] Add **Report an issue / Share Feedback** button below sidebar plan card + Feedback modal writing to `public.feedback`.
+- [x] Update **Home**: section order (1. Pre-Built Playlists, 2. Explore Events, 3. Recently Added Songs top 10), filtered by `wedding_focus`.
+- [x] Update **Explore**: per-session seeded randomization (`View More` +20 at a time without skips/duplicates), `wedding_focus` prioritization (no hidden gated content), hidden `hidden_tags` search matching.
+- [x] Update **Playlists**: List View sorted by `created_at ASC`, **All** tab + Search bar, conditional origin badges (`Personal`/`Shared`/`Pre-Built` shown only in **All** tab), `added_by` attribution enforcement on shared playlist track removal & rename/delete guards.
+- [x] Verify Phase 2 UI/API/syntax; commit Phase 2.
 
 ## Phase 3: Studio, Invites, Couple Portal
 - [ ] Keep **Studio** focused strictly on team invites & editor management (move/keep Clients & Couples clean or verify Studio flow clarity).

@@ -106,7 +106,7 @@ function defaultState() {
     nowPlayingTrackId: null,
     nowPlayingPlatform: 'auto',
     nowPlayingPaused: false,
-    playlistTab: 'personal',
+    playlistTab: 'all',
     selectedPlaylistId: null,
     siteConfig: { ...DEFAULT_SITE_CONFIG },
     taxonomies: JSON.parse(JSON.stringify(DEFAULT_TAXONOMIES)),
