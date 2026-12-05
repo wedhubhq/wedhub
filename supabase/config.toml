@@ -1,0 +1,18 @@
+# Supabase Edge Function Configuration
+# Only couple-portal allows unauthenticated access (protected by portal token + salted PIN hash + IP/token rate limit).
+# All other functions enforce JWT verification AND verify caller identity/role inside function code.
+
+[functions.couple-portal]
+verify_jwt = false
+
+[functions.fetch-metadata]
+verify_jwt = true
+
+[functions.send-invite]
+verify_jwt = true
+
+[functions.redeem-coupon]
+verify_jwt = true
+
+[functions.admin-reset]
+verify_jwt = true
