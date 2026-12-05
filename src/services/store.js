@@ -1820,7 +1820,16 @@ class WedHubStore {
       addedAt: today,
       trending: Boolean(trackData.trending),
       bpm: 98,
-      notes: (trackData.notes || '').trim()
+      notes: (trackData.notes || '').trim(),
+      catalogStyle: ['western', 'south_asian', 'both'].includes(trackData.catalogStyle)
+        ? trackData.catalogStyle
+        : 'both',
+      hiddenTags: Array.isArray(trackData.hiddenTags)
+        ? trackData.hiddenTags.map((s) => String(s).trim()).filter(Boolean)
+        : String(trackData.hiddenTags || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
     };
     this.state.tracks = [track, ...this.state.tracks];
     this.notify();
@@ -1872,7 +1881,7 @@ class WedHubStore {
     this.persist((sb) => sb.from('tracks').delete().eq('id', trackId));
   }
 
-  curatePrebuiltPlaylist({ title, tag, thumbnail, trackIds = [] }) {
+  curatePrebuiltPlaylist({ title, tag, thumbnail, catalogStyle = 'both', trackIds = [] }) {
     if (!this.isWedHubAdmin()) {
       this.toast('Only WedHub Admin can create new Pre-Built playlists.');
       return { error: 'Only WedHub Admin can create new Pre-Built playlists.' };
@@ -1881,6 +1890,7 @@ class WedHubStore {
       'linear-gradient(135deg, #2d4c54 0%, #6396a3 55%, #18292e 100%)',
       'linear-gradient(135deg, #5e3852 0%, #9c5b82 55%, #2b1625 100%)'
     ];
+    const cleanStyle = ['western', 'south_asian', 'both'].includes(catalogStyle) ? catalogStyle : 'both';
     const playlist = {
       id: genUuid(),
       title: title.trim(),
@@ -1888,6 +1898,7 @@ class WedHubStore {
       thumbnail: thumbnail || './assets/thumbnails/ev-teaser.jpg',
       gradient: gradients[this.state.prebuiltPlaylists.length % gradients.length],
       tag: tag.toUpperCase(),
+      catalogStyle: cleanStyle,
       trackIds
     };
     this.state.prebuiltPlaylists = [playlist, ...this.state.prebuiltPlaylists];
@@ -1909,6 +1920,7 @@ class WedHubStore {
           id: playlist.id,
           title: playlist.title,
           tag: playlist.tag,
+          catalog_style: cleanStyle,
           thumbnail: finalThumb,
           track_ids: playlist.trackIds
         });
@@ -1953,7 +1965,7 @@ class WedHubStore {
     this.persist((sb) => sb.from('prebuilt_playlists').update({ track_ids: nextIds }).eq('id', playlistId));
   }
 
-  updatePrebuiltPlaylist(playlistId, { title, tag, thumbnail }) {
+  updatePrebuiltPlaylist(playlistId, { title, tag, thumbnail, catalogStyle }) {
     if (!this.isWedHubAdmin()) {
       this.toast('Only WedHub Admin can edit Pre-Built playlist details or thumbnails.');
       return false;
@@ -1965,6 +1977,9 @@ class WedHubStore {
         ...pl,
         title: title ? title.trim() : pl.title,
         tag: tag ? tag.trim().toUpperCase() : pl.tag,
+        catalogStyle: ['western', 'south_asian', 'both'].includes(catalogStyle)
+          ? catalogStyle
+          : pl.catalogStyle || 'both',
         thumbnail: thumbnail || pl.thumbnail,
         subtitle: `Curated by WedHub · ${pl.trackIds.length} tracks`
       };
@@ -1980,7 +1995,12 @@ class WedHubStore {
             : updatedPl.thumbnail;
           await supabase
             .from('prebuilt_playlists')
-            .update({ title: updatedPl.title, tag: updatedPl.tag, thumbnail: finalThumb })
+            .update({
+              title: updatedPl.title,
+              tag: updatedPl.tag,
+              catalog_style: updatedPl.catalogStyle,
+              thumbnail: finalThumb
+            })
             .eq('id', playlistId);
         })().catch(() => {});
       }

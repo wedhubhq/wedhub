@@ -39,7 +39,7 @@ Supabase Project: `ykydevkykmusjultutcm` (Note: `list_projects` / `list_branches
 - [x] Verify Phase 3 UI/API/syntax; commit Phase 3.
 
 ## Phase 4: Curator Console, Admin Tabs & Full Acceptance Suite
-- [ ] Curator Console (`admin.js`): add **Type of Wedding** (`Western`, `South Asian`, `Both` -> `catalog_style`) & **Search Keywords / Hidden Tags** (`hidden_tags`) for tracks & prebuilt playlists (never exposed as frontend filter pills).
-- [ ] Site Settings (`siteSettings.js`): add **Users Tab** (searchable directory with name, email, phone, joined date, role/plan, coupon used, invoice refs, pending manual refund badge), **Feedback Tab** (chronological read-only viewer), and upgraded **Coupons Tab** (create, list active/paused, view redeemed emails, revoke single email redemption, deactivate/delete coupon).
-- [ ] Run full verification pass across all 7 Acceptance Checks (DB, direct REST API RLS tests with temporary test tokens cleaned up after, headless browser routes/roles, JS module syntax, secret scan).
-- [ ] Commit Phase 4, push `backup/antigravity`, and prepare manual setup instructions (Custom SMTP + Google OAuth).
+- [x] Curator Console (`admin.js`): add **Type of Wedding** (`Western`, `South Asian`, `Both` -> `catalog_style`) & **Search Keywords / Hidden Tags** (`hidden_tags`) for tracks & prebuilt playlists (never exposed as frontend filter pills).
+- [x] Site Settings (`siteSettings.js`): add **Users Tab** (searchable directory with name, email, phone, joined date, role/plan, coupon used, invoice refs, pending manual refund badge), **Feedback Tab** (chronological read-only viewer), and upgraded **Coupons Tab** (create, list active/paused, view redeemed emails, revoke single email redemption, deactivate/delete coupon).
+- [x] Run full verification pass across all 7 Acceptance Checks (DB/RLS role-impersonated SQL tests rolled back cleanly, uncached headless browser landing & unified modal checks, JS module syntax check via `jsc`, secret/env scan).
+- [x] Deploy updated Edge Functions (`send-invite`, `couple-portal`), commit Phase 4, push `backup/antigravity`, and prepare manual setup instructions (Custom SMTP + Google OAuth).

@@ -111,6 +111,14 @@ function renderBatchTable(tax) {
                 ${tax.feels.map((f) => `<option value="${escapeHtml(f)}" ${item.feel === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
               </select>
             </div>
+            <div class="grid-2" style="gap:8px;margin-top:8px;">
+              <select class="field-select b-style" data-idx="${idx}">
+                <option value="both" ${(item.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
+                <option value="western" ${item.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
+                <option value="south_asian" ${item.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Pakistani, Nepali, etc.)</option>
+              </select>
+              <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="Hidden keywords (comma-separated)" />
+            </div>
             <input class="field-input b-url" data-idx="${idx}" value="${escapeHtml(item.url)}" placeholder="Track link" style="margin-top:8px;" />
           </div>
         `
@@ -125,7 +133,8 @@ function getFilteredAdminTracks(tracks) {
   const q = adminTrackQuery.trim().toLowerCase();
   if (!q) return tracks;
   return tracks.filter((t) => {
-    const hay = `${t.title} ${t.artist} ${t.source} ${t.genre || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${t.url || ''}`.toLowerCase();
+    const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
+    const hay = `${t.title} ${t.artist} ${t.source} ${t.genre || ''} ${t.catalogStyle || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden} ${t.url || ''}`.toLowerCase();
     return hay.includes(q);
   });
 }
@@ -334,6 +343,21 @@ function renderTracksTab(editTrack, tracks, tax) {
               </div>
             </div>
 
+            <div class="grid-2" style="gap:10px;">
+              <div class="field-group">
+                <label class="field-label">Type of Wedding</label>
+                <select class="field-select" id="cur-catalog-style">
+                  <option value="both" ${(draft.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
+                  <option value="western" ${draft.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
+                  <option value="south_asian" ${draft.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Pakistani, Nepali, Sri Lankan, etc.)</option>
+                </select>
+              </div>
+              <div class="field-group">
+                <label class="field-label">Search Keywords / Hidden Tags</label>
+                <input class="field-input" id="cur-hidden-tags" value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. haldi, entry, acoustic cover, romantic" />
+              </div>
+            </div>
+
             <button type="submit" class="btn-pill-dark">${editTrack ? 'Save Track Changes' : 'Publish Track'}</button>
           </form>`
         }
@@ -416,7 +440,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
           ? `
         <form id="curate-prebuilt-form" style="border-top:1px solid var(--line-soft);padding-top:12px;">
           <input type="hidden" id="pre-edit-id" value="${escapeHtml(editPrebuilt?.id || '')}" />
-          <div class="grid-2" style="gap:10px;">
+          <div class="grid-3" style="gap:10px;">
             <div class="field-group">
               <label class="field-label">Playlist Title</label>
               <input class="field-input" id="pre-title" value="${escapeHtml(editPrebuilt?.title || '')}" placeholder="Playlist title" required />
@@ -424,6 +448,14 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
             <div class="field-group">
               <label class="field-label">Tag</label>
               <input class="field-input" id="pre-tag" value="${escapeHtml(editPrebuilt?.tag || '')}" placeholder="CEREMONY" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label">Type of Wedding</label>
+              <select class="field-select" id="pre-catalog-style">
+                <option value="both" ${(editPrebuilt?.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both</option>
+                <option value="western" ${editPrebuilt?.catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+                <option value="south_asian" ${editPrebuilt?.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+              </select>
             </div>
           </div>
 
@@ -440,7 +472,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
 
           <button type="submit" class="btn-pill-dark btn-sm">${editPrebuilt ? 'Save Playlist Changes' : 'Publish Pre-Built Playlist'}</button>
         </form>`
-          : `<div style="font-size:12.5px;color:var(--ink-soft);">You can click <strong>Tracks</strong> above to view/remove tracks, or add songs to Pre-Built playlists from Explore Tracks.</div>`
+          : `<div style="font-size:12.5px;color:var(--ink-soft);">You can click <strong>Tracks</strong> above to view/remove tracks, or add songs to Pre-Built playlists from Explore.</div>`
       }
     </div>
   `;
@@ -588,6 +620,11 @@ function syncBatchRowsFromDom() {
       source: row.querySelector('.b-source')?.value || batchItems[idx].source || 'Spotify',
       event: row.querySelector('.b-event')?.value || batchItems[idx].event || 'Pre-Wedding',
       feel: row.querySelector('.b-feel')?.value || batchItems[idx].feel || 'Romantic',
+      catalogStyle: row.querySelector('.b-style')?.value || batchItems[idx].catalogStyle || 'both',
+      hiddenTags: (row.querySelector('.b-hidden-tags')?.value || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
       url: row.querySelector('.b-url')?.value.trim() || ''
     };
   });
@@ -614,7 +651,12 @@ function snapshotSingleForm() {
     vocalType: val('cur-vocal'),
     era: val('cur-era'),
     videoTypes: val('cur-videotype') ? [val('cur-videotype')] : [],
-    notes: val('cur-notes')
+    notes: val('cur-notes'),
+    catalogStyle: val('cur-catalog-style') || 'both',
+    hiddenTags: val('cur-hidden-tags')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
   };
 }
 
@@ -928,7 +970,12 @@ export function bindAdminEvents() {
       vocalType: document.getElementById('cur-vocal').value,
       era: document.getElementById('cur-era').value,
       videoTypes: [document.getElementById('cur-videotype').value],
-      notes: document.getElementById('cur-notes').value
+      notes: document.getElementById('cur-notes').value,
+      catalogStyle: document.getElementById('cur-catalog-style')?.value || 'both',
+      hiddenTags: (document.getElementById('cur-hidden-tags')?.value || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
     };
 
     if (editingTrackId) {
@@ -997,16 +1044,17 @@ export function bindAdminEvents() {
     const editId = document.getElementById('pre-edit-id')?.value.trim() || editingPrebuiltId;
     const title = document.getElementById('pre-title').value;
     const tag = document.getElementById('pre-tag').value;
+    const catalogStyle = document.getElementById('pre-catalog-style')?.value || 'both';
     const thumbnail = document.getElementById('pre-thumb-url').value.trim();
 
     if (editId) {
-      const updated = store.updatePrebuiltPlaylist(editId, { title, tag, thumbnail });
+      const updated = store.updatePrebuiltPlaylist(editId, { title, tag, catalogStyle, thumbnail });
       editingPrebuiltId = null;
       prebuiltDraftThumb = '';
       if (updated) return;
     }
 
-    store.curatePrebuiltPlaylist({ title, tag, thumbnail, trackIds: [] });
+    store.curatePrebuiltPlaylist({ title, tag, catalogStyle, thumbnail, trackIds: [] });
     prebuiltDraftThumb = '';
     e.target.reset();
   });
