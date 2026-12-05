@@ -47,10 +47,10 @@ function mountModal(html, { blurLanding = false, dark = false, wide = false } = 
   });
 }
 
-export function openSignInModal({ initialEmail = '', inviteToken = '' } = {}) {
+export function openSignInModal({ initialEmail = '', inviteToken = '', initialError = '' } = {}) {
   let otpSent = false;
   let sending = false;
-  let authError = '';
+  let authError = initialError || '';
   let typedEmail = initialEmail || '';
   if (inviteToken) {
     store.setPendingInviteToken(inviteToken);
@@ -134,22 +134,15 @@ export function openSignInModal({ initialEmail = '', inviteToken = '' } = {}) {
       { blurLanding: true, dark: true }
     );
 
-    document.getElementById('google-oauth-btn')?.addEventListener('click', async () => {
+    document.getElementById('google-oauth-btn')?.addEventListener('click', () => {
       if (sending) return;
       sending = true;
       authError = '';
       renderInner();
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: getRedirectUrl()
-        }
-      });
-      if (error) {
-        sending = false;
-        authError = error.message || 'Could not start Google sign-in.';
-        renderInner();
-      }
+      const targetUrl = inviteToken
+        ? `/api/auth/google?invite=${encodeURIComponent(inviteToken)}`
+        : '/api/auth/google';
+      window.location.assign(targetUrl);
     });
 
     const requestOtp = async (email) => {

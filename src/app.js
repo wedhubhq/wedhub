@@ -468,10 +468,30 @@ if (inviteToken) {
   store.setPendingInviteToken(inviteToken);
 }
 
+const AUTH_ERROR_MESSAGES = {
+  email_otp_exists: 'This email is already registered with Email OTP. Please sign in using OTP instead.',
+  google_oauth_denied: 'Google sign-in was cancelled or denied.',
+  google_oauth_invalid_state: 'Google sign-in verification expired. Please try again.',
+  google_oauth_config: 'Google sign-in is not configured properly on the server.',
+  google_oauth_failed: 'Could not complete Google sign-in. Please try again.'
+};
+
+const authErrorParam = urlParams.get('auth_error') || '';
+const authErrorMessage = authErrorParam
+  ? AUTH_ERROR_MESSAGES[authErrorParam] || 'Sign-in could not be completed. Please try again.'
+  : '';
+
+if (authErrorParam) {
+  store.toast(authErrorMessage);
+  const cleanedUrl = new URL(window.location.href);
+  cleanedUrl.searchParams.delete('auth_error');
+  window.history.replaceState({}, '', `${cleanedUrl.pathname}${cleanedUrl.search}${cleanedUrl.hash}`);
+}
+
 const hasAuthRedirectToken =
   window.location.hash.includes('access_token=') ||
   window.location.search.includes('code=');
 
-if ((inviteToken || initialEmail) && !store.state.isAuthenticated && !hasAuthRedirectToken) {
-  openSignInModal({ initialEmail, inviteToken });
+if ((inviteToken || initialEmail || authErrorMessage) && !store.state.isAuthenticated && !hasAuthRedirectToken) {
+  openSignInModal({ initialEmail, inviteToken, initialError: authErrorMessage });
 }
