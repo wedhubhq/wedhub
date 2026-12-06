@@ -103,7 +103,7 @@ export function renderOnboardingPage() {
                   <div style="font-weight:700;font-size:13.5px;">South Asian Weddings</div>
                   ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:#14161b;color:#fff;border-color:#14161b;">Selected ✓</span>' : ''}
                 </div>
-                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian, Pakistani, Nepali, Sri Lankan &amp; multi-day celebrations</div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian, Nepali, Sri Lankan &amp; multi-day celebrations</div>
               </button>
             </div>
           </div>

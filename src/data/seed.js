@@ -79,7 +79,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         studioTeam: false,
         teamSeatsIncluded: 1
       },
-      summary: `Full catalog access, search by song title & artist, and up to ${freePlaylists > 0 ? freePlaylists : 2} personal playlists (${freeTracksPerPl > 0 ? freeTracksPerPl : 10} tracks max each).`
+      summary: `Full Music & SFX catalog access, title and artist search, and up to ${freePlaylists > 0 ? freePlaylists : 2} personal playlists (${freeTracksPerPl > 0 ? freeTracksPerPl : 10} tracks each).`
     },
     individual_paid: {
       id: 'individual_paid',
@@ -104,7 +104,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         teamSeatsIncluded: 1
       },
       summary:
-        'Everything in Individual (Free), plus: full tag & mood search, all Explore filters, Home Event Cards, Handcrafted Playlists, unlimited personal playlists, and Client Song Tracking (up to 3 Clients, 2 Couples each).'
+        'Everything in Individual (Free), plus full tag and mood search, all Music & SFX filters, handcrafted playlists, unlimited personal playlists, and client song tracking (up to 3 clients, 2 couples each).'
     },
     studio_trial: {
       id: 'studio_trial',
@@ -131,7 +131,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
       summary:
-        'Everything in Individual (Pro), plus: unlimited Clients & Couples, PIN-protected Couple Portals, Studio Shared Playlists, team Repeat Avoidance, and 3 Studio seats included (unlimited seats active during Beta).'
+        'Everything in Individual (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, shared playlists, and 3 studio seats included (unlimited during Beta).'
     },
     studio_paid: {
       id: 'studio_paid',
@@ -157,7 +157,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
       summary:
-        'Everything in Individual (Pro), plus: unlimited Clients & Couples, PIN-protected Couple Portals, Studio Shared Playlists, team Repeat Avoidance, and 3 Studio seats included (unlimited seats active during Beta).'
+        'Everything in Individual (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, shared playlists, and 3 studio seats included (unlimited during Beta).'
     }
   };
 }

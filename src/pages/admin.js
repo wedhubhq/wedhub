@@ -141,7 +141,7 @@ function renderBatchTable(tax) {
               <select class="field-select b-style" data-idx="${idx}">
                 <option value="both" ${(item.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
                 <option value="western" ${item.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
-                <option value="south_asian" ${item.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Pakistani, Nepali, etc.)</option>
+                <option value="south_asian" ${item.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, etc.)</option>
               </select>
               <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="Hidden keywords (comma-separated)" />
             </div>
@@ -423,7 +423,7 @@ function renderTracksTab(editTrack, tracks, tax) {
                 <select class="field-select" id="cur-catalog-style">
                   <option value="both" ${(draft.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
                   <option value="western" ${draft.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
-                  <option value="south_asian" ${draft.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Pakistani, Nepali, Sri Lankan, etc.)</option>
+                  <option value="south_asian" ${draft.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, Sri Lankan, etc.)</option>
                 </select>
               </div>
               <div class="field-group">
