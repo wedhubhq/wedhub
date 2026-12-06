@@ -30,7 +30,15 @@ import { renderUserAvatar } from './utils/avatars.js';
 import { brandLogo, icons } from './utils/icons.js';
 
 let profileMenuOpen = false;
+let mobileSidebarOpen = false;
 let renderedPlayerKey = '';
+
+function syncMobileDrawerClasses() {
+  const sidebarSlot = document.getElementById('sidebar-slot');
+  const backdrop = document.getElementById('mobile-sidebar-backdrop');
+  if (sidebarSlot) sidebarSlot.classList.toggle('is-mobile-open', Boolean(mobileSidebarOpen));
+  if (backdrop) backdrop.classList.toggle('is-open', Boolean(mobileSidebarOpen));
+}
 let lastRenderedRoute = '';
 let lastPromptedInviteToken = '';
 let lastPromptedCouponCode = '';
@@ -191,6 +199,10 @@ function renderSidebarSlot() {
   }
 
   return `
+    <div class="mobile-drawer-head">
+      ${brandLogo('nav')}
+      <button type="button" class="icon-action-btn" id="mobile-sidebar-close-btn" aria-label="Close menu">✕</button>
+    </div>
     <nav class="nav-list">
       ${navItems
         .map(
@@ -289,6 +301,11 @@ function bindGlobalTrackActions() {
 
 function bindTopbarEvents() {
   document.getElementById('toggle-sidebar-btn')?.addEventListener('click', () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      mobileSidebarOpen = !mobileSidebarOpen;
+      syncMobileDrawerClasses();
+      return;
+    }
     store.toggleSidebar();
   });
 
@@ -353,14 +370,32 @@ function renderTopbarOnly() {
 }
 
 function bindSidebarEvents() {
+  document.getElementById('mobile-sidebar-close-btn')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    syncMobileDrawerClasses();
+  });
+  document.getElementById('mobile-sidebar-backdrop')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    syncMobileDrawerClasses();
+  });
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
       profileMenuOpen = false;
+      mobileSidebarOpen = false;
+      syncMobileDrawerClasses();
       store.navigate(btn.dataset.nav, { selectedPlaylistId: null });
     });
   });
-  document.getElementById('sidebar-plan-btn')?.addEventListener('click', () => openAccountModal('billing'));
-  document.getElementById('sidebar-feedback-btn')?.addEventListener('click', () => openFeedbackModal());
+  document.getElementById('sidebar-plan-btn')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    syncMobileDrawerClasses();
+    openAccountModal('billing');
+  });
+  document.getElementById('sidebar-feedback-btn')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    syncMobileDrawerClasses();
+    openFeedbackModal();
+  });
 }
 
 function bindPageEvents() {
@@ -586,6 +621,7 @@ function render(state, meta = {}) {
       <div class="app-shell" id="persistent-app-shell">
         <header class="topbar" id="topbar-slot"></header>
         <div class="app-body" id="app-body-slot">
+          <div class="mobile-sidebar-backdrop" id="mobile-sidebar-backdrop"></div>
           <aside class="sidebar" id="sidebar-slot"></aside>
           <div class="workspace-stage">
             <main class="main-content" id="page-slot"></main>
@@ -606,6 +642,7 @@ function render(state, meta = {}) {
     sidebarSlot.classList.toggle('is-collapsed', Boolean(sidebarCollapsed));
     sidebarSlot.innerHTML = renderSidebarSlot();
     bindSidebarEvents();
+    syncMobileDrawerClasses();
   }
 
   if ((!meta.playerChanged && !meta.playStateToggled) || !pageSlot.innerHTML) {
@@ -698,6 +735,13 @@ window.addEventListener('popstate', () => {
 window.addEventListener('focus', () => {
   if (store.state.currentRoute === 'couple-view') {
     store.refreshActiveCouplePortal();
+  }
+});
+
+window.addEventListener('resize', () => {
+  if (window.innerWidth >= 1024 && mobileSidebarOpen) {
+    mobileSidebarOpen = false;
+    syncMobileDrawerClasses();
   }
 });
 
