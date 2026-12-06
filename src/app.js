@@ -9,7 +9,7 @@ import {
 } from './components/modals.js';
 import { bindNowPlayingEvents, cleanupNowPlayingEmbeds, renderNowPlayingPanelHtml, syncNowPlayingPauseState } from './components/nowPlayingPanel.js';
 import { escapeHtml } from './components/trackRow.js';
-import { bindAdminEvents, renderAdminPage } from './pages/admin.js';
+import { bindAdminEvents, bindQuickAddEvents, renderAdminPage, renderQuickAddPage } from './pages/admin.js';
 import {
   bindCouplePortalManagerEvents,
   bindCoupleViewEvents,
@@ -34,6 +34,47 @@ let renderedPlayerKey = '';
 let lastRenderedRoute = '';
 let lastPromptedInviteToken = '';
 let lastPromptedCouponCode = '';
+let quickAddState = (() => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    let url = (params.get('quick_add') || '').trim();
+    let title = (params.get('quick_title') || '').trim();
+    if (!url) {
+      const saved = sessionStorage.getItem('wedhub_pending_quick_add');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed?.url) {
+          url = String(parsed.url).trim();
+          title = String(parsed.title || '').trim();
+        }
+      }
+    }
+    return { active: Boolean(url), url, title };
+  } catch {
+    return { active: false, url: '', title: '' };
+  }
+})();
+
+function exitQuickAddToExplore({ toastMsg = '' } = {}) {
+  quickAddState = { active: false, url: '', title: '' };
+  try {
+    sessionStorage.removeItem('wedhub_pending_quick_add');
+  } catch {
+    // Ignore
+  }
+  try {
+    const u = new URL(window.location.href);
+    u.searchParams.delete('quick_add');
+    u.searchParams.delete('quick_title');
+    window.history.replaceState({}, '', `${u.pathname}${u.search}${u.hash}`);
+  } catch {
+    // Ignore
+  }
+  if (store.state.currentRoute !== 'explore') {
+    store.state.currentRoute = 'explore';
+  }
+  if (toastMsg) store.toast(toastMsg);
+}
 
 function maybePromptPendingInvite() {
   const pending = store.state.pendingStudioInvite;
@@ -442,6 +483,86 @@ function render(state, meta = {}) {
     root.innerHTML = renderCoupleViewPage();
     bindCoupleViewEvents();
     return;
+  }
+
+  if (quickAddState.active && currentRoute !== 'couple-view') {
+    renderedPlayerKey = '';
+    if (!store.authReady) {
+      root.innerHTML = `
+        <div class="quick-add-shell">
+          <div class="quick-add-header">${brandLogo('nav')}</div>
+          <div class="quick-add-card" style="text-align:center;padding:30px 18px;font-size:13.5px;color:var(--ink-soft);">
+            Checking WedHub session...
+          </div>
+        </div>
+      `;
+      return;
+    }
+    if (!isAuthenticated) {
+      root.innerHTML = `
+        <div class="quick-add-shell">
+          <div class="quick-add-header">
+            ${brandLogo('nav')}
+            <button type="button" class="btn-pill-outline btn-sm" id="quick-add-login-close-btn">Close</button>
+          </div>
+          <div class="quick-add-card" style="text-align:center;padding:28px 20px;">
+            <h2 style="margin:0 0 6px;font-size:18px;font-weight:700;">Quick Add Track</h2>
+            <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);">
+              Sign in with your WedHub Curator account to add this track cleanly.
+            </p>
+            <div style="font-size:11.5px;color:var(--ink-muted);word-break:break-all;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);border-radius:8px;padding:8px 10px;margin-bottom:16px;">
+              ${escapeHtml(quickAddState.url)}
+            </div>
+            <button type="button" class="btn-pill-dark" id="quick-add-login-btn">Log in to WedHub to Quick Add</button>
+          </div>
+        </div>
+      `;
+      document.getElementById('quick-add-login-btn')?.addEventListener('click', () => {
+        try {
+          sessionStorage.setItem(
+            'wedhub_pending_quick_add',
+            JSON.stringify({ url: quickAddState.url, title: quickAddState.title || '' })
+          );
+        } catch {
+          // Ignore
+        }
+        openSignInModal();
+      });
+      document.getElementById('quick-add-login-close-btn')?.addEventListener('click', () => {
+        try {
+          sessionStorage.removeItem('wedhub_pending_quick_add');
+          window.close();
+        } catch {
+          // Ignore
+        }
+      });
+      return;
+    }
+    if (needsOnboarding || currentRoute === 'onboarding') {
+      root.innerHTML = renderOnboardingPage();
+      bindOnboardingEvents();
+      return;
+    }
+    if (!store.isCurator()) {
+      exitQuickAddToExplore({ toastMsg: 'Quick Add is limited to WedHub Curators.' });
+    } else {
+      try {
+        sessionStorage.removeItem('wedhub_pending_quick_add');
+      } catch {
+        // Ignore
+      }
+      root.innerHTML = `
+        <div class="quick-add-shell">
+          <div class="quick-add-header">
+            ${brandLogo('nav')}
+            <span class="mini-tag">${escapeHtml(store.state.user.name || 'Curator')}</span>
+          </div>
+          ${renderQuickAddPage({ url: quickAddState.url, title: quickAddState.title })}
+        </div>
+      `;
+      bindQuickAddEvents({ url: quickAddState.url, title: quickAddState.title });
+      return;
+    }
   }
 
   if (!isAuthenticated || currentRoute === 'landing') {

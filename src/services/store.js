@@ -15,7 +15,7 @@ import {
   SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
-import { supabase } from './supabaseClient.js';
+import { isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
   acceptInviteTokenRpc,
   adminListFeedbackRpc,
@@ -211,6 +211,7 @@ class WedHubStore {
       '';
     this._authBound = false;
     this._hydratingPromise = null;
+    this.authReady = !isSupabaseConfigured;
   }
 
   setPendingInviteToken(token) {
@@ -306,6 +307,9 @@ class WedHubStore {
       }
     } catch (err) {
       console.warn('[WedHub init session]', err);
+    } finally {
+      this.authReady = true;
+      this.notify();
     }
   }
 

@@ -1838,3 +1838,41 @@ a {
     display: none;
   }
 }
+
+/* Standalone Chrome Extension Quick Add Popup Layout */
+.quick-add-shell {
+  min-height: 100vh;
+  max-width: 540px;
+  margin: 0 auto;
+  padding: 18px 14px 28px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 12px;
+}
+
+.quick-add-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.quick-add-card {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(22, 24, 29, 0.16);
+  border-radius: 12px;
+  padding: 16px;
+  box-shadow: var(--shadow-soft);
+}
+
+.quick-add-shell .grid-2,
+.quick-add-shell .grid-3 {
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .quick-add-shell .grid-2 {
+    grid-template-columns: 1fr;
+  }
+}

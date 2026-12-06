@@ -23,6 +23,9 @@ let batchItems = [];
 let batchTitle = '';
 let singleDraft = null;
 let adminTrackQuery = '';
+let quickAddBootUrl = '';
+let quickAddFetching = false;
+let quickAddPublished = null;
 
 export function renderAdminPage() {
   const { tracks, prebuiltPlaylists, taxonomies, curatorTeam, adminTab } = store.state;
@@ -214,58 +217,8 @@ function renderAdminTrackRowsHtml(tracks) {
   `;
 }
 
-function renderTracksTab(editTrack, tracks, tax) {
-  const draft = singleDraft || editTrack || {};
-  const isSfxSingle = draft.contentType === 'sfx';
+function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSingle = false }) {
   return `
-    <div style="display:flex;flex-direction:column;gap:20px;">
-      <div class="card-surface">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
-          <h3 style="margin:0;font-size:15px;font-weight:700;">
-            ${editTrack ? `Edit Track: ${escapeHtml(editTrack.title)}` : 'Import Tracks'}
-          </h3>
-          ${
-            editTrack
-              ? `<button type="button" class="btn-pill-outline btn-sm" id="cancel-edit-track">Cancel Edit</button>`
-              : `
-            <div class="segmented-tabs">
-              <button type="button" class="segmented-tab ${importMode === 'single' ? 'is-active' : ''}" data-imp-mode="single">Single Track</button>
-              <button type="button" class="segmented-tab ${importMode === 'batch' ? 'is-active' : ''}" data-imp-mode="batch">Album / Links</button>
-              <button type="button" class="segmented-tab ${importMode === 'csv' ? 'is-active' : ''}" data-imp-mode="csv">CSV Upload</button>
-            </div>`
-          }
-        </div>
-
-        ${
-          !editTrack && importMode === 'csv'
-            ? `
-          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
-            <div>
-              <div style="font-weight:700;font-size:13.5px;">Upload Track Links CSV</div>
-              <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">Upload a links-only CSV (one URL per row, with or without headers) or a metadata CSV. Click "Fetch All Metadata" before publishing.</div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <button type="button" class="btn-pill-outline btn-sm" id="download-sample-csv">Sample CSV</button>
-              <label class="btn-pill-dark btn-sm" style="cursor:pointer;">
-                Choose CSV File
-                <input type="file" id="csv-upload-input" accept=".csv,text/csv" style="display:none;" />
-              </label>
-            </div>
-          </div>
-          ${renderBatchTable(tax)}
-          `
-            : !editTrack && importMode === 'batch'
-            ? `
-          <div style="margin-bottom:8px;">
-            <label class="field-label">Album Link or Multiple Track Links (one per line)</label>
-            <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
-              <textarea class="field-textarea" id="batch-input" rows="3" placeholder="Paste an album link or paste multiple Spotify/SoundCloud/YouTube song URLs (one per line)..."></textarea>
-              <button type="button" class="btn-pill-dark btn-sm" id="fetch-batch-btn">Fetch All Tracks</button>
-            </div>
-          </div>
-          ${renderBatchTable(tax)}
-          `
-            : `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
             <div style="font-size:12px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:0.05em;">Content Type</div>
             <div class="segmented-tabs" role="tablist" aria-label="Track content type">
@@ -434,8 +387,62 @@ function renderTracksTab(editTrack, tracks, tax) {
             `
             }
 
-            <button type="submit" class="btn-pill-dark">${editTrack ? (isSfxSingle ? 'Save SFX Changes' : 'Save Track Changes') : isSfxSingle ? 'Publish SFX' : 'Publish Track'}</button>
-          </form>`
+            <button type="submit" class="btn-pill-dark" style="${editTrack ? '' : 'width:100%;'}">${editTrack ? (isSfxSingle ? 'Save SFX Changes' : 'Save Track Changes') : isSfxSingle ? 'Publish SFX' : 'Publish Track'}</button>
+          </form>`;
+}
+
+function renderTracksTab(editTrack, tracks, tax) {
+  const draft = singleDraft || editTrack || {};
+  const isSfxSingle = draft.contentType === 'sfx';
+  return `
+    <div style="display:flex;flex-direction:column;gap:20px;">
+      <div class="card-surface">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px;">
+          <h3 style="margin:0;font-size:15px;font-weight:700;">
+            ${editTrack ? `Edit Track: ${escapeHtml(editTrack.title)}` : 'Import Tracks'}
+          </h3>
+          ${
+            editTrack
+              ? `<button type="button" class="btn-pill-outline btn-sm" id="cancel-edit-track">Cancel Edit</button>`
+              : `
+            <div class="segmented-tabs">
+              <button type="button" class="segmented-tab ${importMode === 'single' ? 'is-active' : ''}" data-imp-mode="single">Single Track</button>
+              <button type="button" class="segmented-tab ${importMode === 'batch' ? 'is-active' : ''}" data-imp-mode="batch">Album / Links</button>
+              <button type="button" class="segmented-tab ${importMode === 'csv' ? 'is-active' : ''}" data-imp-mode="csv">CSV Upload</button>
+            </div>`
+          }
+        </div>
+
+        ${
+          !editTrack && importMode === 'csv'
+            ? `
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
+            <div>
+              <div style="font-weight:700;font-size:13.5px;">Upload Track Links CSV</div>
+              <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">Upload a links-only CSV (one URL per row, with or without headers) or a metadata CSV. Click "Fetch All Metadata" before publishing.</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn-pill-outline btn-sm" id="download-sample-csv">Sample CSV</button>
+              <label class="btn-pill-dark btn-sm" style="cursor:pointer;">
+                Choose CSV File
+                <input type="file" id="csv-upload-input" accept=".csv,text/csv" style="display:none;" />
+              </label>
+            </div>
+          </div>
+          ${renderBatchTable(tax)}
+          `
+            : !editTrack && importMode === 'batch'
+            ? `
+          <div style="margin-bottom:8px;">
+            <label class="field-label">Album Link or Multiple Track Links (one per line)</label>
+            <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
+              <textarea class="field-textarea" id="batch-input" rows="3" placeholder="Paste an album link or paste multiple Spotify/SoundCloud/YouTube song URLs (one per line)..."></textarea>
+              <button type="button" class="btn-pill-dark btn-sm" id="fetch-batch-btn">Fetch All Tracks</button>
+            </div>
+          </div>
+          ${renderBatchTable(tax)}
+          `
+            : renderSingleTrackFormHtml({ draft, tax, editTrack, isSfxSingle })
         }
       </div>
 
@@ -802,6 +809,267 @@ function snapshotSingleForm() {
   };
 }
 
+async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = false } = {}) {
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl) {
+    if (!quiet) store.toast('Paste a SoundCloud, YouTube, or Spotify link first.');
+    return;
+  }
+  const base = snapshotSingleForm();
+  if (!quiet) store.toast('Fetching track details...');
+  const meta = await fetchTrackMetadata(cleanUrl);
+  if (meta.error) {
+    if (!quiet) store.toast(meta.error);
+    return;
+  }
+
+  singleDraft = {
+    ...base,
+    fetchInputUrl: cleanUrl,
+    source: meta.source || base.source || 'Spotify',
+    url: meta.url || cleanUrl,
+    title: meta.title || base.title || fallbackTitle || '',
+    artist: meta.artist ?? base.artist,
+    duration: meta.duration ?? base.duration,
+    genre: meta.genre || base.genre,
+    era: meta.era || base.era,
+    spotifyUrl: meta.source === 'Spotify' ? meta.url || cleanUrl : base.spotifyUrl,
+    soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || cleanUrl : base.soundcloudUrl,
+    youtubeUrl: meta.source === 'YouTube' ? meta.url || cleanUrl : base.youtubeUrl
+  };
+
+  const genreExists =
+    meta.genre &&
+    store.state.taxonomies.genres.some((g) => g.toLowerCase() === meta.genre.toLowerCase());
+  if (meta.genre && !genreExists && store.isWedHubAdmin()) {
+    store.addTaxonomyItem('genres', meta.genre);
+  }
+
+  if (!quiet) {
+    store.toast(
+      meta.title
+        ? `Fetched "${meta.title}"${meta.duration ? ` (${meta.duration})` : ''}.`
+        : `Detected ${meta.source} link — fill any remaining fields.`
+    );
+  }
+  store.notify();
+}
+
+function bindSingleTrackFormEvents({ onPublished = null } = {}) {
+  document.querySelectorAll('[data-cur-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextType = btn.dataset.curType === 'sfx' ? 'sfx' : 'music';
+      const base = snapshotSingleForm();
+      singleDraft = {
+        ...base,
+        contentType: nextType,
+        sfxCategory: base.sfxCategory || SFX_CATEGORIES[0]
+      };
+      store.notify();
+    });
+  });
+
+  document.getElementById('fetch-link-btn')?.addEventListener('click', async () => {
+    const url = document.getElementById('fetch-link-input')?.value.trim();
+    await fetchAndApplySingleTrackMeta(url);
+  });
+
+  document.getElementById('curate-track-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const isSfxForm =
+      document.querySelector('[data-cur-type].is-active')?.dataset?.curType === 'sfx' ||
+      Boolean(document.getElementById('cur-sfx-category'));
+    const payload = isSfxForm
+      ? {
+          contentType: 'sfx',
+          sfxCategory: document.getElementById('cur-sfx-category')?.value || SFX_CATEGORIES[0],
+          title: document.getElementById('cur-title').value,
+          artist: document.getElementById('cur-artist').value.trim(),
+          source: document.getElementById('cur-source').value,
+          language: '',
+          duration: document.getElementById('cur-duration').value,
+          url: document.getElementById('cur-url').value,
+          spotifyUrl: document.getElementById('cur-spotify').value,
+          soundcloudUrl: document.getElementById('cur-soundcloud').value,
+          youtubeUrl: document.getElementById('cur-youtube').value,
+          events: [],
+          feels: [],
+          genre: '',
+          culture: '',
+          pace: '',
+          vocalType: '',
+          era: '2020s',
+          videoTypes: [],
+          notes: document.getElementById('cur-notes').value,
+          catalogStyle: 'both',
+          hiddenTags: (document.getElementById('cur-hidden-tags')?.value || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        }
+      : {
+          contentType: 'music',
+          sfxCategory: '',
+          title: document.getElementById('cur-title').value,
+          artist: document.getElementById('cur-artist').value,
+          source: document.getElementById('cur-source').value,
+          language: document.getElementById('cur-lang').value,
+          duration: document.getElementById('cur-duration').value,
+          url: document.getElementById('cur-url').value,
+          spotifyUrl: document.getElementById('cur-spotify').value,
+          soundcloudUrl: document.getElementById('cur-soundcloud').value,
+          youtubeUrl: document.getElementById('cur-youtube').value,
+          events: [document.getElementById('cur-event').value],
+          feels: [document.getElementById('cur-feel').value],
+          genre: document.getElementById('cur-genre').value,
+          culture: document.getElementById('cur-culture').value,
+          pace: document.getElementById('cur-pace').value,
+          vocalType: document.getElementById('cur-vocal').value,
+          era: document.getElementById('cur-era').value,
+          videoTypes: [document.getElementById('cur-videotype').value],
+          notes: document.getElementById('cur-notes').value,
+          catalogStyle: document.getElementById('cur-catalog-style')?.value || 'both',
+          hiddenTags: (document.getElementById('cur-hidden-tags')?.value || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        };
+
+    if (editingTrackId) {
+      const targetId = editingTrackId;
+      editingTrackId = null;
+      singleDraft = null;
+      const res = store.updateTrack(targetId, payload);
+      if (res?.error) {
+        editingTrackId = targetId;
+        store.toast(res.error);
+        return;
+      }
+      return;
+    }
+
+    const res = store.curateNewTrack({
+      ...payload,
+      videoType: payload.videoTypes?.[0] || '',
+      trending: true
+    });
+    if (res?.error) {
+      store.toast(res.error);
+      return;
+    }
+    singleDraft = null;
+    const fetchInput = document.getElementById('fetch-link-input');
+    if (fetchInput) fetchInput.value = '';
+    store.toast(`Published "${payload.title}" to catalogue.`);
+    if (typeof onPublished === 'function') {
+      onPublished(payload);
+    } else {
+      e.target.reset();
+      store.notify();
+    }
+  });
+}
+
+export function renderQuickAddPage({ url = '', title = '' } = {}) {
+  const { taxonomies } = store.state;
+  const cleanUrl = String(url || '').trim();
+  if (!singleDraft && cleanUrl && quickAddBootUrl !== cleanUrl && !quickAddPublished) {
+    singleDraft = {
+      contentType: 'music',
+      fetchInputUrl: cleanUrl,
+      url: cleanUrl,
+      title: String(title || '').trim()
+    };
+  }
+  const draft = singleDraft || {
+    contentType: 'music',
+    fetchInputUrl: cleanUrl,
+    url: cleanUrl,
+    title: String(title || '').trim()
+  };
+  const isSfxSingle = draft.contentType === 'sfx';
+
+  if (quickAddPublished) {
+    return `
+      <div class="quick-add-card" style="text-align:center;padding:30px 20px;">
+        <div style="width:44px;height:44px;border-radius:50%;background:var(--success-bg);color:var(--success);display:inline-flex;align-items:center;justify-content:center;margin-bottom:12px;">
+          ${icons.checkCircle}
+        </div>
+        <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;">Added to WedHub!</h2>
+        <p style="margin:0 0 16px;font-size:13px;color:var(--ink-soft);">
+          <strong>${escapeHtml(quickAddPublished.title)}</strong> has been published to the catalog. Closing popup...
+        </p>
+        <button type="button" class="btn-pill-dark btn-sm" id="quick-add-done-close-btn">Close</button>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="quick-add-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
+        <div>
+          <h2 style="margin:0;font-size:16px;font-weight:700;">Quick Add Track</h2>
+          ${quickAddFetching ? '<div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">Fetching link metadata...</div>' : ''}
+        </div>
+        <button type="button" class="btn-pill-outline btn-sm" id="quick-add-cancel-btn">Close</button>
+      </div>
+      ${renderSingleTrackFormHtml({ draft, tax: taxonomies, editTrack: null, isSfxSingle })}
+    </div>
+  `;
+}
+
+export function bindQuickAddEvents({ url = '', title = '' } = {}) {
+  const closePopup = () => {
+    try {
+      sessionStorage.removeItem('wedhub_pending_quick_add');
+    } catch {
+      // Ignore
+    }
+    try {
+      window.close();
+    } catch {
+      // Fallback if browser blocks self-close
+    }
+  };
+
+  document.getElementById('quick-add-cancel-btn')?.addEventListener('click', closePopup);
+  document.getElementById('quick-add-done-close-btn')?.addEventListener('click', closePopup);
+
+  if (quickAddPublished) return;
+
+  bindSingleTrackFormEvents({
+    onPublished: (payload) => {
+      quickAddPublished = { title: payload.title, contentType: payload.contentType };
+      try {
+        sessionStorage.removeItem('wedhub_pending_quick_add');
+      } catch {
+        // Ignore
+      }
+      store.notify();
+      setTimeout(() => {
+        try {
+          window.close();
+        } catch {
+          // Ignore
+        }
+      }, 900);
+    }
+  });
+
+  const cleanUrl = String(url || '').trim();
+  if (cleanUrl && quickAddBootUrl !== cleanUrl && !quickAddFetching) {
+    quickAddBootUrl = cleanUrl;
+    quickAddFetching = true;
+    store.notify();
+    fetchAndApplySingleTrackMeta(cleanUrl, { fallbackTitle: title, quiet: true })
+      .catch(() => {})
+      .finally(() => {
+        quickAddFetching = false;
+        store.notify();
+      });
+  }
+}
+
 export function bindAdminEvents() {
   document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
     btn.addEventListener('click', () => store.setAdminTab(btn.dataset.adminTab));
@@ -818,18 +1086,7 @@ export function bindAdminEvents() {
     });
   });
 
-  document.querySelectorAll('[data-cur-type]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextType = btn.dataset.curType === 'sfx' ? 'sfx' : 'music';
-      const base = snapshotSingleForm();
-      singleDraft = {
-        ...base,
-        contentType: nextType,
-        sfxCategory: base.sfxCategory || SFX_CATEGORIES[0]
-      };
-      store.notify();
-    });
-  });
+  bindSingleTrackFormEvents();
 
   document.querySelectorAll('[data-batch-type]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -992,50 +1249,6 @@ export function bindAdminEvents() {
     }
   });
 
-  document.getElementById('fetch-link-btn')?.addEventListener('click', async () => {
-    const url = document.getElementById('fetch-link-input')?.value.trim();
-    if (!url) {
-      store.toast('Paste a SoundCloud, YouTube, or Spotify link first.');
-      return;
-    }
-    const base = snapshotSingleForm();
-    store.toast('Fetching track details...');
-    const meta = await fetchTrackMetadata(url);
-    if (meta.error) {
-      store.toast(meta.error);
-      return;
-    }
-
-    singleDraft = {
-      ...base,
-      fetchInputUrl: url,
-      source: meta.source || base.source || 'Spotify',
-      url: meta.url || url,
-      title: meta.title || base.title,
-      artist: meta.artist ?? base.artist,
-      duration: meta.duration ?? base.duration,
-      genre: meta.genre || base.genre,
-      era: meta.era || base.era,
-      spotifyUrl: meta.source === 'Spotify' ? meta.url || url : base.spotifyUrl,
-      soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || url : base.soundcloudUrl,
-      youtubeUrl: meta.source === 'YouTube' ? meta.url || url : base.youtubeUrl
-    };
-
-    const genreExists =
-      meta.genre &&
-      store.state.taxonomies.genres.some((g) => g.toLowerCase() === meta.genre.toLowerCase());
-    if (meta.genre && !genreExists && store.isWedHubAdmin()) {
-      store.addTaxonomyItem('genres', meta.genre);
-    }
-
-    store.toast(
-      meta.title
-        ? `Fetched "${meta.title}"${meta.duration ? ` (${meta.duration})` : ''}.`
-        : `Detected ${meta.source} link — fill any remaining fields.`
-    );
-    store.notify();
-  });
-
   const bindAdminTrackRowButtons = () => {
     document.querySelectorAll('.edit-track-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1116,96 +1329,6 @@ export function bindAdminEvents() {
     editingTrackId = null;
     singleDraft = null;
     store.notify();
-  });
-
-  document.getElementById('curate-track-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const isSfxForm =
-      document.querySelector('[data-cur-type].is-active')?.dataset?.curType === 'sfx' ||
-      Boolean(document.getElementById('cur-sfx-category'));
-    const payload = isSfxForm
-      ? {
-          contentType: 'sfx',
-          sfxCategory: document.getElementById('cur-sfx-category')?.value || SFX_CATEGORIES[0],
-          title: document.getElementById('cur-title').value,
-          artist: document.getElementById('cur-artist').value.trim(),
-          source: document.getElementById('cur-source').value,
-          language: '',
-          duration: document.getElementById('cur-duration').value,
-          url: document.getElementById('cur-url').value,
-          spotifyUrl: document.getElementById('cur-spotify').value,
-          soundcloudUrl: document.getElementById('cur-soundcloud').value,
-          youtubeUrl: document.getElementById('cur-youtube').value,
-          events: [],
-          feels: [],
-          genre: '',
-          culture: '',
-          pace: '',
-          vocalType: '',
-          era: '2020s',
-          videoTypes: [],
-          notes: document.getElementById('cur-notes').value,
-          catalogStyle: 'both',
-          hiddenTags: (document.getElementById('cur-hidden-tags')?.value || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        }
-      : {
-          contentType: 'music',
-          sfxCategory: '',
-          title: document.getElementById('cur-title').value,
-          artist: document.getElementById('cur-artist').value,
-          source: document.getElementById('cur-source').value,
-          language: document.getElementById('cur-lang').value,
-          duration: document.getElementById('cur-duration').value,
-          url: document.getElementById('cur-url').value,
-          spotifyUrl: document.getElementById('cur-spotify').value,
-          soundcloudUrl: document.getElementById('cur-soundcloud').value,
-          youtubeUrl: document.getElementById('cur-youtube').value,
-          events: [document.getElementById('cur-event').value],
-          feels: [document.getElementById('cur-feel').value],
-          genre: document.getElementById('cur-genre').value,
-          culture: document.getElementById('cur-culture').value,
-          pace: document.getElementById('cur-pace').value,
-          vocalType: document.getElementById('cur-vocal').value,
-          era: document.getElementById('cur-era').value,
-          videoTypes: [document.getElementById('cur-videotype').value],
-          notes: document.getElementById('cur-notes').value,
-          catalogStyle: document.getElementById('cur-catalog-style')?.value || 'both',
-          hiddenTags: (document.getElementById('cur-hidden-tags')?.value || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
-        };
-
-    if (editingTrackId) {
-      const targetId = editingTrackId;
-      editingTrackId = null;
-      singleDraft = null;
-      const res = store.updateTrack(targetId, payload);
-      if (res?.error) {
-        editingTrackId = targetId;
-        store.toast(res.error);
-        return;
-      }
-    } else {
-      const res = store.curateNewTrack({
-        ...payload,
-        videoType: payload.videoTypes?.[0] || '',
-        trending: true
-      });
-      if (res?.error) {
-        store.toast(res.error);
-        return;
-      }
-      singleDraft = null;
-      const fetchInput = document.getElementById('fetch-link-input');
-      if (fetchInput) fetchInput.value = '';
-      store.toast(`Published "${payload.title}" to catalogue.`);
-      e.target.reset();
-      store.notify();
-    }
   });
 
   document.querySelectorAll('.manage-prebuilt-tracks-btn').forEach((btn) => {
