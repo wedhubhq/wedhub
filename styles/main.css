@@ -1842,13 +1842,14 @@ a {
 /* Standalone Chrome Extension Quick Add Popup Layout */
 .quick-add-shell {
   min-height: 100vh;
-  max-width: 540px;
+  width: 100%;
+  max-width: 1040px;
   margin: 0 auto;
-  padding: 18px 14px 28px;
+  padding: 12px 24px 16px;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 12px;
+  gap: 8px;
 }
 
 .quick-add-header {
@@ -1862,17 +1863,33 @@ a {
   background: rgba(255, 255, 255, 0.72);
   border: 1px solid rgba(22, 24, 29, 0.16);
   border-radius: 12px;
-  padding: 16px;
+  padding: 14px 20px;
   box-shadow: var(--shadow-soft);
 }
 
-.quick-add-shell .grid-2,
-.quick-add-shell .grid-3 {
-  gap: 8px;
+.quick-add-shell .field-group {
+  margin-bottom: 8px;
 }
 
-@media (max-width: 560px) {
-  .quick-add-shell .grid-2 {
+.quick-add-shell .grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.quick-add-shell .grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .quick-add-shell {
+    padding: 14px 12px 22px;
+  }
+  .quick-add-card {
+    padding: 14px;
+  }
+  .quick-add-shell .grid-2,
+  .quick-add-shell .grid-3 {
     grid-template-columns: 1fr;
   }
 }
