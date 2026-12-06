@@ -1,29 +1,40 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
-function formatMetaValue(val) {
+function extractCompactMetaValue(val) {
   if (Array.isArray(val)) {
-    const items = val.map((v) => String(v ?? '').trim()).filter(Boolean);
-    if (!items.length) return '';
-    return items.length <= 2 ? items.join(', ') : `${items.slice(0, 2).join(', ')} +${items.length - 2}`;
+    const first = val.map((v) => String(v ?? '').trim()).find(Boolean);
+    return first || '';
   }
   return String(val ?? '').trim();
 }
 
-export function formatTrackMetadataPill(track) {
-  if (!track) return '';
+export function getTrackMetadataPills(track) {
+  if (!track) return [];
   if (track.contentType === 'sfx') {
-    return ['SFX', formatMetaValue(track.sfxCategory)].filter(Boolean).join(' · ');
+    return ['SFX', extractCompactMetaValue(track.sfxCategory)].filter(Boolean);
   }
   const feelSource = track.feels?.length ? track.feels : track.moods || track.mood;
   return [
-    formatMetaValue(track.events?.length ? track.events : track.event),
-    formatMetaValue(track.language),
-    formatMetaValue(feelSource),
-    formatMetaValue(track.genre)
-  ]
-    .filter(Boolean)
-    .join(' · ');
+    extractCompactMetaValue(track.events?.length ? track.events : track.event),
+    extractCompactMetaValue(track.language),
+    extractCompactMetaValue(feelSource),
+    extractCompactMetaValue(track.genre)
+  ].filter(Boolean);
+}
+
+export function renderTrackSublineHtml(track) {
+  const artistName = String(track?.artist ?? '').trim();
+  const pills = getTrackMetadataPills(track);
+  if (!artistName && !pills.length) return '';
+  const pillsHtml = pills.length
+    ? `<span class="track-meta-pills">${pills
+        .map((label) => `<span class="track-event-pill">${escapeHtml(label)}</span>`)
+        .join('')}</span>`
+    : '';
+  return `<div class="track-artist">${
+    artistName ? `<span class="track-artist-name">${escapeHtml(artistName)}</span>` : ''
+  }${artistName && pills.length ? '<span class="track-artist-sep" aria-hidden="true">·</span>' : ''}${pillsHtml}</div>`;
 }
 
 export function renderTrackRow(track) {
@@ -32,8 +43,6 @@ export function renderTrackRow(track) {
   const isLiked = store.state.likedTrackIds.includes(track.id);
   const isSfx = track.contentType === 'sfx';
   const usages = isSfx ? [] : store.getClientUsageForTrack(track);
-  const artistName = String(track.artist ?? '').trim();
-  const metaPill = formatTrackMetadataPill(track);
 
   return `
     <div class="track-row ${isNowPlaying ? 'is-playing' : ''}" data-track-id="${track.id}">
@@ -47,13 +56,7 @@ export function renderTrackRow(track) {
             ${isSfx ? `<span class="mini-tag mini-tag--sfx">SFX</span>` : ''}
             ${!isSfx && usages.length > 0 && store.getLimits().repeatAvoidance ? `<span class="mini-tag mini-tag--repeat">Used ${usages.length}x</span>` : ''}
           </div>
-          ${
-            artistName || metaPill
-              ? `<div class="track-artist">
-                  ${artistName ? `<span class="track-artist-name">${escapeHtml(artistName)}</span>` : ''}${artistName && metaPill ? '<span class="track-artist-sep" aria-hidden="true">·</span>' : ''}${metaPill ? `<span class="track-event-pill" title="${escapeHtml(metaPill)}">${escapeHtml(metaPill)}</span>` : ''}
-                </div>`
-              : ''
-          }
+          ${renderTrackSublineHtml(track)}
         </div>
       </div>
       <div class="track-row-right">
