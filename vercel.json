@@ -57,6 +57,12 @@
       ]
     },
     {
+      "source": "/favicon-180.png",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400, must-revalidate" }
+      ]
+    },
+    {
       "source": "/favicon.ico",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=86400, must-revalidate" }
@@ -65,7 +71,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|src/|styles/|favicon\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|src/|styles/|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

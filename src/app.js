@@ -426,7 +426,7 @@ function applySiteTheme() {
   }
   const fav = document.getElementById('app-favicon');
   if (fav) {
-    const targetFav = cfg.faviconUrl || '/favicon.png';
+    const targetFav = cfg.faviconUrl || '/favicon.png?v=2';
     if (fav.getAttribute('href') !== targetFav) {
       fav.setAttribute('href', targetFav);
     }
