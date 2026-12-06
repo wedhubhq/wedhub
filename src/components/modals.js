@@ -331,7 +331,13 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
           <div id="delete-account-panel" class="alert-banner alert-banner--danger" style="margin-top:14px;display:block;">
             <div style="font-weight:700;font-size:13px;margin-bottom:4px;">Delete Account Permanently</div>
             <div style="font-size:12px;line-height:1.45;margin-bottom:10px;">
-              This permanently removes your login, profile, personal playlists, and favourites. Studio owners must remove other team members before deleting.
+              ${
+                effectiveRole === 'studio_admin'
+                  ? 'This permanently removes your login, profile, studio workspace, personal playlists, and favourites. Any remaining Studio Editors will be automatically detached back to Individual (Free).'
+                  : effectiveRole === 'studio_editor'
+                  ? 'This permanently removes your login, profile, personal playlists, and favourites. Songs you added to Shared Studio Playlists and Studio Client logs remain intact for your Studio.'
+                  : 'This permanently removes your login, profile, personal playlists, and favourites.'
+              }
             </div>
             ${deleteError ? `<div style="font-size:12px;font-weight:700;margin-bottom:8px;">${escapeHtml(deleteError)}</div>` : ''}
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -923,9 +929,10 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
                   .map((u) => {
                     const cl = clients.find((c) => c.id === u.clientId);
                     const cp = cl?.couples.find((x) => x.id === u.coupleId);
+                    const byName = u.usedBy || 'Former Member';
                     return `
                       <div style="font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;padding-bottom:5px;border-bottom:1px solid rgba(22,24,29,0.08);">
-                        <div><strong>${escapeHtml(cl?.name || 'Client')}</strong>${cp ? ` · ${escapeHtml(cp.names)}` : ''} <span style="color:var(--ink-soft);">(${escapeHtml(u.event)}${u.filmNote ? ` — ${escapeHtml(u.filmNote)}` : ''})</span></div>
+                        <div><strong>${escapeHtml(cl?.name || 'Client')}</strong>${cp ? ` · ${escapeHtml(cp.names)}` : ''} <span style="color:var(--ink-soft);">(${escapeHtml(u.event || 'General')}${u.filmNote ? ` — ${escapeHtml(u.filmNote)}` : ''} · ${escapeHtml(byName)})</span></div>
                         <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
                           <span style="color:var(--ink-muted);">${escapeHtml(u.usedAt)}</span>
                           <button type="button" class="btn-pill-outline btn-sm edit-usage-btn" data-usage-id="${u.id}" data-note="${escapeHtml(u.filmNote || '')}" style="padding:2px 6px;font-size:10.5px;">Edit</button>

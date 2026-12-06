@@ -1323,7 +1323,10 @@ class WedHubStore {
         ? pl.trackItems
         : pl.trackIds.map((id) => ({ id: '', trackId: id, addedBy: pl.ownerId || this.userId }));
       position = prevItems.length;
-      const nextItems = [...prevItems, { id: itemId, trackId, addedBy: this.userId }];
+      const nextItems = [
+        ...prevItems,
+        { id: itemId, trackId, addedBy: this.userId, addedByName: this.state.user.name || 'You' }
+      ];
       return {
         ...pl,
         trackItems: nextItems,
@@ -1350,7 +1353,7 @@ class WedHubStore {
     if (!targetPl) return;
     const prevItems = Array.isArray(targetPl.trackItems)
       ? targetPl.trackItems
-      : targetPl.trackIds.map((id) => ({ id: '', trackId: id, addedBy: targetPl.ownerId }));
+      : targetPl.trackIds.map((id) => ({ id: '', trackId: id, addedBy: targetPl.ownerId || null }));
     const idx =
       itemIdx >= 0 && itemIdx < prevItems.length && prevItems[itemIdx].trackId === trackId
         ? itemIdx

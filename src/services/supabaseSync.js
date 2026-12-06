@@ -98,20 +98,21 @@ export function dbToPrebuilt(row, idx = 0) {
   };
 }
 
-export function dbToPlaylist(row, fallbackOwner = 'You', items = []) {
+export function dbToPlaylist(row, fallbackOwner = 'You', items = [], memberNameMap = null) {
   const orderedItems = (items || [])
     .slice()
     .sort((a, b) => (a.position ?? 0) - (b.position ?? 0) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
   const mappedItems = orderedItems.map((it) => ({
     id: it.id,
     trackId: it.track_id,
-    addedBy: it.added_by || row.owner_id
+    addedBy: it.added_by || null,
+    addedByName: it.added_by ? (memberNameMap?.get(it.added_by) || 'Studio Member') : 'Former Member'
   }));
   return {
     id: row.id,
     name: row.title || row.name || '',
     type: row.scope || row.type || 'personal',
-    ownerId: row.owner_id,
+    ownerId: row.owner_id || null,
     owner: fallbackOwner,
     catalogStyle: row.catalog_style || 'both',
     collaborators: [],
@@ -134,7 +135,7 @@ export function dbToUsage(row, tracks = []) {
     coupleId: row.couple_id || '',
     event: row.event || 'Highlight',
     filmNote: row.film_note || '',
-    usedBy: row.logged_by || 'Editor',
+    usedBy: row.logged_by || 'Former Member',
     usedAt: row.used_at || new Date().toISOString().slice(0, 10)
   };
 }
@@ -351,6 +352,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     invitesRes,
     curatorRes,
     plItemsRes,
+    wsProfilesRes,
     cfg
   ] = await Promise.all([
     wsId ? supabase.from('workspaces').select('*').eq('id', wsId).maybeSingle() : Promise.resolve({ data: null }),
@@ -366,6 +368,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     wsId || isCurator ? supabase.from('invites').select('id, token, invited_email, role, accepted_at, expires_at').order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     isCurator ? supabase.from('curator_team').select('*').order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
     supabase.from('playlist_items').select('*').order('position', { ascending: true }),
+    wsId ? supabase.from('profiles').select('id, name').eq('workspace_id', wsId) : Promise.resolve({ data: [] }),
     fetchGlobalConfig()
   ]);
 
@@ -410,6 +413,11 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     inviteToken: inviteTokensByEmail.get(String(m.email || '').toLowerCase()) || ''
   }));
 
+  const memberNameMap = new Map();
+  (wsProfilesRes?.data || []).forEach((wp) => {
+    if (wp?.id) memberNameMap.set(wp.id, wp.name || 'Studio Member');
+  });
+
   const itemsByPl = new Map();
   (plItemsRes?.data || []).forEach((it) => {
     const arr = itemsByPl.get(it.playlist_id) || [];
@@ -421,9 +429,10 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     ...dbToPlaylist(
       row,
       row.scope === 'shared' ? profile.agency || wsRes.data?.name || 'Studio' : profile.name || 'You',
-      itemsByPl.get(row.id) || []
+      itemsByPl.get(row.id) || [],
+      memberNameMap
     ),
-    collaborators: row.scope === 'shared' ? team.map((m) => m.name) : []
+    collaborators: row.scope === 'shared' ? team.map((m) => m.name).filter(Boolean) : []
   }));
 
   const emailLower = String(profile.email || authUser.email || '').trim().toLowerCase();

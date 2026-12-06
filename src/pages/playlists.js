@@ -53,7 +53,12 @@ export function renderPlaylistsPage() {
   if (activePlaylist) {
     const items = Array.isArray(activePlaylist.trackItems)
       ? activePlaylist.trackItems
-      : activePlaylist.trackIds.map((id) => ({ id: '', trackId: id, addedBy: activePlaylist.ownerId }));
+      : activePlaylist.trackIds.map((id) => ({
+          id: '',
+          trackId: id,
+          addedBy: activePlaylist.ownerId || null,
+          addedByName: activePlaylist.owner || 'Studio'
+        }));
     const resolvedItems = items
       .map((item, idx) => ({ item, idx, track: tracks.find((t) => t.id === item.trackId) }))
       .filter((x) => Boolean(x.track));
@@ -76,8 +81,8 @@ export function renderPlaylistsPage() {
                 : `<h2 style="margin:6px 0 4px;font-size:21px;font-weight:700;">${escapeHtml(activePlaylist.name)}</h2>`
             }
             <div style="font-size:13px;color:var(--ink-soft);">
-              ${escapeHtml(activePlaylist.owner)} · ${resolvedItems.length}${activePlaylist.type === 'personal' && limits.maxTracksPerPlaylist !== Infinity && !isCurator ? ` / ${limits.maxTracksPerPlaylist}` : ''} track(s)
-              ${activePlaylist.collaborators?.length ? ` · ${escapeHtml(activePlaylist.collaborators.join(', '))}` : ''}
+              ${escapeHtml(activePlaylist.owner || 'Studio')} · ${resolvedItems.length}${activePlaylist.type === 'personal' && limits.maxTracksPerPlaylist !== Infinity && !isCurator ? ` / ${limits.maxTracksPerPlaylist}` : ''} track(s)
+              ${activePlaylist.collaborators?.filter(Boolean).length ? ` · ${escapeHtml(activePlaylist.collaborators.filter(Boolean).join(', '))}` : ''}
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
@@ -101,10 +106,19 @@ export function renderPlaylistsPage() {
                   <div>
                     ${renderTrackRow(track)}
                     ${
-                      store.canRemovePlaylistItem(activePlaylist, item)
+                      activePlaylist.type === 'shared' || store.canRemovePlaylistItem(activePlaylist, item)
                         ? `
-                      <div style="text-align:right;margin:4px 12px 0;">
-                        <button class="see-all-link remove-pl-track" data-track-id="${track.id}" data-idx="${idx}" style="font-size:11.5px;color:var(--danger);">Remove</button>
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 12px 0;">
+                        ${
+                          activePlaylist.type === 'shared'
+                            ? `<span style="font-size:11px;color:var(--ink-muted);">Added by ${escapeHtml(item.addedByName || (item.addedBy ? 'Studio Member' : 'Former Member'))}</span>`
+                            : '<span></span>'
+                        }
+                        ${
+                          store.canRemovePlaylistItem(activePlaylist, item)
+                            ? `<button class="see-all-link remove-pl-track" data-track-id="${track.id}" data-idx="${idx}" style="font-size:11.5px;color:var(--danger);">Remove</button>`
+                            : ''
+                        }
                       </div>`
                         : ''
                     }
