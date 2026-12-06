@@ -110,10 +110,11 @@ a {
 /* Landing Page */
 .landing-page {
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 28px 36px;
+  padding: 28px 36px 14px;
   position: relative;
   transition: filter 0.55s cubic-bezier(0.16, 1, 0.3, 1), transform 0.55s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1776,6 +1777,12 @@ a {
 }
 
 @media (max-width: 640px) {
+  .landing-page {
+    padding: 20px 20px 14px;
+  }
+  .landing-footer {
+    gap: 12px;
+  }
   .char-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
