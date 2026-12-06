@@ -1,25 +1,28 @@
 import { openAccountModal } from '../components/modals.js';
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
+import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
 let exploreVisibleLimit = 20;
 
+function createRandomExploreSeed() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+let currentExploreSeed = createRandomExploreSeed();
+
 export function resetExplorePagination() {
   exploreVisibleLimit = 20;
 }
 
+export function reseedExploreOrder() {
+  currentExploreSeed = createRandomExploreSeed();
+  exploreVisibleLimit = 20;
+}
+
 export function getExploreSessionSeed() {
-  try {
-    let seed = sessionStorage.getItem('wedhub_explore_seed');
-    if (!seed) {
-      seed = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      sessionStorage.setItem('wedhub_explore_seed', seed);
-    }
-    return seed;
-  } catch {
-    return 'wedhub-session-default';
-  }
+  return currentExploreSeed;
 }
 
 // Deterministic FNV-1a hash per track ID + per-session seed so View More pagination never shifts, skips, or duplicates.
@@ -66,6 +69,7 @@ export function buildExploreFilterOptions(tracks, taxonomies = {}) {
 
 export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = [], { titleArtistOnly = false } = {}) {
   return tracks.filter((t) => {
+    if (filters.sfxCategory && t.sfxCategory !== filters.sfxCategory) return false;
     if (filters.event && !(t.events || []).includes(filters.event)) return false;
     if (filters.feel && !(t.feels || []).includes(filters.feel)) return false;
     if (filters.language && t.language !== filters.language) return false;
@@ -80,16 +84,47 @@ export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = [],
     if (filters.likedOnly && !likedTrackIds.includes(t.id)) return false;
     if (q) {
       if (titleArtistOnly) {
-        const hay = `${t.title} ${t.artist}`.toLowerCase();
+        const hay = t.contentType === 'sfx' ? String(t.title || '').toLowerCase() : `${t.title} ${t.artist}`.toLowerCase();
         if (!hay.includes(q)) return false;
       } else {
         const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-        const hay = `${t.title} ${t.artist} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden}`.toLowerCase();
+        const hay = `${t.title} ${t.artist} ${t.sfxCategory || ''} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
     }
     return true;
   });
+}
+
+function renderSfxFilterGridHtml(filters, sourceOpts, { disabled = false } = {}) {
+  return `
+    <div class="filter-groups">
+      <div>
+        <label class="filter-label">SFX Category</label>
+        <select class="filter-select" id="flt-sfx-cat" ${disabled ? 'disabled' : ''}>
+          <option value="">All Categories</option>
+          ${SFX_CATEGORIES.map(
+            (cat) => `<option value="${escapeHtml(cat)}" ${filters.sfxCategory === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`
+          ).join('')}
+        </select>
+      </div>
+      <div>
+        <label class="filter-label">Platform</label>
+        <select class="filter-select" id="flt-source" ${disabled ? 'disabled' : ''}>
+          <option value="">All</option>
+          ${(sourceOpts || [])
+            .map((val) => `<option value="${escapeHtml(val)}" ${filters.source === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
+            .join('')}
+        </select>
+      </div>
+      <div style="display:flex;align-items:flex-end;">
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:${disabled ? 'not-allowed' : 'pointer'};opacity:${disabled ? '0.55' : '1'};padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
+          <input type="checkbox" id="flt-liked" ${filters.likedOnly ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+          Liked Only
+        </label>
+      </div>
+    </div>
+  `;
 }
 
 export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt', includeLiked = true, disabled = false } = {}) {
@@ -134,24 +169,32 @@ export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt'
 }
 
 export function renderExplorePage() {
-  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, taxonomies, user } = store.state;
+  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, exploreContentType, taxonomies, user } = store.state;
   const limits = store.getLimits();
   const isCurator = store.isCurator();
   const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !isCurator);
   const filtersLocked = Boolean(!limits.filtersAccess && !isCurator);
+  const contentType = exploreContentType === 'sfx' ? 'sfx' : 'music';
+  const isSfxView = contentType === 'sfx';
   const activeCount = store.countActiveFilters();
   const q = searchQuery.trim().toLowerCase();
   const focus = user?.weddingFocus || 'western';
   const sessionSeed = getExploreSessionSeed();
 
-  const filterOpts = buildExploreFilterOptions(tracks, taxonomies);
-  const filtered = filterExploreTracks(tracks, filters, q, likedTrackIds, { titleArtistOnly: isFreeSearchOnly });
+  const typeTracks = (tracks || []).filter((t) =>
+    isSfxView ? t.contentType === 'sfx' : (t.contentType || 'music') !== 'sfx'
+  );
 
-  // Sequence matching Wedding Focus (+ both) first, randomized per session within each bucket
+  const filterOpts = buildExploreFilterOptions(typeTracks, taxonomies);
+  const filtered = filterExploreTracks(typeTracks, filters, q, likedTrackIds, { titleArtistOnly: isFreeSearchOnly });
+
+  // Sequence matching Wedding Focus (+ both) first for Music, randomized per session within each bucket
   const sequenced = filtered.slice().sort((a, b) => {
-    const aFocus = matchesFocusPriority(a, focus) ? 0 : 1;
-    const bFocus = matchesFocusPriority(b, focus) ? 0 : 1;
-    if (aFocus !== bFocus) return aFocus - bFocus;
+    if (!isSfxView) {
+      const aFocus = matchesFocusPriority(a, focus) ? 0 : 1;
+      const bFocus = matchesFocusPriority(b, focus) ? 0 : 1;
+      if (aFocus !== bFocus) return aFocus - bFocus;
+    }
     return seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id);
   });
 
@@ -159,15 +202,24 @@ export function renderExplorePage() {
 
   return `
     <div>
-      <div class="section-header" style="margin-bottom:14px;">
-        <div>
-          <h2 class="section-title" style="font-size:18px;">Explore</h2>
-          <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
-            ${sequenced.length} of ${tracks.length} tracks
-            ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
+      <div class="section-header" style="margin-bottom:14px;flex-wrap:wrap;gap:12px;">
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+          <div>
+            <h2 class="section-title" style="font-size:18px;">Explore</h2>
+            <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
+              ${sequenced.length} of ${typeTracks.length} ${isSfxView ? 'SFX' : 'tracks'}
+              ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
+            </div>
+          </div>
+          <div class="segmented-tabs" role="tablist" aria-label="Content type">
+            <button type="button" class="segmented-tab ${!isSfxView ? 'is-active' : ''}" data-explore-type="music">Music</button>
+            <button type="button" class="segmented-tab ${isSfxView ? 'is-active' : ''}" data-explore-type="sfx">SFX</button>
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn-pill-outline shuffle-icon-btn" id="shuffle-explore-btn" title="Shuffle Explore order" aria-label="Shuffle Explore order">
+            ${icons.shuffle}
+          </button>
           ${activeCount > 0 || q ? `<button class="btn-pill-outline btn-sm" id="clear-all-filters">Clear</button>` : ''}
           <button class="${exploreFiltersOpen || activeCount > 0 ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'}" id="toggle-explore-filters" style="${filtersLocked ? 'opacity:0.72;' : ''}">
             ${filtersLocked ? icons.lock : icons.filter}
@@ -185,13 +237,17 @@ export function renderExplorePage() {
               ? `
             <div class="alert-banner alert-banner--info" style="margin-bottom:12px;">
               <div>
-                <strong>${icons.lock} Individual (Free):</strong> Explore filters are locked on Free. Upgrade to <strong>Individual (Pro)</strong> or <strong>Studio</strong> to filter by event, mood, genre &amp; tempo.
+                <strong>${icons.lock} Individual (Free):</strong> Explore filters are locked on Free. Upgrade to <strong>Individual (Pro)</strong> or <strong>Studio</strong> to filter ${isSfxView ? 'by SFX category &amp; platform' : 'by event, mood, genre &amp; tempo'}.
               </div>
               <button class="btn-pill-dark btn-sm" id="upgrade-filter-btn">Upgrade</button>
             </div>`
               : ''
           }
-          ${renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true, disabled: filtersLocked })}
+          ${
+            isSfxView
+              ? renderSfxFilterGridHtml(filters, filterOpts.sourceOpts, { disabled: filtersLocked })
+              : renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true, disabled: filtersLocked })
+          }
         </div>`
           : ''
       }
@@ -200,7 +256,7 @@ export function renderExplorePage() {
         isFreeSearchOnly && q
           ? `
         <div class="alert-banner alert-banner--info" style="margin-bottom:12px;padding:9px 14px;font-size:12.5px;">
-          <div><strong>Free Search:</strong> Matching by Song Title &amp; Artist only. Upgrade to Pro to search tags, events &amp; moods.</div>
+          <div><strong>Free Search:</strong> Matching by ${isSfxView ? 'Title only' : 'Song Title &amp; Artist only'}. Upgrade to Pro to search ${isSfxView ? 'categories &amp; tags' : 'tags, events &amp; moods'}.</div>
           <button type="button" class="btn-pill-dark btn-sm" id="upgrade-search-btn">Upgrade</button>
         </div>`
           : ''
@@ -208,12 +264,12 @@ export function renderExplorePage() {
 
       <div class="track-list">
         ${
-          tracks.length === 0
+          typeTracks.length === 0
             ? `
           <div class="card-surface" style="text-align:center;padding:34px;">
-            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No tracks in the catalogue yet</div>
+            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">${isSfxView ? 'Curated SFX coming soon' : 'No tracks in the catalogue yet'}</div>
             <div style="font-size:13px;color:var(--ink-soft);">
-              ${store.isCurator() ? 'Head to Curator Console to import tracks.' : 'Curators are adding tracks soon.'}
+              ${store.isCurator() ? `Head to Curator Console to add ${isSfxView ? 'SFX' : 'tracks'}.` : isSfxView ? 'Sound effects for transitions, risers, impacts, and foley will appear here.' : 'Curators are adding tracks soon.'}
             </div>
           </div>`
             : sequenced.length
@@ -229,11 +285,11 @@ export function renderExplorePage() {
                }`
             : `
           <div class="card-surface" style="text-align:center;padding:34px;">
-            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No tracks match</div>
+            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No ${isSfxView ? 'SFX' : 'tracks'} match</div>
             <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">
               ${
                 isFreeSearchOnly && q
-                  ? 'Free plan search matches Song Title &amp; Artist only. Upgrade to Individual (Pro) to search tags, events, moods &amp; metadata.'
+                  ? `Free plan search matches ${isSfxView ? 'Title only' : 'Song Title &amp; Artist only'}. Upgrade to Individual (Pro) to search ${isSfxView ? 'SFX categories &amp; tags' : 'tags, events, moods &amp; metadata'}.`
                   : 'Try clearing one of your active filters or search terms.'
               }
             </div>
@@ -249,6 +305,19 @@ export function renderExplorePage() {
 }
 
 export function bindExploreEvents() {
+  document.querySelectorAll('[data-explore-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      resetExplorePagination();
+      store.setExploreContentType(btn.dataset.exploreType);
+    });
+  });
+
+  document.getElementById('shuffle-explore-btn')?.addEventListener('click', () => {
+    reseedExploreOrder();
+    store.notify();
+    store.toast('Shuffled Explore order.');
+  });
+
   document.getElementById('toggle-explore-filters')?.addEventListener('click', () => {
     store.toggleExploreFilters();
   });
@@ -262,6 +331,8 @@ export function bindExploreEvents() {
       }
     });
   };
+
+  bindSelect('flt-sfx-cat', 'sfxCategory');
 
   bindSelect('flt-event', 'event');
   bindSelect('flt-feel', 'feel');

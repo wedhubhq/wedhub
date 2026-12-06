@@ -10,6 +10,16 @@ export const SEO_LANDING_TITLE = 'WedHub: Music discovery platform for wedding f
 export const SEO_LANDING_DESCRIPTION =
   'Discover curated wedding music across Spotify, SoundCloud and YouTube. Build studio playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
 
+export const SFX_CATEGORIES = [
+  'Transitions & Whooshes',
+  'Risers & Impacts',
+  'Live Audio',
+  'Foley',
+  'Ambience',
+  'Camera & Film',
+  'Cinematic & Drones'
+];
+
 export const DEFAULT_SITE_CONFIG = {
   tagline: 'Music discovery platform for wedding filmmakers',
   landingBrief: SEO_LANDING_DESCRIPTION,

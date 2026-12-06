@@ -29,12 +29,15 @@ export function renderHomePage() {
     .filter((t) => {
       if (!q) return true;
       if (isFreeSearchOnly) {
-        return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
+        return t.contentType === 'sfx'
+          ? t.title.toLowerCase().includes(q)
+          : t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
       }
       const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
       return (
         t.title.toLowerCase().includes(q) ||
         t.artist.toLowerCase().includes(q) ||
+        (t.sfxCategory || '').toLowerCase().includes(q) ||
         t.language.toLowerCase().includes(q) ||
         (t.genre || '').toLowerCase().includes(q) ||
         t.events.some((e) => e.toLowerCase().includes(q)) ||

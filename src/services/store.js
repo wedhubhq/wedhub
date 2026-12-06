@@ -11,7 +11,8 @@ import {
   SEED_PREBUILT_PLAYLISTS,
   SEED_TEAM,
   SEED_TRACKS,
-  SEED_USAGE_HISTORY
+  SEED_USAGE_HISTORY,
+  SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
 import { supabase } from './supabaseClient.js';
@@ -134,6 +135,7 @@ export function emptyFilters() {
     pace: '',
     vocalType: '',
     lengthBucket: '',
+    sfxCategory: '',
     likedOnly: false
   };
 }
@@ -149,6 +151,7 @@ function defaultState() {
     unlockedCoupleSlugs: [],
     sidebarCollapsed: false,
     exploreFiltersOpen: false,
+    exploreContentType: 'music',
     adminTab: 'tracks', // tracks | prebuilt | taxonomies | team
     searchQuery: '',
     coupleSearchQuery: '',
@@ -682,6 +685,14 @@ class WedHubStore {
     this.notify();
   }
 
+  setExploreContentType(mode) {
+    const next = mode === 'sfx' ? 'sfx' : 'music';
+    if (this.state.exploreContentType === next) return;
+    this.state.exploreContentType = next;
+    this.state.filters = emptyFilters();
+    this.notify();
+  }
+
   beginSignIn({ email, name, skipOnboarding = false, role, plan }) {
     this.state.isAuthenticated = true;
     this.state.needsOnboarding = !skipOnboarding;
@@ -1031,11 +1042,22 @@ class WedHubStore {
       .filter(Boolean);
   }
 
+  getTrackExternalUrl(track) {
+    if (!track) return '';
+    const candidates = [track.url, track.spotifyUrl, track.soundcloudUrl, track.youtubeUrl, ...(track.urls || [])];
+    for (const raw of candidates) {
+      const clean = String(raw || '').trim();
+      if (/^https?:\/\//i.test(clean)) return clean;
+    }
+    return '';
+  }
+
   getClientUsageForTrack(trackOrObj, clientId) {
     const track =
       typeof trackOrObj === 'string'
         ? this.state.tracks.find((t) => t.id === trackOrObj)
         : trackOrObj;
+    if (track?.contentType === 'sfx') return [];
     const trackId = typeof trackOrObj === 'string' ? trackOrObj : trackOrObj?.id;
     const targetUrls = new Set(this.getTrackUrls(track));
     const targetTitle = (track?.title || '').trim().toLowerCase();
@@ -1074,6 +1096,9 @@ class WedHubStore {
   logTrackUsage({ trackId, trackObj, clientId, coupleId, event, filmNote }) {
     const track =
       trackObj || this.state.tracks.find((t) => t.id === trackId);
+    if (track?.contentType === 'sfx') {
+      return null;
+    }
     const today = new Date().toISOString().slice(0, 10);
     const entry = {
       id: genUuid(),
@@ -2017,6 +2042,12 @@ class WedHubStore {
   }
 
   proposeTrackForCouple(portalId, trackId, { allowRepeat = false } = {}) {
+    const targetTrack = this.state.tracks.find((t) => t.id === trackId);
+    if (targetTrack?.contentType === 'sfx') {
+      const msg = 'Sound effects (SFX) cannot be added to Couple Portals.';
+      this.toast(msg);
+      return { error: msg };
+    }
     const portal = this.state.couplePortals.find((p) => p.id === portalId || p.slug === portalId);
     if (!portal) return { error: 'Couple portal not found.' };
     const proposed = portal.proposedTracks || [];
@@ -2212,34 +2243,39 @@ class WedHubStore {
     }
 
     const today = new Date().toISOString().slice(0, 10);
+    const isSfx = trackData.contentType === 'sfx';
     const track = {
       id: genUuid(),
       title: normalizedObj.title,
-      artist: (trackData.artist || 'Unknown Artist').trim(),
+      artist: isSfx ? (trackData.artist || '').trim() : (trackData.artist || 'Unknown Artist').trim(),
       duration: (trackData.duration || '3:30').trim(),
       lengthBucket: trackData.lengthBucket || '3:00 - 3:45',
       year: Number(trackData.year) || 2026,
       era: trackData.era || '2020s',
-      genre: trackData.genre || 'Bollywood',
-      culture: trackData.culture || 'Universal',
-      videoTypes: trackData.videoTypes?.length ? trackData.videoTypes : [trackData.videoType || 'Highlight Film'],
-      pace: trackData.pace || 'Mid-Tempo',
-      vocalType: trackData.vocalType || 'Vocals',
+      genre: isSfx ? '' : trackData.genre || 'Bollywood',
+      culture: isSfx ? '' : trackData.culture || 'Universal',
+      videoTypes: isSfx ? [] : trackData.videoTypes?.length ? trackData.videoTypes : [trackData.videoType || 'Highlight Film'],
+      pace: isSfx ? '' : trackData.pace || 'Mid-Tempo',
+      vocalType: isSfx ? '' : trackData.vocalType || 'Vocals',
       source: trackData.source || 'Spotify',
       url: normalizedObj.url,
       youtubeUrl: normalizedObj.youtubeUrl,
       spotifyUrl: normalizedObj.spotifyUrl,
       soundcloudUrl: normalizedObj.soundcloudUrl,
-      events: trackData.events?.length ? trackData.events : ['Pre-Wedding'],
-      feels: trackData.feels?.length ? trackData.feels : ['Romantic'],
-      language: trackData.language || 'Hindi',
+      events: isSfx ? [] : trackData.events?.length ? trackData.events : ['Pre-Wedding'],
+      feels: isSfx ? [] : trackData.feels?.length ? trackData.feels : ['Romantic'],
+      language: isSfx ? '' : trackData.language || 'Hindi',
       addedAt: today,
       trending: Boolean(trackData.trending),
       bpm: 98,
       notes: (trackData.notes || '').trim(),
-      catalogStyle: ['western', 'south_asian', 'both'].includes(trackData.catalogStyle)
+      catalogStyle: isSfx
+        ? 'both'
+        : ['western', 'south_asian', 'both'].includes(trackData.catalogStyle)
         ? trackData.catalogStyle
         : 'both',
+      contentType: isSfx ? 'sfx' : 'music',
+      sfxCategory: isSfx ? String(trackData.sfxCategory || SFX_CATEGORIES[0] || '').trim() : '',
       hiddenTags: Array.isArray(trackData.hiddenTags)
         ? trackData.hiddenTags.map((s) => String(s).trim()).filter(Boolean)
         : String(trackData.hiddenTags || '')

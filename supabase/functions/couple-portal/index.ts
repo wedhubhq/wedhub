@@ -173,6 +173,15 @@ Deno.serve(async (req) => {
 
       if (mut === 'respond_proposed') {
         const trackId = String(payload.trackId || '');
+        const { data: trackCheck } = trackId
+          ? await admin.from('tracks').select('content_type').eq('id', trackId).maybeSingle()
+          : { data: null };
+        if (trackCheck?.content_type === 'sfx') {
+          return new Response(JSON.stringify({ error: 'Sound effects cannot be added to Couple Portals.' }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          });
+        }
         const status = payload.status === 'approved' ? 'approved' : 'rejected';
         proposedTracks = proposedTracks.map((item: any) =>
           item.trackId === trackId ? { ...item, status } : item
@@ -188,6 +197,15 @@ Deno.serve(async (req) => {
           .eq('id', portal.id);
       } else if (mut === 'toggle_wishlist') {
         const trackId = String(payload.trackId || '');
+        const { data: trackCheck } = trackId
+          ? await admin.from('tracks').select('content_type').eq('id', trackId).maybeSingle()
+          : { data: null };
+        if (trackCheck?.content_type === 'sfx') {
+          return new Response(JSON.stringify({ error: 'Sound effects cannot be added to Couple Portals.' }), {
+            status: 400,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          });
+        }
         const note = String(payload.note || '').trim().slice(0, 240);
         if (trackId) {
           if (wishlistTrackIds.includes(trackId)) {
@@ -244,7 +262,8 @@ Deno.serve(async (req) => {
     const [{ data: trackRows }, { data: configRow }] = await Promise.all([
       admin
         .from('tracks')
-        .select('id, title, artist, duration, length_bucket, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, video_types, pace, era, vocal_type, notes, catalog_style, hidden_tags')
+        .select('id, title, artist, duration, length_bucket, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, video_types, pace, era, vocal_type, notes, catalog_style, hidden_tags, content_type, sfx_category')
+        .neq('content_type', 'sfx')
         .order('created_at', { ascending: false }),
       admin.from('app_config').select('taxonomies').eq('id', 'global').maybeSingle()
     ]);

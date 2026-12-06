@@ -40,7 +40,9 @@ export function dbToTrack(row) {
     notes: row.notes || '',
     trending: row.trending !== false,
     catalogStyle: row.catalog_style || 'both',
-    hiddenTags: Array.isArray(row.hidden_tags) ? row.hidden_tags : []
+    hiddenTags: Array.isArray(row.hidden_tags) ? row.hidden_tags : [],
+    contentType: row.content_type === 'sfx' ? 'sfx' : 'music',
+    sfxCategory: row.sfx_category || ''
   };
 }
 
@@ -68,7 +70,9 @@ export function trackToDb(track, userId = null) {
     notes: track.notes || '',
     trending: track.trending !== false,
     catalog_style: track.catalogStyle || 'both',
-    hidden_tags: Array.isArray(track.hiddenTags) ? track.hiddenTags : []
+    hidden_tags: Array.isArray(track.hiddenTags) ? track.hiddenTags : [],
+    content_type: track.contentType === 'sfx' ? 'sfx' : 'music',
+    sfx_category: track.contentType === 'sfx' ? track.sfxCategory || '' : null
   };
   if (isUuid(userId)) row.created_by = userId;
   return row;

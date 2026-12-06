@@ -753,9 +753,18 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
       }
     : store.state.tracks.find((t) => t.id === trackIdOrObj);
 
-  if (!track) return;
-
   let selectedClientId = presetClient?.clientId || store.state.clients[0]?.id || '';
+  if (!track) return;
+  if (track.contentType === 'sfx') {
+    const extUrl = store.getTrackExternalUrl(track);
+    if (extUrl) {
+      window.open(extUrl, '_blank', 'noopener,noreferrer');
+    } else {
+      store.toast('No external link saved for this SFX.');
+    }
+    return;
+  }
+
   let selectedCoupleId = presetClient?.coupleId || store.state.clients[0]?.couples[0]?.id || '';
   let loggedEntry = null;
   let serverHistory = null;
@@ -1218,6 +1227,10 @@ export function openAddToPlaylistModal(trackId) {
 export function openAddToCoupleListModal(trackId) {
   const track = store.state.tracks.find((t) => t.id === trackId);
   if (!track) return;
+  if (track.contentType === 'sfx') {
+    store.toast('Sound effects (SFX) cannot be added to Couple Portals.');
+    return;
+  }
 
   let pendingDuplicate = null;
 

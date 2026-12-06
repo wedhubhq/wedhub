@@ -674,8 +674,9 @@ export function renderCoupleViewPage() {
   const activeCount = countCoupleActiveFilters();
   const seed = getExploreSessionSeed();
 
-  const styleBaseTracks = q ? tracks : tracks.filter((t) => matchesStyle(t.catalogStyle, portalStyle));
-  const filterOpts = buildExploreFilterOptions(styleBaseTracks.length ? styleBaseTracks : tracks, taxonomies);
+  const portalMusicTracks = (tracks || []).filter((t) => (t.contentType || 'music') !== 'sfx');
+  const styleBaseTracks = q ? portalMusicTracks : portalMusicTracks.filter((t) => matchesStyle(t.catalogStyle, portalStyle));
+  const filterOpts = buildExploreFilterOptions(styleBaseTracks.length ? styleBaseTracks : portalMusicTracks, taxonomies);
   const filteredCatalog = filterExploreTracks(styleBaseTracks, coupleFilters, q, [])
     .slice()
     .sort((a, b) => seededRank(seed, a.id) - seededRank(seed, b.id));

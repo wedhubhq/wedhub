@@ -322,10 +322,14 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
           : `
       <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
         <button class="btn-pill-dark" id="np-use-track" style="width:100%;">
-          ${icons.checkCircle} USE THIS TRACK
+          ${icons.checkCircle} ${track.contentType === 'sfx' ? 'USE SFX (OPEN LINK)' : 'USE THIS TRACK'}
         </button>
         <div style="display:flex;gap:8px;">
-          <button class="btn-pill-outline btn-sm" id="np-add-couple" style="flex:1;">${icons.coupleAdd} Couple List</button>
+          ${
+            track.contentType === 'sfx'
+              ? ''
+              : `<button class="btn-pill-outline btn-sm" id="np-add-couple" style="flex:1;">${icons.coupleAdd} Couple List</button>`
+          }
           <button class="btn-pill-outline btn-sm" id="np-add-playlist" style="flex:1;">${icons.plusCircle} Playlist</button>
           <button class="icon-action-btn ${isLiked ? 'is-liked' : ''}" id="np-toggle-like" style="color:${isLiked ? '#dc2626' : 'var(--ink)'};border-color:rgba(22,24,29,0.2);" title="Like">${icons.heart(isLiked)}</button>
         </div>
