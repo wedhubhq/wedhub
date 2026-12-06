@@ -1048,13 +1048,15 @@ export function bindAdminEvents() {
     };
 
     if (editingTrackId) {
-      const res = store.updateTrack(editingTrackId, payload);
+      const targetId = editingTrackId;
+      editingTrackId = null;
+      singleDraft = null;
+      const res = store.updateTrack(targetId, payload);
       if (res?.error) {
+        editingTrackId = targetId;
         store.toast(res.error);
         return;
       }
-      editingTrackId = null;
-      singleDraft = null;
     } else {
       const res = store.curateNewTrack({ ...payload, videoType: payload.videoTypes[0], trending: true });
       if (res?.error) {
@@ -1062,8 +1064,11 @@ export function bindAdminEvents() {
         return;
       }
       singleDraft = null;
+      const fetchInput = document.getElementById('fetch-link-input');
+      if (fetchInput) fetchInput.value = '';
       store.toast(`Published "${payload.title}" to catalogue.`);
       e.target.reset();
+      store.notify();
     }
   });
 

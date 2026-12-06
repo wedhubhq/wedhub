@@ -76,7 +76,7 @@ export function renderPlaylistsPage() {
                 : `<h2 style="margin:6px 0 4px;font-size:21px;font-weight:700;">${escapeHtml(activePlaylist.name)}</h2>`
             }
             <div style="font-size:13px;color:var(--ink-soft);">
-              ${escapeHtml(activePlaylist.owner)} · ${resolvedItems.length} track(s)
+              ${escapeHtml(activePlaylist.owner)} · ${resolvedItems.length}${activePlaylist.type === 'personal' && limits.maxTracksPerPlaylist !== Infinity && !isCurator ? ` / ${limits.maxTracksPerPlaylist}` : ''} track(s)
               ${activePlaylist.collaborators?.length ? ` · ${escapeHtml(activePlaylist.collaborators.join(', '))}` : ''}
             </div>
           </div>
@@ -147,19 +147,18 @@ export function renderPlaylistsPage() {
           pl
         }))
       : []),
-    ...(canSeePrebuilt
-      ? prebuilt.map((pl) => ({
-          kind: 'prebuilt',
-          badge: 'Handcrafted',
-          focusLabel: focusBadgeLabel(pl.catalogStyle || 'both'),
-          id: pl.id,
-          title: pl.title,
-          sub: pl.tag || 'Curated by WedHub',
-          trackIds: pl.trackIds || [],
-          createdAt: pl.createdAt || '',
-          pl
-        }))
-      : [])
+    ...prebuilt.map((pl) => ({
+      kind: 'prebuilt',
+      badge: 'Handcrafted',
+      locked: !canSeePrebuilt,
+      focusLabel: focusBadgeLabel(pl.catalogStyle || 'both'),
+      id: pl.id,
+      title: pl.title,
+      sub: pl.tag || 'Curated by WedHub',
+      trackIds: pl.trackIds || [],
+      createdAt: pl.createdAt || '',
+      pl
+    }))
   ].sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 
   const rowsForTab =
@@ -222,8 +221,18 @@ export function renderPlaylistsPage() {
         activeTab === 'personal' && limits.maxPlaylists !== Infinity
           ? `
         <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
-          <div><strong>Free Plan:</strong> ${personal.length} of ${limits.maxPlaylists} personal playlists used.</div>
+          <div><strong>Free Plan:</strong> ${personal.length} of ${limits.maxPlaylists} personal playlists used (max ${limits.maxTracksPerPlaylist || 10} tracks each).</div>
           <button class="btn-pill-dark btn-sm pl-upgrade-btn">Upgrade</button>
+        </div>`
+          : ''
+      }
+
+      ${
+        activeTab === 'prebuilt' && !canSeePrebuilt
+          ? `
+        <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
+          <div><strong>${icons.lock} Handcrafted Playlists:</strong> Upgrade to Individual (Pro) or Studio to unlock curated playlists.</div>
+          <button class="btn-pill-dark btn-sm pl-upgrade-btn">Upgrade Plan</button>
         </div>`
           : ''
       }
@@ -238,15 +247,6 @@ export function renderPlaylistsPage() {
           </p>
           <button class="btn-pill-dark pl-upgrade-btn">View Studio Plan</button>
         </div>`
-          : activeTab === 'prebuilt' && !canSeePrebuilt
-          ? `
-        <div class="card-surface" style="text-align:center;padding:34px;">
-          <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Handcrafted Playlists</div>
-          <p style="font-size:13.5px;color:var(--ink-soft);max-width:460px;margin:0 auto 18px;">
-            Upgrade to Individual (Pro) or Studio to access WedHub's curated Handcrafted Playlists.
-          </p>
-          <button class="btn-pill-dark pl-upgrade-btn">Upgrade Plan</button>
-        </div>`
           : filteredRows.length === 0
           ? `<div class="card-surface" style="font-size:13.5px;color:var(--ink-soft);">${playlistSearchQuery ? `No playlists match "${escapeHtml(playlistSearchQuery)}".` : 'No playlists here yet.'}</div>`
           : `
@@ -254,13 +254,15 @@ export function renderPlaylistsPage() {
           ${filteredRows
             .map((row) => {
               const isPre = row.kind === 'prebuilt';
+              const isLockedPre = isPre && row.locked;
               const canManageRow = !isPre && store.canManageSharedPlaylist(row.pl);
               return `
-                <div class="card-surface" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+                <div class="card-surface ${isLockedPre ? 'prebuilt-open-btn is-locked-card' : ''}" ${isLockedPre ? `data-prebuilt-id="${row.id}" style="cursor:pointer;opacity:0.78;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"` : `style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"`}>
                   <div style="min-width:0;flex:1;">
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                       <strong style="font-size:14.5px;">${escapeHtml(row.title)}</strong>
                       ${showOriginBadge ? `<span class="mini-tag">${row.badge}</span>` : ''}
+                      ${isLockedPre ? `<span class="mini-tag">${icons.lock} Pro</span>` : ''}
                       ${isPre && isCurator ? `<span class="mini-tag">${escapeHtml(row.focusLabel || 'Both')}</span>` : ''}
                       <span style="font-size:11.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums;">${row.trackIds.length} tracks</span>
                     </div>
@@ -272,7 +274,7 @@ export function renderPlaylistsPage() {
                         ? `<button type="button" class="btn-pill-outline btn-sm delete-row-pl-btn" data-pl-id="${row.id}" style="color:var(--danger);">Delete</button>`
                         : ''
                     }
-                    <button type="button" class="btn-pill-dark btn-sm ${isPre ? 'prebuilt-open-btn' : 'open-pl-btn'}" ${isPre ? `data-prebuilt-id="${row.id}"` : `data-pl-id="${row.id}"`}>Open →</button>
+                    <button type="button" class="${isLockedPre ? 'btn-pill-outline' : 'btn-pill-dark'} btn-sm ${isPre ? 'prebuilt-open-btn' : 'open-pl-btn'}" ${isPre ? `data-prebuilt-id="${row.id}"` : `data-pl-id="${row.id}"`}>${isLockedPre ? `${icons.lock} Unlock` : 'Open →'}</button>
                   </div>
                 </div>
               `;

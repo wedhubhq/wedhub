@@ -267,30 +267,30 @@ a {
 .landing-footer-left {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
+  line-height: 1;
 }
 
-.landing-footer-link {
+.landing-footer-icon-link {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  color: var(--ink-soft);
-  text-decoration: none;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  transition: color 0.16s ease, opacity 0.16s ease;
-}
-
-.landing-footer-link:hover {
+  justify-content: center;
   color: var(--ink);
+  text-decoration: none;
+  opacity: 0.78;
+  transition: opacity 0.16s ease, transform 0.16s ease;
 }
 
-.landing-footer-link svg {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
+.landing-footer-icon-link:hover {
+  opacity: 1;
+  transform: translateY(-1px);
+}
+
+.landing-footer-icon-link svg {
+  width: 14px;
+  height: 14px;
+  display: block;
 }
 
 .landing-footer-right {
@@ -1042,6 +1042,77 @@ a {
   border: none;
   line-height: 0;
   font-size: 0;
+}
+
+.now-playing-host.has-queue {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.np-queue-panel {
+  width: 100%;
+  border-radius: 11px;
+  padding: 14px 16px;
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.86) 0%, rgba(235, 241, 252, 0.8) 100%);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-soft);
+  margin-top: 12px;
+}
+
+.now-playing-host.has-queue .np-queue-panel {
+  margin-top: 0;
+}
+
+.np-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.np-queue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 290px;
+  overflow-y: auto;
+}
+
+.np-queue-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.65);
+  border: 1px solid transparent;
+}
+
+.np-queue-row.is-playing {
+  background: rgba(255, 255, 255, 0.96);
+  border-color: rgba(20, 22, 27, 0.25);
+}
+
+.np-queue-play-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+
+.square-tile.is-locked {
+  filter: grayscale(0.35);
+  opacity: 0.85;
+}
+
+.filter-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 #np-spotify-mount {

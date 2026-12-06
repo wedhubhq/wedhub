@@ -364,20 +364,65 @@ Deno.serve(async (req) => {
       }
     }
 
-    // 3. SOUNDCLOUD oEmbed fallback
+    // 3. SOUNDCLOUD oEmbed + track page duration parser
     if (host === 'soundcloud.com' || host === 'on.soundcloud.com') {
-      const scOembed = await fetch(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(parsed.toString())}`);
-      if (scOembed.ok) {
-        const oe = await scOembed.json();
+      const [scOembedRes, scPageRes] = await Promise.all([
+        fetch(`https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(parsed.toString())}`).catch(() => null),
+        fetch(parsed.toString(), {
+          redirect: 'follow',
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            Accept: 'text/html,application/xhtml+xml'
+          }
+        }).catch(() => null)
+      ]);
+
+      let scTitle: string | null = null;
+      let scArtist: string | null = null;
+      let scThumb: string | null = null;
+      let scDuration: string | null = null;
+
+      if (scOembedRes?.ok) {
+        const oe = await scOembedRes.json().catch(() => ({}));
+        scTitle = oe.title || null;
+        scArtist = oe.author_name || null;
+        scThumb = oe.thumbnail_url || null;
+      }
+
+      if (scPageRes?.ok) {
+        const html = await scPageRes.text().catch(() => '');
+        if (html) {
+          const metaDur =
+            html.match(/<meta[^>]+itemprop=["']duration["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+itemprop=["']duration["']/i);
+          if (metaDur?.[1]) {
+            scDuration = parseIsoDuration(metaDur[1]);
+          }
+          if (!scDuration) {
+            const fullDurMatch = html.match(/"full_duration"\s*:\s*(\d+)/);
+            const durMatch = html.match(/"duration"\s*:\s*(\d+)/);
+            const ms = Number(fullDurMatch?.[1] || durMatch?.[1] || 0);
+            if (ms >= 5000) {
+              scDuration = formatDurationMs(ms);
+            }
+          }
+          if (!scTitle) {
+            const ogTitle = html.match(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i);
+            if (ogTitle?.[1]) scTitle = ogTitle[1];
+          }
+        }
+      }
+
+      if (scTitle || scDuration || scThumb) {
         return new Response(
           JSON.stringify({
             kind: 'single',
             source: 'SoundCloud',
             url: parsed.toString(),
-            title: oe.title || null,
-            artist: oe.author_name || null,
-            duration: null,
-            thumbnailUrl: oe.thumbnail_url || null,
+            title: scTitle,
+            artist: scArtist,
+            duration: scDuration,
+            thumbnailUrl: scThumb,
             era: '2020s',
             genre: ''
           }),

@@ -56,8 +56,54 @@ function loadSpotifyIframeApi() {
 export function mountSpotifyAutoPlayer(spId) {
   const host = document.getElementById('np-spotify-mount');
   activeSpotifyController = null;
+  detachEmbedWindowListener();
   const mountToken = ++activeEmbedMountToken;
   if (!host || !spId) return;
+
+  let hasPlayed = false;
+  let lastEmbedState = null;
+
+  const handleSpotifyPayload = (d) => {
+    if (mountToken !== activeEmbedMountToken || !d || typeof d !== 'object') return;
+    const pos = Number(d.position || 0);
+    const dur = Number(d.duration || 0);
+    const pausedFlag = d.isPaused;
+    if (pausedFlag === false) {
+      hasPlayed = true;
+      lastEmbedState = false;
+      if (store.state.nowPlayingPaused) {
+        store.setNowPlayingPaused(false, { fromEmbed: true });
+      }
+    } else if (pausedFlag === true) {
+      const reachedEnd = dur > 0 && pos >= dur - 500;
+      const endedAndReset = hasPlayed && pos === 0;
+      if (hasPlayed || reachedEnd || endedAndReset || lastEmbedState === false) {
+        hasPlayed = false;
+        lastEmbedState = true;
+        store.setNowPlayingPaused(true, { fromEmbed: true });
+      }
+    }
+  };
+
+  activeWindowMessageHandler = (event) => {
+    if (mountToken !== activeEmbedMountToken) return;
+    if (!String(event.origin || '').includes('spotify.com')) return;
+    let payload = event.data;
+    if (typeof payload === 'string') {
+      try {
+        payload = JSON.parse(payload);
+      } catch {
+        return;
+      }
+    }
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.type === 'playback_update' || payload.payload?.isPaused !== undefined || payload.data?.isPaused !== undefined) {
+      handleSpotifyPayload(payload.payload || payload.data || payload);
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', activeWindowMessageHandler);
+  }
 
   loadSpotifyIframeApi().then((IFrameAPI) => {
     if (mountToken !== activeEmbedMountToken) return;
@@ -68,7 +114,6 @@ export function mountSpotifyAutoPlayer(spId) {
       return;
     }
     stillHost.innerHTML = '';
-    let hasPlayed = false;
     IFrameAPI.createController(
       stillHost,
       { uri: `spotify:track:${spId}`, height: '152' },
@@ -77,23 +122,7 @@ export function mountSpotifyAutoPlayer(spId) {
         activeSpotifyController = EmbedController;
         if (typeof EmbedController.addListener === 'function') {
           EmbedController.addListener('playback_update', (e) => {
-            if (mountToken !== activeEmbedMountToken) return;
-            const d = e?.data;
-            if (!d) return;
-            const pos = Number(d.position || 0);
-            const dur = Number(d.duration || 0);
-            if (d.isPaused === false) {
-              hasPlayed = true;
-              if (store.state.nowPlayingPaused) {
-                store.setNowPlayingPaused(false, { fromEmbed: true });
-              }
-            } else if (d.isPaused === true) {
-              const reachedEnd = dur > 0 && pos >= dur - 450;
-              const endedAndReset = hasPlayed && pos === 0;
-              if (hasPlayed || reachedEnd || endedAndReset) {
-                store.setNowPlayingPaused(true, { fromEmbed: true });
-              }
-            }
+            handleSpotifyPayload(e?.data || e);
           });
         }
         try {
@@ -165,11 +194,27 @@ function resolveNowPlayingTrack(couplePortal = null) {
 }
 
 export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
-  const { nowPlayingTrackId, nowPlayingPlatform, likedTrackIds } = store.state;
+  const {
+    nowPlayingTrackId,
+    nowPlayingPlatform,
+    nowPlayingPaused,
+    nowPlayingQueuePlaylistId,
+    likedTrackIds,
+    prebuiltPlaylists,
+    tracks
+  } = store.state;
   if (!nowPlayingTrackId) return '';
 
   const track = resolveNowPlayingTrack(couplePortal);
   if (!track) return '';
+
+  const queuePl =
+    !couplePortal && nowPlayingQueuePlaylistId
+      ? (prebuiltPlaylists || []).find((p) => p.id === nowPlayingQueuePlaylistId)
+      : null;
+  const queueTracks = queuePl
+    ? (queuePl.trackIds || []).map((tid) => (tracks || []).find((t) => t.id === tid)).filter(Boolean)
+    : [];
 
   const ytUrl = track.youtubeUrl || (track.source === 'YouTube' ? track.url : '');
   const spUrl = track.spotifyUrl || (track.source === 'Spotify' ? track.url : '');
@@ -293,6 +338,43 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
         ${ytUrl ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on YouTube ↗</a>` : ''}
       </div>
     </div>
+    ${
+      queuePl
+        ? `
+      <div class="np-queue-panel" id="np-queue-panel" data-queue-pl="${escapeHtml(queuePl.id)}">
+        <div class="np-queue-header">
+          <div>
+            <div style="font-size:10px;font-weight:800;letter-spacing:0.07em;text-transform:uppercase;color:var(--ink-soft);">HANDCRAFTED PLAYLIST</div>
+            <div style="font-weight:800;font-size:14px;color:var(--ink);margin-top:2px;">${escapeHtml(queuePl.title)}</div>
+          </div>
+          <span class="mini-tag">${queueTracks.length} tracks</span>
+        </div>
+        <div class="np-queue-list" id="np-queue-list">
+          ${
+            queueTracks.length === 0
+              ? `<div style="font-size:12px;color:var(--ink-soft);padding:8px 4px;">No tracks in this playlist yet.</div>`
+              : queueTracks
+                  .map((qt) => {
+                    const isActive = qt.id === nowPlayingTrackId;
+                    const isPlayingRow = isActive && !nowPlayingPaused;
+                    return `
+                      <div class="np-queue-row ${isActive ? 'is-playing' : ''}" data-queue-track-id="${qt.id}">
+                        <button type="button" class="play-circle-btn np-queue-play-btn" data-np-queue-play="${qt.id}" title="${isPlayingRow ? 'Pause' : 'Play'}">
+                          ${isPlayingRow ? icons.pause : icons.play}
+                        </button>
+                        <div style="min-width:0;flex:1;">
+                          <div style="font-weight:700;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(qt.title)}</div>
+                          <div style="font-size:11px;color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(qt.artist)}${qt.duration ? ` · ${escapeHtml(qt.duration)}` : ''}</div>
+                        </div>
+                      </div>
+                    `;
+                  })
+                  .join('')
+          }
+        </div>
+      </div>`
+        : ''
+    }
   `;
 }
 
@@ -380,13 +462,19 @@ export function bindNowPlayingEvents({ couplePortal = null } = {}) {
 
   const panel = document.querySelector('.now-playing-panel');
   if (panel?.dataset.npMode === 'spotify' && panel?.dataset.spId) {
-    detachEmbedWindowListener();
     mountSpotifyAutoPlayer(panel.dataset.spId);
   } else {
     activeEmbedMountToken += 1;
     activeSpotifyController = null;
     bindEmbedPlaybackSync(id);
   }
+
+  document.querySelectorAll('.np-queue-play-btn[data-np-queue-play]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const queueId = document.getElementById('np-queue-panel')?.dataset.queuePl || null;
+      store.togglePlayPauseTrack(btn.dataset.npQueuePlay, { handcraftedPlaylistId: queueId });
+    });
+  });
 
   document.getElementById('close-now-playing')?.addEventListener('click', () => {
     cleanupNowPlayingEmbeds();

@@ -311,7 +311,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       inviteResult = { error: pendingData.mismatchError };
     } else if (pendingData?.pending) {
       const inv = pendingData.pending;
-      if (inv.role === 'wedhub_admin' || inv.role === 'wedhub_team') {
+      if (!profile.needs_onboarding && (inv.role === 'wedhub_admin' || inv.role === 'wedhub_team')) {
         inviteResult = await acceptInviteTokenRpc(inv.token);
         if (inviteResult?.ok) {
           const { data: refreshedProfile } = await supabase
@@ -322,7 +322,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
           if (refreshedProfile) profile = refreshedProfile;
         }
       } else {
-        // Explicit confirmation required for studio invites (especially Individual Pro -> Studio Editor)
+        // Explicit invite acceptance during streamlined onboarding (new users) or confirmation modal (existing users)
         pendingStudioInvite = inv;
       }
     }
@@ -357,7 +357,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     wsId ? supabase.from('clients').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     wsId ? supabase.from('couples').select('*').eq('workspace_id', wsId).order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
     wsId ? supabase.from('usage_history').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
-    wsId ? supabase.from('couple_portals').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
+    wsId ? supabase.rpc('get_workspace_couple_portals') : Promise.resolve({ data: [] }),
     wsId ? supabase.from('studio_members').select('*').eq('workspace_id', wsId).order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
     wsId || isCurator ? supabase.from('invites').select('id, token, invited_email, role, accepted_at, expires_at').order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
     isCurator ? supabase.from('curator_team').select('*').order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),

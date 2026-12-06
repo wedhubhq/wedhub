@@ -378,8 +378,10 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
 
         <div style="display:flex;flex-direction:column;gap:10px;">
           ${Object.values(plans)
+            .filter((p) => !p.hiddenInBilling)
             .map((p) => {
-              const isActive = user.plan === p.id;
+              const isActive =
+                user.plan === p.id || (p.id === 'studio_paid' && user.plan === 'studio_trial');
               return `
             <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:#14161b;background:rgba(255,255,255,0.85);' : ''}">
               <div>
@@ -773,13 +775,18 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
   const render = () => {
     const clients = store.state.clients;
     const events = store.state.taxonomies.events;
+    const limits = store.getLimits();
+    const canTrackClients = limits.clientTracking || store.isCurator();
+    if (!clients.some((c) => c.id === selectedClientId)) {
+      selectedClientId = clients[0]?.id || '';
+    }
     const activeClient = clients.find((c) => c.id === selectedClientId);
     const couples = activeClient?.couples || [];
     if (!couples.some((cp) => cp.id === selectedCoupleId)) {
       selectedCoupleId = couples[0]?.id || '';
     }
 
-    if (selectedClientId && serverHistoryKey !== `${track.id}:${selectedClientId}`) {
+    if (canTrackClients && selectedClientId && serverHistoryKey !== `${track.id}:${selectedClientId}`) {
       loadServerHistory(selectedClientId);
     }
 
@@ -800,7 +807,6 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
       serverHistory && serverHistoryKey === `${track.id}:${selectedClientId}` && serverHistory.days_ago !== null && serverHistory.days_ago !== undefined
         ? serverHistory.days_ago
         : repeatEval?.daysAgo;
-    const limits = store.getLimits();
 
     const ytLink = track.youtubeUrl || (track.source === 'YouTube' ? track.url : '');
     const spLink = track.spotifyUrl || (track.source === 'Spotify' ? track.url : '');
@@ -815,12 +821,29 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
       </div>
 
       ${
-        !loggedEntry
+        !canTrackClients
+          ? `
+        <div class="card-surface" style="text-align:center;padding:24px;margin-bottom:16px;">
+          <div style="font-weight:700;font-size:15px;margin-bottom:6px;">${icons.lock} Client Song Tracking</div>
+          <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);">
+            Upgrade to <strong>Individual (Pro)</strong> or <strong>Studio</strong> to track songs used per client and avoid repeat tracks across films.
+          </p>
+          <button type="button" class="btn-pill-dark btn-sm" id="use-upgrade-btn">Upgrade Plan</button>
+        </div>`
+          : !loggedEntry
           ? clients.length === 0
             ? `
-          <div class="card-surface" style="text-align:center;padding:24px;">
-            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink-soft);">Add a client in <strong>Couple Portal</strong> first so we can log which project uses this track.</p>
-            <button type="button" class="btn-pill-dark btn-sm" id="goto-studio-for-client">Go to Couple Portal</button>
+          <div class="card-surface" style="padding:18px;margin-bottom:14px;">
+            <div style="font-weight:700;font-size:14.5px;margin-bottom:4px;">Add Your First Client</div>
+            <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);">Create a client &amp; couple right here to start logging which project uses this track.</p>
+            <form id="quick-add-client-form" style="display:flex;flex-direction:column;gap:8px;">
+              <input class="field-input" id="quick-client-name" placeholder="Client / Wedding Planner Name" required />
+              <input class="field-input" id="quick-couple-names" placeholder="Couple Names (e.g. Maya &amp; Rohan)" />
+              <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                <button type="submit" class="btn-pill-dark btn-sm">+ Create Client &amp; Continue</button>
+                <button type="button" class="btn-pill-outline btn-sm" id="goto-studio-for-client">Open Client Tracking</button>
+              </div>
+            </form>
           </div>`
             : `
         <form id="use-track-form">
@@ -959,6 +982,29 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
       { wide: true }
     );
 
+    document.getElementById('use-upgrade-btn')?.addEventListener('click', () => {
+      closeModal();
+      openAccountModal('billing');
+    });
+    document.getElementById('quick-add-client-form')?.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const cName = document.getElementById('quick-client-name')?.value?.trim() || '';
+      const cpNames = document.getElementById('quick-couple-names')?.value?.trim() || '';
+      if (!cName) return;
+      const res = store.addClient({ name: cName });
+      if (res?.error || !res?.client) return;
+      selectedClientId = res.client.id;
+      if (cpNames) {
+        const cpRes = store.addCoupleToClient(res.client.id, {
+          names: cpNames,
+          weddingMonth: 'Dec',
+          weddingYear: '2026'
+        });
+        if (cpRes?.couple) selectedCoupleId = cpRes.couple.id;
+      }
+      serverHistoryKey = '';
+      render();
+    });
     document.getElementById('goto-studio-for-client')?.addEventListener('click', () => {
       closeModal();
       store.navigate('couple-portal');
@@ -1618,7 +1664,7 @@ export function openPrebuiltPlaylistModal(playlistId) {
     document.querySelectorAll('.prebuilt-play-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         closeModal();
-        store.openNowPlaying(btn.dataset.trackId);
+        store.openNowPlaying(btn.dataset.trackId, 'auto', { handcraftedPlaylistId: playlistId });
       });
     });
 

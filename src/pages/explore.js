@@ -64,7 +64,7 @@ export function buildExploreFilterOptions(tracks, taxonomies = {}) {
   };
 }
 
-export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = []) {
+export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = [], { titleArtistOnly = false } = {}) {
   return tracks.filter((t) => {
     if (filters.event && !(t.events || []).includes(filters.event)) return false;
     if (filters.feel && !(t.feels || []).includes(filters.feel)) return false;
@@ -79,19 +79,24 @@ export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = [])
     if (filters.lengthBucket && t.lengthBucket !== filters.lengthBucket) return false;
     if (filters.likedOnly && !likedTrackIds.includes(t.id)) return false;
     if (q) {
-      const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-      const hay = `${t.title} ${t.artist} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden}`.toLowerCase();
-      if (!hay.includes(q)) return false;
+      if (titleArtistOnly) {
+        const hay = `${t.title} ${t.artist}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      } else {
+        const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
+        const hay = `${t.title} ${t.artist} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
     }
     return true;
   });
 }
 
-export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt', includeLiked = true } = {}) {
+export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt', includeLiked = true, disabled = false } = {}) {
   const selectBox = (suffix, label, key, vals) => `
     <div>
       <label class="filter-label">${label}</label>
-      <select class="filter-select" id="${idPrefix}-${suffix}">
+      <select class="filter-select" id="${idPrefix}-${suffix}" ${disabled ? 'disabled' : ''}>
         <option value="">All</option>
         ${(vals || [])
           .map((val) => `<option value="${escapeHtml(val)}" ${filters[key] === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
@@ -117,8 +122,8 @@ export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt'
         includeLiked
           ? `
         <div style="display:flex;align-items:flex-end;">
-          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:pointer;padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
-            <input type="checkbox" id="${idPrefix}-liked" ${filters.likedOnly ? 'checked' : ''} />
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:${disabled ? 'not-allowed' : 'pointer'};opacity:${disabled ? '0.55' : '1'};padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
+            <input type="checkbox" id="${idPrefix}-liked" ${filters.likedOnly ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
             Liked Only
           </label>
         </div>`
@@ -131,13 +136,16 @@ export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt'
 export function renderExplorePage() {
   const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, taxonomies, user } = store.state;
   const limits = store.getLimits();
+  const isCurator = store.isCurator();
+  const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !isCurator);
+  const filtersLocked = Boolean(!limits.filtersAccess && !isCurator);
   const activeCount = store.countActiveFilters();
   const q = searchQuery.trim().toLowerCase();
   const focus = user?.weddingFocus || 'western';
   const sessionSeed = getExploreSessionSeed();
 
   const filterOpts = buildExploreFilterOptions(tracks, taxonomies);
-  const filtered = filterExploreTracks(tracks, filters, q, likedTrackIds);
+  const filtered = filterExploreTracks(tracks, filters, q, likedTrackIds, { titleArtistOnly: isFreeSearchOnly });
 
   // Sequence matching Wedding Focus (+ both) first, randomized per session within each bucket
   const sequenced = filtered.slice().sort((a, b) => {
@@ -161,8 +169,8 @@ export function renderExplorePage() {
         </div>
         <div style="display:flex;align-items:center;gap:8px;">
           ${activeCount > 0 || q ? `<button class="btn-pill-outline btn-sm" id="clear-all-filters">Clear</button>` : ''}
-          <button class="${exploreFiltersOpen || activeCount > 0 ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'}" id="toggle-explore-filters">
-            ${icons.filter}
+          <button class="${exploreFiltersOpen || activeCount > 0 ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'}" id="toggle-explore-filters" style="${filtersLocked ? 'opacity:0.72;' : ''}">
+            ${filtersLocked ? icons.lock : icons.filter}
             <span>Filters${activeCount > 0 ? ` (${activeCount})` : ''}</span>
           </button>
         </div>
@@ -173,17 +181,27 @@ export function renderExplorePage() {
           ? `
         <div class="filter-panel">
           ${
-            limits.maxFilters === 1
+            filtersLocked
               ? `
             <div class="alert-banner alert-banner--info" style="margin-bottom:12px;">
               <div>
-                <strong>Individual (Free):</strong> Up to <strong>1 active filter</strong> at once. Upgrade to combine filters.
+                <strong>${icons.lock} Individual (Free):</strong> Explore filters are locked on Free. Upgrade to <strong>Individual (Pro)</strong> or <strong>Studio</strong> to filter by event, mood, genre &amp; tempo.
               </div>
               <button class="btn-pill-dark btn-sm" id="upgrade-filter-btn">Upgrade</button>
             </div>`
               : ''
           }
-          ${renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true })}
+          ${renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true, disabled: filtersLocked })}
+        </div>`
+          : ''
+      }
+
+      ${
+        isFreeSearchOnly && q
+          ? `
+        <div class="alert-banner alert-banner--info" style="margin-bottom:12px;padding:9px 14px;font-size:12.5px;">
+          <div><strong>Free Search:</strong> Matching by Song Title &amp; Artist only. Upgrade to Pro to search tags, events &amp; moods.</div>
+          <button type="button" class="btn-pill-dark btn-sm" id="upgrade-search-btn">Upgrade</button>
         </div>`
           : ''
       }
@@ -211,9 +229,18 @@ export function renderExplorePage() {
                }`
             : `
           <div class="card-surface" style="text-align:center;padding:34px;">
-            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No tracks match those filters</div>
-            <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">Try clearing one of your active filters or search terms.</div>
-            <button class="btn-pill-dark btn-sm" id="empty-clear-filters">Reset Filters</button>
+            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No tracks match</div>
+            <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">
+              ${
+                isFreeSearchOnly && q
+                  ? 'Free plan search matches Song Title &amp; Artist only. Upgrade to Individual (Pro) to search tags, events, moods &amp; metadata.'
+                  : 'Try clearing one of your active filters or search terms.'
+              }
+            </div>
+            <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+              <button class="btn-pill-dark btn-sm" id="empty-clear-filters">Reset Filters</button>
+              ${isFreeSearchOnly && q ? `<button class="btn-pill-outline btn-sm" id="empty-upgrade-search">Upgrade to Pro</button>` : ''}
+            </div>
           </div>`
         }
       </div>
@@ -262,6 +289,12 @@ export function bindExploreEvents() {
     store.clearFilters();
   });
   document.getElementById('upgrade-filter-btn')?.addEventListener('click', () => {
+    openAccountModal('billing');
+  });
+  document.getElementById('upgrade-search-btn')?.addEventListener('click', () => {
+    openAccountModal('billing');
+  });
+  document.getElementById('empty-upgrade-search')?.addEventListener('click', () => {
     openAccountModal('billing');
   });
 
