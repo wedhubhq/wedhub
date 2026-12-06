@@ -38,6 +38,7 @@ end;
 $$;
 
 -- Backfill any existing portal rows missing a retrievable 4-digit PIN (e.g. null, empty, or scrubbed '****')
+alter table public.couple_portals disable trigger trg_guard_couple_portal_update;
 do $$
 declare
   r record;
@@ -59,6 +60,7 @@ begin
   end loop;
 end;
 $$;
+alter table public.couple_portals enable trigger trg_guard_couple_portal_update;
 
 -- Restrict direct SELECT on couple_portals (which includes pin) to authenticated Studio Managers, Workspace Owners, or WedHub Admins.
 -- Anonymous users remain blocked; Studio Editors fetch portals safely with masked PIN ('****') via get_workspace_couple_portals().
