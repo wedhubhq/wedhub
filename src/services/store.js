@@ -195,6 +195,8 @@ function defaultState() {
 class WedHubStore {
   constructor() {
     this.state = this.load();
+    this.globalSiteConfig = null;
+    this.globalTaxonomies = null;
     this.listeners = new Set();
     this.session = null;
     this.userId = null;
@@ -252,11 +254,7 @@ class WedHubStore {
             await this.hydrateFromSupabase(session);
           }
         } else if (event === 'SIGNED_OUT') {
-          this.session = null;
-          this.userId = null;
-          this.workspaceId = null;
-          this.state = defaultState();
-          this.notify({ playerChanged: true });
+          this.resetToPublicLanding({ refreshConfig: false });
         }
       });
     }
@@ -264,6 +262,8 @@ class WedHubStore {
     try {
       const cfg = await fetchGlobalConfig();
       if (cfg) {
+        this.globalSiteConfig = cfg.siteConfig;
+        this.globalTaxonomies = cfg.taxonomies;
         this.state.siteConfig = cfg.siteConfig;
         this.state.taxonomies = cfg.taxonomies;
         this.notify();
@@ -405,6 +405,12 @@ class WedHubStore {
             ? 'home'
             : this.state.currentRoute;
 
+        if (bundle.config?.siteConfig) {
+          this.globalSiteConfig = bundle.config.siteConfig;
+        }
+        if (bundle.config?.taxonomies) {
+          this.globalTaxonomies = bundle.config.taxonomies;
+        }
         this.state = {
           ...this.state,
           isAuthenticated: true,
@@ -510,13 +516,8 @@ class WedHubStore {
     } else {
       this.toast('Local session cleared.');
     }
-    localStorage.removeItem(STORAGE_KEY);
     supabase.auth.signOut().catch(() => {});
-    this.session = null;
-    this.userId = null;
-    this.workspaceId = null;
-    this.state = defaultState();
-    this.notify({ playerChanged: true });
+    this.resetToPublicLanding();
     return { ok: true };
   }
 
@@ -790,15 +791,52 @@ class WedHubStore {
     return { ok: true };
   }
 
-  signOut() {
-    supabase.auth.signOut().catch(() => {});
+  resetToPublicLanding({ refreshConfig = true } = {}) {
+    const keepCoupleSlug = this.state?.currentRoute === 'couple-view' ? this.state.activeCoupleSlug : '';
+    const preservedSiteConfig = this.globalSiteConfig
+      ? { ...DEFAULT_SITE_CONFIG, ...this.globalSiteConfig }
+      : { ...DEFAULT_SITE_CONFIG, ...(this.state?.siteConfig || {}) };
+    const preservedTaxonomies = this.globalTaxonomies
+      ? JSON.parse(JSON.stringify(this.globalTaxonomies))
+      : JSON.parse(JSON.stringify(this.state?.taxonomies || DEFAULT_TAXONOMIES));
+
     this.session = null;
     this.userId = null;
     this.workspaceId = null;
+    this.activeCouplePins = {};
     this.setPendingInviteToken('');
     localStorage.removeItem(STORAGE_KEY);
-    this.state = defaultState();
+    this.state = {
+      ...defaultState(),
+      currentRoute: keepCoupleSlug ? 'couple-view' : 'landing',
+      activeCoupleSlug: keepCoupleSlug,
+      siteConfig: preservedSiteConfig,
+      taxonomies: preservedTaxonomies
+    };
+    if (typeof window !== 'undefined' && !keepCoupleSlug) {
+      if (window.location.pathname !== '/' || window.location.search || window.location.hash) {
+        window.history.replaceState({}, '', '/');
+      }
+    }
     this.notify({ playerChanged: true });
+
+    if (refreshConfig) {
+      fetchGlobalConfig()
+        .then((cfg) => {
+          if (!cfg || this.userId) return;
+          this.globalSiteConfig = cfg.siteConfig;
+          this.globalTaxonomies = cfg.taxonomies;
+          this.state.siteConfig = cfg.siteConfig;
+          this.state.taxonomies = cfg.taxonomies;
+          this.notify();
+        })
+        .catch(() => {});
+    }
+  }
+
+  signOut() {
+    supabase.auth.signOut().catch(() => {});
+    this.resetToPublicLanding({ refreshConfig: true });
   }
 
   dismissPendingInvite() {
@@ -2598,6 +2636,7 @@ class WedHubStore {
   updateSiteConfig(patch) {
     if (!this.isWedHubAdmin()) return;
     this.state.siteConfig = { ...this.state.siteConfig, ...patch };
+    this.globalSiteConfig = { ...this.state.siteConfig };
     this.notify();
     this.toast('Site settings saved & applied live.');
     if (this.userId) {
@@ -2609,6 +2648,7 @@ class WedHubStore {
             return;
           }
           this.state.siteConfig.customLogoUrl = uploaded || '';
+          this.globalSiteConfig = { ...this.state.siteConfig };
           this.notify();
         }
         if (this.state.siteConfig.faviconUrl?.startsWith('data:')) {
@@ -2618,6 +2658,7 @@ class WedHubStore {
             return;
           }
           this.state.siteConfig.faviconUrl = uploadedFav ? `${uploadedFav}?v=${Date.now()}` : '';
+          this.globalSiteConfig = { ...this.state.siteConfig };
           this.notify();
         }
         await upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies);

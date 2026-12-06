@@ -6,10 +6,13 @@ export const FONT_OPTIONS = [
   { id: "Georgia, 'Times New Roman', serif", label: 'Editorial Serif' }
 ];
 
+export const SEO_LANDING_TITLE = 'WedHub: Music discovery platform for wedding filmmakers';
+export const SEO_LANDING_DESCRIPTION =
+  'Discover curated wedding music across Spotify, SoundCloud and YouTube. Build studio playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
+
 export const DEFAULT_SITE_CONFIG = {
-  tagline: 'helping wedding filmmakers tell better stories',
-  landingBrief:
-    'Curated wedding music across Spotify, SoundCloud & YouTube — organize studio playlists, keep track of songs used per client, and collaborate with couples via PIN-protected portals.',
+  tagline: 'Music discovery platform for wedding filmmakers',
+  landingBrief: SEO_LANDING_DESCRIPTION,
   featureChips: [
     'Curated Wedding Tracks',
     'Client Track History',

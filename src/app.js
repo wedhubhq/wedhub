@@ -24,6 +24,7 @@ import { bindOnboardingEvents, renderOnboardingPage } from './pages/onboarding.j
 import { bindPlaylistsEvents, renderPlaylistsPage } from './pages/playlists.js';
 import { bindSiteSettingsEvents, renderSiteSettingsPage } from './pages/siteSettings.js';
 import { bindStudioEvents, renderStudioPage } from './pages/studio.js';
+import { SEO_LANDING_DESCRIPTION, SEO_LANDING_TITLE } from './data/seed.js';
 import { store } from './services/store.js';
 import { renderUserAvatar } from './utils/avatars.js';
 import { brandLogo, icons } from './utils/icons.js';
@@ -369,8 +370,18 @@ function applySiteTheme() {
   if (cfg.fontFamily) {
     document.documentElement.style.setProperty('--font-sans', cfg.fontFamily);
   }
-  if (document.title !== 'WedHub') {
-    document.title = 'WedHub';
+  const isLoggedInWorkspace = Boolean(
+    store.state.isAuthenticated &&
+    store.state.currentRoute !== 'landing' &&
+    store.state.currentRoute !== 'couple-view'
+  );
+  const targetTitle = isLoggedInWorkspace ? 'WedHub' : SEO_LANDING_TITLE;
+  if (document.title !== targetTitle) {
+    document.title = targetTitle;
+  }
+  const descMeta = document.querySelector('meta[name="description"]');
+  if (descMeta && descMeta.getAttribute('content') !== SEO_LANDING_DESCRIPTION) {
+    descMeta.setAttribute('content', SEO_LANDING_DESCRIPTION);
   }
   const fav = document.getElementById('app-favicon');
   if (fav) {
