@@ -17,6 +17,7 @@ import {
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
 import { isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
+  BUILTIN_TAX_KEY_MAP,
   acceptInviteTokenRpc,
   adminListFeedbackRpc,
   adminListUsersRpc,
@@ -25,6 +26,7 @@ import {
   completeOnboardingRpc,
   dbToTrack,
   deleteBetaCouponRpc,
+  deleteFilterSectionDb,
   fetchBetaCouponStatsRpc,
   fetchCouplePortalCatalogRpc,
   fetchGlobalConfig,
@@ -34,6 +36,7 @@ import {
   getTrackHistoryRpc,
   isUuid,
   mutatePublicCoupleRpc,
+  normalizeFilterSections,
   redeemCouponRpc,
   submitFeedbackRpc,
   toggleBetaCouponRpc,
@@ -41,6 +44,7 @@ import {
   unlockPublicCoupleRpc,
   uploadThumbnailDataUrl,
   upsertBetaCouponRpc,
+  upsertFilterSectionDb,
   upsertGlobalConfig
 } from './supabaseSync.js';
 
@@ -95,6 +99,7 @@ function randomShortSuffix() {
 }
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
+const COUPLE_PIN_SESSION_KEY = 'wedhub_couple_pin_session';
 
 async function readEdgeError(error, data, fallback = 'Edge function error.') {
   if (data?.error) return data.error;
@@ -166,6 +171,7 @@ function defaultState() {
     selectedPlaylistId: null,
     siteConfig: { ...DEFAULT_SITE_CONFIG },
     taxonomies: JSON.parse(JSON.stringify(DEFAULT_TAXONOMIES)),
+    filterSections: normalizeFilterSections([], DEFAULT_TAXONOMIES),
     user: {
       name: '',
       email: '',
@@ -200,11 +206,14 @@ class WedHubStore {
     this.state = this.load();
     this.globalSiteConfig = null;
     this.globalTaxonomies = null;
+    this.globalFilterSections = null;
     this.listeners = new Set();
     this.session = null;
     this.userId = null;
     this.workspaceId = null;
-    this.activeCouplePins = {};
+    this.activeCouplePins = this.loadSessionCouplePins();
+    this._lastCoupleRefreshAt = 0;
+    this._refreshingCouplePromise = null;
     this.pendingInviteToken =
       (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('wedhub_pending_invite_token')) ||
       (typeof localStorage !== 'undefined' && localStorage.getItem('wedhub_pending_invite_token')) ||
@@ -212,6 +221,50 @@ class WedHubStore {
     this._authBound = false;
     this._hydratingPromise = null;
     this.authReady = !isSupabaseConfigured;
+  }
+
+  loadSessionCouplePins() {
+    try {
+      if (typeof sessionStorage === 'undefined') return {};
+      const raw = sessionStorage.getItem(COUPLE_PIN_SESSION_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  getSavedCouplePin(slug) {
+    const clean = String(slug || '').trim();
+    if (!clean) return '';
+    const map = this.loadSessionCouplePins();
+    return String(map[clean] || this.activeCouplePins?.[clean] || '').trim();
+  }
+
+  setSavedCouplePin(slug, pin) {
+    const clean = String(slug || '').trim();
+    if (!clean) return;
+    const cleanPin = String(pin || '').trim();
+    const map = this.loadSessionCouplePins();
+    if (cleanPin) {
+      map[clean] = cleanPin;
+      this.activeCouplePins[clean] = cleanPin;
+    } else {
+      delete map[clean];
+      delete this.activeCouplePins[clean];
+    }
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        if (Object.keys(map).length > 0) {
+          sessionStorage.setItem(COUPLE_PIN_SESSION_KEY, JSON.stringify(map));
+        } else {
+          sessionStorage.removeItem(COUPLE_PIN_SESSION_KEY);
+        }
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
   }
 
   setPendingInviteToken(token) {
@@ -268,16 +321,14 @@ class WedHubStore {
       if (cfg) {
         this.globalSiteConfig = cfg.siteConfig;
         this.globalTaxonomies = cfg.taxonomies;
+        this.globalFilterSections = cfg.filterSections;
         this.state.siteConfig = cfg.siteConfig;
         this.state.taxonomies = cfg.taxonomies;
+        this.state.filterSections = cfg.filterSections;
         this.notify();
       }
     } catch {
       // Optional on cold offline start
-    }
-
-    if (this.state.currentRoute === 'couple-view' && this.state.activeCoupleSlug) {
-      await this.loadPublicCouplePortal(this.state.activeCoupleSlug);
     }
 
     try {
@@ -311,6 +362,10 @@ class WedHubStore {
       this.authReady = true;
       this.notify();
     }
+
+    if (this.state.currentRoute === 'couple-view' && this.state.activeCoupleSlug) {
+      await this.loadPublicCouplePortal(this.state.activeCoupleSlug);
+    }
   }
 
   async loadPublicCouplePortal(slug) {
@@ -320,6 +375,28 @@ class WedHubStore {
     this.state.couplePortalNotFoundSlug = '';
     this.notify();
     try {
+      const portalFromSession = this.userId
+        ? this.state.couplePortals.find((p) => p.slug === cleanSlug)
+        : null;
+      const savedPin =
+        this.getSavedCouplePin(cleanSlug) ||
+        (portalFromSession?.pin && portalFromSession.pin !== '****' ? String(portalFromSession.pin).trim() : '');
+
+      if (savedPin) {
+        const autoUnlock = await this.unlockCouplePortal(cleanSlug, savedPin, { fromSessionRestore: true });
+        if (autoUnlock?.ok) {
+          this.state.couplePortalLoading = false;
+          this.state.couplePortalNotFoundSlug = '';
+          this.notify();
+          return;
+        }
+        // Only clear saved PIN if server rejected the PIN; preserve header fallback cleanly
+        if (autoUnlock?.error && /incorrect|locked|not found/i.test(autoUnlock.error)) {
+          this.setSavedCouplePin(cleanSlug, '');
+          this.state.unlockedCoupleSlugs = this.state.unlockedCoupleSlugs.filter((s) => s !== cleanSlug);
+        }
+      }
+
       const header = await fetchPublicCoupleHeader(cleanSlug);
       this.state.couplePortalLoading = false;
       if (!header) {
@@ -367,6 +444,57 @@ class WedHubStore {
       this.state.couplePortalNotFoundSlug = cleanSlug;
       this.notify();
     }
+  }
+
+  async refreshActiveCouplePortal({ force = false } = {}) {
+    if (this.state.currentRoute !== 'couple-view') return false;
+    const slug = String(this.state.activeCoupleSlug || '').trim();
+    if (!slug || !this.state.unlockedCoupleSlugs.includes(slug)) return false;
+    const now = Date.now();
+    if (!force && now - this._lastCoupleRefreshAt < 2000) return false;
+    if (this._refreshingCouplePromise) return this._refreshingCouplePromise;
+
+    this._lastCoupleRefreshAt = now;
+    this._refreshingCouplePromise = (async () => {
+      try {
+        const portalObj = this.state.couplePortals.find((p) => p.slug === slug);
+        const pin =
+          this.getSavedCouplePin(slug) ||
+          (portalObj?.pin && portalObj.pin !== '****' ? String(portalObj.pin).trim() : '');
+        if (pin) {
+          const res = await this.unlockCouplePortal(slug, pin, { silentRefresh: true });
+          if (res?.ok) return true;
+        }
+        const cfg = await fetchGlobalConfig();
+        if (cfg) {
+          this.globalTaxonomies = cfg.taxonomies;
+          this.globalFilterSections = cfg.filterSections;
+          this.state.taxonomies = cfg.taxonomies;
+          this.state.filterSections = cfg.filterSections;
+        }
+        if (this.userId) {
+          const [tracksRes, portalsRes] = await Promise.all([
+            supabase.from('tracks').select('*').order('created_at', { ascending: false }),
+            this.workspaceId ? supabase.rpc('get_workspace_couple_portals') : Promise.resolve({ data: [] })
+          ]);
+          if (Array.isArray(tracksRes?.data)) {
+            this.state.tracks = tracksRes.data.map(dbToTrack);
+          }
+          if (Array.isArray(portalsRes?.data)) {
+            const { dbToPortal } = await import('./supabaseSync.js');
+            this.state.couplePortals = portalsRes.data.map((p) => dbToPortal(p, this.state.clients));
+          }
+          this.notify();
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        this._refreshingCouplePromise = null;
+      }
+    })();
+    return this._refreshingCouplePromise;
   }
 
   async hydrateFromSupabase(session) {
@@ -418,6 +546,10 @@ class WedHubStore {
         if (bundle.config?.taxonomies) {
           this.globalTaxonomies = bundle.config.taxonomies;
         }
+        if (bundle.config?.filterSections) {
+          this.globalFilterSections = bundle.config.filterSections;
+        }
+        const nextTax = bundle.config?.taxonomies || this.state.taxonomies;
         this.state = {
           ...this.state,
           isAuthenticated: true,
@@ -426,7 +558,10 @@ class WedHubStore {
           currentRoute: targetRoute,
           user: bundle.profile,
           siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
-          taxonomies: bundle.config?.taxonomies || this.state.taxonomies,
+          taxonomies: nextTax,
+          filterSections:
+            bundle.config?.filterSections ||
+            normalizeFilterSections(this.state.filterSections || [], nextTax),
           tracks: bundle.tracks,
           prebuiltPlaylists: bundle.prebuiltPlaylists,
           playlists: bundle.playlists,
@@ -443,7 +578,7 @@ class WedHubStore {
         }
 
         this.notify({ playerChanged: true });
-        if (!effectiveNeedsOnboarding) {
+        if (!effectiveNeedsOnboarding && this.state.currentRoute !== 'couple-view') {
           this.toast(`Welcome back, ${this.state.user.name}!`);
         }
         return true;
@@ -464,16 +599,20 @@ class WedHubStore {
       if (!raw) return defaultState();
       const parsed = JSON.parse(raw);
       const restoredRoute = parsed.currentRoute === 'couple-view' ? 'landing' : parsed.currentRoute;
+      const mergedTax = { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) };
       return {
         ...defaultState(),
         ...parsed,
         currentRoute: restoredRoute || 'landing',
         activeCoupleSlug: parsed.currentRoute === 'couple-view' ? '' : parsed.activeCoupleSlug || '',
         couplePortals: [],
+        unlockedCoupleSlugs: [],
         couplePortalLoading: false,
         couplePortalNotFoundSlug: '',
+        tracks: parsed.isAuthenticated && Array.isArray(parsed.tracks) ? parsed.tracks : [],
         siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
-        taxonomies: { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) },
+        taxonomies: mergedTax,
+        filterSections: normalizeFilterSections(parsed.filterSections || [], mergedTax),
         filters: { ...emptyFilters(), ...(parsed.filters || {}) }
       };
     } catch {
@@ -483,7 +622,15 @@ class WedHubStore {
 
   save() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      const stateToPersist = {
+        ...this.state,
+        couplePortals: [],
+        unlockedCoupleSlugs: [],
+        couplePortalLoading: false,
+        couplePortalNotFoundSlug: '',
+        tracks: this.state.isAuthenticated ? this.state.tracks : []
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
     } catch {
       // Ignore storage quota errors
     }
@@ -567,11 +714,14 @@ class WedHubStore {
   }
 
   isCurator() {
-    return this.state.user.role === 'wedhub_admin' || this.state.user.role === 'wedhub_team';
+    return Boolean(
+      this.state.isAuthenticated &&
+      (this.state.user?.role === 'wedhub_admin' || this.state.user?.role === 'wedhub_team')
+    );
   }
 
   isWedHubAdmin() {
-    return this.state.user.role === 'wedhub_admin';
+    return Boolean(this.state.isAuthenticated && this.state.user?.role === 'wedhub_admin');
   }
 
   navigate(route, opts = {}) {
@@ -664,8 +814,21 @@ class WedHubStore {
     this.notify();
   }
 
-  countActiveFilters(filters = this.state.filters) {
-    return Object.entries(filters).filter(([, val]) => Boolean(val)).length;
+  getFilterSections(contentType = 'music', { visibleOnly = false } = {}) {
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    return sections.filter((s) => s.contentType === cleanType && (!visibleOnly || s.isVisible));
+  }
+
+  getVisibleFilterKeySet(contentType = 'music') {
+    return new Set(this.getFilterSections(contentType, { visibleOnly: true }).map((s) => s.key));
+  }
+
+  countActiveFilters(filters = this.state.filters, contentType = this.state.exploreContentType) {
+    const visibleKeys = this.getVisibleFilterKeySet(contentType);
+    return Object.entries(filters || {}).filter(
+      ([k, val]) => Boolean(val) && (k === 'likedOnly' || visibleKeys.has(k))
+    ).length;
   }
 
   setFilter(key, value) {
@@ -814,19 +977,26 @@ class WedHubStore {
     const preservedTaxonomies = this.globalTaxonomies
       ? JSON.parse(JSON.stringify(this.globalTaxonomies))
       : JSON.parse(JSON.stringify(this.state?.taxonomies || DEFAULT_TAXONOMIES));
+    const preservedFilterSections = this.globalFilterSections
+      ? JSON.parse(JSON.stringify(this.globalFilterSections))
+      : normalizeFilterSections(this.state?.filterSections || [], preservedTaxonomies);
 
     this.session = null;
     this.userId = null;
     this.workspaceId = null;
-    this.activeCouplePins = {};
+    this.activeCouplePins = keepCoupleSlug ? this.loadSessionCouplePins() : {};
     this.setPendingInviteToken('');
     localStorage.removeItem(STORAGE_KEY);
+    if (!keepCoupleSlug && typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(COUPLE_PIN_SESSION_KEY);
+    }
     this.state = {
       ...defaultState(),
       currentRoute: keepCoupleSlug ? 'couple-view' : 'landing',
       activeCoupleSlug: keepCoupleSlug,
       siteConfig: preservedSiteConfig,
-      taxonomies: preservedTaxonomies
+      taxonomies: preservedTaxonomies,
+      filterSections: preservedFilterSections
     };
     if (typeof window !== 'undefined' && !keepCoupleSlug) {
       if (window.location.pathname !== '/' || window.location.search || window.location.hash) {
@@ -841,8 +1011,10 @@ class WedHubStore {
           if (!cfg || this.userId) return;
           this.globalSiteConfig = cfg.siteConfig;
           this.globalTaxonomies = cfg.taxonomies;
+          this.globalFilterSections = cfg.filterSections;
           this.state.siteConfig = cfg.siteConfig;
           this.state.taxonomies = cfg.taxonomies;
+          this.state.filterSections = cfg.filterSections;
           this.notify();
         })
         .catch(() => {});
@@ -1992,7 +2164,7 @@ class WedHubStore {
 
     this.state.couplePortals = this.state.couplePortals.filter((p) => p.id !== portal.id);
     this.state.unlockedCoupleSlugs = this.state.unlockedCoupleSlugs.filter((s) => s !== portal.slug);
-    delete this.activeCouplePins[portal.slug];
+    this.setSavedCouplePin(portal.slug, '');
     if (this.state.activeCoupleSlug === portal.slug) {
       this.state.activeCoupleSlug = '';
     }
@@ -2001,27 +2173,28 @@ class WedHubStore {
     return { ok: true };
   }
 
-  async unlockCouplePortal(slug, pinAttempt) {
-    const cleanPin = pinAttempt.trim();
-    const portal = this.state.couplePortals.find((p) => p.slug === slug);
-    if (this.userId && portal && portal.pin && portal.pin !== '****' && portal.pin === cleanPin) {
-      if (!this.state.unlockedCoupleSlugs.includes(slug)) {
-        this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, slug];
-      }
-      this.activeCouplePins[slug] = cleanPin;
-      this.notify();
-      return { ok: true };
+  async unlockCouplePortal(slug, pinAttempt, { fromSessionRestore = false, silentRefresh = false } = {}) {
+    const cleanSlug = String(slug || '').trim();
+    const cleanPin = String(pinAttempt || '').trim();
+    if (!cleanSlug || !cleanPin) {
+      return { ok: false, error: 'PIN is required.' };
     }
 
     try {
-      let res = await fetchCouplePortalCatalogRpc(slug, cleanPin);
+      let res = await fetchCouplePortalCatalogRpc(cleanSlug, cleanPin);
       if (!res?.ok && !res?.locked && !res?.error?.includes('Incorrect')) {
-        res = await unlockPublicCoupleRpc(slug, cleanPin);
+        res = await unlockPublicCoupleRpc(cleanSlug, cleanPin);
       }
       if (res?.ok && res.portal) {
-        this.activeCouplePins[slug] = cleanPin;
-        if (Array.isArray(res.tracks) && res.tracks.length > 0) {
-          this.state.tracks = res.tracks.map(dbToTrack);
+        this.setSavedCouplePin(cleanSlug, cleanPin);
+        if (Array.isArray(res.tracks)) {
+          const freshMusicTracks = res.tracks.map(dbToTrack);
+          if (this.userId) {
+            const sfxTracks = (this.state.tracks || []).filter((t) => t.contentType === 'sfx');
+            this.state.tracks = [...freshMusicTracks, ...sfxTracks];
+          } else {
+            this.state.tracks = freshMusicTracks;
+          }
         }
         if (res.taxonomies && typeof res.taxonomies === 'object') {
           this.state.taxonomies = { ...this.state.taxonomies, ...res.taxonomies };
@@ -2032,16 +2205,38 @@ class WedHubStore {
         if (Array.isArray(res.feels) && res.feels.length > 0) {
           this.state.taxonomies.feels = res.feels;
         }
-        const exists = this.state.couplePortals.some((p) => p.slug === slug);
+        if (Array.isArray(res.filterSections) && res.filterSections.length > 0) {
+          const existingSfx = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies).filter(
+            (s) => s.contentType === 'sfx'
+          );
+          this.state.filterSections = normalizeFilterSections(
+            [...res.filterSections, ...existingSfx],
+            this.state.taxonomies
+          );
+        }
+        const exists = this.state.couplePortals.some((p) => p.slug === cleanSlug);
         this.state.couplePortals = exists
-          ? this.state.couplePortals.map((p) => (p.slug === slug ? { ...res.portal, pin: cleanPin } : p))
+          ? this.state.couplePortals.map((p) => (p.slug === cleanSlug ? { ...res.portal, pin: cleanPin } : p))
           : [{ ...res.portal, pin: cleanPin }, ...this.state.couplePortals];
-        if (!this.state.unlockedCoupleSlugs.includes(slug)) {
-          this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, slug];
+        if (!this.state.unlockedCoupleSlugs.includes(cleanSlug)) {
+          this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, cleanSlug];
         }
         this.notify();
         return { ok: true };
       }
+
+      // If a logged-in workspace member opened their own portal whose pin_hash differed locally,
+      // avoid breaking if PIN matches workspace row while still not faking unauthenticated access.
+      const portal = this.state.couplePortals.find((p) => p.slug === cleanSlug);
+      if (this.userId && portal && portal.pin && portal.pin !== '****' && portal.pin === cleanPin && !fromSessionRestore && !silentRefresh) {
+        this.setSavedCouplePin(cleanSlug, cleanPin);
+        if (!this.state.unlockedCoupleSlugs.includes(cleanSlug)) {
+          this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, cleanSlug];
+        }
+        this.notify();
+        return { ok: true };
+      }
+
       return { ok: false, locked: Boolean(res?.locked), error: res?.error || 'Incorrect PIN.' };
     } catch {
       return { ok: false, error: 'Could not reach portal verification service.' };
@@ -2125,8 +2320,11 @@ class WedHubStore {
           })
           .eq('id', updatedPortal.id)
       );
-    } else if (this.activeCouplePins[slug]) {
-      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'respond_proposed', { trackId, status }).catch(() => {});
+    } else {
+      const savedPin = this.getSavedCouplePin(slug);
+      if (savedPin) {
+        mutatePublicCoupleRpc(slug, savedPin, 'respond_proposed', { trackId, status }).catch(() => {});
+      }
     }
   }
 
@@ -2168,8 +2366,11 @@ class WedHubStore {
           })
           .eq('id', updatedPortal.id)
       );
-    } else if (this.activeCouplePins[slug]) {
-      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'toggle_wishlist', { trackId, note: cleanNote }).catch(() => {});
+    } else {
+      const savedPin = this.getSavedCouplePin(slug);
+      if (savedPin) {
+        mutatePublicCoupleRpc(slug, savedPin, 'toggle_wishlist', { trackId, note: cleanNote }).catch(() => {});
+      }
     }
   }
 
@@ -2201,8 +2402,11 @@ class WedHubStore {
       this.persist((sb) =>
         sb.from('couple_portals').update({ custom_links: updatedPortal.customLinks }).eq('id', updatedPortal.id)
       );
-    } else if (this.activeCouplePins[slug]) {
-      mutatePublicCoupleRpc(slug, this.activeCouplePins[slug], 'add_custom_link', newItem).catch(() => {});
+    } else {
+      const savedPin = this.getSavedCouplePin(slug);
+      if (savedPin) {
+        mutatePublicCoupleRpc(slug, savedPin, 'add_custom_link', newItem).catch(() => {});
+      }
     }
   }
 
@@ -2283,6 +2487,10 @@ class WedHubStore {
         : 'both',
       contentType: isSfx ? 'sfx' : 'music',
       sfxCategory: isSfx ? String(trackData.sfxCategory || SFX_CATEGORIES[0] || '').trim() : '',
+      customFilters:
+        trackData.customFilters && typeof trackData.customFilters === 'object'
+          ? { ...trackData.customFilters }
+          : {},
       hiddenTags: Array.isArray(trackData.hiddenTags)
         ? trackData.hiddenTags.map((s) => String(s).trim()).filter(Boolean)
         : String(trackData.hiddenTags || '')
@@ -2491,6 +2699,300 @@ class WedHubStore {
     this.persist((sb) => sb.from('prebuilt_playlists').delete().eq('id', playlistId));
   }
 
+  _syncMusicEventFilterSection() {
+    const eventNames = (this.state.taxonomies.events || []).map((e) => e.id).filter(Boolean);
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    let updatedSec = null;
+    this.state.filterSections = sections.map((sec) => {
+      if (sec.contentType === 'music' && sec.key === 'event') {
+        updatedSec = { ...sec, options: eventNames };
+        return updatedSec;
+      }
+      return sec;
+    });
+    this.globalFilterSections = JSON.parse(JSON.stringify(this.state.filterSections));
+    return updatedSec;
+  }
+
+  _updateSectionOptionsAndSync(contentType, key, nextOptions, { oldVal = null, newVal = null } = {}) {
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    let targetSec = null;
+    this.state.filterSections = sections.map((sec) => {
+      if (sec.contentType === cleanType && sec.key === key) {
+        targetSec = { ...sec, options: [...nextOptions] };
+        return targetSec;
+      }
+      return sec;
+    });
+    if (!targetSec) return null;
+
+    // Sync built-in taxonomies for backwards compatibility
+    const taxKey = BUILTIN_TAX_KEY_MAP[cleanType]?.[key];
+    if (taxKey && taxKey !== 'events') {
+      if (!(cleanType === 'sfx' && key === 'source' && sections.some((m) => m.contentType === 'music' && m.key === 'source'))) {
+        this.state.taxonomies = {
+          ...this.state.taxonomies,
+          [taxKey]: [...nextOptions]
+        };
+      }
+    }
+
+    // Rename value on existing tracks when editing an option label
+    const affectedTracks = [];
+    if (oldVal && newVal && oldVal !== newVal) {
+      const arrayPropMap = { feel: 'feels', videoType: 'videoTypes' };
+      const scalarPropMap = {
+        genre: 'genre',
+        culture: 'culture',
+        language: 'language',
+        pace: 'pace',
+        era: 'era',
+        vocalType: 'vocalType',
+        lengthBucket: 'lengthBucket',
+        source: 'source',
+        sfxCategory: 'sfxCategory'
+      };
+      this.state.tracks = this.state.tracks.map((t) => {
+        const tType = t.contentType === 'sfx' ? 'sfx' : 'music';
+        if (tType !== cleanType) return t;
+        let changed = false;
+        let nextTrack = t;
+        if (!targetSec.isBuiltin) {
+          const cf = { ...(t.customFilters || {}) };
+          if (cf[key] === oldVal) {
+            cf[key] = newVal;
+            nextTrack = { ...nextTrack, customFilters: cf };
+            changed = true;
+          }
+        } else if (arrayPropMap[key]) {
+          const prop = arrayPropMap[key];
+          if (Array.isArray(t[prop]) && t[prop].includes(oldVal)) {
+            nextTrack = {
+              ...nextTrack,
+              [prop]: Array.from(new Set(t[prop].map((v) => (v === oldVal ? newVal : v))))
+            };
+            changed = true;
+          }
+        } else if (scalarPropMap[key]) {
+          const prop = scalarPropMap[key];
+          if (t[prop] === oldVal) {
+            nextTrack = { ...nextTrack, [prop]: newVal };
+            changed = true;
+          }
+        }
+        if (changed) affectedTracks.push(nextTrack);
+        return nextTrack;
+      });
+    }
+
+    this.globalTaxonomies = JSON.parse(JSON.stringify(this.state.taxonomies));
+    this.globalFilterSections = JSON.parse(JSON.stringify(this.state.filterSections));
+    this.notify();
+    this.persist(() => upsertFilterSectionDb(targetSec));
+    if (taxKey && taxKey !== 'events') {
+      this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    }
+    if (affectedTracks.length && this.userId) {
+      affectedTracks.forEach((tr) => {
+        this.persist((sb) => sb.from('tracks').update(trackToDb(tr)).eq('id', tr.id));
+      });
+    }
+    return targetSec;
+  }
+
+  renameFilterSection(contentType, key, newLabel) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanLabel = String(newLabel || '').trim();
+    if (!cleanLabel) return { error: 'Filter label cannot be empty.' };
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    let updatedSec = null;
+    this.state.filterSections = sections.map((sec) => {
+      if (sec.contentType === cleanType && sec.key === key) {
+        updatedSec = { ...sec, label: cleanLabel };
+        return updatedSec;
+      }
+      return sec;
+    });
+    if (!updatedSec) return { error: 'Filter section not found.' };
+    this.globalFilterSections = JSON.parse(JSON.stringify(this.state.filterSections));
+    this.notify();
+    this.toast(`Renamed filter section to "${cleanLabel}".`);
+    this.persist(() => upsertFilterSectionDb(updatedSec));
+    return { ok: true };
+  }
+
+  toggleFilterSectionVisibility(contentType, key) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    let updatedSec = null;
+    this.state.filterSections = sections.map((sec) => {
+      if (sec.contentType === cleanType && sec.key === key) {
+        updatedSec = { ...sec, isVisible: !sec.isVisible };
+        return updatedSec;
+      }
+      return sec;
+    });
+    if (!updatedSec) return { error: 'Filter section not found.' };
+    if (!updatedSec.isVisible && this.state.filters?.[key]) {
+      this.state.filters = { ...this.state.filters, [key]: '' };
+    }
+    this.globalFilterSections = JSON.parse(JSON.stringify(this.state.filterSections));
+    this.notify();
+    this.toast(updatedSec.isVisible ? `Shown "${updatedSec.label}" filter.` : `Hidden "${updatedSec.label}" filter.`);
+    this.persist(() => upsertFilterSectionDb(updatedSec));
+    return { ok: true, isVisible: updatedSec.isVisible };
+  }
+
+  addCustomFilterSection(contentType, label, rawOptions = '') {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const cleanLabel = String(label || '').trim();
+    if (!cleanLabel) return { error: 'Filter section name is required.' };
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const existingForType = sections.filter((s) => s.contentType === cleanType);
+    if (existingForType.some((s) => s.label.toLowerCase() === cleanLabel.toLowerCase())) {
+      this.toast(`A "${cleanLabel}" filter section already exists.`);
+      return { error: 'Duplicate filter section name.' };
+    }
+    const baseSlug = slugifyPart(cleanLabel, 'custom').replace(/-/g, '_');
+    const usedKeys = new Set(existingForType.map((s) => s.key.toLowerCase()));
+    let nextKey = `custom_${baseSlug}`;
+    let counter = 2;
+    while (usedKeys.has(nextKey.toLowerCase())) {
+      nextKey = `custom_${baseSlug}_${counter}`;
+      counter += 1;
+    }
+    const maxOrder = existingForType.reduce((acc, s) => Math.max(acc, Number(s.sortOrder) || 0), 0);
+    const options = Array.from(
+      new Set(
+        String(rawOptions || '')
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean)
+      )
+    );
+    const newSec = {
+      id: genUuid(),
+      key: nextKey,
+      label: cleanLabel,
+      contentType: cleanType,
+      isVisible: true,
+      isBuiltin: false,
+      sortOrder: maxOrder + 1,
+      options
+    };
+    this.state.filterSections = [...sections, newSec];
+    this.globalFilterSections = JSON.parse(JSON.stringify(this.state.filterSections));
+    this.notify();
+    this.toast(`Added "${cleanLabel}" filter section.`);
+    this.persist(() => upsertFilterSectionDb(newSec));
+    return { ok: true, section: newSec };
+  }
+
+  deleteCustomFilterSection(contentType, key) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const target = sections.find((s) => s.contentType === cleanType && s.key === key);
+    if (!target) return { error: 'Filter section not found.' };
+    if (target.isBuiltin) {
+      this.toast('Built-in filters can be hidden or renamed, not deleted.');
+      return { error: 'Built-in filters cannot be deleted.' };
+    }
+    this.state.filterSections = sections.filter((s) => !(s.contentType === cleanType && s.key === key));
+    if (this.state.filters?.[key]) {
+      this.state.filters = { ...this.state.filters, [key]: '' };
+    }
+    this.globalFilterSections = JSON.parse(JSON.stringify(this.state.filterSections));
+    this.notify();
+    this.toast(`Deleted custom filter "${target.label}".`);
+    this.persist(() => deleteFilterSectionDb(cleanType, key));
+    return { ok: true };
+  }
+
+  async addFilterOption(contentType, key, rawValue) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const val = String(rawValue || '').trim();
+    if (!val) return { error: 'Option cannot be empty.' };
+    if (cleanType === 'music' && key === 'event') {
+      return this.addEventCard({ id: val });
+    }
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const sec = sections.find((s) => s.contentType === cleanType && s.key === key);
+    if (!sec) return { error: 'Filter section not found.' };
+    if ((sec.options || []).some((opt) => opt.toLowerCase() === val.toLowerCase())) {
+      this.toast(`"${val}" already exists in ${sec.label}.`);
+      return { error: 'Duplicate option.' };
+    }
+    this._updateSectionOptionsAndSync(cleanType, key, [...(sec.options || []), val]);
+    this.toast(`Added "${val}" to ${sec.label}.`);
+    return { ok: true };
+  }
+
+  async editFilterOption(contentType, key, oldValue, rawNewValue) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const nextVal = String(rawNewValue || '').trim();
+    if (!nextVal) return { error: 'Option cannot be empty.' };
+    if (cleanType === 'music' && key === 'event') {
+      return this.updateEventCard(oldValue, { id: nextVal });
+    }
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const sec = sections.find((s) => s.contentType === cleanType && s.key === key);
+    if (!sec) return { error: 'Filter section not found.' };
+    const duplicate =
+      nextVal.toLowerCase() !== String(oldValue || '').toLowerCase() &&
+      (sec.options || []).some((opt) => opt.toLowerCase() === nextVal.toLowerCase());
+    if (duplicate) {
+      this.toast(`"${nextVal}" already exists in ${sec.label}.`);
+      return { error: 'Duplicate option.' };
+    }
+    const nextOptions = (sec.options || []).map((opt) => (opt === oldValue ? nextVal : opt));
+    this._updateSectionOptionsAndSync(cleanType, key, nextOptions, { oldVal: oldValue, newVal: nextVal });
+    this.toast(`Renamed "${oldValue}" to "${nextVal}".`);
+    return { ok: true };
+  }
+
+  removeFilterOption(contentType, key, value) {
+    if (!this.isWedHubAdmin()) return;
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    if (cleanType === 'music' && key === 'event') {
+      this.removeEventCard(value);
+      return;
+    }
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const sec = sections.find((s) => s.contentType === cleanType && s.key === key);
+    if (!sec) return;
+    const nextOptions = (sec.options || []).filter((opt) => opt !== value);
+    this._updateSectionOptionsAndSync(cleanType, key, nextOptions);
+    this.toast(`Removed "${value}" from ${sec.label}.`);
+  }
+
+  reorderFilterOption(contentType, key, fromIndex, toIndex) {
+    if (!this.isWedHubAdmin()) return;
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const sec = sections.find((s) => s.contentType === cleanType && s.key === key);
+    if (!sec) return;
+    const list = [...(sec.options || [])];
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= list.length ||
+      toIndex >= list.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    const [moved] = list.splice(fromIndex, 1);
+    list.splice(toIndex, 0, moved);
+    this._updateSectionOptionsAndSync(cleanType, key, list);
+  }
+
   addTaxonomyItem(key, value) {
     if (!this.isWedHubAdmin()) return;
     const val = value.trim();
@@ -2498,9 +3000,14 @@ class WedHubStore {
     const list = this.state.taxonomies[key] || [];
     if (!list.includes(val)) {
       this.state.taxonomies[key] = [...list, val];
-      this.notify();
+      const musicMatch = Object.entries(BUILTIN_TAX_KEY_MAP.music).find(([, tk]) => tk === key)?.[0];
+      if (musicMatch) {
+        this._updateSectionOptionsAndSync('music', musicMatch, this.state.taxonomies[key]);
+      } else {
+        this.notify();
+        this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+      }
       this.toast(`Added "${val}" to filters.`);
-      this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
     }
   }
 
@@ -2508,9 +3015,14 @@ class WedHubStore {
     if (!this.isWedHubAdmin()) return;
     const list = this.state.taxonomies[key] || [];
     this.state.taxonomies[key] = list.filter((v) => v !== value);
-    this.notify();
+    const musicMatch = Object.entries(BUILTIN_TAX_KEY_MAP.music).find(([, tk]) => tk === key)?.[0];
+    if (musicMatch) {
+      this._updateSectionOptionsAndSync('music', musicMatch, this.state.taxonomies[key]);
+    } else {
+      this.notify();
+      this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    }
     this.toast(`Removed "${value}" from filters.`);
-    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
   }
 
   moveTaxonomyItem(key, index, dir) {
@@ -2539,8 +3051,13 @@ class WedHubStore {
     const [moved] = list.splice(fromIndex, 1);
     list.splice(toIndex, 0, moved);
     this.state.taxonomies[key] = list;
-    this.notify();
-    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    const musicMatch = Object.entries(BUILTIN_TAX_KEY_MAP.music).find(([, tk]) => tk === key)?.[0];
+    if (musicMatch) {
+      this._updateSectionOptionsAndSync('music', musicMatch, this.state.taxonomies[key]);
+    } else {
+      this.notify();
+      this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    }
   }
 
   async addEventCard({ id, subtitle, thumbnail, catalogStyle = 'both' }) {
@@ -2575,9 +3092,13 @@ class WedHubStore {
         catalogStyle: cleanStyle
       }
     ];
+    const updatedEventSec = this._syncMusicEventFilterSection();
     this.notify();
     this.toast(`Added event "${cleanId}".`);
     await this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    if (updatedEventSec) {
+      this.persist(() => upsertFilterSectionDb(updatedEventSec));
+    }
     return { ok: true };
   }
 
@@ -2633,9 +3154,13 @@ class WedHubStore {
       });
     }
 
+    const updatedEventSec = this._syncMusicEventFilterSection();
     this.notify();
     this.toast(`Updated event "${cleanId}".`);
     await this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    if (updatedEventSec) {
+      this.persist(() => upsertFilterSectionDb(updatedEventSec));
+    }
     if (affectedTracks.length && this.userId) {
       for (const tr of affectedTracks) {
         await supabase.from('tracks').update({ events: tr.events }).eq('id', tr.id);
@@ -2647,9 +3172,13 @@ class WedHubStore {
   removeEventCard(id) {
     if (!this.isWedHubAdmin()) return;
     this.state.taxonomies.events = this.state.taxonomies.events.filter((e) => e.id !== id);
+    const updatedEventSec = this._syncMusicEventFilterSection();
     this.notify();
     this.toast(`Removed event "${id}".`);
     this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    if (updatedEventSec) {
+      this.persist(() => upsertFilterSectionDb(updatedEventSec));
+    }
   }
 
   moveEventCard(index, dir) {
@@ -2659,8 +3188,12 @@ class WedHubStore {
     if (target < 0 || target >= list.length) return;
     [list[index], list[target]] = [list[target], list[index]];
     this.state.taxonomies.events = list;
+    const updatedEventSec = this._syncMusicEventFilterSection();
     this.notify();
     this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    if (updatedEventSec) {
+      this.persist(() => upsertFilterSectionDb(updatedEventSec));
+    }
   }
 
   reorderEventCardById(dragId, targetId) {
@@ -2672,8 +3205,12 @@ class WedHubStore {
     const [moved] = list.splice(fromIndex, 1);
     list.splice(toIndex, 0, moved);
     this.state.taxonomies.events = list;
+    const updatedEventSec = this._syncMusicEventFilterSection();
     this.notify();
     this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    if (updatedEventSec) {
+      this.persist(() => upsertFilterSectionDb(updatedEventSec));
+    }
   }
 
   updateSiteConfig(patch) {

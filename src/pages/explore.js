@@ -1,6 +1,5 @@
 import { openAccountModal } from '../components/modals.js';
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
-import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
@@ -42,53 +41,70 @@ function matchesFocusPriority(track, focus) {
   return style === (focus === 'south_asian' ? 'south_asian' : 'western');
 }
 
-function uniqueMerged(baseList, extractedValues) {
-  const set = new Set(baseList || []);
-  extractedValues.filter(Boolean).forEach((v) => set.add(v));
-  return Array.from(set);
+const BUILTIN_FILTER_MATCHERS = {
+  sfxCategory: (t, val) => t.sfxCategory === val,
+  event: (t, val) => (t.events || []).includes(val),
+  feel: (t, val) => (t.feels || []).includes(val),
+  language: (t, val) => t.language === val,
+  source: (t, val) => t.source === val,
+  era: (t, val) => t.era === val,
+  genre: (t, val) => t.genre === val,
+  culture: (t, val) => t.culture === val,
+  videoType: (t, val) => (t.videoTypes || []).includes(val),
+  pace: (t, val) => t.pace === val,
+  vocalType: (t, val) => t.vocalType === val,
+  lengthBucket: (t, val) => t.lengthBucket === val
+};
+
+export function buildExploreFilterOptions(tracks, taxonomies = {}, filterSections = null, contentType = 'music') {
+  const sections = Array.isArray(filterSections) && filterSections.length
+    ? filterSections.filter((s) => s.contentType === contentType && s.isVisible !== false)
+    : store.getFilterSections(contentType, { visibleOnly: true });
+
+  const byKey = {};
+  sections.forEach((sec) => {
+    if (sec.key === 'event' && contentType === 'music') {
+      const eventIds = (taxonomies?.events || []).map((e) => e.id).filter(Boolean);
+      byKey[sec.key] = eventIds.length ? eventIds : sec.options || [];
+    } else {
+      byKey[sec.key] = Array.isArray(sec.options) ? sec.options : [];
+    }
+  });
+  return { sections, byKey };
 }
 
-export function buildExploreFilterOptions(tracks, taxonomies = {}) {
-  return {
-    eventOpts: uniqueMerged(
-      (taxonomies.events || []).map((e) => e.id),
-      tracks.flatMap((t) => t.events || [])
-    ),
-    feelOpts: uniqueMerged(taxonomies.feels, tracks.flatMap((t) => t.feels || [])),
-    genreOpts: uniqueMerged(taxonomies.genres, tracks.map((t) => t.genre)),
-    cultureOpts: uniqueMerged(taxonomies.cultures, tracks.map((t) => t.culture)),
-    langOpts: uniqueMerged(taxonomies.languages, tracks.map((t) => t.language)),
-    videoOpts: uniqueMerged(taxonomies.videoTypes, tracks.flatMap((t) => t.videoTypes || [])),
-    paceOpts: uniqueMerged(taxonomies.paces, tracks.map((t) => t.pace)),
-    eraOpts: uniqueMerged(taxonomies.eras, tracks.map((t) => t.era)),
-    vocalOpts: uniqueMerged(taxonomies.vocalTypes, tracks.map((t) => t.vocalType)),
-    lengthOpts: uniqueMerged(taxonomies.lengthBuckets, tracks.map((t) => t.lengthBucket)),
-    sourceOpts: uniqueMerged(taxonomies.sources, tracks.map((t) => t.source))
-  };
-}
-
-export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = [], { titleArtistOnly = false } = {}) {
+export function filterExploreTracks(
+  tracks,
+  filters,
+  q = '',
+  likedTrackIds = [],
+  { titleArtistOnly = false, visibleFilterKeys = null } = {}
+) {
   return tracks.filter((t) => {
-    if (filters.sfxCategory && t.sfxCategory !== filters.sfxCategory) return false;
-    if (filters.event && !(t.events || []).includes(filters.event)) return false;
-    if (filters.feel && !(t.feels || []).includes(filters.feel)) return false;
-    if (filters.language && t.language !== filters.language) return false;
-    if (filters.source && t.source !== filters.source) return false;
-    if (filters.era && t.era !== filters.era) return false;
-    if (filters.genre && t.genre !== filters.genre) return false;
-    if (filters.culture && t.culture !== filters.culture) return false;
-    if (filters.videoType && !(t.videoTypes || []).includes(filters.videoType)) return false;
-    if (filters.pace && t.pace !== filters.pace) return false;
-    if (filters.vocalType && t.vocalType !== filters.vocalType) return false;
-    if (filters.lengthBucket && t.lengthBucket !== filters.lengthBucket) return false;
-    if (filters.likedOnly && !likedTrackIds.includes(t.id)) return false;
+    for (const [key, val] of Object.entries(filters || {})) {
+      if (!val || key === 'likedOnly') continue;
+      if (visibleFilterKeys && !visibleFilterKeys.has(key)) continue;
+      const matcher = BUILTIN_FILTER_MATCHERS[key];
+      if (matcher) {
+        if (!matcher(t, val)) return false;
+      } else {
+        const cfVal = t.customFilters?.[key];
+        if (Array.isArray(cfVal)) {
+          if (!cfVal.includes(val)) return false;
+        } else if (cfVal !== val) {
+          return false;
+        }
+      }
+    }
+    if (filters?.likedOnly && !likedTrackIds.includes(t.id)) return false;
     if (q) {
       if (titleArtistOnly) {
         const hay = t.contentType === 'sfx' ? String(t.title || '').toLowerCase() : `${t.title} ${t.artist}`.toLowerCase();
         if (!hay.includes(q)) return false;
       } else {
         const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-        const hay = `${t.title} ${t.artist} ${t.sfxCategory || ''} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden}`.toLowerCase();
+        const customVals = t.customFilters ? Object.values(t.customFilters).join(' ') : '';
+        const hay = `${t.title} ${t.artist} ${t.sfxCategory || ''} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden} ${customVals}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
     }
@@ -96,63 +112,33 @@ export function filterExploreTracks(tracks, filters, q = '', likedTrackIds = [],
   });
 }
 
-function renderSfxFilterGridHtml(filters, sourceOpts, { disabled = false } = {}) {
-  return `
-    <div class="filter-groups">
-      <div>
-        <label class="filter-label">SFX Category</label>
-        <select class="filter-select" id="flt-sfx-cat" ${disabled ? 'disabled' : ''}>
-          <option value="">All Categories</option>
-          ${SFX_CATEGORIES.map(
-            (cat) => `<option value="${escapeHtml(cat)}" ${filters.sfxCategory === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`
-          ).join('')}
-        </select>
-      </div>
-      <div>
-        <label class="filter-label">Platform</label>
-        <select class="filter-select" id="flt-source" ${disabled ? 'disabled' : ''}>
-          <option value="">All</option>
-          ${(sourceOpts || [])
-            .map((val) => `<option value="${escapeHtml(val)}" ${filters.source === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
-            .join('')}
-        </select>
-      </div>
-      <div style="display:flex;align-items:flex-end;">
-        <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:${disabled ? 'not-allowed' : 'pointer'};opacity:${disabled ? '0.55' : '1'};padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
-          <input type="checkbox" id="flt-liked" ${filters.likedOnly ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
-          Liked Only
-        </label>
-      </div>
-    </div>
-  `;
-}
-
-export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt', includeLiked = true, disabled = false } = {}) {
-  const selectBox = (suffix, label, key, vals) => `
-    <div>
-      <label class="filter-label">${label}</label>
-      <select class="filter-select" id="${idPrefix}-${suffix}" ${disabled ? 'disabled' : ''}>
-        <option value="">All</option>
-        ${(vals || [])
-          .map((val) => `<option value="${escapeHtml(val)}" ${filters[key] === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
-          .join('')}
-      </select>
-    </div>
-  `;
+export function renderExploreFilterGridHtml(
+  filters,
+  filterConfig,
+  { idPrefix = 'flt', includeLiked = true, disabled = false } = {}
+) {
+  const sections = filterConfig?.sections || [];
+  const byKey = filterConfig?.byKey || {};
 
   return `
     <div class="filter-groups">
-      ${selectBox('event', 'Event', 'event', options.eventOpts)}
-      ${selectBox('feel', 'Feel / Mood', 'feel', options.feelOpts)}
-      ${selectBox('genre', 'Genre', 'genre', options.genreOpts)}
-      ${selectBox('culture', 'Cultural / Religion', 'culture', options.cultureOpts)}
-      ${selectBox('language', 'Language', 'language', options.langOpts)}
-      ${selectBox('video', 'Video Type', 'videoType', options.videoOpts)}
-      ${selectBox('pace', 'Pace / Tempo', 'pace', options.paceOpts)}
-      ${selectBox('era', 'Year', 'era', options.eraOpts)}
-      ${selectBox('vocal', 'Vocal / Instrumental', 'vocalType', options.vocalOpts)}
-      ${selectBox('length', 'Track Length', 'lengthBucket', options.lengthOpts)}
-      ${selectBox('source', 'Platform', 'source', options.sourceOpts)}
+      ${sections
+        .map((sec) => {
+          const vals = byKey[sec.key] || sec.options || [];
+          const currentVal = filters?.[sec.key] || '';
+          return `
+            <div>
+              <label class="filter-label">${escapeHtml(sec.label)}</label>
+              <select class="filter-select" id="${idPrefix}-${escapeHtml(sec.key)}" data-filter-key="${escapeHtml(sec.key)}" ${disabled ? 'disabled' : ''}>
+                <option value="">All</option>
+                ${vals
+                  .map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
+                  .join('')}
+              </select>
+            </div>
+          `;
+        })
+        .join('')}
       ${
         includeLiked
           ? `
@@ -169,14 +155,14 @@ export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt'
 }
 
 export function renderExplorePage() {
-  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, exploreContentType, taxonomies, user } = store.state;
+  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, exploreContentType, taxonomies, filterSections, user } = store.state;
   const limits = store.getLimits();
   const isCurator = store.isCurator();
   const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !isCurator);
   const filtersLocked = Boolean(!limits.filtersAccess && !isCurator);
   const contentType = exploreContentType === 'sfx' ? 'sfx' : 'music';
   const isSfxView = contentType === 'sfx';
-  const activeCount = store.countActiveFilters();
+  const activeCount = store.countActiveFilters(filters, contentType);
   const q = searchQuery.trim().toLowerCase();
   const focus = user?.weddingFocus || 'western';
   const sessionSeed = getExploreSessionSeed();
@@ -185,8 +171,12 @@ export function renderExplorePage() {
     isSfxView ? t.contentType === 'sfx' : (t.contentType || 'music') !== 'sfx'
   );
 
-  const filterOpts = buildExploreFilterOptions(typeTracks, taxonomies);
-  const filtered = filterExploreTracks(typeTracks, filters, q, likedTrackIds, { titleArtistOnly: isFreeSearchOnly });
+  const filterOpts = buildExploreFilterOptions(typeTracks, taxonomies, filterSections, contentType);
+  const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
+  const filtered = filterExploreTracks(typeTracks, filters, q, likedTrackIds, {
+    titleArtistOnly: isFreeSearchOnly,
+    visibleFilterKeys
+  });
 
   // Sequence matching Wedding Focus (+ both) first for Music, randomized per session within each bucket
   const sequenced = filtered.slice().sort((a, b) => {
@@ -243,11 +233,7 @@ export function renderExplorePage() {
             </div>`
               : ''
           }
-          ${
-            isSfxView
-              ? renderSfxFilterGridHtml(filters, filterOpts.sourceOpts, { disabled: filtersLocked })
-              : renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true, disabled: filtersLocked })
-          }
+          ${renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true, disabled: filtersLocked })}
         </div>`
           : ''
       }
@@ -267,9 +253,23 @@ export function renderExplorePage() {
           typeTracks.length === 0
             ? `
           <div class="card-surface" style="text-align:center;padding:34px;">
-            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">${isSfxView ? 'Curated SFX coming soon' : 'No tracks in the catalogue yet'}</div>
+            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">${
+              isCurator
+                ? isSfxView
+                  ? 'No SFX tracks yet'
+                  : 'No tracks in the catalogue yet'
+                : isSfxView
+                ? 'No SFX tracks available yet.'
+                : 'No music tracks available yet.'
+            }</div>
             <div style="font-size:13px;color:var(--ink-soft);">
-              ${store.isCurator() ? `Head to Curator Console to add ${isSfxView ? 'SFX' : 'tracks'}.` : isSfxView ? 'Sound effects for transitions, risers, impacts, and foley will appear here.' : 'Curators are adding tracks soon.'}
+              ${
+                isCurator
+                  ? `Head to Curator Console to add ${isSfxView ? 'SFX' : 'tracks'}.`
+                  : isSfxView
+                  ? 'Check back soon for new sound effects.'
+                  : 'Check back soon for new wedding music.'
+              }
             </div>
           </div>`
             : sequenced.length
@@ -322,29 +322,16 @@ export function bindExploreEvents() {
     store.toggleExploreFilters();
   });
 
-  const bindSelect = (id, key) => {
-    const el = document.getElementById(id);
-    el?.addEventListener('change', (e) => {
+  document.querySelectorAll('.filter-panel select[data-filter-key]').forEach((el) => {
+    el.addEventListener('change', (e) => {
+      const key = el.dataset.filterKey;
+      if (!key) return;
       const ok = store.setFilter(key, e.target.value);
       if (!ok) {
-        e.target.value = store.state.filters[key];
+        e.target.value = store.state.filters[key] || '';
       }
     });
-  };
-
-  bindSelect('flt-sfx-cat', 'sfxCategory');
-
-  bindSelect('flt-event', 'event');
-  bindSelect('flt-feel', 'feel');
-  bindSelect('flt-genre', 'genre');
-  bindSelect('flt-culture', 'culture');
-  bindSelect('flt-language', 'language');
-  bindSelect('flt-video', 'videoType');
-  bindSelect('flt-pace', 'pace');
-  bindSelect('flt-era', 'era');
-  bindSelect('flt-vocal', 'vocalType');
-  bindSelect('flt-length', 'lengthBucket');
-  bindSelect('flt-source', 'source');
+  });
 
   document.getElementById('flt-liked')?.addEventListener('change', (e) => {
     const ok = store.setFilter('likedOnly', e.target.checked);

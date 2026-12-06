@@ -76,7 +76,8 @@ function emptyCoupleFilters() {
 }
 
 function countCoupleActiveFilters() {
-  return Object.values(coupleFilters).filter(Boolean).length;
+  const visibleKeys = store.getVisibleFilterKeySet('music');
+  return Object.entries(coupleFilters || {}).filter(([k, val]) => Boolean(val) && visibleKeys.has(k)).length;
 }
 
 function matchesStyle(itemStyle, targetStyle) {
@@ -600,6 +601,7 @@ export function renderCoupleViewPage() {
     tracks,
     isAuthenticated,
     taxonomies,
+    filterSections,
     nowPlayingTrackId,
     nowPlayingPaused
   } = store.state;
@@ -609,11 +611,17 @@ export function renderCoupleViewPage() {
 
   if (!portal && couplePortalLoading) {
     return `
-      <div style="min-height:100vh;padding:32px;max-width:640px;margin:0 auto;">
-        <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
-        <div class="card-surface" style="margin-top:24px;text-align:center;padding:34px;">
-          <h2 style="margin:0 0 8px;">Loading Couple Portal...</h2>
-          <p style="margin:0;color:var(--ink-soft);">Verifying your portal link securely.</p>
+      <div class="app-shell couple-view-shell" style="height:auto;min-height:100vh;overflow:visible;">
+        <header class="topbar couple-portal-topbar">
+          <div aria-hidden="true"></div>
+          <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
+          <div aria-hidden="true"></div>
+        </header>
+        <div style="padding:32px;max-width:640px;margin:0 auto;width:100%;">
+          <div class="card-surface" style="text-align:center;padding:34px;">
+            <h2 style="margin:0 0 8px;">Loading Couple Portal...</h2>
+            <p style="margin:0;color:var(--ink-soft);">Verifying your portal link securely.</p>
+          </div>
         </div>
       </div>
     `;
@@ -621,12 +629,18 @@ export function renderCoupleViewPage() {
 
   if (!portal) {
     return `
-      <div style="min-height:100vh;padding:32px;max-width:640px;margin:0 auto;">
-        <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
-        <div class="card-surface" style="margin-top:24px;text-align:center;padding:34px;">
-          <h2 style="margin:0 0 8px;">No Couple Portal Found</h2>
-          <p style="margin:0 0 16px;color:var(--ink-soft);">Ask your photographer or filmmaker for your Couple Portal link.</p>
-          <button class="btn-pill-dark btn-sm" id="back-from-couple-view">← Back</button>
+      <div class="app-shell couple-view-shell" style="height:auto;min-height:100vh;overflow:visible;">
+        <header class="topbar couple-portal-topbar">
+          <div aria-hidden="true"></div>
+          <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
+          <div aria-hidden="true"></div>
+        </header>
+        <div style="padding:32px;max-width:640px;margin:0 auto;width:100%;">
+          <div class="card-surface" style="text-align:center;padding:34px;">
+            <h2 style="margin:0 0 8px;">No Couple Portal Found</h2>
+            <p style="margin:0 0 16px;color:var(--ink-soft);">Ask your photographer or filmmaker for your Couple Portal link.</p>
+            <button type="button" class="btn-pill-dark btn-sm" id="back-from-couple-view">${isAuthenticated ? 'Go to Home' : 'Go to WedHub'}</button>
+          </div>
         </div>
       </div>
     `;
@@ -636,22 +650,23 @@ export function renderCoupleViewPage() {
 
   if (!isUnlocked) {
     return `
-      <div style="min-height:100vh;padding:24px 28px 60px;max-width:720px;margin:0 auto;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:28px;flex-wrap:wrap;gap:12px;">
-          <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
-          <button class="btn-pill-outline btn-sm" id="back-from-couple-view">
-            ${isAuthenticated ? '← Back to Studio' : '← Back to WedHub'}
-          </button>
-        </div>
-        <div class="pin-gate-card">
-          <h1 style="margin:0 0 6px;font-size:26px;font-weight:700;">${escapeHtml(portal.coupleNames)}</h1>
-          <p style="margin:0 0 18px;font-size:13px;color:var(--ink-soft);">Music wishlist by ${escapeHtml(portal.clientName)}. Enter your 4-digit PIN.</p>
-          <form id="couple-pin-form">
-            <input class="field-input" id="couple-pin-input" maxlength="4" placeholder="••••" style="text-align:center;font-size:24px;font-weight:800;letter-spacing:0.35em;max-width:190px;margin:0 auto 14px;" required />
-            <div>
-              <button type="submit" class="btn-pill-dark">Unlock Portal</button>
-            </div>
-          </form>
+      <div class="app-shell couple-view-shell" style="height:auto;min-height:100vh;overflow:visible;">
+        <header class="topbar couple-portal-topbar">
+          <div aria-hidden="true"></div>
+          <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
+          <div aria-hidden="true"></div>
+        </header>
+        <div style="padding:24px 28px 60px;max-width:720px;margin:0 auto;width:100%;">
+          <div class="pin-gate-card">
+            <h1 style="margin:0 0 6px;font-size:26px;font-weight:700;">${escapeHtml(portal.coupleNames)}</h1>
+            <p style="margin:0 0 18px;font-size:13px;color:var(--ink-soft);">${portal.clientName ? `Music wishlist by ${escapeHtml(portal.clientName)}. ` : ''}Enter your 4-digit PIN.</p>
+            <form id="couple-pin-form">
+              <input class="field-input" id="couple-pin-input" maxlength="4" placeholder="••••" style="text-align:center;font-size:24px;font-weight:800;letter-spacing:0.35em;max-width:190px;margin:0 auto 14px;" required />
+              <div>
+                <button type="submit" class="btn-pill-dark">Unlock Portal</button>
+              </div>
+            </form>
+          </div>
         </div>
       </div>
     `;
@@ -659,14 +674,16 @@ export function renderCoupleViewPage() {
 
   const proposed = (portal.proposedTracks || [])
     .map((item) => ({ ...item, track: tracks.find((t) => t.id === item.trackId) }))
-    .filter((item) => item.track);
+    .filter((item) => item.track && (item.track.contentType || 'music') !== 'sfx');
   const noteByTrackId = new Map();
   (portal.proposedTracks || []).forEach((p) => {
     if (p.trackId && p.note) noteByTrackId.set(p.trackId, p.note);
   });
-  const wishlistTracks = portal.wishlistTrackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
+  const wishlistTracks = portal.wishlistTrackIds
+    .map((id) => tracks.find((t) => t.id === id))
+    .filter((t) => t && (t.contentType || 'music') !== 'sfx');
 
-  // Default catalog matches portal.catalogStyle when search & filters are empty; search accesses all tracks
+  // Default catalog matches portal.catalogStyle when search & filters are empty; search accesses all Music tracks (never SFX)
   const portalStyle = portal.catalogStyle || 'western';
   const q = coupleSearchText.trim().toLowerCase();
   const activeCount = countCoupleActiveFilters();
@@ -674,40 +691,37 @@ export function renderCoupleViewPage() {
 
   const portalMusicTracks = (tracks || []).filter((t) => (t.contentType || 'music') !== 'sfx');
   const styleBaseTracks = q ? portalMusicTracks : portalMusicTracks.filter((t) => matchesStyle(t.catalogStyle, portalStyle));
-  const filterOpts = buildExploreFilterOptions(styleBaseTracks.length ? styleBaseTracks : portalMusicTracks, taxonomies);
-  const filteredCatalog = filterExploreTracks(styleBaseTracks, coupleFilters, q, [])
+  const filterOpts = buildExploreFilterOptions(
+    styleBaseTracks.length ? styleBaseTracks : portalMusicTracks,
+    taxonomies,
+    filterSections,
+    'music'
+  );
+  const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
+  const filteredCatalog = filterExploreTracks(styleBaseTracks, coupleFilters, q, [], { visibleFilterKeys })
     .slice()
     .sort((a, b) => seededRank(seed, a.id) - seededRank(seed, b.id));
 
   const visibleCatalog = filteredCatalog.slice(0, coupleCatalogVisible);
   const remainingCount = Math.max(0, filteredCatalog.length - coupleCatalogVisible);
+  const cleanClientName = String(portal.clientName || '').trim();
+  const portalHeading = cleanClientName
+    ? `${cleanClientName} · ${portal.coupleNames} · Music Wishlist`
+    : `${portal.coupleNames} · Music Wishlist`;
 
   return `
     <div class="app-shell couple-view-shell">
-      <header class="topbar" style="grid-template-columns: auto 1fr auto;">
-        <button id="cv-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">${brandLogo('nav')}</button>
-        <div class="search-pill-wrap">
-          ${icons.search}
-          <input
-            class="search-pill-input"
-            id="couple-catalogue-search"
-            type="text"
-            placeholder="Search songs, artists, moods, or events..."
-            value="${escapeHtml(coupleSearchText)}"
-          />
-          ${coupleSearchText ? `<button type="button" class="search-clear-btn" id="clear-cv-search" aria-label="Clear search">✕</button>` : ''}
-        </div>
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <header class="topbar couple-portal-topbar">
+        <div aria-hidden="true"></div>
+        <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
+        <div class="couple-topbar-right">
           ${
             couplePortals.length > 1 && isAuthenticated
-              ? `<select class="filter-select" id="switch-couple-portal" style="width:auto;">
+              ? `<select class="filter-select" id="switch-couple-portal" style="width:auto;max-width:240px;">
                   ${couplePortals.map((p) => `<option value="${p.slug}" ${p.slug === portal.slug ? 'selected' : ''}>${escapeHtml(p.coupleNames)}${p.pin && p.pin !== '****' ? ` (PIN: ${escapeHtml(p.pin)})` : ''}</option>`).join('')}
                 </select>`
               : ''
           }
-          <button class="btn-pill-outline btn-sm" id="back-from-couple-view">
-            ${isAuthenticated ? '← Back to Studio' : '← Back to WedHub'}
-          </button>
         </div>
       </header>
 
@@ -715,12 +729,9 @@ export function renderCoupleViewPage() {
         <div class="workspace-stage">
           <main class="main-content">
             <div class="card-surface" style="margin-bottom:20px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
-                <div>
-                  <h1 style="margin:0 0 4px;font-size:22px;font-weight:700;">${escapeHtml(portal.coupleNames)} · Music Wishlist</h1>
-                  <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">${escapeHtml(portal.editorMessage)}</p>
-                </div>
-                <span class="mini-tag">${wishlistTracks.length + portal.customLinks.length} Songs Selected</span>
+              <div>
+                <h1 style="margin:0 0 4px;font-size:22px;font-weight:700;">${escapeHtml(portalHeading)}</h1>
+                <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">${escapeHtml(portal.editorMessage)}</p>
               </div>
             </div>
 
@@ -825,17 +836,28 @@ export function renderCoupleViewPage() {
               </div>
             </div>
 
-            <!-- Rebuilt Explore Songs section matching main Explore UI & Filter Bar -->
+            <!-- Explore Music section (Music only — SFX excluded) -->
             <div id="couple-explore-section">
-              <div class="section-header" style="margin-bottom:14px;">
+              <div class="section-header" style="margin-bottom:14px;flex-wrap:wrap;gap:12px;">
                 <div>
-                  <h2 class="section-title" style="font-size:18px;">Explore Songs</h2>
+                  <h2 class="section-title" style="font-size:18px;">Explore Music</h2>
                   <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
                     ${filteredCatalog.length} song${filteredCatalog.length === 1 ? '' : 's'}
                     ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
                   </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:8px;">
+                <div class="couple-explore-controls">
+                  <div class="search-pill-wrap couple-explore-search-wrap">
+                    ${icons.search}
+                    <input
+                      class="search-pill-input"
+                      id="couple-catalogue-search"
+                      type="text"
+                      placeholder="Search songs, artists, moods, or events..."
+                      value="${escapeHtml(coupleSearchText)}"
+                    />
+                    ${coupleSearchText ? `<button type="button" class="search-clear-btn" id="clear-cv-search" aria-label="Clear search">✕</button>` : ''}
+                  </div>
                   ${activeCount > 0 || q ? `<button type="button" class="btn-pill-outline btn-sm" id="cv-clear-all-filters">Clear</button>` : ''}
                   <button type="button" class="${coupleFiltersOpen || activeCount > 0 ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'}" id="toggle-cv-filters">
                     ${icons.filter}
@@ -894,7 +916,8 @@ export function bindCoupleViewEvents() {
   document.getElementById('cv-logo-btn')?.addEventListener('click', () => {
     cleanupNowPlayingEmbeds();
     store.closeNowPlaying();
-    store.navigate(store.state.isAuthenticated ? 'home' : 'landing');
+    const goHome = Boolean(store.state.isAuthenticated && !store.state.needsOnboarding);
+    store.navigate(goHome ? 'home' : 'landing');
   });
 
   document.getElementById('switch-couple-portal')?.addEventListener('change', (e) => {
@@ -905,12 +928,14 @@ export function bindCoupleViewEvents() {
     const nextUrl = nextSlug.includes('/') ? `/${nextSlug}` : `/#couple/${nextSlug}`;
     window.history.replaceState({}, '', nextUrl);
     store.navigate('couple-view', { coupleSlug: nextSlug });
+    store.loadPublicCouplePortal(nextSlug);
   });
 
   document.getElementById('back-from-couple-view')?.addEventListener('click', () => {
     cleanupNowPlayingEmbeds();
     store.closeNowPlaying();
-    store.navigate(store.state.isAuthenticated ? 'couple-portal' : 'landing');
+    const goHome = Boolean(store.state.isAuthenticated && !store.state.needsOnboarding);
+    store.navigate(goHome ? 'home' : 'landing');
   });
 
   if (!portal) return;
@@ -1010,25 +1035,15 @@ export function bindCoupleViewEvents() {
     store.notify();
   });
 
-  const bindCoupleFilterSelect = (id, key) => {
-    document.getElementById(id)?.addEventListener('change', (e) => {
+  document.querySelectorAll('#couple-explore-section .filter-panel select[data-filter-key]').forEach((el) => {
+    el.addEventListener('change', (e) => {
+      const key = el.dataset.filterKey;
+      if (!key) return;
       coupleFilters = { ...coupleFilters, [key]: e.target.value };
       coupleCatalogVisible = 20;
       store.notify();
     });
-  };
-
-  bindCoupleFilterSelect('cv-flt-event', 'event');
-  bindCoupleFilterSelect('cv-flt-feel', 'feel');
-  bindCoupleFilterSelect('cv-flt-genre', 'genre');
-  bindCoupleFilterSelect('cv-flt-culture', 'culture');
-  bindCoupleFilterSelect('cv-flt-language', 'language');
-  bindCoupleFilterSelect('cv-flt-video', 'videoType');
-  bindCoupleFilterSelect('cv-flt-pace', 'pace');
-  bindCoupleFilterSelect('cv-flt-era', 'era');
-  bindCoupleFilterSelect('cv-flt-vocal', 'vocalType');
-  bindCoupleFilterSelect('cv-flt-length', 'lengthBucket');
-  bindCoupleFilterSelect('cv-flt-source', 'source');
+  });
 
   document.getElementById('cv-clear-all-filters')?.addEventListener('click', () => {
     coupleSearchText = '';

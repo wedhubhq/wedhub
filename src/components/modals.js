@@ -890,7 +890,7 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
               <div style="display:flex;gap:10px;align-items:flex-start;">
                 <span style="margin-top:2px;color:var(--danger);">${icons.warn}</span>
                 <div>
-                  <strong style="color:var(--danger);">Red Alert · Used ${effectiveDays} days ago for ${escapeHtml(activeClient?.name || 'this client')}.</strong>
+                  <strong style="color:var(--danger);">Used ${effectiveDays} days ago for ${escapeHtml(activeClient?.name || 'this client')}.</strong>
                   <div style="font-size:12px;margin-top:2px;">Logged${latestMatch.coupleNames ? ` for ${escapeHtml(latestMatch.coupleNames)}` : ''} on ${escapeHtml(latestMatch.usedAt)} (${escapeHtml(latestMatch.event)}).</div>
                 </div>
               </div>
@@ -901,7 +901,7 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
               <div style="display:flex;gap:10px;align-items:flex-start;">
                 <span style="margin-top:2px;">${icons.warn}</span>
                 <div>
-                  <strong>Amber Notice · Used ${effectiveDays} days ago for ${escapeHtml(activeClient?.name || 'this client')}.</strong>
+                  <strong>Used ${effectiveDays} days ago for ${escapeHtml(activeClient?.name || 'this client')}.</strong>
                   <div style="font-size:12px;margin-top:2px;">Logged on ${escapeHtml(latestMatch.usedAt)} (${escapeHtml(latestMatch.event)}).</div>
                 </div>
               </div>
@@ -909,11 +909,11 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
               : clientUsages.length > 0
               ? `
             <div class="alert-banner alert-banner--success" style="margin-bottom:14px;">
-              <div><strong>Green · Safe to reuse</strong> — last used ${effectiveDays ?? '90+'} days ago (${clientUsages.length} past log${clientUsages.length > 1 ? 's' : ''}) for <strong>${escapeHtml(activeClient?.name)}</strong>.</div>
+              <div><strong>Can be used for ${escapeHtml(activeClient?.name || 'this client')}</strong> — last used ${effectiveDays ?? '90+'} days ago (${clientUsages.length} past log${clientUsages.length > 1 ? 's' : ''}).</div>
             </div>`
               : `
             <div class="alert-banner alert-banner--success" style="margin-bottom:14px;">
-              <div><strong>Green</strong> — Not used before for <strong>${escapeHtml(activeClient?.name || 'this client')}</strong>.</div>
+              <div>Can be used for <strong>${escapeHtml(activeClient?.name || 'this client')}</strong>.</div>
             </div>`
           }
 

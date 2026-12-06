@@ -695,6 +695,18 @@ window.addEventListener('popstate', () => {
   }
 });
 
+window.addEventListener('focus', () => {
+  if (store.state.currentRoute === 'couple-view') {
+    store.refreshActiveCouplePortal();
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && store.state.currentRoute === 'couple-view') {
+    store.refreshActiveCouplePortal();
+  }
+});
+
 const initialUrlParams = new URLSearchParams(window.location.search);
 const initialInviteParam = initialUrlParams.get('invite') || '';
 const isInitialLegacyEmailInvite = initialInviteParam.includes('@');

@@ -259,13 +259,19 @@ Deno.serve(async (req) => {
       }
     }
 
-    const [{ data: trackRows }, { data: configRow }] = await Promise.all([
+    const [{ data: trackRows }, { data: configRow }, { data: filterSectionRows }] = await Promise.all([
       admin
         .from('tracks')
-        .select('id, title, artist, duration, length_bucket, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, video_types, pace, era, vocal_type, notes, catalog_style, hidden_tags, content_type, sfx_category')
+        .select('id, title, artist, duration, length_bucket, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, video_types, pace, era, vocal_type, notes, catalog_style, hidden_tags, content_type, sfx_category, custom_filters')
         .neq('content_type', 'sfx')
         .order('created_at', { ascending: false }),
-      admin.from('app_config').select('taxonomies').eq('id', 'global').maybeSingle()
+      admin.from('app_config').select('taxonomies').eq('id', 'global').maybeSingle(),
+      admin
+        .from('filter_sections')
+        .select('id, key, label, content_type, is_visible, is_builtin, sort_order, options')
+        .eq('content_type', 'music')
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true })
     ]);
 
     const taxonomies = configRow?.taxonomies || {};
@@ -287,7 +293,8 @@ Deno.serve(async (req) => {
           customLinks
         },
         tracks: trackRows || [],
-        taxonomies
+        taxonomies,
+        filterSections: filterSectionRows || []
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

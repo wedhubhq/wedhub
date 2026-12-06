@@ -114,7 +114,7 @@ export function renderHomePage() {
         </div>
         ${
           focusTracks.length === 0
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">Catalogue is empty.${store.isCurator() ? ' Add tracks in Curator Console.' : ''}</div>`
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">${store.isCurator() ? 'Catalogue is empty. Add tracks in Curator Console.' : 'No tracks available yet.'}</div>`
             : `
           <div class="track-list">
             ${

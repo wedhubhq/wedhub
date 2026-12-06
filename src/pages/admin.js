@@ -17,6 +17,9 @@ let prebuiltDraftThumb = '';
 let editingEventId = null;
 let eventDraftThumb = '';
 let eventFocusTab = 'all'; // all | western | south_asian | both
+let filterManagerTab = 'music'; // music | sfx
+let editingSectionKey = ''; // e.g. 'music:feel'
+let editingOptionKey = ''; // e.g. 'music:feel::Romantic'
 let importMode = 'single'; // single | batch | csv
 let batchContentType = 'music'; // music | sfx
 let batchItems = [];
@@ -83,6 +86,15 @@ export function renderAdminPage() {
 function renderBatchTable(tax) {
   if (batchItems.length === 0) return '';
   const isSfxBatch = batchContentType === 'sfx';
+  const batchSections = store.getFilterSections(isSfxBatch ? 'sfx' : 'music');
+  const getOpts = (key, fallback = []) => {
+    const found = batchSections.find((s) => s.key === key);
+    return found?.options?.length ? found.options : fallback;
+  };
+  const sourceOpts = getOpts('source', tax.sources || []);
+  const sfxCatOpts = getOpts('sfxCategory', SFX_CATEGORIES);
+  const eventOpts = getOpts('event', (tax.events || []).map((e) => e.id));
+  const feelOpts = getOpts('feel', tax.feels || []);
   return `
     <div style="border-top:1px solid var(--line-soft);padding-top:14px;margin-top:12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
@@ -120,10 +132,10 @@ function renderBatchTable(tax) {
                 ? `
             <div class="grid-2" style="gap:8px;margin-top:8px;">
               <select class="field-select b-source" data-idx="${idx}">
-                ${tax.sources.map((s) => `<option value="${escapeHtml(s)}" ${item.source === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+                ${sourceOpts.map((s) => `<option value="${escapeHtml(s)}" ${item.source === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
               </select>
               <select class="field-select b-sfx-category" data-idx="${idx}">
-                ${SFX_CATEGORIES.map((cat) => `<option value="${escapeHtml(cat)}" ${(item.sfxCategory || SFX_CATEGORIES[0]) === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`).join('')}
+                ${sfxCatOpts.map((cat) => `<option value="${escapeHtml(cat)}" ${(item.sfxCategory || sfxCatOpts[0] || '') === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`).join('')}
               </select>
             </div>
             <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="Tags (comma-separated, e.g. transition, whoosh)" style="margin-top:8px;" />
@@ -131,13 +143,13 @@ function renderBatchTable(tax) {
                 : `
             <div class="grid-3" style="gap:8px;margin-top:8px;">
               <select class="field-select b-source" data-idx="${idx}">
-                ${tax.sources.map((s) => `<option value="${escapeHtml(s)}" ${item.source === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+                ${sourceOpts.map((s) => `<option value="${escapeHtml(s)}" ${item.source === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
               </select>
               <select class="field-select b-event" data-idx="${idx}">
-                ${tax.events.map((ev) => `<option value="${escapeHtml(ev.id)}" ${item.event === ev.id ? 'selected' : ''}>${escapeHtml(ev.id)}</option>`).join('')}
+                ${eventOpts.map((evId) => `<option value="${escapeHtml(evId)}" ${item.event === evId ? 'selected' : ''}>${escapeHtml(evId)}</option>`).join('')}
               </select>
               <select class="field-select b-feel" data-idx="${idx}">
-                ${tax.feels.map((f) => `<option value="${escapeHtml(f)}" ${item.feel === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
+                ${feelOpts.map((f) => `<option value="${escapeHtml(f)}" ${item.feel === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
               </select>
             </div>
             <div class="grid-2" style="gap:8px;margin-top:8px;">
@@ -218,6 +230,141 @@ function renderAdminTrackRowsHtml(tracks) {
 }
 
 function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSingle = false }) {
+  const activeType = isSfxSingle ? 'sfx' : 'music';
+  const visibleSections = store.getFilterSections(activeType, { visibleOnly: true });
+  const secByKey = new Map(visibleSections.map((s) => [s.key, s]));
+  const sourceSec = secByKey.get('source');
+  const langSec = secByKey.get('language');
+
+  const topFields = [];
+  if (sourceSec) {
+    const opts = sourceSec.options?.length ? sourceSec.options : tax.sources || [];
+    topFields.push(`
+      <div class="field-group">
+        <label class="field-label">${escapeHtml(sourceSec.label || 'Primary Source')}</label>
+        <select class="field-select" id="cur-source">
+          ${opts.map((s) => `<option value="${escapeHtml(s)}" ${(draft.source || 'Spotify') === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+        </select>
+      </div>
+    `);
+  }
+  if (!isSfxSingle && langSec) {
+    const opts = langSec.options?.length ? langSec.options : tax.languages || [];
+    topFields.push(`
+      <div class="field-group">
+        <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
+        <select class="field-select" id="cur-lang">
+          ${opts.map((l) => `<option value="${escapeHtml(l)}" ${draft.language === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+        </select>
+      </div>
+    `);
+  }
+  topFields.push(`
+    <div class="field-group">
+      <label class="field-label">Length</label>
+      <input class="field-input" id="cur-duration" value="${escapeHtml(draft.duration || '')}" placeholder="${isSfxSingle ? 'e.g. 0:12' : 'e.g. 3:44'}" required />
+    </div>
+  `);
+
+  const builtinFieldMeta = {
+    event: {
+      domId: 'cur-event',
+      isSelected: (val) => Boolean(draft.events?.includes(val)),
+      fallbackOpts: (tax.events || []).map((e) => e.id)
+    },
+    feel: {
+      domId: 'cur-feel',
+      isSelected: (val) => Boolean(draft.feels?.includes(val)),
+      fallbackOpts: tax.feels || []
+    },
+    genre: {
+      domId: 'cur-genre',
+      isSelected: (val) => draft.genre === val,
+      fallbackOpts: tax.genres || []
+    },
+    culture: {
+      domId: 'cur-culture',
+      isSelected: (val) => draft.culture === val,
+      fallbackOpts: tax.cultures || []
+    },
+    pace: {
+      domId: 'cur-pace',
+      isSelected: (val) => draft.pace === val,
+      fallbackOpts: tax.paces || []
+    },
+    vocalType: {
+      domId: 'cur-vocal',
+      isSelected: (val) => draft.vocalType === val,
+      fallbackOpts: tax.vocalTypes || []
+    },
+    era: {
+      domId: 'cur-era',
+      isSelected: (val) => draft.era === val,
+      fallbackOpts: tax.eras || []
+    },
+    videoType: {
+      domId: 'cur-videotype',
+      isSelected: (val) => Boolean(draft.videoTypes?.includes(val)),
+      fallbackOpts: tax.videoTypes || []
+    },
+    sfxCategory: {
+      domId: 'cur-sfx-category',
+      isSelected: (val) => (draft.sfxCategory || SFX_CATEGORIES[0]) === val,
+      fallbackOpts: SFX_CATEGORIES,
+      required: true
+    }
+  };
+
+  const dynamicFields = [];
+  visibleSections.forEach((sec) => {
+    if (sec.key === 'source' || sec.key === 'language' || sec.key === 'lengthBucket') return;
+    if (sec.isBuiltin) {
+      const cfg = builtinFieldMeta[sec.key];
+      if (!cfg) return;
+      const opts = sec.key === 'event'
+        ? (tax.events || []).map((e) => e.id)
+        : Array.isArray(sec.options) && sec.options.length
+        ? sec.options
+        : cfg.fallbackOpts;
+      dynamicFields.push(`
+        <div class="field-group">
+          <label class="field-label">${escapeHtml(sec.label)}</label>
+          <select class="field-select" id="${cfg.domId}" ${cfg.required ? 'required' : ''}>
+            ${opts.map((val) => `<option value="${escapeHtml(val)}" ${cfg.isSelected(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
+          </select>
+        </div>
+      `);
+    } else {
+      const currentVal = draft.customFilters?.[sec.key] || '';
+      const opts = Array.isArray(sec.options) ? sec.options : [];
+      dynamicFields.push(`
+        <div class="field-group">
+          <label class="field-label">${escapeHtml(sec.label)}</label>
+          <select class="field-select" data-custom-filter-key="${escapeHtml(sec.key)}">
+            <option value="">All / Optional</option>
+            ${opts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
+          </select>
+        </div>
+      `);
+    }
+  });
+
+  if (isSfxSingle) {
+    dynamicFields.push(`
+      <div class="field-group">
+        <label class="field-label">Tags</label>
+        <input class="field-input" id="cur-hidden-tags" value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. swoosh, transition, film burn" />
+      </div>
+    `);
+  } else {
+    dynamicFields.push(`
+      <div class="field-group">
+        <label class="field-label">Cue Note</label>
+        <input class="field-input" id="cur-notes" value="${escapeHtml(draft.notes || '')}" placeholder="Timestamp / note" />
+      </div>
+    `);
+  }
+
   return `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
             <div style="font-size:12px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:0.05em;">Content Type</div>
@@ -244,27 +391,8 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
               </div>
             </div>
 
-            <div class="${isSfxSingle ? 'grid-2' : 'grid-3'}" style="gap:10px;">
-              <div class="field-group">
-                <label class="field-label">Primary Source</label>
-                <select class="field-select" id="cur-source">
-                  ${tax.sources.map((s) => `<option value="${escapeHtml(s)}" ${(draft.source || 'Spotify') === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-                </select>
-              </div>
-              ${
-                isSfxSingle
-                  ? ''
-                  : `<div class="field-group">
-                      <label class="field-label">Language</label>
-                      <select class="field-select" id="cur-lang">
-                        ${tax.languages.map((l) => `<option value="${escapeHtml(l)}" ${draft.language === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
-                      </select>
-                    </div>`
-              }
-              <div class="field-group">
-                <label class="field-label">Length</label>
-                <input class="field-input" id="cur-duration" value="${escapeHtml(draft.duration || '')}" placeholder="${isSfxSingle ? 'e.g. 0:12' : 'e.g. 3:44'}" required />
-              </div>
+            <div class="${topFields.length >= 3 ? 'grid-3' : topFields.length === 2 ? 'grid-2' : ''}" style="gap:10px;">
+              ${topFields.join('')}
             </div>
 
             <div class="field-group">
@@ -287,89 +415,19 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
               </div>
             </div>
 
+            <div class="${isSfxSingle ? 'grid-2' : 'grid-3'}" style="gap:10px;">
+              ${dynamicFields.join('')}
+            </div>
+
             ${
               isSfxSingle
                 ? `
-            <div class="grid-2" style="gap:10px;">
-              <div class="field-group">
-                <label class="field-label">SFX Category</label>
-                <select class="field-select" id="cur-sfx-category" required>
-                  ${SFX_CATEGORIES.map((cat) => `<option value="${escapeHtml(cat)}" ${(draft.sfxCategory || SFX_CATEGORIES[0]) === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Tags</label>
-                <input class="field-input" id="cur-hidden-tags" value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. swoosh, transition, film burn" />
-              </div>
-            </div>
-
             <div class="field-group">
               <label class="field-label">Cue Note (Optional)</label>
               <input class="field-input" id="cur-notes" value="${escapeHtml(draft.notes || '')}" placeholder="Timestamp / usage tip" />
             </div>
             `
                 : `
-            <div class="grid-3" style="gap:10px;">
-              <div class="field-group">
-                <label class="field-label">Event</label>
-                <select class="field-select" id="cur-event">
-                  ${tax.events.map((ev) => `<option value="${escapeHtml(ev.id)}" ${draft.events?.includes(ev.id) ? 'selected' : ''}>${escapeHtml(ev.id)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Feel</label>
-                <select class="field-select" id="cur-feel">
-                  ${tax.feels.map((f) => `<option value="${escapeHtml(f)}" ${draft.feels?.includes(f) ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Genre</label>
-                <select class="field-select" id="cur-genre">
-                  ${tax.genres.map((g) => `<option value="${escapeHtml(g)}" ${draft.genre === g ? 'selected' : ''}>${escapeHtml(g)}</option>`).join('')}
-                </select>
-              </div>
-            </div>
-
-            <div class="grid-3" style="gap:10px;">
-              <div class="field-group">
-                <label class="field-label">Culture</label>
-                <select class="field-select" id="cur-culture">
-                  ${tax.cultures.map((c) => `<option value="${escapeHtml(c)}" ${draft.culture === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Pace</label>
-                <select class="field-select" id="cur-pace">
-                  ${tax.paces.map((p) => `<option value="${escapeHtml(p)}" ${draft.pace === p ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Vocal Type</label>
-                <select class="field-select" id="cur-vocal">
-                  ${tax.vocalTypes.map((v) => `<option value="${escapeHtml(v)}" ${draft.vocalType === v ? 'selected' : ''}>${escapeHtml(v)}</option>`).join('')}
-                </select>
-              </div>
-            </div>
-
-            <div class="grid-3" style="gap:10px;">
-              <div class="field-group">
-                <label class="field-label">Year</label>
-                <select class="field-select" id="cur-era">
-                  ${tax.eras.map((er) => `<option value="${escapeHtml(er)}" ${draft.era === er ? 'selected' : ''}>${escapeHtml(er)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Video Type</label>
-                <select class="field-select" id="cur-videotype">
-                  ${tax.videoTypes.map((vt) => `<option value="${escapeHtml(vt)}" ${draft.videoTypes?.includes(vt) ? 'selected' : ''}>${escapeHtml(vt)}</option>`).join('')}
-                </select>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Cue Note</label>
-                <input class="field-input" id="cur-notes" value="${escapeHtml(draft.notes || '')}" placeholder="Timestamp / note" />
-              </div>
-            </div>
-
             <div class="grid-2" style="gap:10px;">
               <div class="field-group">
                 <label class="field-label">Type of Wedding</label>
@@ -567,17 +625,10 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
 }
 
 function renderTaxonomiesTab(tax) {
-  const groups = [
-    { key: 'feels', label: 'Feels / Moods' },
-    { key: 'genres', label: 'Genres' },
-    { key: 'cultures', label: 'Cultural / Religion' },
-    { key: 'languages', label: 'Languages' },
-    { key: 'videoTypes', label: 'Video Types' },
-    { key: 'paces', label: 'Pace / Tempo' },
-    { key: 'eras', label: 'Year' },
-    { key: 'vocalTypes', label: 'Vocal / Instrumental' },
-    { key: 'sources', label: 'Platforms' }
-  ];
+  const cleanType = filterManagerTab === 'sfx' ? 'sfx' : 'music';
+  const musicCount = store.getFilterSections('music').length;
+  const sfxCount = store.getFilterSections('sfx').length;
+  const sections = store.getFilterSections(cleanType);
 
   const allEvents = tax.events || [];
   const countByFocus = {
@@ -594,8 +645,9 @@ function renderTaxonomiesTab(tax) {
   const focusBadgeText = (style) =>
     style === 'south_asian' ? 'South Asian' : style === 'western' ? 'Western' : 'Both';
 
-  return `
-    <div style="display:flex;flex-direction:column;gap:18px;">
+  const eventsCardHtml =
+    cleanType === 'music'
+      ? `
       <div class="card-surface">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
           <div>
@@ -660,34 +712,107 @@ function renderTaxonomiesTab(tax) {
             <button type="submit" class="btn-pill-dark btn-sm">${editEv ? 'Save Event' : '+ Add Event'}</button>
           </div>
         </form>
+      </div>`
+      : '';
+
+  return `
+    <div style="display:flex;flex-direction:column;gap:18px;">
+      <div class="card-surface" style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 18px;">
+        <div>
+          <h3 style="margin:0;font-size:15px;font-weight:700;">Filter Section Manager</h3>
+          <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">
+            Rename, hide/show, or add custom filter sections across Import, Quick Add, Main Explore &amp; Couple Portals.
+          </div>
+        </div>
+        <div class="segmented-tabs" role="tablist" aria-label="Filter content type">
+          <button type="button" class="segmented-tab ${cleanType === 'music' ? 'is-active' : ''}" data-filter-mgr-type="music">Music (${musicCount})</button>
+          <button type="button" class="segmented-tab ${cleanType === 'sfx' ? 'is-active' : ''}" data-filter-mgr-type="sfx">SFX (${sfxCount})</button>
+        </div>
+      </div>
+
+      ${eventsCardHtml}
+
+      <div class="card-surface" style="padding:14px 18px;">
+        <div style="font-weight:700;font-size:13.5px;margin-bottom:10px;">Add Custom ${cleanType === 'sfx' ? 'SFX' : 'Music'} Filter Section</div>
+        <form id="add-custom-filter-section-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+          <input class="field-input" id="new-filter-sec-label" placeholder="${cleanType === 'sfx' ? 'e.g. Intensity / Microphone' : 'e.g. Instrument / Scene'}" style="flex:1;min-width:180px;" required />
+          <input class="field-input" id="new-filter-sec-options" placeholder="Initial options (comma-separated, e.g. Piano, Strings, Brass)" style="flex:1.6;min-width:220px;" />
+          <button type="submit" class="btn-pill-dark btn-sm">+ Add Filter Section</button>
+        </form>
       </div>
 
       <div class="grid-2">
-        ${groups
-          .map((g) => {
-            const items = tax[g.key] || [];
+        ${sections
+          .map((sec) => {
+            const composite = `${sec.contentType}:${sec.key}`;
+            const isRenaming = editingSectionKey === composite;
+            const items = sec.key === 'event' && sec.contentType === 'music' ? allEvents.map((e) => e.id) : sec.options || [];
             return `
-              <div class="card-surface">
-                <h4 style="margin:0 0 10px;font-size:14px;font-weight:700;">${g.label}</h4>
-                <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:12px;">
-                  ${items
-                    .map(
-                      (val, idx) => `
-                    <div class="dnd-item dnd-tax-row" draggable="true" data-dnd-tax-key="${g.key}" data-dnd-tax-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);font-size:12.5px;">
-                      <span style="display:flex;align-items:center;gap:7px;min-width:0;">
-                        <span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
-                        <span>${escapeHtml(val)}</span>
-                      </span>
-                      <div style="display:flex;gap:4px;">
-                        <button type="button" class="btn-pill-outline btn-sm remove-tax-btn" data-tax-key="${g.key}" data-tax-val="${escapeHtml(val)}" style="padding:2px 7px;color:var(--danger);">✕</button>
-                      </div>
+              <div class="card-surface" data-filter-section-card="${escapeHtml(composite)}" style="${!sec.isVisible ? 'opacity:0.74;' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+                  ${
+                    isRenaming
+                      ? `
+                    <form class="rename-section-form" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}" style="display:flex;gap:6px;flex:1;min-width:190px;align-items:center;">
+                      <input class="field-input" name="label" value="${escapeHtml(sec.label)}" style="padding:6px 10px;font-size:13px;font-weight:700;" required />
+                      <button type="submit" class="btn-pill-dark btn-sm">Save</button>
+                      <button type="button" class="btn-pill-outline btn-sm cancel-rename-sec-btn">Cancel</button>
+                    </form>`
+                      : `
+                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <h4 style="margin:0;font-size:14px;font-weight:700;">${escapeHtml(sec.label)}</h4>
+                      <span class="mini-tag">${sec.isBuiltin ? 'Built-in' : 'Custom'}</span>
+                      ${!sec.isVisible ? `<span class="mini-tag" style="color:var(--danger);">Hidden</span>` : ''}
                     </div>
-                  `
-                    )
-                    .join('')}
+                    <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                      <button type="button" class="btn-pill-outline btn-sm start-rename-sec-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}">${icons.edit} Rename</button>
+                      <button type="button" class="${sec.isVisible ? 'btn-pill-outline' : 'btn-pill-dark'} btn-sm toggle-sec-vis-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}">${sec.isVisible ? 'Hide' : 'Show'}</button>
+                      ${
+                        !sec.isBuiltin
+                          ? `<button type="button" class="btn-pill-outline btn-sm delete-sec-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}" style="color:var(--danger);" title="Delete custom filter">✕</button>`
+                          : ''
+                      }
+                    </div>`
+                  }
                 </div>
-                <form class="add-tax-form" data-tax-key="${g.key}" style="display:flex;gap:8px;">
-                  <input class="field-input" name="val" placeholder="Add new ${g.label.toLowerCase()}..." style="padding:7px 11px;font-size:12.5px;" required />
+
+                <div style="display:flex;flex-direction:column;gap:5px;margin-bottom:12px;">
+                  ${
+                    items.length === 0
+                      ? `<div style="font-size:12px;color:var(--ink-soft);padding:4px 2px;">No options added yet.</div>`
+                      : items
+                          .map((val, idx) => {
+                            const optComposite = `${composite}::${val}`;
+                            const isEditingOpt = editingOptionKey === optComposite;
+                            const isEvent = sec.contentType === 'music' && sec.key === 'event';
+                            return `
+                    <div class="dnd-item dnd-tax-row" ${isEvent ? '' : 'draggable="true"'} data-dnd-sec-type="${escapeHtml(sec.contentType)}" data-dnd-tax-key="${escapeHtml(sec.key)}" data-dnd-tax-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);font-size:12.5px;">
+                      ${
+                        isEditingOpt
+                          ? `
+                        <form class="edit-opt-form" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}" data-old-val="${escapeHtml(val)}" style="display:flex;gap:6px;flex:1;align-items:center;">
+                          <input class="field-input" name="newVal" value="${escapeHtml(val)}" style="padding:4px 8px;font-size:12.5px;" required />
+                          <button type="submit" class="btn-pill-dark btn-sm" style="padding:3px 9px;font-size:11.5px;">Save</button>
+                          <button type="button" class="btn-pill-outline btn-sm cancel-edit-opt-btn" style="padding:3px 8px;font-size:11.5px;">Cancel</button>
+                        </form>`
+                          : `
+                        <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+                          ${isEvent ? '' : `<span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>`}
+                          <span>${escapeHtml(val)}</span>
+                        </span>
+                        <div style="display:flex;gap:4px;">
+                          <button type="button" class="btn-pill-outline btn-sm start-edit-opt-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}" data-opt-val="${escapeHtml(val)}" style="padding:2px 7px;font-size:11.5px;">Edit</button>
+                          <button type="button" class="btn-pill-outline btn-sm remove-tax-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-tax-key="${escapeHtml(sec.key)}" data-tax-val="${escapeHtml(val)}" style="padding:2px 7px;color:var(--danger);">✕</button>
+                        </div>`
+                      }
+                    </div>
+                  `;
+                          })
+                          .join('')
+                  }
+                </div>
+                <form class="add-tax-form" data-sec-type="${escapeHtml(sec.contentType)}" data-tax-key="${escapeHtml(sec.key)}" style="display:flex;gap:8px;">
+                  <input class="field-input" name="val" placeholder="Add option to ${escapeHtml(sec.label.toLowerCase())}..." style="padding:7px 11px;font-size:12.5px;" required />
                   <button type="submit" class="btn-pill-dark btn-sm">Add</button>
                 </form>
               </div>
@@ -775,33 +900,48 @@ function syncBatchRowsFromDom() {
   });
 }
 
+function collectCustomFiltersFromForm(existing = {}) {
+  const customFilters = { ...(existing || {}) };
+  document.querySelectorAll('#curate-track-form select[data-custom-filter-key]').forEach((el) => {
+    const k = el.dataset.customFilterKey;
+    if (!k) return;
+    if (el.value) customFilters[k] = el.value;
+    else delete customFilters[k];
+  });
+  return customFilters;
+}
+
 function snapshotSingleForm() {
   const val = (id) => document.getElementById(id)?.value || '';
+  const hasEl = (id) => Boolean(document.getElementById(id));
   const activeTypeBtn = document.querySelector('[data-cur-type].is-active');
   const contentType = activeTypeBtn?.dataset?.curType === 'sfx' ? 'sfx' : 'music';
+  const baseEdit = editingTrackId ? store.state.tracks.find((t) => t.id === editingTrackId) : null;
+  const fallback = singleDraft || baseEdit || {};
   return {
     contentType,
     fetchInputUrl: val('fetch-link-input').trim(),
     title: val('cur-title'),
     artist: val('cur-artist'),
-    source: val('cur-source') || 'Spotify',
-    language: val('cur-lang'),
+    source: hasEl('cur-source') ? val('cur-source') || 'Spotify' : fallback.source || 'Spotify',
+    language: hasEl('cur-lang') ? val('cur-lang') : fallback.language || '',
     duration: val('cur-duration'),
     url: val('cur-url'),
     spotifyUrl: val('cur-spotify'),
     soundcloudUrl: val('cur-soundcloud'),
     youtubeUrl: val('cur-youtube'),
-    sfxCategory: val('cur-sfx-category') || SFX_CATEGORIES[0],
-    events: val('cur-event') ? [val('cur-event')] : [],
-    feels: val('cur-feel') ? [val('cur-feel')] : [],
-    genre: val('cur-genre'),
-    culture: val('cur-culture'),
-    pace: val('cur-pace'),
-    vocalType: val('cur-vocal'),
-    era: val('cur-era'),
-    videoTypes: val('cur-videotype') ? [val('cur-videotype')] : [],
+    sfxCategory: hasEl('cur-sfx-category') ? val('cur-sfx-category') || SFX_CATEGORIES[0] : fallback.sfxCategory || SFX_CATEGORIES[0],
+    events: hasEl('cur-event') ? (val('cur-event') ? [val('cur-event')] : []) : fallback.events || [],
+    feels: hasEl('cur-feel') ? (val('cur-feel') ? [val('cur-feel')] : []) : fallback.feels || [],
+    genre: hasEl('cur-genre') ? val('cur-genre') : fallback.genre || '',
+    culture: hasEl('cur-culture') ? val('cur-culture') : fallback.culture || '',
+    pace: hasEl('cur-pace') ? val('cur-pace') : fallback.pace || '',
+    vocalType: hasEl('cur-vocal') ? val('cur-vocal') : fallback.vocalType || '',
+    era: hasEl('cur-era') ? val('cur-era') : fallback.era || '',
+    videoTypes: hasEl('cur-videotype') ? (val('cur-videotype') ? [val('cur-videotype')] : []) : fallback.videoTypes || [],
     notes: val('cur-notes'),
     catalogStyle: val('cur-catalog-style') || 'both',
+    customFilters: collectCustomFiltersFromForm(fallback.customFilters),
     hiddenTags: val('cur-hidden-tags')
       .split(',')
       .map((s) => s.trim())
@@ -879,30 +1019,39 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
     const isSfxForm =
       document.querySelector('[data-cur-type].is-active')?.dataset?.curType === 'sfx' ||
       Boolean(document.getElementById('cur-sfx-category'));
+    const existingTrack = editingTrackId ? store.state.tracks.find((t) => t.id === editingTrackId) : null;
+    const baseData = existingTrack || singleDraft || {};
+    const valOrFallback = (id, fallbackVal = '') => {
+      const el = document.getElementById(id);
+      return el ? el.value : fallbackVal;
+    };
+    const customFilters = collectCustomFiltersFromForm(baseData.customFilters);
+
     const payload = isSfxForm
       ? {
           contentType: 'sfx',
-          sfxCategory: document.getElementById('cur-sfx-category')?.value || SFX_CATEGORIES[0],
-          title: document.getElementById('cur-title').value,
-          artist: document.getElementById('cur-artist').value.trim(),
-          source: document.getElementById('cur-source').value,
+          sfxCategory: valOrFallback('cur-sfx-category', baseData.sfxCategory || SFX_CATEGORIES[0]),
+          title: valOrFallback('cur-title', ''),
+          artist: valOrFallback('cur-artist', '').trim(),
+          source: valOrFallback('cur-source', baseData.source || 'Spotify'),
           language: '',
-          duration: document.getElementById('cur-duration').value,
-          url: document.getElementById('cur-url').value,
-          spotifyUrl: document.getElementById('cur-spotify').value,
-          soundcloudUrl: document.getElementById('cur-soundcloud').value,
-          youtubeUrl: document.getElementById('cur-youtube').value,
+          duration: valOrFallback('cur-duration', ''),
+          url: valOrFallback('cur-url', ''),
+          spotifyUrl: valOrFallback('cur-spotify', ''),
+          soundcloudUrl: valOrFallback('cur-soundcloud', ''),
+          youtubeUrl: valOrFallback('cur-youtube', ''),
           events: [],
           feels: [],
           genre: '',
           culture: '',
           pace: '',
           vocalType: '',
-          era: '2020s',
+          era: baseData.era || '2020s',
           videoTypes: [],
-          notes: document.getElementById('cur-notes').value,
+          notes: valOrFallback('cur-notes', ''),
           catalogStyle: 'both',
-          hiddenTags: (document.getElementById('cur-hidden-tags')?.value || '')
+          customFilters,
+          hiddenTags: valOrFallback('cur-hidden-tags', '')
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)
@@ -910,26 +1059,33 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
       : {
           contentType: 'music',
           sfxCategory: '',
-          title: document.getElementById('cur-title').value,
-          artist: document.getElementById('cur-artist').value,
-          source: document.getElementById('cur-source').value,
-          language: document.getElementById('cur-lang').value,
-          duration: document.getElementById('cur-duration').value,
-          url: document.getElementById('cur-url').value,
-          spotifyUrl: document.getElementById('cur-spotify').value,
-          soundcloudUrl: document.getElementById('cur-soundcloud').value,
-          youtubeUrl: document.getElementById('cur-youtube').value,
-          events: [document.getElementById('cur-event').value],
-          feels: [document.getElementById('cur-feel').value],
-          genre: document.getElementById('cur-genre').value,
-          culture: document.getElementById('cur-culture').value,
-          pace: document.getElementById('cur-pace').value,
-          vocalType: document.getElementById('cur-vocal').value,
-          era: document.getElementById('cur-era').value,
-          videoTypes: [document.getElementById('cur-videotype').value],
-          notes: document.getElementById('cur-notes').value,
-          catalogStyle: document.getElementById('cur-catalog-style')?.value || 'both',
-          hiddenTags: (document.getElementById('cur-hidden-tags')?.value || '')
+          title: valOrFallback('cur-title', ''),
+          artist: valOrFallback('cur-artist', ''),
+          source: valOrFallback('cur-source', baseData.source || 'Spotify'),
+          language: valOrFallback('cur-lang', baseData.language || 'Hindi'),
+          duration: valOrFallback('cur-duration', ''),
+          url: valOrFallback('cur-url', ''),
+          spotifyUrl: valOrFallback('cur-spotify', ''),
+          soundcloudUrl: valOrFallback('cur-soundcloud', ''),
+          youtubeUrl: valOrFallback('cur-youtube', ''),
+          events: document.getElementById('cur-event')
+            ? [document.getElementById('cur-event').value]
+            : baseData.events || ['Pre-Wedding'],
+          feels: document.getElementById('cur-feel')
+            ? [document.getElementById('cur-feel').value]
+            : baseData.feels || ['Romantic'],
+          genre: valOrFallback('cur-genre', baseData.genre || 'Bollywood'),
+          culture: valOrFallback('cur-culture', baseData.culture || 'Universal'),
+          pace: valOrFallback('cur-pace', baseData.pace || 'Mid-Tempo'),
+          vocalType: valOrFallback('cur-vocal', baseData.vocalType || 'Vocals'),
+          era: valOrFallback('cur-era', baseData.era || '2020s'),
+          videoTypes: document.getElementById('cur-videotype')
+            ? [document.getElementById('cur-videotype').value]
+            : baseData.videoTypes || ['Highlight Film'],
+          notes: valOrFallback('cur-notes', ''),
+          catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || 'both') || 'both',
+          customFilters,
+          hiddenTags: valOrFallback('cur-hidden-tags', '')
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)
@@ -1511,33 +1667,131 @@ export function bindAdminEvents() {
     });
   });
 
-  document.querySelectorAll('.add-tax-form').forEach((form) => {
+  document.querySelectorAll('[data-filter-mgr-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      filterManagerTab = btn.dataset.filterMgrType === 'sfx' ? 'sfx' : 'music';
+      editingSectionKey = '';
+      editingOptionKey = '';
+      store.notify();
+    });
+  });
+
+  document.getElementById('add-custom-filter-section-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const label = document.getElementById('new-filter-sec-label')?.value || '';
+    const opts = document.getElementById('new-filter-sec-options')?.value || '';
+    const res = store.addCustomFilterSection(filterManagerTab, label, opts);
+    if (res?.ok) e.target.reset();
+  });
+
+  document.querySelectorAll('.start-rename-sec-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingSectionKey = `${btn.dataset.secType}:${btn.dataset.secKey}`;
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.cancel-rename-sec-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingSectionKey = '';
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.rename-section-form').forEach((form) => {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      const label = form.querySelector('input[name="label"]')?.value || '';
+      const res = store.renameFilterSection(form.dataset.secType, form.dataset.secKey, label);
+      if (res?.ok) {
+        editingSectionKey = '';
+        store.notify();
+      }
+    });
+  });
+
+  document.querySelectorAll('.toggle-sec-vis-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.toggleFilterSectionVisibility(btn.dataset.secType, btn.dataset.secKey);
+    });
+  });
+
+  document.querySelectorAll('.delete-sec-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.deleteCustomFilterSection(btn.dataset.secType, btn.dataset.secKey);
+    });
+  });
+
+  document.querySelectorAll('.start-edit-opt-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingOptionKey = `${btn.dataset.secType}:${btn.dataset.secKey}::${btn.dataset.optVal}`;
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.cancel-edit-opt-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingOptionKey = '';
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.edit-opt-form').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nextVal = form.querySelector('input[name="newVal"]')?.value || '';
+      const res = await store.editFilterOption(
+        form.dataset.secType,
+        form.dataset.secKey,
+        form.dataset.oldVal,
+        nextVal
+      );
+      if (res?.ok) {
+        editingOptionKey = '';
+        store.notify();
+      }
+    });
+  });
+
+  document.querySelectorAll('.add-tax-form').forEach((form) => {
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
       const val = form.querySelector('input[name="val"]')?.value;
-      if (val) store.addTaxonomyItem(form.dataset.taxKey, val);
+      if (val) {
+        const res = await store.addFilterOption(form.dataset.secType || filterManagerTab, form.dataset.taxKey, val);
+        if (res?.ok) e.target.reset();
+      }
     });
   });
 
   document.querySelectorAll('.remove-tax-btn').forEach((btn) => {
-    btn.addEventListener('click', () => store.removeTaxonomyItem(btn.dataset.taxKey, btn.dataset.taxVal));
+    btn.addEventListener('click', () =>
+      store.removeFilterOption(btn.dataset.secType || filterManagerTab, btn.dataset.taxKey, btn.dataset.taxVal)
+    );
   });
 
   let draggedTax = null;
-  document.querySelectorAll('.dnd-tax-row').forEach((row) => {
+  document.querySelectorAll('.dnd-tax-row[draggable="true"]').forEach((row) => {
     row.addEventListener('dragstart', (e) => {
       draggedTax = {
+        secType: row.dataset.dndSecType || filterManagerTab,
         key: row.dataset.dndTaxKey || '',
         idx: Number(row.dataset.dndTaxIdx)
       };
       row.classList.add('is-dragging');
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', `${draggedTax.key}:${draggedTax.idx}`);
+        e.dataTransfer.setData('text/plain', `${draggedTax.secType}:${draggedTax.key}:${draggedTax.idx}`);
       }
     });
     row.addEventListener('dragover', (e) => {
-      if (!draggedTax || draggedTax.key !== row.dataset.dndTaxKey) return;
+      if (
+        !draggedTax ||
+        draggedTax.key !== row.dataset.dndTaxKey ||
+        draggedTax.secType !== (row.dataset.dndSecType || filterManagerTab)
+      ) {
+        return;
+      }
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
       row.classList.add('is-drag-over');
@@ -1546,12 +1800,13 @@ export function bindAdminEvents() {
     row.addEventListener('drop', (e) => {
       e.preventDefault();
       row.classList.remove('is-drag-over');
+      const targetType = row.dataset.dndSecType || filterManagerTab;
       const targetKey = row.dataset.dndTaxKey || '';
       const targetIdx = Number(row.dataset.dndTaxIdx);
       const src = draggedTax;
       draggedTax = null;
-      if (src && src.key === targetKey && src.idx !== targetIdx) {
-        store.reorderTaxonomyItem(targetKey, src.idx, targetIdx);
+      if (src && src.secType === targetType && src.key === targetKey && src.idx !== targetIdx) {
+        store.reorderFilterOption(targetType, targetKey, src.idx, targetIdx);
       }
     });
     row.addEventListener('dragend', () => {

@@ -27,6 +27,9 @@ export const supabase = isSupabaseConfigured
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: true
+      },
+      global: {
+        fetch: (input, init) => fetch(input, init ? { ...init, cache: 'no-store' } : { cache: 'no-store' })
       }
     })
   : {

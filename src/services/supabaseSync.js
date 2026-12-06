@@ -1,4 +1,4 @@
-import { DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES } from '../data/seed.js';
+import { DEFAULT_FILTER_SECTIONS, DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES, SFX_CATEGORIES } from '../data/seed.js';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
 export function genUuid() {
@@ -42,7 +42,8 @@ export function dbToTrack(row) {
     catalogStyle: row.catalog_style || 'both',
     hiddenTags: Array.isArray(row.hidden_tags) ? row.hidden_tags : [],
     contentType: row.content_type === 'sfx' ? 'sfx' : 'music',
-    sfxCategory: row.sfx_category || ''
+    sfxCategory: row.sfx_category || '',
+    customFilters: row.custom_filters && typeof row.custom_filters === 'object' ? row.custom_filters : {}
   };
 }
 
@@ -72,7 +73,8 @@ export function trackToDb(track, userId = null) {
     catalog_style: track.catalogStyle || 'both',
     hidden_tags: Array.isArray(track.hiddenTags) ? track.hiddenTags : [],
     content_type: track.contentType === 'sfx' ? 'sfx' : 'music',
-    sfx_category: track.contentType === 'sfx' ? track.sfxCategory || '' : null
+    sfx_category: track.contentType === 'sfx' ? track.sfxCategory || '' : null,
+    custom_filters: track.customFilters && typeof track.customFilters === 'object' ? track.customFilters : {}
   };
   if (isUuid(userId)) row.created_by = userId;
   return row;
@@ -198,20 +200,147 @@ export function normalizeTaxonomies(rawTax = {}) {
   return merged;
 }
 
+export const BUILTIN_TAX_KEY_MAP = {
+  music: {
+    event: 'events',
+    feel: 'feels',
+    genre: 'genres',
+    culture: 'cultures',
+    language: 'languages',
+    videoType: 'videoTypes',
+    pace: 'paces',
+    era: 'eras',
+    vocalType: 'vocalTypes',
+    lengthBucket: 'lengthBuckets',
+    source: 'sources'
+  },
+  sfx: {
+    sfxCategory: 'sfxCategories',
+    source: 'sources'
+  }
+};
+
+export function dbToFilterSection(row) {
+  return {
+    id: row.id || null,
+    key: String(row.key || '').trim(),
+    label: String(row.label || row.key || '').trim(),
+    contentType: row.content_type === 'sfx' ? 'sfx' : row.contentType === 'sfx' ? 'sfx' : 'music',
+    isVisible: row.is_visible !== undefined ? row.is_visible !== false : row.isVisible !== false,
+    isBuiltin: row.is_builtin !== undefined ? Boolean(row.is_builtin) : Boolean(row.isBuiltin),
+    sortOrder: Number(row.sort_order ?? row.sortOrder ?? 0) || 0,
+    options: Array.isArray(row.options) ? row.options.map((v) => String(v ?? '').trim()).filter(Boolean) : []
+  };
+}
+
+export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXONOMIES) {
+  const normalizedRows = (Array.isArray(rawRows) ? rawRows : [])
+    .map(dbToFilterSection)
+    .filter((s) => s.key);
+
+  const byComposite = new Map();
+  normalizedRows.forEach((s) => {
+    byComposite.set(`${s.contentType}:${s.key}`, s);
+  });
+
+  // Ensure every built-in section exists even if the DB table hasn't been loaded or seeded yet
+  for (const def of DEFAULT_FILTER_SECTIONS) {
+    const composite = `${def.contentType}:${def.key}`;
+    if (!byComposite.has(composite)) {
+      let opts = def.options;
+      const taxKey = BUILTIN_TAX_KEY_MAP[def.contentType]?.[def.key];
+      if (taxKey === 'events' && Array.isArray(taxonomies?.events)) {
+        opts = taxonomies.events.map((e) => e.id).filter(Boolean);
+      } else if (taxKey && Array.isArray(taxonomies?.[taxKey])) {
+        opts = taxonomies[taxKey].map((v) => String(v ?? '').trim()).filter(Boolean);
+      } else if (def.key === 'sfxCategory') {
+        opts = [...SFX_CATEGORIES];
+      }
+      byComposite.set(composite, {
+        ...def,
+        id: null,
+        options: opts
+      });
+    }
+  }
+
+  return Array.from(byComposite.values()).sort((a, b) => {
+    if (a.contentType !== b.contentType) return a.contentType === 'music' ? -1 : 1;
+    return (a.sortOrder - b.sortOrder) || a.label.localeCompare(b.label);
+  });
+}
+
+export function syncTaxonomiesFromFilterSections(taxonomies = {}, filterSections = []) {
+  const next = { ...DEFAULT_TAXONOMIES, ...(taxonomies || {}) };
+  for (const sec of filterSections || []) {
+    if (!sec.isBuiltin) continue;
+    const taxKey = BUILTIN_TAX_KEY_MAP[sec.contentType]?.[sec.key];
+    if (!taxKey) continue;
+    if (sec.contentType === 'music' && sec.key === 'event') {
+      // Event cards have extra metadata (thumbnail, gradient, catalogStyle) managed in taxonomies.events;
+      // keep existing order & event objects, only preserve taxonomies.events if present.
+      continue;
+    }
+    if (sec.contentType === 'sfx' && sec.key === 'source') {
+      // Keep taxonomies.sources anchored to Music platforms if Music source exists
+      const hasMusicSource = (filterSections || []).some((m) => m.contentType === 'music' && m.key === 'source');
+      if (hasMusicSource) continue;
+    }
+    next[taxKey] = [...(sec.options || [])];
+  }
+  return next;
+}
+
 export async function fetchGlobalConfig() {
-  const { data, error } = await supabase
-    .from('app_config')
-    .select('site_config, taxonomies')
-    .eq('id', 'global')
-    .maybeSingle();
-  if (error || !data) return null;
-  const rawCfg = { ...(data.site_config || {}) };
+  const [cfgRes, fsRes] = await Promise.all([
+    supabase.from('app_config').select('site_config, taxonomies').eq('id', 'global').maybeSingle(),
+    supabase
+      .from('filter_sections')
+      .select('id, key, label, content_type, is_visible, is_builtin, sort_order, options')
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true })
+  ]);
+  const data = cfgRes?.data;
+  if ((cfgRes?.error || !data) && (fsRes?.error || !fsRes?.data?.length)) return null;
+  const rawCfg = { ...(data?.site_config || {}) };
   delete rawCfg.coupons;
   delete rawCfg.planPricing;
+  const baseTax = normalizeTaxonomies(data?.taxonomies || {});
+  const filterSections = normalizeFilterSections(fsRes?.data || [], baseTax);
+  const syncedTax = syncTaxonomiesFromFilterSections(baseTax, filterSections);
   return {
     siteConfig: { ...DEFAULT_SITE_CONFIG, ...rawCfg },
-    taxonomies: normalizeTaxonomies(data.taxonomies || {})
+    taxonomies: syncedTax,
+    filterSections
   };
+}
+
+export async function upsertFilterSectionDb(section) {
+  return supabase
+    .from('filter_sections')
+    .upsert(
+      {
+        key: section.key,
+        label: section.label,
+        content_type: section.contentType === 'sfx' ? 'sfx' : 'music',
+        is_visible: section.isVisible !== false,
+        is_builtin: Boolean(section.isBuiltin),
+        sort_order: Number(section.sortOrder) || 0,
+        options: Array.isArray(section.options) ? section.options : [],
+        updated_at: new Date().toISOString()
+      },
+      { onConflict: 'content_type,key' }
+    )
+    .select('id, key, label, content_type, is_visible, is_builtin, sort_order, options')
+    .maybeSingle();
+}
+
+export async function deleteFilterSectionDb(contentType, key) {
+  return supabase
+    .from('filter_sections')
+    .delete()
+    .eq('content_type', contentType === 'sfx' ? 'sfx' : 'music')
+    .eq('key', key);
 }
 
 export async function upsertGlobalConfig(siteConfig, taxonomies) {
