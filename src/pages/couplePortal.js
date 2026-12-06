@@ -100,7 +100,9 @@ function renderCoupleTrackRow(track, portal) {
           <div class="track-title-line">
             <span class="track-title">${escapeHtml(track.title)}</span>
           </div>
-          <div class="track-artist">${escapeHtml(track.artist)}${track.events?.length ? ` · ${escapeHtml(track.events[0])}` : ''}</div>
+          <div class="track-artist">
+            <span>${escapeHtml(track.artist)}</span>${track.events?.length ? `<span class="track-artist-sep" aria-hidden="true">·</span><span class="track-event-pill">${escapeHtml(track.events[0])}</span>` : ''}
+          </div>
         </div>
       </div>
       <div class="track-row-right">
@@ -130,7 +132,12 @@ function renderPortalCardHtml(portal, tracks) {
   const wishlistTracks = portal.wishlistTrackIds.map((id) => tracks.find((t) => t.id === id)).filter(Boolean);
   const monthLabel = portal.weddingMonth ? MONTH_LABELS[Number(portal.weddingMonth) - 1] || '' : '';
   const dateLabel = [monthLabel, portal.weddingYear].filter(Boolean).join(' ');
-  const styleLabel = portal.catalogStyle === 'south_asian' ? 'South Asian' : 'Western';
+  const styleLabel =
+    portal.catalogStyle === 'south_asian'
+      ? 'South Asian'
+      : portal.catalogStyle === 'both'
+      ? 'Western & South Asian'
+      : 'Western';
   const hasVisiblePin = Boolean(portal.pin && portal.pin !== '****');
   const canManage = store.canManageCouplePortal();
 
@@ -467,7 +474,10 @@ export function bindCouplePortalManagerEvents() {
 
   document.querySelectorAll('.copy-portal-link-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const url = `${window.location.origin}/#couple/${btn.dataset.slug}`;
+      const slug = btn.dataset.slug || '';
+      const url = slug.includes('/')
+        ? `${window.location.origin}/${slug}`
+        : `${window.location.origin}/#couple/${slug}`;
       navigator.clipboard?.writeText(url).catch(() => {});
       store.toast('Copied portal link!');
     });
@@ -808,7 +818,10 @@ export function bindCoupleViewEvents() {
     coupleCatalogVisible = 20;
     cleanupNowPlayingEmbeds();
     store.closeNowPlaying();
-    store.navigate('couple-view', { coupleSlug: e.target.value });
+    const nextSlug = e.target.value;
+    const nextUrl = nextSlug.includes('/') ? `/${nextSlug}` : `/#couple/${nextSlug}`;
+    window.history.replaceState({}, '', nextUrl);
+    store.navigate('couple-view', { coupleSlug: nextSlug });
   });
 
   document.getElementById('back-from-couple-view')?.addEventListener('click', () => {

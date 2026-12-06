@@ -17,19 +17,37 @@ function matchesSearch(itemTitle = '', itemSub = '', trackIds = [], tracks = [],
   });
 }
 
+function matchesFocus(itemStyle, userFocus) {
+  const style = itemStyle || 'both';
+  if (style === 'both') return true;
+  return style === (userFocus === 'south_asian' ? 'south_asian' : 'western');
+}
+
+function focusBadgeLabel(style) {
+  if (style === 'south_asian') return 'South Asian';
+  if (style === 'western') return 'Western';
+  return 'Both';
+}
+
 export function renderPlaylistsPage() {
-  const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks } = store.state;
+  const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks, user } = store.state;
   const limits = store.getLimits();
   const isCurator = store.isCurator();
   const isManager = store.state.user.role === 'studio_admin' || isCurator;
   const activeTab = ['all', 'personal', 'shared', 'prebuilt'].includes(playlistTab) ? playlistTab : 'all';
+  const focus = user?.weddingFocus || 'western';
 
   const sortAsc = (arr) =>
     arr.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 
   const personal = sortAsc(playlists.filter((p) => p.type === 'personal'));
   const shared = sortAsc(playlists.filter((p) => p.type === 'shared'));
-  const prebuilt = sortAsc(prebuiltPlaylists);
+  const prebuilt = sortAsc(
+    isCurator ? prebuiltPlaylists : prebuiltPlaylists.filter((p) => matchesFocus(plStyle(p), focus))
+  );
+  function plStyle(p) {
+    return p.catalogStyle || 'both';
+  }
   const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId);
 
   if (activePlaylist) {
@@ -132,7 +150,8 @@ export function renderPlaylistsPage() {
     ...(canSeePrebuilt
       ? prebuilt.map((pl) => ({
           kind: 'prebuilt',
-          badge: 'Pre-Built',
+          badge: 'Handcrafted',
+          focusLabel: focusBadgeLabel(pl.catalogStyle || 'both'),
           id: pl.id,
           title: pl.title,
           sub: pl.tag || 'Curated by WedHub',
@@ -161,7 +180,7 @@ export function renderPlaylistsPage() {
           <button class="segmented-tab ${activeTab === 'all' ? 'is-active' : ''}" data-pl-tab="all">All (${allEntries.length})</button>
           <button class="segmented-tab ${activeTab === 'personal' ? 'is-active' : ''}" data-pl-tab="personal">Personal (${personal.length})</button>
           <button class="segmented-tab ${activeTab === 'shared' ? 'is-active' : ''}" data-pl-tab="shared">Shared (${shared.length})</button>
-          <button class="segmented-tab ${activeTab === 'prebuilt' ? 'is-active' : ''}" data-pl-tab="prebuilt">Pre-Built (${prebuilt.length})</button>
+          <button class="segmented-tab ${activeTab === 'prebuilt' ? 'is-active' : ''}" data-pl-tab="prebuilt">Handcrafted (${prebuilt.length})</button>
         </div>
 
         <div class="search-pill-wrap" style="max-width:260px;margin:0;">
@@ -187,9 +206,14 @@ export function renderPlaylistsPage() {
           : activeTab === 'prebuilt' && store.isWedHubAdmin()
           ? `
         <form id="create-prebuilt-inline-form" class="card-surface" style="display:flex;gap:8px;align-items:center;padding:12px 14px;margin-bottom:14px;flex-wrap:wrap;">
-          <input class="field-input" id="new-pre-name" placeholder="New pre-built playlist..." style="flex:1;min-width:180px;" required />
+          <input class="field-input" id="new-pre-name" placeholder="New handcrafted playlist..." style="flex:1;min-width:180px;" required />
           <input class="field-input" id="new-pre-tag" placeholder="Tag (e.g. HALDI)" style="width:140px;" required />
-          <button type="submit" class="btn-pill-dark btn-sm">+ Create Pre-Built</button>
+          <select class="field-select" id="new-pre-style" style="width:auto;">
+            <option value="both">Both</option>
+            <option value="western">Western</option>
+            <option value="south_asian">South Asian</option>
+          </select>
+          <button type="submit" class="btn-pill-dark btn-sm">+ Create Handcrafted</button>
         </form>`
           : ''
       }
@@ -217,9 +241,9 @@ export function renderPlaylistsPage() {
           : activeTab === 'prebuilt' && !canSeePrebuilt
           ? `
         <div class="card-surface" style="text-align:center;padding:34px;">
-          <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Pre-Built Playlists</div>
+          <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Handcrafted Playlists</div>
           <p style="font-size:13.5px;color:var(--ink-soft);max-width:460px;margin:0 auto 18px;">
-            Upgrade to Individual (Pro) or Studio to access WedHub's curated Pre-Built Playlists.
+            Upgrade to Individual (Pro) or Studio to access WedHub's curated Handcrafted Playlists.
           </p>
           <button class="btn-pill-dark pl-upgrade-btn">Upgrade Plan</button>
         </div>`
@@ -237,6 +261,7 @@ export function renderPlaylistsPage() {
                     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                       <strong style="font-size:14.5px;">${escapeHtml(row.title)}</strong>
                       ${showOriginBadge ? `<span class="mini-tag">${row.badge}</span>` : ''}
+                      ${isPre && isCurator ? `<span class="mini-tag">${escapeHtml(row.focusLabel || 'Both')}</span>` : ''}
                       <span style="font-size:11.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums;">${row.trackIds.length} tracks</span>
                     </div>
                     <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(row.sub)}</div>
@@ -297,6 +322,7 @@ export function bindPlaylistsEvents() {
     store.curatePrebuiltPlaylist({
       title: document.getElementById('new-pre-name').value,
       tag: document.getElementById('new-pre-tag').value,
+      catalogStyle: document.getElementById('new-pre-style')?.value || 'both',
       trackIds: []
     });
   });

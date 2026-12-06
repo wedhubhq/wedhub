@@ -484,7 +484,14 @@ function syncCoupleRouteFromUrl() {
   const hashCoupleSlug = window.location.hash.startsWith('#couple/')
     ? window.location.hash.replace('#couple/', '').trim()
     : '';
-  const slug = queryCoupleSlug || hashCoupleSlug;
+  const pathMatch = window.location.pathname.match(/^\/([^/]+)\/([^/]+)\/(\d{4})\/?$/);
+  const pathFirst = pathMatch?.[1]?.toLowerCase() || '';
+  const reservedRoots = new Set(['api', 'assets', 'src', 'styles', 'docs', 'tests', 'supabase']);
+  const cleanPathSlug =
+    pathMatch && !reservedRoots.has(pathFirst)
+      ? `${decodeURIComponent(pathMatch[1])}/${decodeURIComponent(pathMatch[2])}/${pathMatch[3]}`
+      : '';
+  const slug = queryCoupleSlug || hashCoupleSlug || cleanPathSlug;
   if (slug) {
     store.state.currentRoute = 'couple-view';
     store.state.activeCoupleSlug = slug;
@@ -500,6 +507,18 @@ window.addEventListener('hashchange', () => {
     cleanupNowPlayingEmbeds();
     store.closeNowPlaying();
     store.loadPublicCouplePortal(slug);
+  }
+});
+window.addEventListener('popstate', () => {
+  const slug = syncCoupleRouteFromUrl();
+  if (slug) {
+    cleanupNowPlayingEmbeds();
+    store.closeNowPlaying();
+    store.loadPublicCouplePortal(slug);
+  } else if (store.state.currentRoute === 'couple-view') {
+    cleanupNowPlayingEmbeds();
+    store.closeNowPlaying();
+    store.navigate(store.state.isAuthenticated ? 'couple-portal' : 'landing');
   }
 });
 

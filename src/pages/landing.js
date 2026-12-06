@@ -38,8 +38,18 @@ export function renderLandingPage() {
       </main>
 
       <footer class="landing-footer">
-        <div>
+        <div class="landing-footer-left">
           <span>${escapeHtml(cfg.footerLeft)}</span>
+          <span class="landing-footer-links">
+            <a href="https://www.instagram.com/wedhubhq/" target="_blank" rel="noopener noreferrer" class="landing-footer-link" title="WedHub on Instagram" aria-label="WedHub on Instagram">
+              ${icons.instagram}
+              <span>Instagram</span>
+            </a>
+            <a href="mailto:support@wedhubhq.com" class="landing-footer-link" title="Contact WedHub Support">
+              ${icons.mail}
+              <span>support@wedhubhq.com</span>
+            </a>
+          </span>
         </div>
         <div class="landing-footer-right">
           <div>${escapeHtml(cfg.footerRightTop)}</div>

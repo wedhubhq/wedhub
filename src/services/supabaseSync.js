@@ -80,12 +80,14 @@ export function dbToPrebuilt(row, idx = 0) {
     'linear-gradient(135deg, #5e3852 0%, #9c5b82 55%, #2b1625 100%)'
   ];
   const trackIds = row.track_ids || row.trackIds || [];
+  const rawThumb = row.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
+  const normalizedThumb = rawThumb.startsWith('./assets/') ? `/${rawThumb.slice(2)}` : rawThumb;
   return {
     id: row.id,
     title: row.title || '',
     tag: row.tag || 'WEDDING',
     catalogStyle: row.catalog_style || 'both',
-    thumbnail: row.thumbnail || './assets/thumbnails/ev-teaser.jpg',
+    thumbnail: normalizedThumb,
     gradient: gradients[idx % gradients.length],
     subtitle: `Curated by WedHub · ${trackIds.length} tracks`,
     trackIds
@@ -155,6 +157,42 @@ export function dbToPortal(row, clients = []) {
   };
 }
 
+export function normalizeTaxonomies(rawTax = {}) {
+  const merged = { ...DEFAULT_TAXONOMIES, ...(rawTax || {}) };
+  const defaultById = new Map(
+    (DEFAULT_TAXONOMIES.events || []).map((ev) => [String(ev.id || '').toLowerCase(), ev])
+  );
+  const southAsianHints = new Set(['haldi', 'sangeet', 'mehendi', 'mehndi', 'baraat', 'roka', 'chooda', 'vidai', 'vidaai']);
+  const westernHints = new Set(['first look', 'vows', 'rehearsal dinner', 'ceremony aisle', 'grand exit']);
+
+  if (Array.isArray(merged.events)) {
+    merged.events = merged.events.map((ev) => {
+      const id = String(ev?.id || '').trim();
+      const lower = id.toLowerCase();
+      const def = defaultById.get(lower);
+      let catalogStyle = ev?.catalogStyle;
+      if (!['western', 'south_asian', 'both'].includes(catalogStyle)) {
+        if (def?.catalogStyle) catalogStyle = def.catalogStyle;
+        else if (southAsianHints.has(lower)) catalogStyle = 'south_asian';
+        else if (westernHints.has(lower)) catalogStyle = 'western';
+        else catalogStyle = 'both';
+      }
+      const rawThumb = ev?.thumbnail || def?.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
+      const thumbnail = rawThumb.startsWith('./assets/') ? `/${rawThumb.slice(2)}` : rawThumb;
+      return {
+        ...ev,
+        id,
+        label: String(ev?.label || id.toUpperCase()),
+        catalogStyle,
+        thumbnail,
+        gradient: ev?.gradient || def?.gradient || 'linear-gradient(135deg, #323643 0%, #68738d 52%, #171921 100%)',
+        subtitle: String(ev?.subtitle || '')
+      };
+    });
+  }
+  return merged;
+}
+
 export async function fetchGlobalConfig() {
   const { data, error } = await supabase
     .from('app_config')
@@ -167,7 +205,7 @@ export async function fetchGlobalConfig() {
   delete rawCfg.planPricing;
   return {
     siteConfig: { ...DEFAULT_SITE_CONFIG, ...rawCfg },
-    taxonomies: { ...DEFAULT_TAXONOMIES, ...(data.taxonomies || {}) }
+    taxonomies: normalizeTaxonomies(data.taxonomies || {})
   };
 }
 
@@ -384,8 +422,36 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     collaborators: row.scope === 'shared' ? team.map((m) => m.name) : []
   }));
 
+  const emailLower = String(profile.email || authUser.email || '').trim().toLowerCase();
+  const effectivePlan = wsRes.data?.plan || profile.plan || 'individual_free';
+  const activeMemberRow = (studioRes.data || []).find(
+    (m) => String(m.email || '').trim().toLowerCase() === emailLower
+  );
+  const isWorkspaceOwner = Boolean(wsRes.data && wsRes.data.owner_id === authUser.id);
+  const isIndividualWorkspace =
+    wsRes.data?.kind === 'individual' ||
+    effectivePlan === 'individual_free' ||
+    effectivePlan === 'individual_paid';
+
+  let derivedRole = profile.role || 'individual_editor';
+  if (!isCurator) {
+    if (isIndividualWorkspace) {
+      derivedRole = 'individual_editor';
+    } else if (activeMemberRow?.role) {
+      derivedRole = activeMemberRow.role === 'studio_admin' ? 'studio_admin' : 'studio_editor';
+    } else if (!isWorkspaceOwner && (derivedRole === 'studio_editor' || derivedRole === 'studio_admin')) {
+      derivedRole = 'individual_editor';
+    }
+  }
+
+  const rawAgency = profile.agency || wsRes.data?.name || '';
+  const derivedAgency =
+    !isCurator && derivedRole === 'individual_editor' && rawAgency === 'Wedding Studio'
+      ? (wsRes.data?.name && wsRes.data.name !== 'Wedding Studio' ? wsRes.data.name : 'Freelance Filmmaker')
+      : rawAgency;
+
   const isInvitedMember =
-    ['studio_editor', 'wedhub_admin', 'wedhub_team'].includes(profile.role) ||
+    ['studio_editor', 'wedhub_admin', 'wedhub_team'].includes(derivedRole) ||
     Boolean(inviteResult?.ok) ||
     Boolean(wsRes.data && wsRes.data.owner_id && wsRes.data.owner_id !== authUser.id);
 
@@ -398,10 +464,11 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       name: profile.name || authUser.email?.split('@')[0] || 'User',
       email: profile.email || authUser.email || '',
       phone: profile.phone || '',
-      agency: profile.agency || wsRes.data?.name || '',
+      agency: derivedAgency,
       studioLogoUrl: wsRes.data?.logo_url || '',
-      role: profile.role || 'individual_editor',
-      plan: wsRes.data?.plan || profile.plan || 'individual_free',
+      role: derivedRole,
+      plan: effectivePlan,
+      workspaceKind: wsRes.data?.kind || (isIndividualWorkspace ? 'individual' : 'studio'),
       weddingFocus: profile.wedding_focus || wsRes.data?.wedding_focus || 'western',
       termsAcceptedAt: profile.terms_accepted_at || null,
       pendingManualRefund: Boolean(profile.pending_manual_refund),
@@ -411,10 +478,12 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       avatar: profile.avatar || { type: 'character', value: 'char-director' },
       billing: wsRes.data?.billing || {
         status:
-          profile.plan === 'studio_paid'
+          effectivePlan === 'studio_paid'
             ? 'Studio Pro Active'
-            : profile.plan === 'studio_trial'
+            : effectivePlan === 'studio_trial'
             ? 'Trial Active'
+            : effectivePlan === 'individual_paid'
+            ? 'Individual Pro Active'
             : 'Free Plan'
       }
     },
@@ -436,16 +505,19 @@ export async function uploadThumbnailDataUrl(dataUrl, prefix = 'cover') {
   try {
     const res = await fetch(dataUrl);
     const blob = await res.blob();
-    const ext = blob.type.includes('png') ? 'png' : 'jpg';
+    const ext = blob.type.includes('webp') ? 'webp' : blob.type.includes('png') ? 'png' : 'jpg';
     const path = `${prefix}/${genUuid()}.${ext}`;
     const { error } = await supabase.storage
       .from('thumbnails')
-      .upload(path, blob, { contentType: blob.type, upsert: true });
-    if (error) return dataUrl;
+      .upload(path, blob, { contentType: blob.type || `image/${ext}`, upsert: true, cacheControl: '31536000' });
+    if (error) {
+      throw new Error(error.message || 'Thumbnail upload failed.');
+    }
     const { data } = supabase.storage.from('thumbnails').getPublicUrl(path);
-    return data?.publicUrl || dataUrl;
-  } catch {
-    return dataUrl;
+    return data?.publicUrl || '';
+  } catch (err) {
+    console.warn('[WedHub image upload]', err);
+    return { error: err?.message || 'Could not upload thumbnail to storage.' };
   }
 }
 
@@ -453,6 +525,7 @@ async function invokeCouplePortalEdge(payload) {
   if (!isSupabaseConfigured) return { error: 'Supabase not configured' };
   const res = await fetch(`${SUPABASE_URL}/functions/v1/couple-portal`, {
     method: 'POST',
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       apikey: SUPABASE_PUBLISHABLE_KEY,

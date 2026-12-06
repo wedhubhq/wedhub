@@ -43,7 +43,7 @@ export function renderHomePage() {
     <div>
       <section class="section-block">
         <div class="section-header">
-          <h2 class="section-title">Pre-Built Playlists</h2>
+          <h2 class="section-title">Handcrafted Playlists</h2>
           ${
             focusPrebuilt.length > limitCount
               ? `<button class="see-all-link" id="home-toggle-prebuilt">${showAllPrebuilt ? 'see less' : 'see all'}</button>`
@@ -52,7 +52,7 @@ export function renderHomePage() {
         </div>
         ${
           focusPrebuilt.length === 0
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No pre-built playlists for this focus yet.${store.isCurator() ? ' Create one in Curator Console.' : ''}</div>`
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No handcrafted playlists for this focus yet.${store.isCurator() ? ' Create one in Curator Console.' : ''}</div>`
             : `
           <div class="tile-grid-compact">
             ${visiblePrebuilt
@@ -144,7 +144,7 @@ export function bindHomeEvents() {
   document.querySelectorAll('.prebuilt-card').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!store.getLimits().prebuiltPlaylists && !store.isCurator()) {
-        store.toast('Pre-built playlists require Individual (Pro) or Studio plan.');
+        store.toast('Handcrafted playlists require Individual (Pro) or Studio plan.');
         openAccountModal('billing');
         return;
       }

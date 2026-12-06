@@ -109,7 +109,7 @@ export function renderExploreFilterGridHtml(filters, options, { idPrefix = 'flt'
       ${selectBox('language', 'Language', 'language', options.langOpts)}
       ${selectBox('video', 'Video Type', 'videoType', options.videoOpts)}
       ${selectBox('pace', 'Pace / Tempo', 'pace', options.paceOpts)}
-      ${selectBox('era', 'Year / Era', 'era', options.eraOpts)}
+      ${selectBox('era', 'Year', 'era', options.eraOpts)}
       ${selectBox('vocal', 'Vocal / Instrumental', 'vocalType', options.vocalOpts)}
       ${selectBox('length', 'Track Length', 'lengthBucket', options.lengthOpts)}
       ${selectBox('source', 'Platform', 'source', options.sourceOpts)}

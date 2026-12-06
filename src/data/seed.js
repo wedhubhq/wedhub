@@ -69,7 +69,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         repeatAvoidance: true,
         studioTeam: false
       },
-      summary: 'Unlimited filters, playlists & clients, pre-built playlists, and synced Couple Portals.'
+      summary: 'Unlimited filters, playlists & clients, handcrafted playlists, and synced Couple Portals.'
     },
     studio_trial: {
       id: 'studio_trial',
@@ -129,7 +129,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Engagement',
       label: 'ENGAGEMENT',
       catalogStyle: 'both',
-      thumbnail: './assets/thumbnails/ev-engagement.jpg',
+      thumbnail: '/assets/thumbnails/ev-engagement.jpg',
       gradient: 'linear-gradient(135deg, #5d4f49 0%, #9b7f6e 52%, #2f2622 100%)',
       subtitle: 'Ring exchange & intimate vows'
     },
@@ -137,7 +137,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Pre-Wedding',
       label: 'PRE-WEDDING',
       catalogStyle: 'both',
-      thumbnail: './assets/thumbnails/ev-prewedding.jpg',
+      thumbnail: '/assets/thumbnails/ev-prewedding.jpg',
       gradient: 'linear-gradient(135deg, #4b5c6b 0%, #8ea4b8 55%, #2b343e 100%)',
       subtitle: 'Golden hour & destination reels'
     },
@@ -145,7 +145,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Haldi',
       label: 'HALDI',
       catalogStyle: 'south_asian',
-      thumbnail: './assets/thumbnails/ev-haldi.jpg',
+      thumbnail: '/assets/thumbnails/ev-haldi.jpg',
       gradient: 'linear-gradient(135deg, #c2851a 0%, #e5b84b 52%, #6e450c 100%)',
       subtitle: 'Vibrant sunlit folk & playful beats'
     },
@@ -153,7 +153,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Sangeet',
       label: 'SANGEET',
       catalogStyle: 'south_asian',
-      thumbnail: './assets/thumbnails/ev-sangeet.jpg',
+      thumbnail: '/assets/thumbnails/ev-sangeet.jpg',
       gradient: 'linear-gradient(135deg, #482348 0%, #8f3d67 52%, #1d1024 100%)',
       subtitle: 'High-energy choreography & drops'
     },
@@ -161,7 +161,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Mehendi',
       label: 'MEHENDI',
       catalogStyle: 'south_asian',
-      thumbnail: './assets/thumbnails/ev-mehendi.jpg',
+      thumbnail: '/assets/thumbnails/ev-mehendi.jpg',
       gradient: 'linear-gradient(135deg, #275943 0%, #5ca37d 52%, #153124 100%)',
       subtitle: 'Breezy acoustic & afternoon grooves'
     },
@@ -169,7 +169,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Baraat',
       label: 'BARAAT',
       catalogStyle: 'south_asian',
-      thumbnail: './assets/thumbnails/ev-baraat.jpg',
+      thumbnail: '/assets/thumbnails/ev-baraat.jpg',
       gradient: 'linear-gradient(135deg, #8b2635 0%, #d45d48 52%, #3b1018 100%)',
       subtitle: 'Dhol bangers & grand processions'
     },
@@ -177,7 +177,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Ceremony',
       label: 'PHERAS / CEREMONY',
       catalogStyle: 'both',
-      thumbnail: './assets/thumbnails/ev-ceremony.jpg',
+      thumbnail: '/assets/thumbnails/ev-ceremony.jpg',
       gradient: 'linear-gradient(135deg, #6b4b3e 0%, #ba9377 52%, #33221c 100%)',
       subtitle: 'Sacred flutes, strings & bridal entry'
     },
@@ -185,7 +185,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Reception',
       label: 'RECEPTION',
       catalogStyle: 'both',
-      thumbnail: './assets/thumbnails/ev-reception.jpg',
+      thumbnail: '/assets/thumbnails/ev-reception.jpg',
       gradient: 'linear-gradient(135deg, #222e50 0%, #536aa6 52%, #111629 100%)',
       subtitle: 'Champagne toasts & first dance'
     },
@@ -193,7 +193,7 @@ export const DEFAULT_TAXONOMIES = {
       id: 'Teaser',
       label: 'TEASER / TRAILER',
       catalogStyle: 'both',
-      thumbnail: './assets/thumbnails/ev-teaser.jpg',
+      thumbnail: '/assets/thumbnails/ev-teaser.jpg',
       gradient: 'linear-gradient(135deg, #323643 0%, #68738d 52%, #171921 100%)',
       subtitle: 'Cinematic risers & narrative hooks'
     }

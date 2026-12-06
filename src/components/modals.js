@@ -240,7 +240,12 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
       : { type: 'character', value: 'char-director' };
   let draftName = initialUser.name || '';
   let draftPhone = initialUser.phone || '';
-  let draftAgency = initialUser.agency || '';
+  const initialEffectiveRole = store.getEffectiveRole();
+  const rawInitialAgency = String(initialUser.agency || '').trim();
+  let draftAgency =
+    initialEffectiveRole === 'individual_editor' && (!rawInitialAgency || rawInitialAgency === 'Wedding Studio')
+      ? 'Freelance Filmmaker'
+      : rawInitialAgency;
   let deleteConfirmOpen = false;
   let deleteConfirmText = '';
   let deleteError = '';
@@ -253,13 +258,14 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
     const { user } = store.state;
     const plan = store.getPlan();
     const plans = store.getAllPlans();
+    const effectiveRole = store.getEffectiveRole();
 
     mountModal(
       `
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;padding-right:32px;">
         <div>
           <h2 style="margin:0;font-size:20px;font-weight:700;">Account &amp; Plan</h2>
-          <p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);">${escapeHtml(user.email)} · ${escapeHtml(store.getRoleLabel())}</p>
+          <p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);">${escapeHtml(user.email)} · ${escapeHtml(store.getRoleLabel())} · ${escapeHtml(plan.name)}</p>
         </div>
       </div>
 
@@ -306,8 +312,8 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
               <input class="field-input" id="acc-email" value="${escapeHtml(user.email)}" disabled />
             </div>
             <div class="field-group">
-              <label class="field-label">Studio / Brand</label>
-              <input class="field-input" id="acc-agency" value="${escapeHtml(draftAgency)}" />
+              <label class="field-label">${effectiveRole === 'individual_editor' ? 'Brand / Freelance Name' : 'Studio / Brand'}</label>
+              <input class="field-input" id="acc-agency" value="${escapeHtml(draftAgency)}" placeholder="${effectiveRole === 'individual_editor' ? 'Freelance Filmmaker' : 'Wedding Studio'}" />
             </div>
           </div>
           <div class="field-group">
@@ -1064,19 +1070,20 @@ export function openAddToPlaylistModal(trackId) {
         isCurator
           ? `
         <div style="margin-bottom:14px;">
-          <div class="field-label" style="margin-bottom:8px;">Pre-Built Playlists (WedHub)</div>
+          <div class="field-label" style="margin-bottom:8px;">Handcrafted Playlists (WedHub)</div>
           ${
             prebuilt.length === 0
-              ? `<div style="font-size:12.5px;color:var(--ink-soft);margin-bottom:8px;">No pre-built playlists yet.</div>`
+              ? `<div style="font-size:12.5px;color:var(--ink-soft);margin-bottom:8px;">No handcrafted playlists yet.</div>`
               : `<div style="display:flex;flex-direction:column;gap:8px;">
                   ${prebuilt
                     .map((pl) => {
                       const added = pl.trackIds.includes(track.id);
+                      const focusLbl = pl.catalogStyle === 'south_asian' ? 'South Asian' : pl.catalogStyle === 'western' ? 'Western' : 'Both';
                       return `
                         <button type="button" class="card-surface add-pl-pick" data-kind="prebuilt" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.title)}" style="padding:11px 14px;display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;">
                           <div>
                             <div style="font-weight:700;font-size:13.5px;">${escapeHtml(pl.title)}</div>
-                            <div style="font-size:11.5px;color:var(--ink-soft);">PRE-BUILT · ${pl.trackIds.length} tracks</div>
+                            <div style="font-size:11.5px;color:var(--ink-soft);">HANDCRAFTED · ${focusLbl} · ${pl.trackIds.length} tracks</div>
                           </div>
                           <span class="mini-tag ${added ? 'mini-tag--repeat' : ''}">${added ? 'Added' : '+ Add'}</span>
                         </button>
@@ -1090,14 +1097,19 @@ export function openAddToPlaylistModal(trackId) {
       }
 
       <form id="quick-create-pl-form" style="border-top:1px solid var(--line-soft);padding-top:14px;">
-        <label class="field-label">${isAdmin ? 'Create Personal or Pre-Built Playlist' : 'Create New Personal Playlist'}</label>
+        <label class="field-label">${isAdmin ? 'Create Personal or Handcrafted Playlist' : 'Create New Personal Playlist'}</label>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <input class="field-input" id="quick-pl-name" placeholder="Playlist name..." style="flex:1;min-width:160px;" required />
           ${
             isAdmin
               ? `<select class="field-select" id="quick-pl-kind" style="width:auto;">
                   <option value="personal">Personal</option>
-                  <option value="prebuilt">Pre-Built</option>
+                  <option value="prebuilt">Handcrafted</option>
+                </select>
+                <select class="field-select" id="quick-pre-style" style="width:auto;" title="Focus for Handcrafted playlist">
+                  <option value="both">Both</option>
+                  <option value="western">Western</option>
+                  <option value="south_asian">South Asian</option>
                 </select>`
               : ''
           }
@@ -1140,8 +1152,9 @@ export function openAddToPlaylistModal(trackId) {
       e.preventDefault();
       const name = document.getElementById('quick-pl-name').value;
       const kind = document.getElementById('quick-pl-kind')?.value || 'personal';
+      const catalogStyle = document.getElementById('quick-pre-style')?.value || 'both';
       if (kind === 'prebuilt' && isAdmin) {
-        const res = store.curatePrebuiltPlaylist({ title: name, tag: 'CURATED', trackIds: [track.id] });
+        const res = store.curatePrebuiltPlaylist({ title: name, tag: 'CURATED', catalogStyle, trackIds: [track.id] });
         if (res.playlist) closeModal();
       } else {
         const res = store.createPlaylist({ name, type: 'personal' });

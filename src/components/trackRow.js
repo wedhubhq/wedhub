@@ -18,7 +18,10 @@ export function renderTrackRow(track) {
             <span class="track-title">${escapeHtml(track.title)}</span>
             ${usages.length > 0 && store.getLimits().repeatAvoidance ? `<span class="mini-tag mini-tag--repeat">Used ${usages.length}x</span>` : ''}
           </div>
-          <div class="track-artist">${escapeHtml(track.artist)}${track.events?.length ? ` · ${escapeHtml(track.events[0])}` : ''}</div>
+          <div class="track-artist">
+            <span>${escapeHtml(track.artist)}</span>
+            ${track.events?.length ? `<span class="track-artist-sep" aria-hidden="true">·</span><span class="track-event-pill">${escapeHtml(track.events[0])}</span>` : ''}
+          </div>
         </div>
       </div>
       <div class="track-row-right">

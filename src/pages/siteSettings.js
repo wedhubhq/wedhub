@@ -2,7 +2,7 @@ import { escapeHtml } from '../components/trackRow.js';
 import { FONT_OPTIONS } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { compressImageFile } from '../utils/imageCompress.js';
+import { optimizeImageForUpload } from '../utils/imageCompress.js';
 
 let draftLogoUrl = '';
 let activeAdminTab = 'settings'; // settings | users | feedback | coupons
@@ -69,7 +69,7 @@ async function loadAdminFeedback(force = false) {
 
 function renderGeneralTab() {
   const cfg = store.state.siteConfig;
-  const activeLogo = draftLogoUrl || cfg.customLogoUrl || './assets/logo-black-trimmed.png';
+  const activeLogo = draftLogoUrl || cfg.customLogoUrl || '/assets/logo-black-trimmed.png';
 
   return `
     <div class="card-surface">
@@ -154,7 +154,7 @@ function renderUsersTab() {
   const q = usersSearchQuery.trim().toLowerCase();
   const filtered = adminUsersState.rows.filter((u) => {
     if (!q) return true;
-    return `${u.name || ''} ${u.email || ''} ${u.phone || ''} ${u.role || ''} ${u.plan || ''} ${u.coupon_code_used || ''} ${(u.invoice_refs || []).join(' ')}`.toLowerCase().includes(q);
+    return `${u.name || ''} ${u.email || ''} ${u.phone || ''} ${u.role || ''} ${u.plan || ''} ${u.account_status || ''} ${u.coupon_code_used || ''} ${(u.invoice_refs || []).join(' ')}`.toLowerCase().includes(q);
   });
 
   return `
@@ -181,6 +181,7 @@ function renderUsersTab() {
             <thead>
               <tr>
                 <th>User</th>
+                <th>Status</th>
                 <th>Contact</th>
                 <th>Joined</th>
                 <th>Role / Plan</th>
@@ -190,11 +191,19 @@ function renderUsersTab() {
             <tbody>
               ${filtered
                 .map(
-                  (u) => `
-                <tr>
+                  (u) => {
+                    const isDeleted = u.account_status === 'Deleted';
+                    return `
+                <tr style="${isDeleted ? 'opacity:0.78;' : ''}">
                   <td>
                     <div style="font-weight:700;">${escapeHtml(u.name || '—')}</div>
                     <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(u.email)}</div>
+                  </td>
+                  <td style="white-space:nowrap;">
+                    <span class="mini-tag" style="background:${isDeleted ? 'var(--danger-bg)' : 'var(--success-bg)'};color:${isDeleted ? 'var(--danger)' : 'var(--success)'};">
+                      ${isDeleted ? 'Deleted' : 'Active'}
+                    </span>
+                    ${isDeleted && u.deleted_at ? `<div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px;font-variant-numeric:tabular-nums;">${escapeHtml(String(u.deleted_at).slice(0, 10))}</div>` : ''}
                   </td>
                   <td style="font-variant-numeric:tabular-nums;">${escapeHtml(u.phone || '—')}</td>
                   <td style="font-variant-numeric:tabular-nums;white-space:nowrap;">${escapeHtml(String(u.created_at || '').slice(0, 10))}</td>
@@ -202,7 +211,7 @@ function renderUsersTab() {
                     <span class="mini-tag">${escapeHtml(u.role === 'studio_admin' ? 'Studio Manager' : u.role)}</span>
                     <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(u.plan)} · ${escapeHtml(u.wedding_focus === 'south_asian' ? 'South Asian' : 'Western')}</div>
                     ${
-                      u.pending_manual_refund
+                      !isDeleted && u.pending_manual_refund
                         ? `<div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                              <span class="mini-tag" style="background:var(--warn-bg);color:var(--warn-amber);">Pending Manual Refund</span>
                              <button type="button" class="btn-pill-outline btn-sm resolve-refund-btn" data-user-id="${u.id}" style="padding:2px 8px;font-size:10.5px;">Mark Resolved</button>
@@ -217,7 +226,8 @@ function renderUsersTab() {
                     </div>
                   </td>
                 </tr>
-              `
+              `;
+                  }
                 )
                 .join('')}
             </tbody>
@@ -448,10 +458,15 @@ export function bindSiteSettingsEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      draftLogoUrl = await compressImageFile(file, 320, 0.85);
+      draftLogoUrl = await optimizeImageForUpload(file, {
+        maxDim: 600,
+        quality: 0.88,
+        maxBytes: 300 * 1024,
+        preserveAlpha: true
+      });
       store.notify();
-    } catch {
-      store.toast('Could not load logo image.');
+    } catch (err) {
+      store.toast(err?.message || 'Could not load logo image.');
     }
   });
 

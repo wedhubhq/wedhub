@@ -55,21 +55,41 @@ export function generateCryptoPin() {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
-function generateCryptoSlug(coupleNames) {
-  const base = String(coupleNames || 'couple')
+function slugifyPart(value, fallback = 'item') {
+  const clean = String(value || '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 40) || 'couple';
-  let suffix = '';
-  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-    const bytes = new Uint8Array(4);
-    crypto.getRandomValues(bytes);
-    suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  } else {
-    suffix = Math.random().toString(36).slice(2, 10);
+    .slice(0, 40);
+  return clean || fallback;
+}
+
+function generateCouplePortalSlug(clientName, coupleNames, weddingYear, existingPortals = []) {
+  const clientSlug = slugifyPart(clientName, 'studio');
+  const coupleSlug = slugifyPart(coupleNames, 'couple');
+  const yearPart =
+    String(weddingYear || new Date().getFullYear())
+      .replace(/[^0-9]/g, '')
+      .slice(0, 4) || String(new Date().getFullYear());
+  const base = `${clientSlug}/${coupleSlug}/${yearPart}`;
+  const existingSet = new Set((existingPortals || []).map((p) => String(p.slug || '').toLowerCase()));
+  if (!existingSet.has(base.toLowerCase())) {
+    return base;
   }
-  return `${base}-${suffix}`;
+  let idx = 2;
+  while (existingSet.has(`${clientSlug}/${coupleSlug}-${idx}/${yearPart}`.toLowerCase())) {
+    idx += 1;
+  }
+  return `${clientSlug}/${coupleSlug}-${idx}/${yearPart}`;
+}
+
+function randomShortSuffix() {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(2);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).slice(2, 6);
 }
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
@@ -295,13 +315,26 @@ class WedHubStore {
       this.state.couplePortalLoading = false;
       if (!header) {
         if (!this.userId) {
-          this.state.couplePortals = this.state.couplePortals.filter((p) => p.slug !== cleanSlug);
+          this.state.couplePortals = [];
         }
         this.state.couplePortalNotFoundSlug = cleanSlug;
         this.notify();
         return;
       }
       this.state.couplePortalNotFoundSlug = '';
+      if (!this.userId) {
+        this.state.couplePortals = [
+          {
+            ...header,
+            pin: '',
+            proposedTracks: [],
+            wishlistTrackIds: [],
+            customLinks: []
+          }
+        ];
+        this.notify();
+        return;
+      }
       const existing = this.state.couplePortals.find((p) => p.slug === cleanSlug);
       if (existing) {
         this.state.couplePortals = this.state.couplePortals.map((p) =>
@@ -366,9 +399,6 @@ class WedHubStore {
             ? 'couple-view'
             : effectiveNeedsOnboarding
             ? 'onboarding'
-            : isStaffProfile &&
-              (this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding')
-            ? 'admin'
             : this.state.currentRoute === 'landing' || this.state.currentRoute === 'onboarding'
             ? 'home'
             : this.state.currentRoute;
@@ -388,7 +418,7 @@ class WedHubStore {
           likedTrackIds: bundle.likedTrackIds,
           clients: bundle.clients,
           team: bundle.team,
-          curatorTeam: bundle.curatorTeam.length ? bundle.curatorTeam : this.state.curatorTeam,
+          curatorTeam: isStaffProfile ? bundle.curatorTeam : [],
           usageHistory: bundle.usageHistory,
           couplePortals: bundle.couplePortals
         };
@@ -424,6 +454,7 @@ class WedHubStore {
         ...parsed,
         currentRoute: restoredRoute || 'landing',
         activeCoupleSlug: parsed.currentRoute === 'couple-view' ? '' : parsed.activeCoupleSlug || '',
+        couplePortals: [],
         couplePortalLoading: false,
         couplePortalNotFoundSlug: '',
         siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
@@ -504,8 +535,24 @@ class WedHubStore {
     return this.state.user.plan === 'individual_free';
   }
 
+  getEffectiveRole() {
+    const u = this.state.user || {};
+    if (u.role === 'wedhub_admin' || u.role === 'wedhub_team') {
+      return u.role;
+    }
+    if (
+      u.workspaceKind === 'individual' ||
+      u.plan === 'individual_free' ||
+      u.plan === 'individual_paid'
+    ) {
+      return 'individual_editor';
+    }
+    return u.role || 'individual_editor';
+  }
+
   getRoleLabel() {
-    const found = ROLES.find((r) => r.id === this.state.user.role);
+    const roleId = this.getEffectiveRole();
+    const found = ROLES.find((r) => r.id === roleId);
     return found ? found.label : 'Editor';
   }
 
@@ -531,6 +578,15 @@ class WedHubStore {
     if (opts.selectedPlaylistId !== undefined) this.state.selectedPlaylistId = opts.selectedPlaylistId;
     if (opts.coupleSlug !== undefined) this.state.activeCoupleSlug = opts.coupleSlug;
     if (opts.adminTab) this.state.adminTab = opts.adminTab;
+    if (
+      route !== 'couple-view' &&
+      typeof window !== 'undefined' &&
+      (window.location.pathname !== '/' ||
+        window.location.search.includes('couple=') ||
+        window.location.hash.startsWith('#couple/'))
+    ) {
+      window.history.replaceState({}, '', '/');
+    }
     this.notify();
   }
 
@@ -638,7 +694,7 @@ class WedHubStore {
     }
     if (this.isCurator()) {
       this.state.needsOnboarding = false;
-      this.state.currentRoute = 'admin';
+      this.state.currentRoute = 'home';
       this.notify();
       return { ok: true };
     }
@@ -1626,7 +1682,12 @@ class WedHubStore {
     const cleanPin = /^\d{4}$/.test(String(pin || '').trim())
       ? String(pin).trim()
       : generateCryptoPin();
-    const slug = generateCryptoSlug(couple.names);
+    let slug = generateCouplePortalSlug(
+      client.name,
+      couple.names,
+      yearNum,
+      this.state.couplePortals
+    );
     const today = new Date().toISOString().slice(0, 10);
 
     const portal = {
@@ -1648,22 +1709,35 @@ class WedHubStore {
     };
 
     if (this.workspaceId) {
-      const { error: portalErr } = await supabase.from('couple_portals').insert({
-        id: portal.id,
-        workspace_id: this.workspaceId,
-        client_id: finalClientId,
-        couple_id: finalCoupleId,
-        client_name: client.name,
-        catalog_style: chosenStyle,
-        wedding_month: monthNum,
-        wedding_year: yearNum,
-        slug: portal.slug,
-        pin: portal.pin,
-        editor_message: portal.editorMessage,
-        proposed_tracks: [],
-        wishlist_track_ids: [],
-        custom_links: []
-      });
+      const insertPortal = async (candidateSlug) =>
+        supabase.from('couple_portals').insert({
+          id: portal.id,
+          workspace_id: this.workspaceId,
+          client_id: finalClientId,
+          couple_id: finalCoupleId,
+          client_name: client.name,
+          catalog_style: chosenStyle,
+          wedding_month: monthNum,
+          wedding_year: yearNum,
+          slug: candidateSlug,
+          pin: portal.pin,
+          editor_message: portal.editorMessage,
+          proposed_tracks: [],
+          wishlist_track_ids: [],
+          custom_links: []
+        });
+
+      let { error: portalErr } = await insertPortal(portal.slug);
+      if (portalErr?.code === '23505') {
+        const parts = portal.slug.split('/');
+        if (parts.length === 3) {
+          slug = `${parts[0]}/${parts[1]}-${randomShortSuffix()}/${parts[2]}`;
+        } else {
+          slug = `${portal.slug}-${randomShortSuffix()}`;
+        }
+        portal.slug = slug;
+        ({ error: portalErr } = await insertPortal(portal.slug));
+      }
       if (portalErr) {
         if (createdNewCouple && !createdNewClient) {
           this.state.clients = this.state.clients.map((c) =>
@@ -2111,8 +2185,8 @@ class WedHubStore {
 
   curatePrebuiltPlaylist({ title, tag, thumbnail, catalogStyle = 'both', trackIds = [] }) {
     if (!this.isWedHubAdmin()) {
-      this.toast('Only WedHub Admin can create new Pre-Built playlists.');
-      return { error: 'Only WedHub Admin can create new Pre-Built playlists.' };
+      this.toast('Only WedHub Admin can create new Handcrafted playlists.');
+      return { error: 'Only WedHub Admin can create new Handcrafted playlists.' };
     }
     const gradients = [
       'linear-gradient(135deg, #2d4c54 0%, #6396a3 55%, #18292e 100%)',
@@ -2123,7 +2197,7 @@ class WedHubStore {
       id: genUuid(),
       title: title.trim(),
       subtitle: `Curated by WedHub · ${trackIds.length} tracks`,
-      thumbnail: thumbnail || './assets/thumbnails/ev-teaser.jpg',
+      thumbnail: thumbnail || '/assets/thumbnails/ev-teaser.jpg',
       gradient: gradients[this.state.prebuiltPlaylists.length % gradients.length],
       tag: tag.toUpperCase(),
       catalogStyle: cleanStyle,
@@ -2131,13 +2205,19 @@ class WedHubStore {
     };
     this.state.prebuiltPlaylists = [playlist, ...this.state.prebuiltPlaylists];
     this.notify();
-    this.toast(`Published pre-built playlist "${playlist.title}".`);
+    this.toast(`Published handcrafted playlist "${playlist.title}".`);
 
     if (this.userId) {
       (async () => {
-        const finalThumb = playlist.thumbnail.startsWith('data:')
-          ? await uploadThumbnailDataUrl(playlist.thumbnail, 'prebuilt')
-          : playlist.thumbnail;
+        let finalThumb = playlist.thumbnail;
+        if (playlist.thumbnail.startsWith('data:')) {
+          const uploaded = await uploadThumbnailDataUrl(playlist.thumbnail, 'prebuilt');
+          if (uploaded && typeof uploaded === 'object' && uploaded.error) {
+            this.toast(`Image upload failed: ${uploaded.error}`);
+            return;
+          }
+          finalThumb = uploaded || '/assets/thumbnails/ev-teaser.jpg';
+        }
         if (finalThumb !== playlist.thumbnail) {
           this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.map((p) =>
             p.id === playlist.id ? { ...p, thumbnail: finalThumb } : p
@@ -2174,7 +2254,7 @@ class WedHubStore {
       return { ...pl, trackIds: nextIds, subtitle: `Curated by WedHub · ${nextIds.length} tracks` };
     });
     this.notify();
-    this.toast(already ? 'Added track again to pre-built playlist.' : 'Added track to pre-built playlist.');
+    this.toast(already ? 'Added track again to handcrafted playlist.' : 'Added track to handcrafted playlist.');
     this.persist((sb) => sb.from('prebuilt_playlists').update({ track_ids: nextIds }).eq('id', playlistId));
     return { added: true };
   }
@@ -2195,7 +2275,7 @@ class WedHubStore {
 
   updatePrebuiltPlaylist(playlistId, { title, tag, thumbnail, catalogStyle }) {
     if (!this.isWedHubAdmin()) {
-      this.toast('Only WedHub Admin can edit Pre-Built playlist details or thumbnails.');
+      this.toast('Only WedHub Admin can edit Handcrafted playlist details or thumbnails.');
       return false;
     }
     let updatedPl = null;
@@ -2215,12 +2295,22 @@ class WedHubStore {
     });
     this.notify();
     if (updatedPl) {
-      this.toast('Pre-built playlist updated & synced everywhere.');
+      this.toast('Handcrafted playlist updated & synced everywhere.');
       if (this.userId) {
         (async () => {
-          const finalThumb = updatedPl.thumbnail.startsWith('data:')
-            ? await uploadThumbnailDataUrl(updatedPl.thumbnail, 'prebuilt')
-            : updatedPl.thumbnail;
+          let finalThumb = updatedPl.thumbnail;
+          if (updatedPl.thumbnail.startsWith('data:')) {
+            const uploaded = await uploadThumbnailDataUrl(updatedPl.thumbnail, 'prebuilt');
+            if (uploaded && typeof uploaded === 'object' && uploaded.error) {
+              this.toast(`Image upload failed: ${uploaded.error}`);
+              return;
+            }
+            finalThumb = uploaded || updatedPl.thumbnail;
+            this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.map((p) =>
+              p.id === playlistId ? { ...p, thumbnail: finalThumb } : p
+            );
+            this.notify();
+          }
           await supabase
             .from('prebuilt_playlists')
             .update({
@@ -2240,7 +2330,7 @@ class WedHubStore {
     if (!this.isWedHubAdmin()) return;
     this.state.prebuiltPlaylists = this.state.prebuiltPlaylists.filter((pl) => pl.id !== playlistId);
     this.notify();
-    this.toast('Pre-built playlist removed.');
+    this.toast('Handcrafted playlist removed.');
     this.persist((sb) => sb.from('prebuilt_playlists').delete().eq('id', playlistId));
   }
 
@@ -2277,28 +2367,124 @@ class WedHubStore {
     this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
   }
 
-  addEventCard({ id, subtitle, thumbnail }) {
+  reorderTaxonomyItem(key, fromIndex, toIndex) {
     if (!this.isWedHubAdmin()) return;
-    const cleanId = id.trim();
-    if (!cleanId) return;
+    const list = [...(this.state.taxonomies[key] || [])];
+    if (
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= list.length ||
+      toIndex >= list.length ||
+      fromIndex === toIndex
+    ) {
+      return;
+    }
+    const [moved] = list.splice(fromIndex, 1);
+    list.splice(toIndex, 0, moved);
+    this.state.taxonomies[key] = list;
+    this.notify();
+    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+  }
+
+  async addEventCard({ id, subtitle, thumbnail, catalogStyle = 'both' }) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return { error: 'Event name required.' };
     const exists = this.state.taxonomies.events.some((e) => e.id.toLowerCase() === cleanId.toLowerCase());
     if (exists) {
       this.toast('That event already exists.');
-      return;
+      return { error: 'That event already exists.' };
+    }
+    const cleanStyle = ['western', 'south_asian', 'both'].includes(catalogStyle) ? catalogStyle : 'both';
+    let finalThumb = String(thumbnail || '').trim() || '/assets/thumbnails/ev-teaser.jpg';
+    if (finalThumb.startsWith('data:')) {
+      if (this.userId) {
+        const uploaded = await uploadThumbnailDataUrl(finalThumb, 'events');
+        if (uploaded && typeof uploaded === 'object' && uploaded.error) {
+          this.toast(`Image upload failed: ${uploaded.error}`);
+          return { error: uploaded.error };
+        }
+        finalThumb = uploaded || '/assets/thumbnails/ev-teaser.jpg';
+      }
     }
     this.state.taxonomies.events = [
       ...this.state.taxonomies.events,
       {
         id: cleanId,
         label: cleanId.toUpperCase(),
-        thumbnail: thumbnail || './assets/thumbnails/ev-teaser.jpg',
+        thumbnail: finalThumb,
         gradient: 'linear-gradient(135deg, #323643 0%, #68738d 52%, #171921 100%)',
-        subtitle: (subtitle || '').trim()
+        subtitle: (subtitle || '').trim(),
+        catalogStyle: cleanStyle
       }
     ];
     this.notify();
     this.toast(`Added event "${cleanId}".`);
-    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    await this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    return { ok: true };
+  }
+
+  async updateEventCard(oldId, { id, subtitle, thumbnail, catalogStyle }) {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return { error: 'Event name required.' };
+    const existing = this.state.taxonomies.events.find((e) => e.id === oldId);
+    if (!existing) return { error: 'Event not found.' };
+    const duplicateName =
+      cleanId.toLowerCase() !== oldId.toLowerCase() &&
+      this.state.taxonomies.events.some((e) => e.id.toLowerCase() === cleanId.toLowerCase());
+    if (duplicateName) {
+      this.toast('Another event with that name already exists.');
+      return { error: 'Duplicate event name.' };
+    }
+    const cleanStyle = ['western', 'south_asian', 'both'].includes(catalogStyle)
+      ? catalogStyle
+      : existing.catalogStyle || 'both';
+    let finalThumb = String(thumbnail || '').trim() || existing.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
+    if (finalThumb.startsWith('data:')) {
+      if (this.userId) {
+        const uploaded = await uploadThumbnailDataUrl(finalThumb, 'events');
+        if (uploaded && typeof uploaded === 'object' && uploaded.error) {
+          this.toast(`Image upload failed: ${uploaded.error}`);
+          return { error: uploaded.error };
+        }
+        finalThumb = uploaded || existing.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
+      }
+    }
+
+    this.state.taxonomies.events = this.state.taxonomies.events.map((e) =>
+      e.id === oldId
+        ? {
+            ...e,
+            id: cleanId,
+            label: cleanId.toUpperCase(),
+            subtitle: (subtitle ?? e.subtitle ?? '').trim(),
+            thumbnail: finalThumb,
+            catalogStyle: cleanStyle
+          }
+        : e
+    );
+
+    const affectedTracks = [];
+    if (cleanId !== oldId) {
+      this.state.tracks = this.state.tracks.map((t) => {
+        if (!Array.isArray(t.events) || !t.events.includes(oldId)) return t;
+        const nextEvents = Array.from(new Set(t.events.map((ev) => (ev === oldId ? cleanId : ev))));
+        const updated = { ...t, events: nextEvents };
+        affectedTracks.push(updated);
+        return updated;
+      });
+    }
+
+    this.notify();
+    this.toast(`Updated event "${cleanId}".`);
+    await this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+    if (affectedTracks.length && this.userId) {
+      for (const tr of affectedTracks) {
+        await supabase.from('tracks').update({ events: tr.events }).eq('id', tr.id);
+      }
+    }
+    return { ok: true };
   }
 
   removeEventCard(id) {
@@ -2320,6 +2506,19 @@ class WedHubStore {
     this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
   }
 
+  reorderEventCardById(dragId, targetId) {
+    if (!this.isWedHubAdmin()) return;
+    const list = [...(this.state.taxonomies.events || [])];
+    const fromIndex = list.findIndex((e) => e.id === dragId);
+    const toIndex = list.findIndex((e) => e.id === targetId);
+    if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return;
+    const [moved] = list.splice(fromIndex, 1);
+    list.splice(toIndex, 0, moved);
+    this.state.taxonomies.events = list;
+    this.notify();
+    this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+  }
+
   updateSiteConfig(patch) {
     if (!this.isWedHubAdmin()) return;
     this.state.siteConfig = { ...this.state.siteConfig, ...patch };
@@ -2328,8 +2527,12 @@ class WedHubStore {
     if (this.userId) {
       (async () => {
         if (this.state.siteConfig.customLogoUrl?.startsWith('data:')) {
-          const url = await uploadThumbnailDataUrl(this.state.siteConfig.customLogoUrl, 'branding');
-          this.state.siteConfig.customLogoUrl = url;
+          const uploaded = await uploadThumbnailDataUrl(this.state.siteConfig.customLogoUrl, 'branding');
+          if (uploaded && typeof uploaded === 'object' && uploaded.error) {
+            this.toast(`Logo upload failed: ${uploaded.error}`);
+            return;
+          }
+          this.state.siteConfig.customLogoUrl = uploaded || '';
           this.notify();
         }
         await upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies);

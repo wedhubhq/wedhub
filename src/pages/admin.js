@@ -2,7 +2,7 @@ import { openPrebuiltPlaylistModal } from '../components/modals.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { compressImageFile } from '../utils/imageCompress.js';
+import { optimizeImageForUpload } from '../utils/imageCompress.js';
 import {
   fetchBatchFromInput,
   fetchTrackMetadata,
@@ -13,6 +13,9 @@ import {
 let editingTrackId = null;
 let editingPrebuiltId = null;
 let prebuiltDraftThumb = '';
+let editingEventId = null;
+let eventDraftThumb = '';
+let eventFocusTab = 'all'; // all | western | south_asian | both
 let importMode = 'single'; // single | batch | csv
 let batchItems = [];
 let batchTitle = '';
@@ -37,7 +40,7 @@ export function renderAdminPage() {
 
   const tabs = [
     { id: 'tracks', label: `Tracks (${tracks.length})` },
-    { id: 'prebuilt', label: `Pre-Built (${prebuiltPlaylists.length})` }
+    { id: 'prebuilt', label: `Handcrafted (${prebuiltPlaylists.length})` }
   ];
   if (isAdmin) {
     tabs.push({ id: 'taxonomies', label: 'Filters & Tags' });
@@ -326,7 +329,7 @@ function renderTracksTab(editTrack, tracks, tax) {
 
             <div class="grid-3" style="gap:10px;">
               <div class="field-group">
-                <label class="field-label">Era</label>
+                <label class="field-label">Year</label>
                 <select class="field-select" id="cur-era">
                   ${tax.eras.map((er) => `<option value="${escapeHtml(er)}" ${draft.era === er ? 'selected' : ''}>${escapeHtml(er)}</option>`).join('')}
                 </select>
@@ -394,11 +397,13 @@ function renderTracksTab(editTrack, tracks, tax) {
 }
 
 function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
+  const focusLabel = (style) =>
+    style === 'south_asian' ? 'South Asian' : style === 'western' ? 'Western' : 'Both';
   return `
     <div class="card-surface" style="max-width:680px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <h3 style="margin:0;font-size:15px;font-weight:700;">
-          ${editPrebuilt ? `Edit Pre-Built: ${escapeHtml(editPrebuilt.title)}` : 'Pre-Built Playlists'}
+          ${editPrebuilt ? `Edit Handcrafted: ${escapeHtml(editPrebuilt.title)}` : 'Handcrafted Playlists'}
         </h3>
         ${editPrebuilt && isAdmin ? `<button type="button" class="btn-pill-outline btn-sm" id="cancel-edit-prebuilt">New</button>` : ''}
       </div>
@@ -414,7 +419,10 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
               <div style="display:flex;align-items:center;gap:10px;min-width:0;">
                 <img src="${escapeHtml(pl.thumbnail || '')}" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex-shrink:0;" />
                 <div style="min-width:0;">
-                  <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(pl.title)}</div>
+                  <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                    ${escapeHtml(pl.title)}
+                    <span class="mini-tag" style="margin-left:6px;">${escapeHtml(focusLabel(pl.catalogStyle || 'both'))}</span>
+                  </div>
                   <div style="font-size:11px;color:var(--ink-soft);">${pl.trackIds.length} tracks · ${escapeHtml(pl.tag)}</div>
                 </div>
               </div>
@@ -432,7 +440,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
             )
             .join('')}
         </div>`
-          : `<div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">No pre-built playlists yet.</div>`
+          : `<div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">No handcrafted playlists yet.</div>`
       }
 
       ${
@@ -462,7 +470,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
           <div class="field-group">
             <label class="field-label">Thumbnail (Upload Image or URL)</label>
             <div style="display:flex;gap:8px;align-items:center;">
-              <input class="field-input" id="pre-thumb-url" value="${escapeHtml(prebuiltDraftThumb || editPrebuilt?.thumbnail || './assets/thumbnails/ev-teaser.jpg')}" placeholder="./assets/thumbnails/..." />
+              <input class="field-input" id="pre-thumb-url" value="${escapeHtml(prebuiltDraftThumb || editPrebuilt?.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" placeholder="/assets/thumbnails/..." />
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
                 Upload
                 <input type="file" id="pre-thumb-upload" accept="image/*" style="display:none;" />
@@ -470,9 +478,9 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
             </div>
           </div>
 
-          <button type="submit" class="btn-pill-dark btn-sm">${editPrebuilt ? 'Save Playlist Changes' : 'Publish Pre-Built Playlist'}</button>
+          <button type="submit" class="btn-pill-dark btn-sm">${editPrebuilt ? 'Save Playlist Changes' : 'Publish Handcrafted Playlist'}</button>
         </form>`
-          : `<div style="font-size:12.5px;color:var(--ink-soft);">You can click <strong>Tracks</strong> above to view/remove tracks, or add songs to Pre-Built playlists from Explore.</div>`
+          : `<div style="font-size:12.5px;color:var(--ink-soft);">You can click <strong>Tracks</strong> above to view/remove tracks, or add songs to Handcrafted playlists from Explore.</div>`
       }
     </div>
   `;
@@ -486,36 +494,94 @@ function renderTaxonomiesTab(tax) {
     { key: 'languages', label: 'Languages' },
     { key: 'videoTypes', label: 'Video Types' },
     { key: 'paces', label: 'Pace / Tempo' },
-    { key: 'eras', label: 'Eras' },
+    { key: 'eras', label: 'Year' },
     { key: 'vocalTypes', label: 'Vocal / Instrumental' },
     { key: 'sources', label: 'Platforms' }
   ];
 
+  const allEvents = tax.events || [];
+  const countByFocus = {
+    all: allEvents.length,
+    western: allEvents.filter((ev) => (ev.catalogStyle || 'both') === 'western').length,
+    south_asian: allEvents.filter((ev) => (ev.catalogStyle || 'both') === 'south_asian').length,
+    both: allEvents.filter((ev) => (ev.catalogStyle || 'both') === 'both').length
+  };
+  const filteredEvents =
+    eventFocusTab === 'all'
+      ? allEvents
+      : allEvents.filter((ev) => (ev.catalogStyle || 'both') === eventFocusTab);
+  const editEv = editingEventId ? allEvents.find((ev) => ev.id === editingEventId) : null;
+  const focusBadgeText = (style) =>
+    style === 'south_asian' ? 'South Asian' : style === 'western' ? 'Western' : 'Both';
+
   return `
     <div style="display:flex;flex-direction:column;gap:18px;">
       <div class="card-surface">
-        <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">Wedding Events Order &amp; Cards (Home &amp; Filters)</h3>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;">
-          ${tax.events
-            .map(
-              (ev, i) => `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);">
-              <span style="font-size:13px;font-weight:700;">${i + 1}. ${escapeHtml(ev.id)}</span>
-              <div style="display:flex;gap:4px;align-items:center;">
-                <button type="button" class="btn-pill-outline btn-sm move-ev-btn" data-idx="${i}" data-dir="-1" ${i === 0 ? 'disabled' : ''}>↑</button>
-                <button type="button" class="btn-pill-outline btn-sm move-ev-btn" data-idx="${i}" data-dir="1" ${i === tax.events.length - 1 ? 'disabled' : ''}>↓</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+          <div>
+            <h3 style="margin:0;font-size:15px;font-weight:700;">Wedding Events Order &amp; Cards (Home &amp; Filters)</h3>
+            <div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">Drag rows or use arrows to reorder cards cleanly.</div>
+          </div>
+          <div class="segmented-tabs">
+            <button type="button" class="segmented-tab ${eventFocusTab === 'all' ? 'is-active' : ''}" data-ev-focus-tab="all">All (${countByFocus.all})</button>
+            <button type="button" class="segmented-tab ${eventFocusTab === 'western' ? 'is-active' : ''}" data-ev-focus-tab="western">Western (${countByFocus.western})</button>
+            <button type="button" class="segmented-tab ${eventFocusTab === 'south_asian' ? 'is-active' : ''}" data-ev-focus-tab="south_asian">South Asian (${countByFocus.south_asian})</button>
+            <button type="button" class="segmented-tab ${eventFocusTab === 'both' ? 'is-active' : ''}" data-ev-focus-tab="both">Both (${countByFocus.both})</button>
+          </div>
+        </div>
+        <div id="events-dnd-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;">
+          ${
+            filteredEvents.length === 0
+              ? `<div style="font-size:12.5px;color:var(--ink-soft);padding:10px;">No events in this wedding focus category yet.</div>`
+              : filteredEvents
+                  .map((ev, visIdx) => {
+                    const origIdx = allEvents.findIndex((item) => item.id === ev.id);
+                    const evStyle = ev.catalogStyle || 'both';
+                    return `
+            <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid ${editingEventId === ev.id ? '#14161b' : 'var(--line-soft)'};">
+              <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
+                <span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                <img src="${escapeHtml(ev.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" alt="" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;" />
+                <div style="min-width:0;">
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span style="font-size:13px;font-weight:700;">${visIdx + 1}. ${escapeHtml(ev.id)}</span>
+                    <span class="mini-tag">${escapeHtml(focusBadgeText(evStyle))}</span>
+                  </div>
+                  ${ev.subtitle ? `<div style="font-size:11px;color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(ev.subtitle)}</div>` : ''}
+                </div>
+              </div>
+              <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+                <button type="button" class="btn-pill-outline btn-sm edit-event-btn" data-event-id="${escapeHtml(ev.id)}">${icons.edit} Edit</button>
+                <button type="button" class="btn-pill-outline btn-sm move-ev-btn" data-idx="${origIdx}" data-dir="-1" ${origIdx === 0 ? 'disabled' : ''}>↑</button>
+                <button type="button" class="btn-pill-outline btn-sm move-ev-btn" data-idx="${origIdx}" data-dir="1" ${origIdx === allEvents.length - 1 ? 'disabled' : ''}>↓</button>
                 <button type="button" class="btn-pill-outline btn-sm remove-event-btn" data-event-id="${escapeHtml(ev.id)}" style="color:var(--danger);">✕</button>
               </div>
             </div>
-          `
-            )
-            .join('')}
+          `;
+                  })
+                  .join('')
+          }
         </div>
-        <form id="add-event-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-          <input class="field-input" id="new-ev-name" placeholder="New event name (e.g. Roka)" style="flex:1;min-width:150px;" required />
-          <input class="field-input" id="new-ev-sub" placeholder="Short subtitle" style="flex:1.2;min-width:160px;" />
-          <input class="field-input" id="new-ev-thumb" placeholder="Thumbnail URL (optional)" style="flex:1.2;min-width:160px;" />
-          <button type="submit" class="btn-pill-dark btn-sm">+ Add Event</button>
+        <form id="add-event-form" style="border-top:1px solid var(--line-soft);padding-top:12px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <span style="font-size:12.5px;font-weight:700;">${editEv ? `Edit Event: ${escapeHtml(editEv.id)}` : 'Add Wedding Event Card'}</span>
+            ${editEv ? `<button type="button" class="btn-pill-outline btn-sm" id="cancel-edit-event">Cancel Edit</button>` : ''}
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+            <input class="field-input" id="new-ev-name" value="${escapeHtml(editEv?.id || '')}" placeholder="Event name (e.g. Roka)" style="flex:1;min-width:140px;" required />
+            <input class="field-input" id="new-ev-sub" value="${escapeHtml(editEv?.subtitle || '')}" placeholder="Short subtitle" style="flex:1.2;min-width:150px;" />
+            <select class="field-select" id="new-ev-focus" style="width:auto;" title="Wedding Focus">
+              <option value="both" ${(editEv?.catalogStyle || (eventFocusTab !== 'all' ? eventFocusTab : 'both')) === 'both' ? 'selected' : ''}>Both</option>
+              <option value="western" ${(editEv?.catalogStyle || (eventFocusTab !== 'all' ? eventFocusTab : 'both')) === 'western' ? 'selected' : ''}>Western</option>
+              <option value="south_asian" ${(editEv?.catalogStyle || (eventFocusTab !== 'all' ? eventFocusTab : 'both')) === 'south_asian' ? 'selected' : ''}>South Asian</option>
+            </select>
+            <input class="field-input" id="new-ev-thumb" value="${escapeHtml(eventDraftThumb || editEv?.thumbnail || '')}" placeholder="Image URL or upload" style="flex:1.2;min-width:160px;" />
+            <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
+              Upload Image
+              <input type="file" id="new-ev-thumb-upload" accept="image/*" style="display:none;" />
+            </label>
+            <button type="submit" class="btn-pill-dark btn-sm">${editEv ? 'Save Event' : '+ Add Event'}</button>
+          </div>
         </form>
       </div>
 
@@ -530,8 +596,11 @@ function renderTaxonomiesTab(tax) {
                   ${items
                     .map(
                       (val, idx) => `
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);font-size:12.5px;">
-                      <span>${escapeHtml(val)}</span>
+                    <div class="dnd-item dnd-tax-row" draggable="true" data-dnd-tax-key="${g.key}" data-dnd-tax-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);font-size:12.5px;">
+                      <span style="display:flex;align-items:center;gap:7px;min-width:0;">
+                        <span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
+                        <span>${escapeHtml(val)}</span>
+                      </span>
                       <div style="display:flex;gap:4px;">
                         <button type="button" class="btn-pill-outline btn-sm move-tax-btn" data-tax-key="${g.key}" data-idx="${idx}" data-dir="-1" style="padding:2px 7px;" ${idx === 0 ? 'disabled' : ''}>↑</button>
                         <button type="button" class="btn-pill-outline btn-sm move-tax-btn" data-tax-key="${g.key}" data-idx="${idx}" data-dir="1" style="padding:2px 7px;" ${idx === items.length - 1 ? 'disabled' : ''}>↓</button>
@@ -1029,7 +1098,11 @@ export function bindAdminEvents() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await compressImageFile(file, 380, 0.78);
+      const compressed = await optimizeImageForUpload(file, {
+        maxDim: 1000,
+        quality: 0.84,
+        maxBytes: 500 * 1024
+      });
       prebuiltDraftThumb = compressed;
       const input = document.getElementById('pre-thumb-url');
       if (input) input.value = compressed;
@@ -1059,13 +1132,76 @@ export function bindAdminEvents() {
     e.target.reset();
   });
 
-  document.getElementById('add-event-form')?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    store.addEventCard({
-      id: document.getElementById('new-ev-name').value,
-      subtitle: document.getElementById('new-ev-sub').value,
-      thumbnail: document.getElementById('new-ev-thumb').value
+  document.querySelectorAll('[data-ev-focus-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      eventFocusTab = btn.dataset.evFocusTab || 'all';
+      store.notify();
     });
+  });
+
+  document.querySelectorAll('.edit-event-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      editingEventId = btn.dataset.eventId || null;
+      eventDraftThumb = '';
+      store.notify();
+    });
+  });
+
+  document.getElementById('cancel-edit-event')?.addEventListener('click', () => {
+    editingEventId = null;
+    eventDraftThumb = '';
+    store.notify();
+  });
+
+  document.getElementById('new-ev-thumb-upload')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await optimizeImageForUpload(file, {
+        maxDim: 1000,
+        quality: 0.84,
+        maxBytes: 500 * 1024
+      });
+      eventDraftThumb = compressed;
+      const input = document.getElementById('new-ev-thumb');
+      if (input) input.value = compressed;
+      store.toast('Event thumbnail compressed & ready — click Save.');
+    } catch {
+      store.toast('Could not load event thumbnail.');
+    }
+  });
+
+  document.getElementById('add-event-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = document.getElementById('new-ev-name').value;
+    const subtitle = document.getElementById('new-ev-sub').value;
+    const catalogStyle = document.getElementById('new-ev-focus')?.value || 'both';
+    const thumbnail = document.getElementById('new-ev-thumb').value.trim();
+
+    if (editingEventId) {
+      const res = await store.updateEventCard(editingEventId, {
+        id: name,
+        subtitle,
+        thumbnail,
+        catalogStyle
+      });
+      if (!res?.error) {
+        editingEventId = null;
+        eventDraftThumb = '';
+      }
+      return;
+    }
+
+    const res = await store.addEventCard({
+      id: name,
+      subtitle,
+      thumbnail,
+      catalogStyle
+    });
+    if (!res?.error) {
+      eventDraftThumb = '';
+      e.target.reset();
+    }
   });
 
   document.querySelectorAll('.move-ev-btn').forEach((btn) => {
@@ -1073,7 +1209,46 @@ export function bindAdminEvents() {
   });
 
   document.querySelectorAll('.remove-event-btn').forEach((btn) => {
-    btn.addEventListener('click', () => store.removeEventCard(btn.dataset.eventId));
+    btn.addEventListener('click', () => {
+      if (editingEventId === btn.dataset.eventId) {
+        editingEventId = null;
+        eventDraftThumb = '';
+      }
+      store.removeEventCard(btn.dataset.eventId);
+    });
+  });
+
+  let draggedEventId = '';
+  document.querySelectorAll('.dnd-event-row').forEach((row) => {
+    row.addEventListener('dragstart', (e) => {
+      draggedEventId = row.dataset.dndEventId || '';
+      row.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', draggedEventId);
+      }
+    });
+    row.addEventListener('dragover', (e) => {
+      if (!draggedEventId) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      row.classList.add('is-drag-over');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('is-drag-over'));
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      row.classList.remove('is-drag-over');
+      const srcId = draggedEventId || e.dataTransfer?.getData('text/plain') || '';
+      const targetId = row.dataset.dndEventId || '';
+      draggedEventId = '';
+      if (srcId && targetId && srcId !== targetId) {
+        store.reorderEventCardById(srcId, targetId);
+      }
+    });
+    row.addEventListener('dragend', () => {
+      draggedEventId = '';
+      document.querySelectorAll('.dnd-event-row').forEach((r) => r.classList.remove('is-dragging', 'is-drag-over'));
+    });
   });
 
   document.querySelectorAll('.add-tax-form').forEach((form) => {
@@ -1092,6 +1267,43 @@ export function bindAdminEvents() {
 
   document.querySelectorAll('.remove-tax-btn').forEach((btn) => {
     btn.addEventListener('click', () => store.removeTaxonomyItem(btn.dataset.taxKey, btn.dataset.taxVal));
+  });
+
+  let draggedTax = null;
+  document.querySelectorAll('.dnd-tax-row').forEach((row) => {
+    row.addEventListener('dragstart', (e) => {
+      draggedTax = {
+        key: row.dataset.dndTaxKey || '',
+        idx: Number(row.dataset.dndTaxIdx)
+      };
+      row.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', `${draggedTax.key}:${draggedTax.idx}`);
+      }
+    });
+    row.addEventListener('dragover', (e) => {
+      if (!draggedTax || draggedTax.key !== row.dataset.dndTaxKey) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      row.classList.add('is-drag-over');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('is-drag-over'));
+    row.addEventListener('drop', (e) => {
+      e.preventDefault();
+      row.classList.remove('is-drag-over');
+      const targetKey = row.dataset.dndTaxKey || '';
+      const targetIdx = Number(row.dataset.dndTaxIdx);
+      const src = draggedTax;
+      draggedTax = null;
+      if (src && src.key === targetKey && src.idx !== targetIdx) {
+        store.reorderTaxonomyItem(targetKey, src.idx, targetIdx);
+      }
+    });
+    row.addEventListener('dragend', () => {
+      draggedTax = null;
+      document.querySelectorAll('.dnd-tax-row').forEach((r) => r.classList.remove('is-dragging', 'is-drag-over'));
+    });
   });
 
   document.getElementById('invite-curator-form')?.addEventListener('submit', async (e) => {

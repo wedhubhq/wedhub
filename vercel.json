@@ -1,4 +1,10 @@
 {
   "buildCommand": "node scripts/build-env.cjs",
-  "outputDirectory": "."
+  "outputDirectory": ".",
+  "rewrites": [
+    {
+      "source": "/((?!api/|assets/|src/|styles/|favicon\\.ico).*)",
+      "destination": "/index.html"
+    }
+  ]
 }

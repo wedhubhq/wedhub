@@ -229,29 +229,60 @@ Deno.serve(async (req) => {
 
       const studioNoticeHtml =
         finalRole === 'studio_editor' || finalRole === 'studio_admin'
-          ? `<p style="font-size:13px;line-height:1.5;margin:0 0 18px;padding:10px 12px;border-radius:8px;background:#fef3c7;color:#78350f;">
-              Accepting this invite will join <strong>${workspaceName}</strong> as <strong>${roleLabel}</strong>, automatically cancel your personal Individual Pro subscription, and issue a pro-rata refund.
-             </p>`
+          ? `<div style="margin:0 0 22px;padding:12px 14px;border-radius:12px;background-color:#fef3c7;border:1px solid #f59e0b33;font-size:13px;line-height:1.5;color:#78350f;">
+              Accepting this invite joins <strong>${workspaceName}</strong> as <strong>${roleLabel}</strong>, cancels any active Individual Pro plan, and flags it for a manual pro-rata refund.
+             </div>`
           : '';
 
       const html = `
-        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;max-width:520px;margin:0 auto;padding:24px;color:#16181d;">
-          <h2 style="margin:0 0 12px;">You're invited to WedHub</h2>
-          <p style="font-size:15px;line-height:1.55;margin:0 0 16px;">
-            Hi ${name || 'there'},<br/><br/>
-            <strong>${callerProfile.name || 'Your team'}</strong> invited you to join
-            <strong>${workspaceName}</strong> as <strong>${roleLabel}</strong>.
-          </p>
-          ${studioNoticeHtml}
-          <p style="margin:0 0 22px;">
-            <a href="${inviteUrl}" style="display:inline-block;background:#14161b;color:#ffffff;text-decoration:none;padding:12px 22px;border-radius:999px;font-weight:700;font-size:14px;">
-              Accept Invite &amp; Sign In →
-            </a>
-          </p>
-          <p style="font-size:12.5px;color:#4e5666;line-height:1.5;">
-            Sign in with <strong>${email}</strong> to review and confirm this invitation. This invite expires in 7 days.
-          </p>
-        </div>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>You're invited to ${workspaceName} on WedHub</title>
+</head>
+<body style="margin:0;padding:0;background-color:#edf1f8;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#16181d;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:linear-gradient(155deg,#c3d0e8 0%,#dbe3f2 48%,#edf1f8 100%);padding:40px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background-color:#ffffff;border-radius:20px;border:1px solid rgba(35,39,48,0.12);overflow:hidden;box-shadow:0 18px 45px rgba(24,34,58,0.1);">
+          <tr>
+            <td style="padding:32px 36px 20px;text-align:center;border-bottom:1px solid rgba(35,39,48,0.08);">
+              <img src="https://www.wedhubhq.com/assets/logo-black-trimmed.png" alt="WedHub" height="32" style="display:inline-block;height:32px;width:auto;vertical-align:middle;" />
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px 36px 28px;">
+              <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:800;color:#111317;letter-spacing:-0.02em;">
+                You’re invited to ${workspaceName}
+              </h1>
+              <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#4e5666;">
+                Hi ${name || 'there'},<br/><br/>
+                <strong>${callerProfile.name || 'Your team'}</strong> invited you to collaborate in <strong>${workspaceName}</strong> on WedHub as <strong>${roleLabel}</strong>.
+              </p>
+              ${studioNoticeHtml}
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="${inviteUrl}" style="display:inline-block;background-color:#14161b;color:#ffffff;text-decoration:none;padding:13px 26px;border-radius:999px;font-weight:700;font-size:14px;letter-spacing:0.01em;">
+                  Accept Invite &amp; Sign In &rarr;
+                </a>
+              </div>
+              <p style="margin:0;font-size:13px;line-height:1.6;color:#70798b;">
+                Sign in with <strong>${email}</strong> to review and confirm this invitation. This invite expires in 7 days.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 36px;background-color:#f8fafd;border-top:1px solid rgba(35,39,48,0.08);text-align:center;font-size:12px;color:#70798b;">
+              WedHub &middot; Helping wedding filmmakers tell better stories &middot; <a href="https://www.wedhubhq.com" style="color:#4e5666;text-decoration:none;font-weight:600;">wedhubhq.com</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
       `;
 
       const res = await fetch('https://api.resend.com/emails', {
