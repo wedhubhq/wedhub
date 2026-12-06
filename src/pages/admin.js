@@ -593,7 +593,7 @@ function renderTaxonomiesTab(tax) {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
           <div>
             <h3 style="margin:0;font-size:15px;font-weight:700;">Wedding Events Order &amp; Cards (Home &amp; Filters)</h3>
-            <div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">Drag rows or use arrows to reorder cards cleanly.</div>
+            <div style="font-size:11.5px;color:var(--ink-soft);margin-top:2px;">Drag rows to reorder cards cleanly.</div>
           </div>
           <div class="segmented-tabs">
             <button type="button" class="segmented-tab ${eventFocusTab === 'all' ? 'is-active' : ''}" data-ev-focus-tab="all">All (${countByFocus.all})</button>
@@ -608,7 +608,6 @@ function renderTaxonomiesTab(tax) {
               ? `<div style="font-size:12.5px;color:var(--ink-soft);padding:10px;">No events in this wedding focus category yet.</div>`
               : filteredEvents
                   .map((ev, visIdx) => {
-                    const origIdx = allEvents.findIndex((item) => item.id === ev.id);
                     const evStyle = ev.catalogStyle || 'both';
                     return `
             <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid ${editingEventId === ev.id ? '#14161b' : 'var(--line-soft)'};">
@@ -625,8 +624,6 @@ function renderTaxonomiesTab(tax) {
               </div>
               <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
                 <button type="button" class="btn-pill-outline btn-sm edit-event-btn" data-event-id="${escapeHtml(ev.id)}">${icons.edit} Edit</button>
-                <button type="button" class="btn-pill-outline btn-sm move-ev-btn" data-idx="${origIdx}" data-dir="-1" ${origIdx === 0 ? 'disabled' : ''}>↑</button>
-                <button type="button" class="btn-pill-outline btn-sm move-ev-btn" data-idx="${origIdx}" data-dir="1" ${origIdx === allEvents.length - 1 ? 'disabled' : ''}>↓</button>
                 <button type="button" class="btn-pill-outline btn-sm remove-event-btn" data-event-id="${escapeHtml(ev.id)}" style="color:var(--danger);">✕</button>
               </div>
             </div>
@@ -675,8 +672,6 @@ function renderTaxonomiesTab(tax) {
                         <span>${escapeHtml(val)}</span>
                       </span>
                       <div style="display:flex;gap:4px;">
-                        <button type="button" class="btn-pill-outline btn-sm move-tax-btn" data-tax-key="${g.key}" data-idx="${idx}" data-dir="-1" style="padding:2px 7px;" ${idx === 0 ? 'disabled' : ''}>↑</button>
-                        <button type="button" class="btn-pill-outline btn-sm move-tax-btn" data-tax-key="${g.key}" data-idx="${idx}" data-dir="1" style="padding:2px 7px;" ${idx === items.length - 1 ? 'disabled' : ''}>↓</button>
                         <button type="button" class="btn-pill-outline btn-sm remove-tax-btn" data-tax-key="${g.key}" data-tax-val="${escapeHtml(val)}" style="padding:2px 7px;color:var(--danger);">✕</button>
                       </div>
                     </div>
@@ -1350,10 +1345,6 @@ export function bindAdminEvents() {
     }
   });
 
-  document.querySelectorAll('.move-ev-btn').forEach((btn) => {
-    btn.addEventListener('click', () => store.moveEventCard(Number(btn.dataset.idx), Number(btn.dataset.dir)));
-  });
-
   document.querySelectorAll('.remove-event-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (editingEventId === btn.dataset.eventId) {
@@ -1403,12 +1394,6 @@ export function bindAdminEvents() {
       const val = form.querySelector('input[name="val"]')?.value;
       if (val) store.addTaxonomyItem(form.dataset.taxKey, val);
     });
-  });
-
-  document.querySelectorAll('.move-tax-btn').forEach((btn) => {
-    btn.addEventListener('click', () =>
-      store.moveTaxonomyItem(btn.dataset.taxKey, Number(btn.dataset.idx), Number(btn.dataset.dir))
-    );
   });
 
   document.querySelectorAll('.remove-tax-btn').forEach((btn) => {

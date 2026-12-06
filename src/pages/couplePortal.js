@@ -11,7 +11,7 @@ import {
   cleanupNowPlayingEmbeds,
   renderNowPlayingPanelHtml
 } from '../components/nowPlayingPanel.js';
-import { escapeHtml } from '../components/trackRow.js';
+import { escapeHtml, formatTrackMetadataPill } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { brandLogo, icons } from '../utils/icons.js';
 import { fetchTrackMetadata, getEmbedHtml } from '../utils/metadataFetcher.js';
@@ -89,6 +89,8 @@ function renderCoupleTrackRow(track, portal) {
   const isNowPlaying = store.state.nowPlayingTrackId === track.id;
   const isActivelyPlaying = isNowPlaying && !store.state.nowPlayingPaused;
   const inWish = (portal.wishlistTrackIds || []).includes(track.id);
+  const artistName = String(track.artist ?? '').trim();
+  const metaPill = formatTrackMetadataPill(track);
 
   return `
     <div class="track-row ${isNowPlaying ? 'is-playing' : ''}" data-track-id="${track.id}">
@@ -100,9 +102,13 @@ function renderCoupleTrackRow(track, portal) {
           <div class="track-title-line">
             <span class="track-title">${escapeHtml(track.title)}</span>
           </div>
-          <div class="track-artist">
-            <span>${escapeHtml(track.artist)}</span>${track.events?.length ? `<span class="track-artist-sep" aria-hidden="true">·</span><span class="track-event-pill">${escapeHtml(track.events[0])}</span>` : ''}
-          </div>
+          ${
+            artistName || metaPill
+              ? `<div class="track-artist">
+                  ${artistName ? `<span class="track-artist-name">${escapeHtml(artistName)}</span>` : ''}${artistName && metaPill ? '<span class="track-artist-sep" aria-hidden="true">·</span>' : ''}${metaPill ? `<span class="track-event-pill" title="${escapeHtml(metaPill)}">${escapeHtml(metaPill)}</span>` : ''}
+                </div>`
+              : ''
+          }
         </div>
       </div>
       <div class="track-row-right">

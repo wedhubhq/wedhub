@@ -1,12 +1,39 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
+function formatMetaValue(val) {
+  if (Array.isArray(val)) {
+    const items = val.map((v) => String(v ?? '').trim()).filter(Boolean);
+    if (!items.length) return '';
+    return items.length <= 2 ? items.join(', ') : `${items.slice(0, 2).join(', ')} +${items.length - 2}`;
+  }
+  return String(val ?? '').trim();
+}
+
+export function formatTrackMetadataPill(track) {
+  if (!track) return '';
+  if (track.contentType === 'sfx') {
+    return ['SFX', formatMetaValue(track.sfxCategory)].filter(Boolean).join(' · ');
+  }
+  const feelSource = track.feels?.length ? track.feels : track.moods || track.mood;
+  return [
+    formatMetaValue(track.events?.length ? track.events : track.event),
+    formatMetaValue(track.language),
+    formatMetaValue(feelSource),
+    formatMetaValue(track.genre)
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 export function renderTrackRow(track) {
   const isNowPlaying = store.state.nowPlayingTrackId === track.id;
   const isActivelyPlaying = isNowPlaying && !store.state.nowPlayingPaused;
   const isLiked = store.state.likedTrackIds.includes(track.id);
   const isSfx = track.contentType === 'sfx';
   const usages = isSfx ? [] : store.getClientUsageForTrack(track);
+  const artistName = String(track.artist ?? '').trim();
+  const metaPill = formatTrackMetadataPill(track);
 
   return `
     <div class="track-row ${isNowPlaying ? 'is-playing' : ''}" data-track-id="${track.id}">
@@ -20,13 +47,13 @@ export function renderTrackRow(track) {
             ${isSfx ? `<span class="mini-tag mini-tag--sfx">SFX</span>` : ''}
             ${!isSfx && usages.length > 0 && store.getLimits().repeatAvoidance ? `<span class="mini-tag mini-tag--repeat">Used ${usages.length}x</span>` : ''}
           </div>
-          <div class="track-artist">
-            ${
-              isSfx
-                ? `${track.artist ? `<span>${escapeHtml(track.artist)}</span>` : ''}${track.artist && track.sfxCategory ? '<span class="track-artist-sep" aria-hidden="true">·</span>' : ''}${track.sfxCategory ? `<span class="track-event-pill">${escapeHtml(track.sfxCategory)}</span>` : ''}`
-                : `<span>${escapeHtml(track.artist)}</span>${track.events?.length ? `<span class="track-artist-sep" aria-hidden="true">·</span><span class="track-event-pill">${escapeHtml(track.events[0])}</span>` : ''}`
-            }
-          </div>
+          ${
+            artistName || metaPill
+              ? `<div class="track-artist">
+                  ${artistName ? `<span class="track-artist-name">${escapeHtml(artistName)}</span>` : ''}${artistName && metaPill ? '<span class="track-artist-sep" aria-hidden="true">·</span>' : ''}${metaPill ? `<span class="track-event-pill" title="${escapeHtml(metaPill)}">${escapeHtml(metaPill)}</span>` : ''}
+                </div>`
+              : ''
+          }
         </div>
       </div>
       <div class="track-row-right">
