@@ -37,9 +37,19 @@ export function resetOnboardingDraft() {
 }
 
 export function renderOnboardingPage() {
-  const isInvited = Boolean(store.state.user?.isInvited);
+  const pendingInvite = store.state.pendingStudioInvite;
+  const isInvited = Boolean(pendingInvite?.token || store.state.user?.isInvited);
   if (isInvited && step === 1) step = 2;
   const displaySteps = isInvited ? [2] : [1, 2];
+  const inviteRoleLabel = (() => {
+    const r = pendingInvite?.role;
+    if (r === 'wedhub_admin') return 'WedHub Admin';
+    if (r === 'wedhub_team') return 'WedHub Team Curator';
+    if (r === 'studio_admin') return 'Studio Manager';
+    if (r === 'studio_editor') return 'Studio Editor';
+    return store.getRoleLabel();
+  })();
+  const inviteOrgLabel = pendingInvite?.studioName || store.state.user.agency || 'Your Studio';
   const stepDots = displaySteps
     .map(
       (n, idx) => `<span class="onboard-step-dot ${step === n ? 'is-active' : step > n ? 'is-done' : ''}">${idx + 1}</span>`
@@ -104,8 +114,12 @@ export function renderOnboardingPage() {
           `
             : `
           <div style="text-align:center;margin-bottom:18px;">
-            <h1 style="margin:0 0 6px;font-size:24px;font-weight:700;">Personalize your profile</h1>
-            <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">Pick a character icon and complete your studio profile.</p>
+            <h1 style="margin:0 0 6px;font-size:24px;font-weight:700;">${isInvited ? 'Accept Your Invite' : 'Personalize your profile'}</h1>
+            <p style="margin:0;font-size:13.5px;color:var(--ink-soft);">${
+              isInvited
+                ? 'Confirm your details below to join your workspace immediately.'
+                : 'Pick a character icon and complete your studio profile.'
+            }</p>
           </div>
 
           <div style="display:flex;align-items:center;gap:16px;justify-content:center;margin-bottom:16px;flex-wrap:wrap;">
@@ -129,14 +143,7 @@ export function renderOnboardingPage() {
               isInvited
                 ? `
               <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
-                <div>Joining <strong>${escapeHtml(store.state.user.agency || 'Your Studio')}</strong> as <strong>${escapeHtml(store.getRoleLabel())}</strong>.</div>
-              </div>
-              <div class="field-group">
-                <label class="field-label">Primary Wedding Focus</label>
-                <select class="field-select" id="ob-focus-select">
-                  <option value="western" ${draft.weddingFocus === 'western' ? 'selected' : ''}>Western Weddings</option>
-                  <option value="south_asian" ${draft.weddingFocus === 'south_asian' ? 'selected' : ''}>South Asian Weddings</option>
-                </select>
+                <div>You’ve been invited to join <strong>${escapeHtml(inviteOrgLabel)}</strong> as <strong>${escapeHtml(inviteRoleLabel)}</strong>.</div>
               </div>`
                 : draft.workspaceType === 'studio'
                 ? `
@@ -190,7 +197,7 @@ export function renderOnboardingPage() {
 
             <div style="display:flex;justify-content:space-between;margin-top:10px;">
               ${isInvited ? `<span></span>` : `<button type="button" class="btn-pill-outline" id="ob-back-2">← Back</button>`}
-              <button type="submit" class="btn-pill-dark" id="ob-submit-btn">Enter WedHub ${icons.arrowRight}</button>
+              <button type="submit" class="btn-pill-dark" id="ob-submit-btn">${isInvited ? 'Accept Invite &amp; Enter WedHub' : 'Enter WedHub'} ${icons.arrowRight}</button>
             </div>
           </form>
           `
@@ -285,7 +292,7 @@ export function bindOnboardingEvents() {
     await store.completeOnboarding({
       name: document.getElementById('ob-name').value.trim(),
       phone: document.getElementById('ob-phone').value.trim(),
-      agency: document.getElementById('ob-agency').value.trim(),
+      agency: document.getElementById('ob-agency')?.value.trim() || '',
       role: draft.role,
       plan: draft.plan,
       avatar: draft.avatar,

@@ -1,4 +1,5 @@
 import {
+  BETA_UNLIMITED_STUDIO_SEATS,
   buildPlans,
   DEFAULT_SITE_CONFIG,
   DEFAULT_TAXONOMIES,
@@ -156,6 +157,7 @@ function defaultState() {
     showAllEvents: false,
     nowPlayingTrackId: null,
     nowPlayingPlatform: 'auto',
+    nowPlayingQueuePlaylistId: null,
     nowPlayingPaused: false,
     playlistTab: 'all',
     selectedPlaylistId: null,
@@ -610,17 +612,21 @@ class WedHubStore {
     this.notify();
   }
 
-  openNowPlaying(trackId, platform = 'auto') {
+  openNowPlaying(trackId, platform = 'auto', opts = {}) {
     this.state.nowPlayingTrackId = trackId;
     this.state.nowPlayingPlatform = platform;
+    this.state.nowPlayingQueuePlaylistId = opts.handcraftedPlaylistId || null;
     this.state.nowPlayingPaused = false;
     this.notify({ playerChanged: true });
   }
 
-  togglePlayPauseTrack(trackId) {
+  togglePlayPauseTrack(trackId, opts = {}) {
     if (this.state.nowPlayingTrackId !== trackId) {
-      this.openNowPlaying(trackId, 'auto');
+      this.openNowPlaying(trackId, 'auto', opts);
       return;
+    }
+    if (opts.handcraftedPlaylistId !== undefined) {
+      this.state.nowPlayingQueuePlaylistId = opts.handcraftedPlaylistId || null;
     }
     this.state.nowPlayingPaused = !this.state.nowPlayingPaused;
     this.notify({ playStateToggled: true });
@@ -635,6 +641,7 @@ class WedHubStore {
 
   closeNowPlaying() {
     this.state.nowPlayingTrackId = null;
+    this.state.nowPlayingQueuePlaylistId = null;
     this.state.nowPlayingPaused = false;
     this.notify({ playerChanged: true });
   }
@@ -654,10 +661,14 @@ class WedHubStore {
   }
 
   setFilter(key, value) {
+    const limits = this.getLimits();
+    if (value && !limits.filtersAccess && !this.isCurator()) {
+      this.toast('Explore filters require Individual (Pro) or Studio. Upgrade to filter songs!');
+      return false;
+    }
     const next = { ...this.state.filters, [key]: value };
-    const maxFilters = this.getLimits().maxFilters;
-    if (this.countActiveFilters(next) > maxFilters) {
-      this.toast(`Individual (Free) allows up to ${maxFilters} active filter at once. Upgrade to combine filters!`);
+    if (limits.maxFilters !== Infinity && this.countActiveFilters(next) > limits.maxFilters) {
+      this.toast('Upgrade to Individual (Pro) or Studio to combine filters.');
       return false;
     }
     this.state.filters = next;
@@ -692,13 +703,14 @@ class WedHubStore {
       this.toast('You must agree to the Terms & Beta Agreement and Privacy Policy.');
       return { error: 'Terms acceptance required.' };
     }
-    if (this.isCurator()) {
+    const pendingInvite = this.state.pendingStudioInvite;
+    const isInvited = Boolean(pendingInvite?.token || this.state.user.isInvited);
+    if (this.isCurator() && !pendingInvite?.token) {
       this.state.needsOnboarding = false;
       this.state.currentRoute = 'home';
       this.notify();
       return { ok: true };
     }
-    const isInvited = Boolean(this.state.user.isInvited);
     const cleanFocus = weddingFocus === 'south_asian' ? 'south_asian' : 'western';
     const allowedPlan = isInvited
       ? this.state.user.plan
@@ -711,7 +723,7 @@ class WedHubStore {
       ? role
       : 'individual_editor';
     const cleanAgency = isInvited
-      ? this.state.user.agency || agency || 'Wedding Studio'
+      ? pendingInvite?.studioName || this.state.user.agency || agency || 'Wedding Studio'
       : agency || (allowedRole === 'individual_editor' ? 'Freelance Filmmaker' : 'Wedding Studio');
     const cleanBilling = isInvited
       ? this.state.user.billing
@@ -739,6 +751,23 @@ class WedHubStore {
       if (rpcRes?.error) {
         this.toast(rpcRes.error);
         return { error: rpcRes.error };
+      }
+
+      if (pendingInvite?.token) {
+        const invRes = await acceptInviteTokenRpc(pendingInvite.token);
+        this.state.pendingStudioInvite = null;
+        this.setPendingInviteToken('');
+        if (invRes?.error) {
+          this.toast(invRes.error);
+          return { error: invRes.error };
+        }
+        if (this.session) {
+          await this.hydrateFromSupabase(this.session);
+          this.state.needsOnboarding = false;
+          this.state.currentRoute = 'home';
+          this.notify();
+          return { ok: true };
+        }
       }
     }
 
@@ -909,7 +938,7 @@ class WedHubStore {
           this.state.user.avatar?.type === 'character'
             ? this.state.user.avatar
             : { type: 'character', value: 'char-director' };
-        await supabase
+        const { error: profErr } = await supabase
           .from('profiles')
           .update({
             name: this.state.user.name,
@@ -919,7 +948,14 @@ class WedHubStore {
             updated_at: new Date().toISOString()
           })
           .eq('id', this.userId);
-        if (this.workspaceId && cleanDetails.agency !== undefined) {
+        if (profErr) {
+          this.toast(profErr.message || 'Could not save account details.');
+        }
+        const canUpdateWs =
+          this.state.user.role === 'studio_admin' ||
+          this.state.user.role === 'individual_editor' ||
+          this.isWedHubAdmin();
+        if (this.workspaceId && cleanDetails.agency !== undefined && canUpdateWs) {
           await supabase
             .from('workspaces')
             .update({ name: this.state.user.agency })
@@ -1199,6 +1235,18 @@ class WedHubStore {
   }
 
   addTrackToPlaylist(playlistId, trackId, { allowRepeat = false } = {}) {
+    const targetPl = this.state.playlists.find((p) => p.id === playlistId);
+    const limits = this.getLimits();
+    if (
+      targetPl?.type === 'personal' &&
+      limits.maxTracksPerPlaylist !== Infinity &&
+      !this.isCurator() &&
+      (targetPl.trackIds?.length || 0) >= limits.maxTracksPerPlaylist
+    ) {
+      const msg = `Individual (Free) allows up to ${limits.maxTracksPerPlaylist} tracks per playlist. Upgrade to Individual (Pro) for unlimited tracks.`;
+      this.toast(msg);
+      return { error: msg };
+    }
     const already = this.isTrackInPlaylist(playlistId, trackId);
     if (already && !allowRepeat) {
       return { duplicate: true };
@@ -1276,8 +1324,18 @@ class WedHubStore {
 
   addClient({ name, contact }) {
     const limits = this.getLimits();
-    if (this.state.clients.length >= limits.maxClients) {
-      return { error: `Individual (Free) allows up to ${limits.maxClients} clients. Upgrade to add more.` };
+    if (!limits.clientTracking && !this.isCurator()) {
+      const msg = 'Client Song Tracking requires Individual (Pro) or Studio.';
+      this.toast(msg);
+      return { error: msg };
+    }
+    if (this.state.clients.length >= limits.maxClients && !this.isCurator()) {
+      const msg =
+        limits.maxClients === 0
+          ? 'Client Song Tracking requires Individual (Pro) or Studio.'
+          : `Your plan allows up to ${limits.maxClients} clients. Upgrade to Studio for unlimited clients.`;
+      this.toast(msg);
+      return { error: msg };
     }
     const client = {
       id: genUuid(),
@@ -1309,10 +1367,24 @@ class WedHubStore {
 
   addCoupleToClient(clientId, { names, weddingMonth, weddingYear }) {
     const limits = this.getLimits();
+    if (!limits.clientTracking && !this.isCurator()) {
+      const msg = 'Client Song Tracking requires Individual (Pro) or Studio.';
+      this.toast(msg);
+      return { error: msg };
+    }
     const target = this.state.clients.find((c) => c.id === clientId);
     if (!target) return { error: 'Client not found.' };
-    if (target.couples.length >= limits.maxCouplesPerClient) {
-      return { error: `Individual (Free) allows up to ${limits.maxCouplesPerClient} couples per client.` };
+    if (target.couples.length >= limits.maxCouplesPerClient && !this.isCurator()) {
+      return { error: `Your plan allows up to ${limits.maxCouplesPerClient} couples per client. Upgrade to Studio for unlimited.` };
+    }
+    const totalCouples = this.state.clients.reduce((acc, c) => acc + (c.couples?.length || 0), 0);
+    if (
+      limits.maxTotalCouples !== undefined &&
+      limits.maxTotalCouples !== Infinity &&
+      totalCouples >= limits.maxTotalCouples &&
+      !this.isCurator()
+    ) {
+      return { error: `Individual (Pro) allows up to ${limits.maxTotalCouples} couples total. Upgrade to Studio for unlimited.` };
     }
     const couple = {
       id: genUuid(),
@@ -1429,8 +1501,12 @@ class WedHubStore {
   }
 
   async inviteTeamMember({ name, email, role }) {
-    if (!this.getLimits().studioTeam) {
+    const limits = this.getLimits();
+    if (!limits.studioTeam) {
       return { error: 'Team members require a Studio plan.' };
+    }
+    if (!BETA_UNLIMITED_STUDIO_SEATS && this.state.team.length >= (limits.teamSeatsIncluded || 3)) {
+      return { error: `Your Studio plan includes ${limits.teamSeatsIncluded || 3} seats.` };
     }
     const cleanEmail = email.trim().toLowerCase();
     if (this.state.team.some((m) => m.email.toLowerCase() === cleanEmail)) {
@@ -1597,21 +1673,21 @@ class WedHubStore {
     pin,
     editorMessage
   }) {
-    if (!this.getLimits().couplePortal) {
-      return { error: 'Couple Portal links require Individual (Pro) or Studio plan.' };
+    const limits = this.getLimits();
+    if (!limits.couplePortal && !this.isCurator()) {
+      return { error: 'Couple Portals are exclusive to the Studio plan. Upgrade to Studio to share portals with couples.' };
     }
     const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const monthNum = Math.max(1, Math.min(12, Number(weddingMonth) || 12));
     const yearNum = Number(weddingYear) || 2026;
     const monthLabel = MONTHS_SHORT[monthNum - 1] || 'Dec';
-    const limits = this.getLimits();
 
     let finalClientId = clientId;
     let client = this.state.clients.find((c) => c.id === finalClientId);
     let createdNewClient = false;
     if (!client && newClientName.trim()) {
       if (this.state.clients.length >= limits.maxClients) {
-        return { error: `Individual (Free) allows up to ${limits.maxClients} clients. Upgrade to add more.` };
+        return { error: `Your plan allows up to ${limits.maxClients} clients. Upgrade to add more.` };
       }
       const newClient = {
         id: genUuid(),
@@ -2533,6 +2609,15 @@ class WedHubStore {
             return;
           }
           this.state.siteConfig.customLogoUrl = uploaded || '';
+          this.notify();
+        }
+        if (this.state.siteConfig.faviconUrl?.startsWith('data:')) {
+          const uploadedFav = await uploadThumbnailDataUrl(this.state.siteConfig.faviconUrl, 'branding');
+          if (uploadedFav && typeof uploadedFav === 'object' && uploadedFav.error) {
+            this.toast(`Favicon upload failed: ${uploadedFav.error}`);
+            return;
+          }
+          this.state.siteConfig.faviconUrl = uploadedFav ? `${uploadedFav}?v=${Date.now()}` : '';
           this.notify();
         }
         await upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies);

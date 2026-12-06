@@ -23,9 +23,14 @@ export function renderHomePage() {
   const visibleEvents = showAllEvents ? focusEvents : focusEvents.slice(0, limitCount);
 
   const q = searchQuery.trim().toLowerCase();
+  const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !store.isCurator());
+  const eventCardsLocked = Boolean(!limits.homeEventCards && !store.isCurator());
   const recentTracks = focusTracks
     .filter((t) => {
       if (!q) return true;
+      if (isFreeSearchOnly) {
+        return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
+      }
       const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
       return (
         t.title.toLowerCase().includes(q) ||
@@ -87,9 +92,10 @@ export function renderHomePage() {
           ${visibleEvents
             .map(
               (ev) => `
-            <button class="square-tile square-tile--compact event-card" data-event="${escapeHtml(ev.id)}" style="background:${ev.gradient};">
+            <button class="square-tile square-tile--compact event-card ${eventCardsLocked ? 'is-locked' : ''}" data-event="${escapeHtml(ev.id)}" style="background:${ev.gradient};">
               ${ev.thumbnail ? `<img src="${escapeHtml(ev.thumbnail)}" alt="${escapeHtml(ev.label)}" class="square-tile-img" />` : ''}
               <div class="square-tile-overlay"></div>
+              ${eventCardsLocked ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
               <div class="square-tile-center">${escapeHtml(ev.label)}</div>
             </button>
           `
@@ -135,6 +141,11 @@ export function bindHomeEvents() {
 
   document.querySelectorAll('.event-card').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (!store.getLimits().homeEventCards && !store.isCurator()) {
+        store.toast('Event filtering requires Individual (Pro) or Studio plan.');
+        openAccountModal('billing');
+        return;
+      }
       store.clearFilters();
       store.setFilter('event', btn.dataset.event);
       store.navigate('explore');

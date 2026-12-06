@@ -5,6 +5,7 @@ import { icons } from '../utils/icons.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 
 let draftLogoUrl = '';
+let draftFaviconUrl = '';
 let activeAdminTab = 'settings'; // settings | users | feedback | coupons
 let usersSearchQuery = '';
 let loadedForUserId = '';
@@ -70,25 +71,46 @@ async function loadAdminFeedback(force = false) {
 function renderGeneralTab() {
   const cfg = store.state.siteConfig;
   const activeLogo = draftLogoUrl || cfg.customLogoUrl || '/assets/logo-black-trimmed.png';
+  const activeFavicon = draftFaviconUrl || cfg.faviconUrl || '/assets/logo-black-trimmed.png';
 
   return `
     <div class="card-surface">
       <form id="site-settings-form">
-        <div class="field-group">
-          <label class="field-label">Brand Logo Mark</label>
-          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-            <div style="padding:10px 14px;border-radius:9px;background:rgba(255,255,255,0.75);border:1px solid var(--line-soft);">
-              <img src="${escapeHtml(activeLogo)}" alt="Brand logo" style="height:26px;width:auto;display:block;" />
+        <div class="grid-2" style="gap:12px;">
+          <div class="field-group">
+            <label class="field-label">Brand Logo Mark</label>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div style="padding:10px 14px;border-radius:9px;background:rgba(255,255,255,0.75);border:1px solid var(--line-soft);">
+                <img src="${escapeHtml(activeLogo)}" alt="Brand logo" style="height:26px;width:auto;display:block;" />
+              </div>
+              <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
+                Upload New Logo
+                <input type="file" id="cfg-logo-upload" accept="image/*" style="display:none;" />
+              </label>
+              ${
+                cfg.customLogoUrl || draftLogoUrl
+                  ? `<button type="button" class="btn-pill-outline btn-sm" id="cfg-logo-reset">Use Default Logo</button>`
+                  : ''
+              }
             </div>
-            <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
-              Upload New Logo
-              <input type="file" id="cfg-logo-upload" accept="image/*" style="display:none;" />
-            </label>
-            ${
-              cfg.customLogoUrl || draftLogoUrl
-                ? `<button type="button" class="btn-pill-outline btn-sm" id="cfg-logo-reset">Use Default Logo</button>`
-                : ''
-            }
+          </div>
+
+          <div class="field-group">
+            <label class="field-label">Browser Tab Favicon</label>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div style="padding:10px;border-radius:9px;background:rgba(255,255,255,0.75);border:1px solid var(--line-soft);">
+                <img src="${escapeHtml(activeFavicon)}" alt="Favicon preview" style="height:24px;width:24px;object-fit:contain;display:block;" />
+              </div>
+              <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
+                Upload Favicon
+                <input type="file" id="cfg-favicon-upload" accept="image/*" style="display:none;" />
+              </label>
+              ${
+                cfg.faviconUrl || draftFaviconUrl
+                  ? `<button type="button" class="btn-pill-outline btn-sm" id="cfg-favicon-reset">Use Default</button>`
+                  : ''
+              }
+            </div>
           </div>
         </div>
 
@@ -339,7 +361,7 @@ function renderCouponsTab() {
                         </div>
                       </div>
                       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button type="button" class="btn-pill-dark btn-sm copy-cpn-link-btn" data-code="${escapeHtml(c.code)}">${icons.copy} Copy Link</button>
+                        <button type="button" class="btn-pill-dark btn-sm copy-cpn-code-btn" data-code="${escapeHtml(c.code)}">${icons.copy} Copy Code</button>
                         <button type="button" class="btn-pill-outline btn-sm toggle-cpn-btn" data-id="${c.id}" data-next-active="${c.active ? '0' : '1'}">${c.active ? 'Pause' : 'Activate'}</button>
                         <button type="button" class="btn-pill-outline btn-sm delete-cpn-btn" data-id="${c.id}" style="color:var(--danger);">Remove</button>
                       </div>
@@ -475,6 +497,27 @@ export function bindSiteSettingsEvents() {
     store.updateSiteConfig({ customLogoUrl: '' });
   });
 
+  document.getElementById('cfg-favicon-upload')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      draftFaviconUrl = await optimizeImageForUpload(file, {
+        maxDim: 256,
+        quality: 0.9,
+        maxBytes: 150 * 1024,
+        preserveAlpha: true
+      });
+      store.notify();
+    } catch (err) {
+      store.toast(err?.message || 'Could not load favicon image.');
+    }
+  });
+
+  document.getElementById('cfg-favicon-reset')?.addEventListener('click', () => {
+    draftFaviconUrl = '';
+    store.updateSiteConfig({ faviconUrl: '' });
+  });
+
   document.getElementById('site-settings-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     const chips = document
@@ -498,6 +541,10 @@ export function bindSiteSettingsEvents() {
       patch.customLogoUrl = draftLogoUrl;
       draftLogoUrl = '';
     }
+    if (draftFaviconUrl) {
+      patch.faviconUrl = draftFaviconUrl;
+      draftFaviconUrl = '';
+    }
     store.updateSiteConfig(patch);
   });
 
@@ -513,12 +560,11 @@ export function bindSiteSettingsEvents() {
     }
   });
 
-  document.querySelectorAll('.copy-cpn-link-btn').forEach((btn) => {
+  document.querySelectorAll('.copy-cpn-code-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const code = btn.dataset.code || '';
-      const url = `${window.location.origin}/?coupon=${encodeURIComponent(code)}`;
-      navigator.clipboard?.writeText(url).catch(() => {});
-      store.toast(`Copied coupon link for ${code}!`);
+      navigator.clipboard?.writeText(code).catch(() => {});
+      store.toast(`Copied coupon code: ${code}`);
     });
   });
 

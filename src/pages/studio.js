@@ -15,7 +15,11 @@ export function renderStudioPage() {
           <h2 class="section-title" style="font-size:18px;">Studio Team</h2>
           <div style="font-size:12.5px;color:var(--ink-soft);">Invite and manage Studio Editors for your workspace.</div>
         </div>
-        <span class="mini-tag">${limits.studioTeam ? `${team.length} Members` : 'Studio Plan'}</span>
+        <span class="mini-tag">${
+          limits.studioTeam
+            ? `${team.length} Members · ${limits.betaUnlimitedSeats ? `Beta Unlimited (${limits.teamSeatsIncluded || 3} included)` : `${limits.teamSeatsIncluded || 3} seats included`}`
+            : 'Studio Plan'
+        }</span>
       </div>
 
       <div class="card-surface">

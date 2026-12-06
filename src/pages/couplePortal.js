@@ -271,8 +271,68 @@ function renderPortalCardHtml(portal, tracks) {
 }
 
 export function renderCouplePortalManagerPage() {
-  const { couplePortals, tracks, coupleSearchQuery } = store.state;
+  const { couplePortals, tracks, coupleSearchQuery, clients } = store.state;
   const limits = store.getLimits();
+  const isCurator = store.isCurator();
+  const canTrackClients = limits.clientTracking || isCurator;
+  const canUseCouplePortals = limits.couplePortal || isCurator;
+  const clientLimitLabel = limits.maxClients === Infinity ? '∞' : limits.maxClients;
+
+  const clientTrackingCardHtml = !canTrackClients
+    ? `
+      <div class="alert-banner alert-banner--warn" style="margin-bottom:18px;">
+        <div>
+          <strong>${icons.lock} Client Song Tracking &amp; Couple Portals:</strong> Upgrade to <strong>Individual (Pro)</strong> to track clients &amp; avoid repeats, or <strong>Studio</strong> to also share PIN-protected Couple Portals.
+        </div>
+        <button class="btn-pill-dark btn-sm portal-upgrade-btn">Upgrade</button>
+      </div>`
+    : `
+      <details ${!canUseCouplePortals ? 'open' : ''} class="card-surface" style="padding:14px 16px;margin-bottom:16px;">
+        <summary style="cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:15px;list-style:none;">
+          <span>Client Song Tracking (${clients.length}/${clientLimitLabel} Clients)</span>
+          <span class="mini-tag">${limits.maxCouplesPerClient === Infinity ? 'Unlimited Couples' : `Up to ${limits.maxCouplesPerClient}/client (${limits.maxTotalCouples || 6} total)`}</span>
+        </summary>
+        <div style="margin-top:14px;">
+          <form id="cp-add-client-form" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+            <input class="field-input" id="cp-new-client-name" placeholder="Client / Planner Name" style="flex:1;min-width:180px;" required />
+            <input class="field-input" id="cp-new-client-contact" placeholder="Contact email (optional)" style="flex:1;min-width:160px;" />
+            <button type="submit" class="btn-pill-dark btn-sm">+ Add Client</button>
+          </form>
+          ${
+            clients.length === 0
+              ? `<div style="font-size:13px;color:var(--ink-soft);">No clients added yet. Add a client above so you can track song usage and prevent repeats.</div>`
+              : `<div style="display:flex;flex-direction:column;gap:10px;">
+                  ${clients
+                    .map(
+                      (c) => `
+                    <div style="padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.65);border:1px solid var(--border);">
+                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                        <strong style="font-size:13.5px;">${escapeHtml(c.name)}</strong>
+                        <span class="mini-tag">${(c.couples || []).length} couple(s)</span>
+                      </div>
+                      ${
+                        (c.couples || []).length
+                          ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+                              ${c.couples
+                                .map(
+                                  (cp) => `<span class="mini-tag">${escapeHtml(cp.names)}${cp.weddingYear ? ` · ${escapeHtml(cp.weddingMonth || '')} ${escapeHtml(cp.weddingYear)}` : ''}</span>`
+                                )
+                                .join('')}
+                            </div>`
+                          : ''
+                      }
+                      <form class="cp-add-couple-form" data-client-id="${c.id}" style="display:flex;gap:6px;flex-wrap:wrap;">
+                        <input class="field-input cp-new-couple-name" placeholder="Couple names (e.g. Maya &amp; Rohan)" style="flex:1;min-width:160px;padding:6px 10px;font-size:12px;" required />
+                        <button type="submit" class="btn-pill-outline btn-sm">+ Add Couple</button>
+                      </form>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
+      </details>`;
 
   const clientNames = Array.from(new Set(couplePortals.map((p) => p.clientName).filter(Boolean))).sort();
   const yearsList = Array.from(new Set(couplePortals.map((p) => String(p.weddingYear || '')).filter(Boolean))).sort();
@@ -335,26 +395,26 @@ export function renderCouplePortalManagerPage() {
   return `
     <div>
       <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;gap:12px;">
-        <h2 class="section-title" style="font-size:18px;">Couple Portal</h2>
+        <h2 class="section-title" style="font-size:18px;">Couple Portal &amp; Clients</h2>
         ${
-          limits.couplePortal
+          canUseCouplePortals
             ? `<button type="button" class="btn-pill-dark btn-sm" id="open-create-portal-modal-btn">+ Create Couple Link</button>`
             : ''
         }
       </div>
 
-      ${
-        !limits.couplePortal
-          ? `
-        <div class="alert-banner alert-banner--warn" style="margin-bottom:18px;">
-          <div>
-            <strong>${icons.lock} Couple Portal Links:</strong> Upgrade to Individual (Pro) or Studio to generate PIN-protected links for couples.
-          </div>
-          <button class="btn-pill-dark btn-sm portal-upgrade-btn">Upgrade</button>
-        </div>`
-          : ''
-      }
+      ${clientTrackingCardHtml}
 
+      ${
+        !canUseCouplePortals
+          ? `
+        <div class="alert-banner alert-banner--info" style="margin-bottom:18px;">
+          <div>
+            <strong>${icons.lock} Couple Portal Links:</strong> Couple Portal links &amp; PIN-protected song wishlists are exclusive to <strong>Studio</strong>. Upgrade to Studio to share portals with couples.
+          </div>
+          <button class="btn-pill-dark btn-sm portal-upgrade-btn">Upgrade to Studio</button>
+        </div>`
+          : `
       <div class="card-surface" style="padding:12px 14px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
         <div class="search-pill-wrap" style="max-width:290px;margin:0;flex:1;min-width:200px;">
           ${icons.search}
@@ -386,7 +446,8 @@ export function renderCouplePortalManagerPage() {
         </div>
       </div>
 
-      ${listHtml}
+      ${listHtml}`
+      }
     </div>
   `;
 }
@@ -394,6 +455,29 @@ export function renderCouplePortalManagerPage() {
 export function bindCouplePortalManagerEvents() {
   document.querySelectorAll('.portal-upgrade-btn').forEach((btn) => {
     btn.addEventListener('click', () => openAccountModal('billing'));
+  });
+
+  document.getElementById('cp-add-client-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = document.getElementById('cp-new-client-name')?.value?.trim() || '';
+    const contact = document.getElementById('cp-new-client-contact')?.value?.trim() || '';
+    if (!name) return;
+    store.addClient({ name, contact });
+  });
+
+  document.querySelectorAll('.cp-add-couple-form').forEach((form) => {
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = form.querySelector('.cp-new-couple-name');
+      const names = input?.value?.trim() || '';
+      if (!names) return;
+      const res = store.addCoupleToClient(form.dataset.clientId, {
+        names,
+        weddingMonth: 'Dec',
+        weddingYear: '2026'
+      });
+      if (res?.error) store.toast(res.error);
+    });
   });
 
   document.getElementById('open-create-portal-modal-btn')?.addEventListener('click', () => {

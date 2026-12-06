@@ -21,6 +21,7 @@ export const DEFAULT_SITE_CONFIG = {
   footerRightBottom: 'FOR ARTISTS',
   onboardingVideoUrl: '',
   customLogoUrl: '',
+  faviconUrl: '',
   fontFamily: FONT_OPTIONS[0].id,
   homeInitialCount: 4,
   repeatRedDays: 30,
@@ -28,31 +29,44 @@ export const DEFAULT_SITE_CONFIG = {
   maxBetaIndividualPro: 25,
   maxBetaStudioPro: 25,
   freeLimits: {
-    maxFilters: 1,
-    maxPlaylists: 3,
-    maxClients: 2,
-    maxCouplesPerClient: 2
+    maxFilters: 0,
+    maxPlaylists: 2,
+    maxTracksPerPlaylist: 10,
+    maxClients: 0,
+    maxCouplesPerClient: 0
   }
 };
 
+export const BETA_UNLIMITED_STUDIO_SEATS = true;
+export const STUDIO_INCLUDED_SEATS = 3;
+
 export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
+  const freePlaylists = Number(freeLimits?.maxPlaylists ?? 2);
+  const freeTracksPerPl = Number(freeLimits?.maxTracksPerPlaylist ?? 10);
   return {
     individual_free: {
       id: 'individual_free',
       name: 'Individual (Free)',
       shortLabel: 'INDIVIDUAL · FREE',
       limits: {
-        maxFilters: Number(freeLimits.maxFilters) || 1,
-        maxPlaylists: Number(freeLimits.maxPlaylists) || 3,
-        maxClients: Number(freeLimits.maxClients) || 2,
-        maxCouplesPerClient: Number(freeLimits.maxCouplesPerClient) || 2,
+        maxFilters: 0,
+        maxPlaylists: freePlaylists > 0 ? freePlaylists : 2,
+        maxTracksPerPlaylist: freeTracksPerPl > 0 ? freeTracksPerPl : 10,
+        maxClients: 0,
+        maxCouplesPerClient: 0,
+        maxTotalCouples: 0,
+        searchTitleArtistOnly: true,
+        filtersAccess: false,
+        homeEventCards: false,
         prebuiltPlaylists: false,
         sharedPlaylists: false,
+        clientTracking: false,
         couplePortal: false,
         repeatAvoidance: false,
-        studioTeam: false
+        studioTeam: false,
+        teamSeatsIncluded: 1
       },
-      summary: 'Explore all songs, 1 filter at once, up to 3 playlists, 2 clients, 2 couples per client.'
+      summary: `Full catalog access, search by song title & artist, and up to ${freePlaylists > 0 ? freePlaylists : 2} personal playlists (${freeTracksPerPl > 0 ? freeTracksPerPl : 10} tracks max each).`
     },
     individual_paid: {
       id: 'individual_paid',
@@ -61,49 +75,76 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
-        maxClients: Infinity,
-        maxCouplesPerClient: Infinity,
+        maxTracksPerPlaylist: Infinity,
+        maxClients: 3,
+        maxCouplesPerClient: 2,
+        maxTotalCouples: 6,
+        searchTitleArtistOnly: false,
+        filtersAccess: true,
+        homeEventCards: true,
         prebuiltPlaylists: true,
         sharedPlaylists: false,
-        couplePortal: true,
+        clientTracking: true,
+        couplePortal: false,
         repeatAvoidance: true,
-        studioTeam: false
+        studioTeam: false,
+        teamSeatsIncluded: 1
       },
-      summary: 'Unlimited filters, playlists & clients, handcrafted playlists, and synced Couple Portals.'
+      summary:
+        'Everything in Individual (Free), plus: full tag & mood search, all Explore filters, Home Event Cards, Handcrafted Playlists, unlimited personal playlists, and Client Song Tracking (up to 3 Clients, 2 Couples each).'
     },
     studio_trial: {
       id: 'studio_trial',
-      name: 'Studio (14-Day Trial)',
+      name: 'Studio',
       shortLabel: 'STUDIO · TRIAL',
+      hiddenInBilling: true,
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
+        maxTracksPerPlaylist: Infinity,
         maxClients: Infinity,
         maxCouplesPerClient: Infinity,
+        maxTotalCouples: Infinity,
+        searchTitleArtistOnly: false,
+        filtersAccess: true,
+        homeEventCards: true,
         prebuiltPlaylists: true,
         sharedPlaylists: true,
+        clientTracking: true,
         couplePortal: true,
         repeatAvoidance: true,
-        studioTeam: true
+        studioTeam: true,
+        teamSeatsIncluded: STUDIO_INCLUDED_SEATS,
+        betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
-      summary: 'Full studio workspace: shared playlists, team members, repeat avoidance & couple portals.'
+      summary:
+        'Everything in Individual (Pro), plus: unlimited Clients & Couples, PIN-protected Couple Portals, Studio Shared Playlists, team Repeat Avoidance, and 3 Studio seats included (unlimited seats active during Beta).'
     },
     studio_paid: {
       id: 'studio_paid',
-      name: 'Studio (Pro)',
+      name: 'Studio',
       shortLabel: 'STUDIO · PRO',
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
+        maxTracksPerPlaylist: Infinity,
         maxClients: Infinity,
         maxCouplesPerClient: Infinity,
+        maxTotalCouples: Infinity,
+        searchTitleArtistOnly: false,
+        filtersAccess: true,
+        homeEventCards: true,
         prebuiltPlaylists: true,
         sharedPlaylists: true,
+        clientTracking: true,
         couplePortal: true,
         repeatAvoidance: true,
-        studioTeam: true
+        studioTeam: true,
+        teamSeatsIncluded: STUDIO_INCLUDED_SEATS,
+        betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
-      summary: 'Everything in Studio: unlimited editors, shared playlists, repeat avoidance & couple portals.'
+      summary:
+        'Everything in Individual (Pro), plus: unlimited Clients & Couples, PIN-protected Couple Portals, Studio Shared Playlists, team Repeat Avoidance, and 3 Studio seats included (unlimited seats active during Beta).'
     }
   };
 }

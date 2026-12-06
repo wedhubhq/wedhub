@@ -146,14 +146,14 @@ export async function fetchTrackMetadata(rawUrl) {
     const { data, error } = await supabase.functions.invoke('fetch-metadata', {
       body: { url }
     });
-    if (!error && data && data.kind === 'single' && data.title) {
+    if (!error && data && data.kind === 'single' && (data.title || data.duration)) {
       duration = data.duration || null;
       genre = data.genre || '';
       edgeEra = data.era || '2020s';
       return {
         source: data.source || source,
         url: data.url || url,
-        title: data.title,
+        title: data.title || 'SoundCloud Track',
         artist: data.artist || null,
         duration,
         year: '',

@@ -76,8 +76,12 @@ function maybePromptPendingInvite() {
 
 function renderTopbarSlot() {
   const { searchQuery, user } = store.state;
-  const plan = store.getPlan();
   const isPaid = user.plan !== 'individual_free';
+  const limits = store.getLimits();
+  const searchPlaceholder =
+    limits.searchTitleArtistOnly && !store.isCurator()
+      ? 'search song title or artist...'
+      : 'search songs, music, events and more.';
 
   return `
     <div class="topbar-left">
@@ -93,7 +97,7 @@ function renderTopbarSlot() {
         class="search-pill-input"
         id="global-search-input"
         type="text"
-        placeholder="search songs, music, events and more."
+        placeholder="${searchPlaceholder}"
         value="${escapeHtml(searchQuery)}"
       />
       ${searchQuery ? `<button class="search-clear-btn" id="clear-global-search" aria-label="Clear search">✕</button>` : ''}
@@ -166,11 +170,18 @@ function renderSidebarSlot() {
       ${
         limits.maxPlaylists === Infinity
           ? `<div style="color:var(--ink-soft);line-height:1.45;">Unlimited filters, playlists, clients &amp; couple portals active.</div>`
+          : limits.clientTracking
+          ? `
+        <div style="display:flex;flex-direction:column;gap:4px;color:var(--ink-soft);">
+          <div>Filters &amp; Handcrafted: <strong>Unlocked</strong></div>
+          <div>Clients Tracked: <strong>${clients.length}/${limits.maxClients}</strong></div>
+          <div>Couple Portals: <strong>Studio</strong></div>
+        </div>`
           : `
         <div style="display:flex;flex-direction:column;gap:4px;color:var(--ink-soft);">
-          <div>Filters: <strong>${store.countActiveFilters()}/${limits.maxFilters}</strong></div>
-          <div>Playlists: <strong>${personalCount}/${limits.maxPlaylists}</strong></div>
-          <div>Clients: <strong>${clients.length}/${limits.maxClients}</strong></div>
+          <div>Playlists: <strong>${personalCount}/${limits.maxPlaylists}</strong> <span style="font-size:11px;">(10 tracks max)</span></div>
+          <div>Filters &amp; Handcrafted: <strong>Pro</strong></div>
+          <div>Client Tracking: <strong>Pro / Studio</strong></div>
         </div>`
       }
       <button class="btn-pill-dark btn-sm" id="sidebar-plan-btn" style="width:100%;margin-top:10px;">
@@ -326,8 +337,11 @@ function syncNowPlayingSlot(forceReload = false) {
   const slot = document.getElementById('now-playing-slot');
   if (!slot) return;
 
-  const { nowPlayingTrackId, nowPlayingPlatform, likedTrackIds } = store.state;
-  const nextKey = nowPlayingTrackId ? `${nowPlayingTrackId}__${nowPlayingPlatform}` : '';
+  const { nowPlayingTrackId, nowPlayingPlatform, nowPlayingQueuePlaylistId, likedTrackIds } = store.state;
+  const nextKey = nowPlayingTrackId
+    ? `${nowPlayingTrackId}__${nowPlayingPlatform}__${nowPlayingQueuePlaylistId || ''}`
+    : '';
+  slot.classList.toggle('has-queue', Boolean(nowPlayingQueuePlaylistId));
 
   if (forceReload || nextKey !== renderedPlayerKey) {
     renderedPlayerKey = nextKey;
@@ -351,9 +365,19 @@ function syncNowPlayingSlot(forceReload = false) {
 }
 
 function applySiteTheme() {
-  const font = store.state.siteConfig?.fontFamily;
-  if (font) {
-    document.documentElement.style.setProperty('--font-sans', font);
+  const cfg = store.state.siteConfig || {};
+  if (cfg.fontFamily) {
+    document.documentElement.style.setProperty('--font-sans', cfg.fontFamily);
+  }
+  if (document.title !== 'WedHub') {
+    document.title = 'WedHub';
+  }
+  const fav = document.getElementById('app-favicon');
+  if (fav) {
+    const targetFav = cfg.faviconUrl || '/assets/logo-black-trimmed.png';
+    if (fav.getAttribute('href') !== targetFav) {
+      fav.setAttribute('href', targetFav);
+    }
   }
 }
 
@@ -462,6 +486,16 @@ function render(state, meta = {}) {
         playBtn.title = isActivelyPlaying ? 'Pause' : 'Play in Now Playing';
       }
     });
+    document.querySelectorAll('.np-queue-row').forEach((row) => {
+      const isRowTrack = row.dataset.queueTrackId === nowPlayingTrackId;
+      const isActivelyPlaying = isRowTrack && !nowPlayingPaused;
+      row.classList.toggle('is-playing', isRowTrack);
+      const qBtn = row.querySelector('[data-np-queue-play]');
+      if (qBtn) {
+        qBtn.innerHTML = isActivelyPlaying ? icons.pause : icons.play;
+        qBtn.title = isActivelyPlaying ? 'Pause' : 'Play';
+      }
+    });
   }
 
   if (meta.playStateToggled) {
@@ -521,6 +555,14 @@ window.addEventListener('popstate', () => {
     store.navigate(store.state.isAuthenticated ? 'couple-portal' : 'landing');
   }
 });
+
+const initialUrlParams = new URLSearchParams(window.location.search);
+const initialInviteParam = initialUrlParams.get('invite') || '';
+const isInitialLegacyEmailInvite = initialInviteParam.includes('@');
+const initialInviteToken = initialInviteParam && !isInitialLegacyEmailInvite ? initialInviteParam : '';
+if (initialInviteToken) {
+  store.setPendingInviteToken(initialInviteToken);
+}
 
 store.subscribe(render);
 render(store.state);
