@@ -49,11 +49,23 @@
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
       ]
+    },
+    {
+      "source": "/favicon.png",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/favicon.ico",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=86400, must-revalidate" }
+      ]
     }
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|src/|styles/|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|src/|styles/|favicon\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

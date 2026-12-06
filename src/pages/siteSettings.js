@@ -71,7 +71,7 @@ async function loadAdminFeedback(force = false) {
 function renderGeneralTab() {
   const cfg = store.state.siteConfig;
   const activeLogo = draftLogoUrl || cfg.customLogoUrl || '/assets/logo-black-trimmed.png';
-  const activeFavicon = draftFaviconUrl || cfg.faviconUrl || '/assets/logo-black-trimmed.png';
+  const activeFavicon = draftFaviconUrl || cfg.faviconUrl || '/favicon.png';
 
   return `
     <div class="card-surface">

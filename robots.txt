@@ -6,6 +6,10 @@ User-agent: Googlebot
 Allow: /
 Disallow: /api/
 
+User-agent: Googlebot-Image
+Allow: /
+Disallow: /api/
+
 User-agent: GPTBot
 Allow: /
 Disallow: /api/

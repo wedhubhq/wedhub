@@ -385,9 +385,16 @@ function applySiteTheme() {
   }
   const fav = document.getElementById('app-favicon');
   if (fav) {
-    const targetFav = cfg.faviconUrl || '/assets/logo-black-trimmed.png';
+    const targetFav = cfg.faviconUrl || '/favicon.png';
     if (fav.getAttribute('href') !== targetFav) {
       fav.setAttribute('href', targetFav);
+    }
+    if (cfg.faviconUrl) {
+      fav.removeAttribute('type');
+      fav.removeAttribute('sizes');
+    } else {
+      fav.setAttribute('type', 'image/png');
+      fav.setAttribute('sizes', '192x192');
     }
   }
 }
