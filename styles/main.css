@@ -1498,6 +1498,43 @@ a {
   min-width: 0;
 }
 
+.cp-client-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 2px 6px;
+  margin: -2px -6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.cp-client-toggle:hover {
+  background: rgba(22, 24, 29, 0.06);
+}
+
+.cp-status-pill {
+  border: 1px solid rgba(22, 24, 29, 0.14);
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.cp-status-pill:hover {
+  background: rgba(22, 24, 29, 0.13);
+}
+
+.cp-status-pill.is-active {
+  background: #14161b;
+  color: #ffffff;
+  border-color: #14161b;
+}
+
 /* Segmented Tabs */
 .segmented-tabs {
   display: inline-flex;

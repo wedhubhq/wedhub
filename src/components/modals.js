@@ -1385,7 +1385,7 @@ export function openAddClientModal() {
   renderModal();
 }
 
-export function openAddCoupleModal(clientId, { existingCouple = null } = {}) {
+export function openAddCoupleModal(clientId, { existingCouple = null, onSuccess = null } = {}) {
   const client = (store.state.clients || []).find((c) => c.id === clientId);
   if (!client) return;
   const canGeneratePortal = Boolean(store.getLimits().couplePortal || store.isCurator());
@@ -1517,6 +1517,7 @@ export function openAddCoupleModal(clientId, { existingCouple = null } = {}) {
         renderModal();
         return;
       }
+      if (typeof onSuccess === 'function') onSuccess(client.id);
       closeModal();
     });
   };
@@ -1686,26 +1687,48 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
   renderModal();
 }
 
-export function openEditCouplePortalModal(portal) {
-  if (!portal) return;
-  let coupleNames = portal.coupleNames || '';
-  let catalogStyle = portal.catalogStyle || 'western';
-  let weddingMonth = String(portal.weddingMonth || '12');
-  let weddingYear = String(portal.weddingYear || '2026');
-  let editorMessage = portal.editorMessage || '';
-  let saving = false;
-  let errorMsg = '';
+export function openEditCouplePortalModal(portalOrOpts) {
+  if (!portalOrOpts) return;
+  const hasOptsObj = portalOrOpts && ('portal' in portalOrOpts || 'couple' in portalOrOpts || 'client' in portalOrOpts);
+  const portal = hasOptsObj ? portalOrOpts.portal || null : portalOrOpts;
+  const client =
+    (hasOptsObj ? portalOrOpts.client : null) ||
+    (store.state.clients || []).find((c) => c.id === portal?.clientId) ||
+    null;
+  const couple =
+    (hasOptsObj ? portalOrOpts.couple : null) ||
+    client?.couples?.find((cp) => cp.id === portal?.coupleId) ||
+    null;
+  if (!portal && !couple) return;
 
   const MONTHS_OPT = [
     ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
     ['7', 'Jul'], ['8', 'Aug'], ['9', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
   ];
   const YEARS_OPT = ['2025', '2026', '2027', '2028', '2029'];
+  const coupleMonthNum = couple?.weddingMonth
+    ? String(MONTHS_OPT.find(([, lbl]) => lbl.toLowerCase() === String(couple.weddingMonth).toLowerCase())?.[0] || '12')
+    : '12';
+
+  let coupleNames = portal?.coupleNames || couple?.names || '';
+  let catalogStyle = portal?.catalogStyle || store.state.user?.weddingFocus || 'western';
+  let weddingMonth = String(portal?.weddingMonth || coupleMonthNum || '12');
+  let weddingYear = String(portal?.weddingYear || couple?.weddingYear || '2026');
+  let editorMessage = portal?.editorMessage || '';
+  let saving = false;
+  let errorMsg = '';
+
+  const canUsePortals = Boolean(store.getLimits().couplePortal || store.isCurator());
+  const portalUrl = portal?.slug
+    ? portal.slug.includes('/')
+      ? `/${portal.slug}`
+      : `/#couple/${portal.slug}`
+    : '';
 
   const renderModal = () => {
     mountModal(`
-      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">Edit Couple Portal</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Update the couple name and portal settings cleanly.</p>
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">${portal ? 'Edit Couple Portal' : 'Edit Couple'}</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Update couple details${portal ? ' or manage their portal link' : ''} cleanly.</p>
       ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="edit-couple-portal-form">
         <div class="field-group">
@@ -1715,7 +1738,7 @@ export function openEditCouplePortalModal(portal) {
         <div class="grid-3" style="gap:10px;">
           <div class="field-group">
             <label class="field-label">Music Style</label>
-            <select class="field-select" id="ecp-style">
+            <select class="field-select" id="ecp-style" ${!portal ? 'disabled' : ''}>
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
               <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
             </select>
@@ -1733,15 +1756,62 @@ export function openEditCouplePortalModal(portal) {
             </select>
           </div>
         </div>
-        <div class="field-group">
-          <label class="field-label">Note for Couple</label>
-          <input class="field-input" id="ecp-msg" value="${escapeHtml(editorMessage)}" />
-        </div>
+        ${
+          portal
+            ? `
+          <div class="field-group">
+            <label class="field-label">Note for Couple</label>
+            <input class="field-input" id="ecp-msg" value="${escapeHtml(editorMessage)}" />
+          </div>`
+            : ''
+        }
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
           <button type="button" class="btn-pill-outline btn-sm" id="ecp-cancel" ${saving ? 'disabled' : ''}>Cancel</button>
           <button type="submit" class="btn-pill-dark btn-sm" id="ecp-save" ${saving ? 'disabled' : ''}>${saving ? 'Saving...' : 'Save Changes'}</button>
         </div>
       </form>
+
+      ${
+        portal || (canUsePortals && client && couple)
+          ? `
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft);">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:8px;">Portal Link Controls</div>
+          ${
+            portal
+              ? `
+            <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;word-break:break-all;">
+              ${escapeHtml(portalUrl)}
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" class="btn-pill-outline btn-sm" id="ecp-preview-link">Preview Portal ↗</a>
+              <button type="button" class="btn-pill-outline btn-sm" id="ecp-regen-link">Regenerate Link</button>
+            </div>`
+              : `<button type="button" class="btn-pill-dark btn-sm" id="ecp-generate-link">+ Generate Portal Link</button>`
+          }
+        </div>`
+          : ''
+      }
+
+      ${
+        portal || (client && couple)
+          ? `
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:11.5px;font-weight:700;color:var(--danger);text-transform:uppercase;letter-spacing:0.04em;">Danger Zone</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            ${
+              portal
+                ? `<button type="button" class="btn-pill-outline btn-sm" id="ecp-delete-link" style="color:var(--danger);">Delete Link</button>`
+                : ''
+            }
+            ${
+              client && couple
+                ? `<button type="button" class="btn-pill-outline btn-sm" id="ecp-delete-couple" style="color:var(--danger);">Delete Couple</button>`
+                : ''
+            }
+          </div>
+        </div>`
+          : ''
+      }
     `);
 
     document.getElementById('ecp-cancel')?.addEventListener('click', closeModal);
@@ -1751,19 +1821,42 @@ export function openEditCouplePortalModal(portal) {
     document.getElementById('ecp-year')?.addEventListener('change', (e) => (weddingYear = e.target.value));
     document.getElementById('ecp-msg')?.addEventListener('input', (e) => (editorMessage = e.target.value));
 
+    document.getElementById('ecp-regen-link')?.addEventListener('click', () => {
+      if (portal) openRegenerateCouplePortalModal(portal);
+    });
+    document.getElementById('ecp-generate-link')?.addEventListener('click', () => {
+      if (client && couple) openAddCoupleModal(client.id, { existingCouple: couple });
+    });
+    document.getElementById('ecp-delete-link')?.addEventListener('click', () => {
+      if (portal) openDeleteCouplePortalModal(portal);
+    });
+    document.getElementById('ecp-delete-couple')?.addEventListener('click', () => {
+      if (client && couple) openDeleteCoupleModal(client, couple, portal);
+    });
+
     document.getElementById('edit-couple-portal-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (saving) return;
       saving = true;
       errorMsg = '';
       renderModal();
-      const res = await store.editCouplePortal(portal.id, {
-        coupleNames,
-        weddingMonth,
-        weddingYear,
-        editorMessage,
-        catalogStyle
-      });
+      let res;
+      if (portal) {
+        res = await store.editCouplePortal(portal.id, {
+          coupleNames,
+          weddingMonth,
+          weddingYear,
+          editorMessage,
+          catalogStyle
+        });
+      } else if (client && couple) {
+        const monthLbl = MONTHS_OPT.find(([num]) => num === weddingMonth)?.[1] || 'Dec';
+        res = store.updateCouple(client.id, couple.id, {
+          names: coupleNames,
+          weddingMonth: monthLbl,
+          weddingYear
+        });
+      }
       saving = false;
       if (res?.error) {
         errorMsg = res.error;

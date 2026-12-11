@@ -3,10 +3,7 @@ import {
   openAddClientModal,
   openAddCoupleModal,
   openDeleteClientModal,
-  openDeleteCoupleModal,
-  openDeleteCouplePortalModal,
   openEditCouplePortalModal,
-  openRegenerateCouplePortalModal,
   openUseTrackModal,
   openWishlistNoteModal
 } from '../components/modals.js';
@@ -41,10 +38,12 @@ let coupleCustomDraft = {
 };
 let coupleAutofillSeq = 0;
 
-// Editor Portal filters & view mode
+// Editor Portal filters & UI state
 let filterClientId = '';
 let filterYear = '';
 let filterMonth = '';
+const collapsedClientIds = new Set();
+const activePortalStatusTab = new Map();
 
 // Couple View Explore state & pagination (matching main Explore layout)
 let coupleCatalogVisible = 20;
@@ -131,6 +130,114 @@ function renderCoupleTrackRow(track, portal) {
   `;
 }
 
+function renderCoupleStatusPanelHtml(portal, activeTab, { pending, approved, approvedIds, declined, wishlistTracks, noteByTrackId }) {
+  if (!activeTab) return '';
+
+  let listContent = '';
+  if (activeTab === 'pending') {
+    listContent =
+      pending.length === 0
+        ? `<div style="font-size:12px;color:var(--ink-muted);">No pending proposals.</div>`
+        : pending
+            .map(
+              (p) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.85);">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
+              <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+                <span class="mini-tag">Pending</span>
+                <button type="button" class="icon-action-btn editor-rem-proposal" data-portal-id="${portal.id}" data-track-id="${p.trackId}" title="Withdraw proposal" style="width:22px;height:22px;">✕</button>
+              </div>
+            </div>`
+            )
+            .join('');
+  } else if (activeTab === 'approved') {
+    listContent =
+      approved.length === 0
+        ? `<div style="font-size:12px;color:var(--ink-muted);">No approved proposals yet.</div>`
+        : approved
+            .map(
+              (p) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(4,120,87,0.08);">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
+              <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
+                <button type="button" class="btn-pill-outline btn-sm editor-cp-play" data-track-id="${p.trackId}" style="padding:3px 8px;">${icons.play}</button>
+                <button type="button" class="btn-pill-dark btn-sm editor-cp-use" data-track-id="${p.trackId}" data-client-id="${portal.clientId}" data-couple-id="${portal.coupleId}" style="padding:3px 9px;">USE</button>
+              </div>
+            </div>`
+            )
+            .join('');
+  } else if (activeTab === 'declined') {
+    listContent =
+      declined.length === 0
+        ? `<div style="font-size:12px;color:var(--ink-muted);">No declined proposals.</div>`
+        : declined
+            .map(
+              (p) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(239,68,68,0.08);">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
+              <span class="mini-tag" style="color:var(--danger);">Declined</span>
+            </div>`
+            )
+            .join('');
+  } else if (activeTab === 'wishlisted') {
+    listContent =
+      wishlistTracks.length === 0
+        ? `<div style="font-size:12px;color:var(--ink-muted);">No tracks wishlisted yet.</div>`
+        : wishlistTracks
+            .map((t) => {
+              const wishNote = noteByTrackId.get(t.id) || '';
+              return `
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.85);">
+                  <div style="min-width:0;">
+                    <div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.title)}</div>
+                    <div style="font-size:11px;color:var(--ink-soft);">${approvedIds.has(t.id) ? 'Approved by couple' : 'Wishlisted by couple'}${wishNote ? ` · "${escapeHtml(wishNote)}"` : ''}</div>
+                  </div>
+                  <div style="display:flex;gap:4px;flex-shrink:0;">
+                    <button type="button" class="btn-pill-outline btn-sm editor-cp-play" data-track-id="${t.id}" style="padding:4px 8px;">${icons.play}</button>
+                    <button type="button" class="btn-pill-dark btn-sm editor-cp-use" data-track-id="${t.id}" data-client-id="${portal.clientId}" data-couple-id="${portal.coupleId}" style="padding:4px 10px;">USE</button>
+                  </div>
+                </div>`;
+            })
+            .join('');
+  } else if (activeTab === 'custom') {
+    const customLinks = portal.customLinks || [];
+    listContent =
+      customLinks.length === 0
+        ? `<div style="font-size:12px;color:var(--ink-muted);">No links added by couple yet.</div>`
+        : customLinks
+            .map((cl) => {
+              const m = cl.meta;
+              const metaSummary = m ? [m.artist, m.duration, m.genre, m.year].filter(Boolean).join(' · ') : '';
+              const isOpen = playingInlineId === cl.id;
+              return `
+                <div style="padding:7px 9px;border-radius:8px;background:rgba(255,255,255,0.85);font-size:12px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                    <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cl.title)}</strong>
+                    <span class="mini-tag">${escapeHtml(cl.event)}</span>
+                  </div>
+                  ${metaSummary ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(metaSummary)}</div>` : ''}
+                  ${cl.note ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">"${escapeHtml(cl.note)}"</div>` : ''}
+                  <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+                    <button type="button" class="btn-pill-outline btn-sm toggle-inline-embed" data-embed-id="${cl.id}" style="padding:4px 9px;">${isOpen ? 'Hide Player' : 'Play'}</button>
+                    <button type="button" class="btn-pill-dark btn-sm editor-use-custom" data-portal-id="${portal.id}" data-link-id="${cl.id}" style="padding:4px 10px;">USE</button>
+                  </div>
+                  ${
+                    isOpen
+                      ? `<div class="np-embed-box" style="margin-top:8px;">${getEmbedHtml(cl.url, cl.title, { autoplay: false }) || `<a href="${escapeHtml(cl.url)}" target="_blank" rel="noopener noreferrer" style="display:block;padding:10px;color:#fff;">Open Link ↗</a>`}</div>`
+                      : ''
+                  }
+                </div>`;
+            })
+            .join('');
+  }
+
+  return `
+    <div style="margin-top:10px;padding:10px;border-radius:9px;background:rgba(255,255,255,0.62);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:6px;">
+      ${listContent}
+    </div>
+  `;
+}
+
 function renderCouplePortalBodyHtml(portal, tracks) {
   const proposed = (portal.proposedTracks || [])
     .map((item) => ({ ...item, track: tracks.find((t) => t.id === item.trackId) }))
@@ -146,143 +253,26 @@ function renderCouplePortalBodyHtml(portal, tracks) {
   const wishlistTracks = (portal.wishlistTrackIds || [])
     .map((id) => tracks.find((t) => t.id === id))
     .filter((t) => t && (t.contentType || 'music') !== 'sfx');
-  const portalUrl = portal.slug?.includes('/') ? `/${portal.slug}` : `/#couple/${portal.slug}`;
-  const hasVisiblePin = Boolean(portal.pin && portal.pin !== '****');
-  const canManage = store.canManageCouplePortal();
+  const activeTab = activePortalStatusTab.get(portal.id) || '';
+
+  const pills = [
+    { key: 'pending', label: `Pending (${pending.length})` },
+    { key: 'approved', label: `Approved (${approved.length})` },
+    { key: 'declined', label: `Declined (${declined.length})` },
+    { key: 'wishlisted', label: `Wishlisted (${wishlistTracks.length})` },
+    { key: 'custom', label: `Added by Couple (${(portal.customLinks || []).length})` }
+  ];
 
   return `
-      <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:8px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);margin-bottom:10px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;font-size:12px;">
-          <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" style="font-weight:700;text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:280px;" title="${escapeHtml(portalUrl)}">${escapeHtml(portalUrl)}</a>
-          ${
-            hasVisiblePin
-              ? `<button type="button" class="mini-tag copy-portal-pin-btn" data-pin="${escapeHtml(portal.pin)}" style="cursor:pointer;border:1px solid rgba(22,24,29,0.16);" title="Click to copy PIN">PIN: ${escapeHtml(portal.pin)}</button>`
-              : `<span class="mini-tag">PIN Protected</span>`
-          }
-        </div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-          <button type="button" class="btn-pill-dark btn-sm copy-portal-link-btn" data-slug="${escapeHtml(portal.slug)}">${icons.copy} Copy Link</button>
-          <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" class="btn-pill-outline btn-sm">Preview ↗</a>
-          ${
-            canManage
-              ? `<button type="button" class="btn-pill-outline btn-sm edit-portal-btn" data-portal-id="${portal.id}">Edit</button>
-                 <button type="button" class="btn-pill-outline btn-sm regen-portal-btn" data-portal-id="${portal.id}">Regenerate Link</button>
-                 <button type="button" class="btn-pill-outline btn-sm delete-portal-btn" data-portal-id="${portal.id}" style="color:var(--danger);">Delete Link</button>`
-              : ''
-          }
-        </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        ${pills
+          .map(
+            (p) => `<button type="button" class="mini-tag cp-status-pill ${activeTab === p.key ? 'is-active' : ''}" data-portal-id="${portal.id}" data-status-tab="${p.key}">${escapeHtml(p.label)}</button>`
+          )
+          .join('')}
       </div>
-
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-        <span class="mini-tag">Pending: ${pending.length}</span>
-        <span class="mini-tag" style="color:var(--success);">Approved: ${approved.length}</span>
-        <span class="mini-tag" style="${declined.length ? 'color:var(--danger);' : ''}">Declined: ${declined.length}</span>
-        <span class="mini-tag">Wishlisted: ${wishlistTracks.length}</span>
-        <span class="mini-tag">Added by Couple: ${(portal.customLinks || []).length}</span>
-      </div>
-
-      <div class="cp-columns-grid">
-        <div style="background:rgba(255,255,255,0.6);border-radius:9px;padding:10px;border:1px solid var(--line-soft);">
-          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Pending (${pending.length}) · Approved (${approved.length}) · Declined (${declined.length})</div>
-          ${
-            pending.length === 0 && approved.length === 0 && declined.length === 0
-              ? `<div style="font-size:12px;color:var(--ink-muted);">No song proposals yet.</div>`
-              : `<div style="display:flex;flex-direction:column;gap:6px;">
-                  ${pending
-                    .map(
-                      (p) => `
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:5px 8px;border-radius:7px;background:rgba(255,255,255,0.85);">
-                      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
-                      <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
-                        <span class="mini-tag">Pending</span>
-                        <button type="button" class="icon-action-btn editor-rem-proposal" data-portal-id="${portal.id}" data-track-id="${p.trackId}" title="Withdraw proposal" style="width:22px;height:22px;">✕</button>
-                      </div>
-                    </div>`
-                    )
-                    .join('')}
-                  ${approved
-                    .map(
-                      (p) => `
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:5px 8px;border-radius:7px;background:rgba(4,120,87,0.08);">
-                      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
-                      <span class="mini-tag" style="color:var(--success);">Approved</span>
-                    </div>`
-                    )
-                    .join('')}
-                  ${declined
-                    .map(
-                      (p) => `
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:5px 8px;border-radius:7px;background:rgba(239,68,68,0.08);">
-                      <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
-                      <span class="mini-tag" style="color:var(--danger);">Declined</span>
-                    </div>`
-                    )
-                    .join('')}
-                </div>`
-          }
-        </div>
-
-        <div style="background:rgba(255,255,255,0.6);border-radius:9px;padding:10px;border:1px solid var(--line-soft);">
-          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Wishlisted (${wishlistTracks.length})</div>
-          ${
-            wishlistTracks.length === 0
-              ? `<div style="font-size:12px;color:var(--ink-muted);">No tracks wishlisted yet.</div>`
-              : `<div style="display:flex;flex-direction:column;gap:6px;">
-                  ${wishlistTracks
-                    .map((t) => {
-                      const wishNote = noteByTrackId.get(t.id) || '';
-                      return `
-                        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:5px 8px;border-radius:7px;background:rgba(255,255,255,0.85);">
-                          <div style="min-width:0;">
-                            <div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.title)}</div>
-                            <div style="font-size:11px;color:var(--ink-soft);">${approvedIds.has(t.id) ? 'Approved by couple' : 'Wishlisted by couple'}${wishNote ? ` · "${escapeHtml(wishNote)}"` : ''}</div>
-                          </div>
-                          <div style="display:flex;gap:4px;flex-shrink:0;">
-                            <button type="button" class="btn-pill-outline btn-sm editor-cp-play" data-track-id="${t.id}" style="padding:4px 8px;">${icons.play}</button>
-                            <button type="button" class="btn-pill-dark btn-sm editor-cp-use" data-track-id="${t.id}" data-client-id="${portal.clientId}" data-couple-id="${portal.coupleId}" style="padding:4px 10px;">USE</button>
-                          </div>
-                        </div>`;
-                    })
-                    .join('')}
-                </div>`
-          }
-        </div>
-
-        <div style="background:rgba(255,255,255,0.6);border-radius:9px;padding:10px;border:1px solid var(--line-soft);">
-          <div style="font-weight:700;font-size:12px;margin-bottom:6px;">Added by Couple (${(portal.customLinks || []).length})</div>
-          ${
-            (portal.customLinks || []).length === 0
-              ? `<div style="font-size:12px;color:var(--ink-muted);">No links shared by couple yet.</div>`
-              : `<div style="display:flex;flex-direction:column;gap:8px;">
-                  ${(portal.customLinks || [])
-                    .map((cl) => {
-                      const m = cl.meta;
-                      const metaSummary = m ? [m.artist, m.duration, m.genre, m.year].filter(Boolean).join(' · ') : '';
-                      const isOpen = playingInlineId === cl.id;
-                      return `
-                        <div style="padding:7px 9px;border-radius:8px;background:rgba(255,255,255,0.85);font-size:12px;">
-                          <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                            <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cl.title)}</strong>
-                            <span class="mini-tag">${escapeHtml(cl.event)}</span>
-                          </div>
-                          ${metaSummary ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(metaSummary)}</div>` : ''}
-                          ${cl.note ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">"${escapeHtml(cl.note)}"</div>` : ''}
-                          <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
-                            <button type="button" class="btn-pill-outline btn-sm toggle-inline-embed" data-embed-id="${cl.id}" style="padding:4px 9px;">${isOpen ? 'Hide Player' : 'Play'}</button>
-                            <button type="button" class="btn-pill-dark btn-sm editor-use-custom" data-portal-id="${portal.id}" data-link-id="${cl.id}" style="padding:4px 10px;">USE</button>
-                          </div>
-                          ${
-                            isOpen
-                              ? `<div class="np-embed-box" style="margin-top:8px;">${getEmbedHtml(cl.url, cl.title, { autoplay: false }) || `<a href="${escapeHtml(cl.url)}" target="_blank" rel="noopener noreferrer" style="display:block;padding:10px;color:#fff;">Open Link ↗</a>`}</div>`
-                              : ''
-                          }
-                        </div>`;
-                    })
-                    .join('')}
-                </div>`
-          }
-        </div>
-      </div>`;
+      ${renderCoupleStatusPanelHtml(portal, activeTab, { pending, approved, approvedIds, declined, wishlistTracks, noteByTrackId })}
+  `;
 }
 
 function renderCoupleRowCardHtml(client, couple, portal, tracks, { canUseCouplePortals, canManageClients }) {
@@ -297,6 +287,7 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks, { canUseCoupleP
       ? 'Western & South Asian'
       : 'Western'
     : '';
+  const hasVisiblePin = Boolean(portal?.pin && portal.pin !== '****');
 
   return `
     <div style="padding:12px 14px;border-radius:10px;background:rgba(255,255,255,0.58);border:1px solid rgba(22,24,29,0.12);" data-couple-card="${couple.id}">
@@ -309,14 +300,24 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks, { canUseCoupleP
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           ${
-            !portal && canUseCouplePortals
-              ? `<button type="button" class="btn-pill-dark btn-sm generate-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}">+ Generate Portal Link</button>`
-              : ''
-          }
-          ${
-            canManageClients
-              ? `<button type="button" class="btn-pill-outline btn-sm delete-couple-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" style="color:var(--danger);">Delete Couple</button>`
-              : ''
+            portal && canUseCouplePortals
+              ? `${
+                  hasVisiblePin
+                    ? `<button type="button" class="btn-pill-outline btn-sm copy-portal-pin-btn" data-pin="${escapeHtml(portal.pin)}" data-default-label="PIN: ${escapeHtml(portal.pin)}" title="Copy PIN">PIN: ${escapeHtml(portal.pin)}</button>`
+                    : `<button type="button" class="btn-pill-outline btn-sm" disabled>PIN: Protected</button>`
+                }
+                 <button type="button" class="btn-pill-dark btn-sm copy-portal-link-btn" data-slug="${escapeHtml(portal.slug)}" data-default-label="Copy Link">${icons.copy} <span>Copy Link</span></button>
+                 <button type="button" class="btn-pill-outline btn-sm edit-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" data-portal-id="${portal.id}">Edit</button>`
+              : `${
+                  canUseCouplePortals
+                    ? `<button type="button" class="btn-pill-dark btn-sm generate-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}">+ Generate Portal Link</button>`
+                    : ''
+                }
+                 ${
+                   canManageClients
+                     ? `<button type="button" class="btn-pill-outline btn-sm edit-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" data-portal-id="">Edit</button>`
+                     : ''
+                 }`
           }
         </div>
       </div>
@@ -423,14 +424,16 @@ export function renderCouplePortalManagerPage() {
       : visibleClientEntries
           .map(({ client, couples }) => {
             const totalClientCouples = (client.couples || []).length;
+            const isExpanded = hasActiveFilter || !collapsedClientIds.has(client.id);
+            const showCouplesList = couples.length > 0 && isExpanded;
             return `
               <div class="card-surface" style="padding:16px;margin-bottom:14px;" data-client-card="${client.id}">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px;">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:${showCouplesList ? '12px' : '0'};">
+                  <button type="button" class="cp-client-toggle" data-toggle-client-id="${client.id}" aria-expanded="${isExpanded ? 'true' : 'false'}">
                     <h3 style="margin:0;font-size:16.5px;font-weight:700;">${escapeHtml(client.name)}</h3>
                     ${client.contact ? `<span style="font-size:12px;color:var(--ink-soft);">${escapeHtml(client.contact)}</span>` : ''}
                     <span class="mini-tag">${totalClientCouples} ${totalClientCouples === 1 ? 'Couple' : 'Couples'}</span>
-                  </div>
+                  </button>
                   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                     <button type="button" class="btn-pill-dark btn-sm open-add-couple-btn" data-client-id="${client.id}">+ Add Couple</button>
                     ${
@@ -441,9 +444,8 @@ export function renderCouplePortalManagerPage() {
                   </div>
                 </div>
                 ${
-                  couples.length === 0
-                    ? `<div style="font-size:12.5px;color:var(--ink-soft);padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.48);border:1px dashed var(--line-soft);">No couples added under ${escapeHtml(client.name)} yet. Click <strong>+ Add Couple</strong> above${canUseCouplePortals ? ' to add a couple and auto-generate their PIN &amp; portal link' : ''}.</div>`
-                    : `<div style="display:flex;flex-direction:column;gap:10px;">
+                  showCouplesList
+                    ? `<div style="display:flex;flex-direction:column;gap:10px;">
                         ${couples
                           .map((cp) =>
                             renderCoupleRowCardHtml(client, cp, portalByCoupleId.get(cp.id) || null, tracks, {
@@ -453,6 +455,7 @@ export function renderCouplePortalManagerPage() {
                           )
                           .join('')}
                       </div>`
+                    : ''
                 }
               </div>
             `;
@@ -533,9 +536,24 @@ export function bindCouplePortalManagerEvents() {
     openAddClientModal();
   });
 
+  document.querySelectorAll('.cp-client-toggle').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = btn.dataset.toggleClientId;
+      if (!cid) return;
+      if (collapsedClientIds.has(cid)) {
+        collapsedClientIds.delete(cid);
+      } else {
+        collapsedClientIds.add(cid);
+      }
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('.open-add-couple-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      openAddCoupleModal(btn.dataset.clientId);
+      openAddCoupleModal(btn.dataset.clientId, {
+        onSuccess: (cid) => collapsedClientIds.delete(cid)
+      });
     });
   });
 
@@ -544,8 +562,25 @@ export function bindCouplePortalManagerEvents() {
       const client = store.state.clients.find((c) => c.id === btn.dataset.clientId);
       const couple = client?.couples?.find((cp) => cp.id === btn.dataset.coupleId);
       if (client && couple) {
-        openAddCoupleModal(client.id, { existingCouple: couple });
+        openAddCoupleModal(client.id, {
+          existingCouple: couple,
+          onSuccess: (cid) => collapsedClientIds.delete(cid)
+        });
       }
+    });
+  });
+
+  document.querySelectorAll('.cp-status-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const portalId = btn.dataset.portalId;
+      const tab = btn.dataset.statusTab;
+      if (!portalId || !tab) return;
+      if (activePortalStatusTab.get(portalId) === tab) {
+        activePortalStatusTab.delete(portalId);
+      } else {
+        activePortalStatusTab.set(portalId, tab);
+      }
+      store.notify();
     });
   });
 
@@ -553,15 +588,6 @@ export function bindCouplePortalManagerEvents() {
     btn.addEventListener('click', () => {
       const client = store.state.clients.find((c) => c.id === btn.dataset.clientId);
       if (client) openDeleteClientModal(client);
-    });
-  });
-
-  document.querySelectorAll('.delete-couple-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const client = store.state.clients.find((c) => c.id === btn.dataset.clientId);
-      const couple = client?.couples?.find((cp) => cp.id === btn.dataset.coupleId);
-      const portal = store.state.couplePortals.find((p) => p.coupleId === btn.dataset.coupleId) || null;
-      if (client && couple) openDeleteCoupleModal(client, couple, portal);
     });
   });
 
@@ -640,6 +666,12 @@ export function bindCouplePortalManagerEvents() {
         ? `${window.location.origin}/${slug}`
         : `${window.location.origin}/#couple/${slug}`;
       navigator.clipboard?.writeText(url).catch(() => {});
+      const labelSpan = btn.querySelector('span');
+      const prevText = btn.dataset.defaultLabel || 'Copy Link';
+      if (labelSpan) labelSpan.textContent = 'Copied';
+      setTimeout(() => {
+        if (btn.isConnected && labelSpan) labelSpan.textContent = prevText;
+      }, 1400);
       store.toast('Copied portal link!');
     });
   });
@@ -649,6 +681,11 @@ export function bindCouplePortalManagerEvents() {
       const pin = btn.dataset.pin || '';
       if (pin && pin !== '****') {
         navigator.clipboard?.writeText(pin).catch(() => {});
+        const prevText = btn.dataset.defaultLabel || `PIN: ${pin}`;
+        btn.textContent = 'Copied';
+        setTimeout(() => {
+          if (btn.isConnected) btn.textContent = prevText;
+        }, 1400);
         store.toast(`Copied PIN: ${pin}`);
       }
     });
@@ -656,22 +693,15 @@ export function bindCouplePortalManagerEvents() {
 
   document.querySelectorAll('.edit-portal-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const portal = store.state.couplePortals.find((p) => p.id === btn.dataset.portalId);
-      if (portal) openEditCouplePortalModal(portal);
-    });
-  });
-
-  document.querySelectorAll('.regen-portal-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const portal = store.state.couplePortals.find((p) => p.id === btn.dataset.portalId);
-      if (portal) openRegenerateCouplePortalModal(portal);
-    });
-  });
-
-  document.querySelectorAll('.delete-portal-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const portal = store.state.couplePortals.find((p) => p.id === btn.dataset.portalId);
-      if (portal) openDeleteCouplePortalModal(portal);
+      const client = store.state.clients.find((c) => c.id === btn.dataset.clientId) || null;
+      const couple = client?.couples?.find((cp) => cp.id === btn.dataset.coupleId) || null;
+      const portal =
+        (btn.dataset.portalId
+          ? store.state.couplePortals.find((p) => p.id === btn.dataset.portalId)
+          : store.state.couplePortals.find((p) => p.coupleId === btn.dataset.coupleId)) || null;
+      if (portal || couple) {
+        openEditCouplePortalModal({ client, couple, portal });
+      }
     });
   });
 }
