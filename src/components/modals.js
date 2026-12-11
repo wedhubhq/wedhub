@@ -1718,17 +1718,10 @@ export function openEditCouplePortalModal(portalOrOpts) {
   let saving = false;
   let errorMsg = '';
 
-  const canUsePortals = Boolean(store.getLimits().couplePortal || store.isCurator());
-  const portalUrl = portal?.slug
-    ? portal.slug.includes('/')
-      ? `/${portal.slug}`
-      : `/#couple/${portal.slug}`
-    : '';
-
   const renderModal = () => {
     mountModal(`
       <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">${portal ? 'Edit Couple Portal' : 'Edit Couple'}</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Update couple details${portal ? ' or manage their portal link' : ''} cleanly.</p>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Update couple details.</p>
       ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="edit-couple-portal-form">
         <div class="field-group">
@@ -1765,53 +1758,18 @@ export function openEditCouplePortalModal(portalOrOpts) {
           </div>`
             : ''
         }
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
-          <button type="button" class="btn-pill-outline btn-sm" id="ecp-cancel" ${saving ? 'disabled' : ''}>Cancel</button>
-          <button type="submit" class="btn-pill-dark btn-sm" id="ecp-save" ${saving ? 'disabled' : ''}>${saving ? 'Saving...' : 'Save Changes'}</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;">
+          ${
+            client && couple
+              ? `<button type="button" class="btn-pill-outline btn-sm" id="ecp-delete-couple" style="color:var(--danger);" ${saving ? 'disabled' : ''}>Delete Couple</button>`
+              : '<div></div>'
+          }
+          <div style="display:flex;gap:8px;align-items:center;margin-left:auto;">
+            <button type="button" class="btn-pill-outline btn-sm" id="ecp-cancel" ${saving ? 'disabled' : ''}>Cancel</button>
+            <button type="submit" class="btn-pill-dark btn-sm" id="ecp-save" ${saving ? 'disabled' : ''}>${saving ? 'Saving...' : 'Save Changes'}</button>
+          </div>
         </div>
       </form>
-
-      ${
-        portal || (canUsePortals && client && couple)
-          ? `
-        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft);">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:8px;">Portal Link Controls</div>
-          ${
-            portal
-              ? `
-            <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;word-break:break-all;">
-              ${escapeHtml(portalUrl)}
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <a href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" class="btn-pill-outline btn-sm" id="ecp-preview-link">Preview Portal ↗</a>
-              <button type="button" class="btn-pill-outline btn-sm" id="ecp-regen-link">Regenerate Link</button>
-            </div>`
-              : `<button type="button" class="btn-pill-dark btn-sm" id="ecp-generate-link">+ Generate Portal Link</button>`
-          }
-        </div>`
-          : ''
-      }
-
-      ${
-        portal || (client && couple)
-          ? `
-        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line-soft);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <span style="font-size:11.5px;font-weight:700;color:var(--danger);text-transform:uppercase;letter-spacing:0.04em;">Danger Zone</span>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            ${
-              portal
-                ? `<button type="button" class="btn-pill-outline btn-sm" id="ecp-delete-link" style="color:var(--danger);">Delete Link</button>`
-                : ''
-            }
-            ${
-              client && couple
-                ? `<button type="button" class="btn-pill-outline btn-sm" id="ecp-delete-couple" style="color:var(--danger);">Delete Couple</button>`
-                : ''
-            }
-          </div>
-        </div>`
-          : ''
-      }
     `);
 
     document.getElementById('ecp-cancel')?.addEventListener('click', closeModal);
@@ -1821,15 +1779,6 @@ export function openEditCouplePortalModal(portalOrOpts) {
     document.getElementById('ecp-year')?.addEventListener('change', (e) => (weddingYear = e.target.value));
     document.getElementById('ecp-msg')?.addEventListener('input', (e) => (editorMessage = e.target.value));
 
-    document.getElementById('ecp-regen-link')?.addEventListener('click', () => {
-      if (portal) openRegenerateCouplePortalModal(portal);
-    });
-    document.getElementById('ecp-generate-link')?.addEventListener('click', () => {
-      if (client && couple) openAddCoupleModal(client.id, { existingCouple: couple });
-    });
-    document.getElementById('ecp-delete-link')?.addEventListener('click', () => {
-      if (portal) openDeleteCouplePortalModal(portal);
-    });
     document.getElementById('ecp-delete-couple')?.addEventListener('click', () => {
       if (client && couple) openDeleteCoupleModal(client, couple, portal);
     });
