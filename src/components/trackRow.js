@@ -53,7 +53,6 @@ export function renderTrackRow(track) {
         <div class="track-main-info">
           <div class="track-title-line">
             <span class="track-title">${escapeHtml(track.title)}</span>
-            ${isSfx ? `<span class="mini-tag mini-tag--sfx">SFX</span>` : ''}
             ${!isSfx && usages.length > 0 && store.getLimits().repeatAvoidance ? `<span class="mini-tag mini-tag--repeat">Used ${usages.length}x</span>` : ''}
           </div>
           ${renderTrackSublineHtml(track)}
@@ -67,7 +66,7 @@ export function renderTrackRow(track) {
         </button>
         ${
           isSfx
-            ? ''
+            ? `<span class="track-action-spacer" aria-hidden="true"></span>`
             : `<button class="icon-action-btn" data-action="add-to-couple" data-track-id="${track.id}" title="Add to Couple's List">
                 ${icons.coupleAdd}
               </button>`
