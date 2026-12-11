@@ -1580,6 +1580,7 @@ class WedHubStore {
           sb.from('usage_history').insert({
             id: entry.id,
             workspace_id: this.workspaceId,
+            owner_id: this.userId,
             track_id: isUuid(entry.trackId) ? entry.trackId : null,
             custom_title: track?.title || '',
             custom_urls: entry.urls,
@@ -1613,23 +1614,6 @@ class WedHubStore {
     if (isUuid(usageId)) {
       this.persist((sb) =>
         sb.from('usage_history').update({ event: nextEvent, film_note: nextNote }).eq('id', usageId)
-      );
-    }
-  }
-
-  deleteUsageLog(usageId) {
-    const prev = this.state.usageHistory.find((u) => u.id === usageId);
-    if (!prev) return;
-    this.state.usageHistory = this.state.usageHistory.filter((u) => u.id !== usageId);
-    this.notify();
-    this.toast('Usage log entry removed.');
-    if (isUuid(usageId)) {
-      this.persist(
-        (sb) => sb.from('usage_history').delete().eq('id', usageId),
-        () => {
-          this.state.usageHistory = [prev, ...this.state.usageHistory];
-          this.notify();
-        }
       );
     }
   }
@@ -1846,12 +1830,16 @@ class WedHubStore {
     );
   }
 
-  addClient({ name, contact }) {
+  async addClient({ name, contact }) {
     const limits = this.getLimits();
     if (!limits.clientTracking && !this.isCurator()) {
       const msg = 'Client Song Tracking requires Individual (Pro) or Studio.';
       this.toast(msg);
       return { error: msg };
+    }
+    const cleanName = String(name || '').trim();
+    if (!cleanName) {
+      return { error: 'Client name is required.' };
     }
     if (this.state.clients.length >= limits.maxClients && !this.isCurator()) {
       const msg =
@@ -1863,39 +1851,43 @@ class WedHubStore {
     }
     const client = {
       id: genUuid(),
-      name: name.trim(),
-      contact: (contact || '').trim(),
+      name: cleanName,
+      contact: String(contact || '').trim(),
       couples: []
     };
-    this.state.clients = [client, ...this.state.clients];
+    const prevClients = this.state.clients;
+    this.state.clients = [client, ...prevClients];
     this.notify();
-    this.toast(`Added client "${client.name}".`);
+
     if (this.workspaceId) {
-      this.persist(
-        (sb) =>
-          sb.from('clients').insert({
-            id: client.id,
-            workspace_id: this.workspaceId,
-            owner_id: this.userId,
-            name: client.name,
-            contact_email: client.contact
-          }),
-        () => {
-          this.state.clients = this.state.clients.filter((c) => c.id !== client.id);
-          this.notify();
-        }
-      );
+      const { error } = await supabase.from('clients').insert({
+        id: client.id,
+        workspace_id: this.workspaceId,
+        owner_id: this.userId,
+        name: client.name,
+        contact_email: client.contact
+      });
+      if (error) {
+        this.state.clients = prevClients;
+        this.notify();
+        this.toast(error.message || 'Could not save client.');
+        return { error: error.message || 'Could not save client.' };
+      }
+      this.broadcastRealtimePulse('portal_updated');
     }
+    this.toast(`Added client "${client.name}".`);
     return { client };
   }
 
-  addCoupleToClient(clientId, { names, weddingMonth, weddingYear }) {
+  async addCoupleToClient(clientId, { names, weddingMonth, weddingYear }) {
     const limits = this.getLimits();
     if (!limits.clientTracking && !this.isCurator()) {
       const msg = 'Client Song Tracking requires Individual (Pro) or Studio.';
       this.toast(msg);
       return { error: msg };
     }
+    const cleanNames = String(names || '').trim();
+    if (!cleanNames) return { error: 'Couple name is required.' };
     const target = this.state.clients.find((c) => c.id === clientId);
     if (!target) return { error: 'Client not found.' };
     if (target.couples.length >= limits.maxCouplesPerClient && !this.isCurator()) {
@@ -1912,35 +1904,103 @@ class WedHubStore {
     }
     const couple = {
       id: genUuid(),
-      names: names.trim(),
+      names: cleanNames,
       weddingMonth: weddingMonth || 'Dec',
       weddingYear: weddingYear || '2026',
       lockedOnFree: this.isFreePlan()
     };
-    this.state.clients = this.state.clients.map((c) =>
+    const prevClients = this.state.clients;
+    this.state.clients = prevClients.map((c) =>
       c.id === clientId ? { ...c, couples: [...c.couples, couple] } : c
     );
     this.notify();
-    this.toast(`Added couple "${couple.names}".`);
+
     if (this.workspaceId) {
-      this.persist(
-        (sb) =>
-          sb.from('couples').insert({
-            id: couple.id,
-            client_id: clientId,
-            workspace_id: this.workspaceId,
-            names: couple.names,
-            wedding_date: `${couple.weddingMonth} ${couple.weddingYear}`
-          }),
-        () => {
-          this.state.clients = this.state.clients.map((c) =>
-            c.id === clientId ? { ...c, couples: c.couples.filter((cp) => cp.id !== couple.id) } : c
-          );
-          this.notify();
-        }
-      );
+      const { error } = await supabase.from('couples').insert({
+        id: couple.id,
+        client_id: clientId,
+        workspace_id: this.workspaceId,
+        owner_id: this.userId,
+        names: couple.names,
+        wedding_date: `${couple.weddingMonth} ${couple.weddingYear}`
+      });
+      if (error) {
+        this.state.clients = prevClients;
+        this.notify();
+        this.toast(error.message || 'Could not save couple.');
+        return { error: error.message || 'Could not save couple.' };
+      }
+      this.broadcastRealtimePulse('portal_updated');
     }
+    this.toast(`Added couple "${couple.names}".`);
     return { couple };
+  }
+
+  canManageClientsAndCouples() {
+    if (this.isWedHubAdmin() || this.isCurator()) return true;
+    const role = this.getEffectiveRole();
+    return role === 'studio_admin' || role === 'individual_editor';
+  }
+
+  async deleteCouple(clientId, coupleId) {
+    if (!this.canManageClientsAndCouples()) {
+      return { error: 'Only the studio manager or account owner can delete couples.' };
+    }
+    const client = this.state.clients.find((c) => c.id === clientId);
+    const couple = client?.couples?.find((cp) => cp.id === coupleId);
+    if (!couple) return { error: 'Couple not found.' };
+
+    if (this.workspaceId && isUuid(coupleId)) {
+      const { error } = await supabase.from('couples').delete().eq('id', coupleId);
+      if (error) return { error: error.message || 'Could not delete couple.' };
+    }
+
+    const affectedPortals = this.state.couplePortals.filter((p) => p.coupleId === coupleId);
+    affectedPortals.forEach((p) => {
+      this.setSavedCouplePin(p.slug, '');
+      if (this.state.activeCoupleSlug === p.slug) this.state.activeCoupleSlug = '';
+    });
+    const removedSlugs = new Set(affectedPortals.map((p) => p.slug));
+
+    this.state.clients = this.state.clients.map((c) =>
+      c.id === clientId ? { ...c, couples: c.couples.filter((cp) => cp.id !== coupleId) } : c
+    );
+    this.state.couplePortals = this.state.couplePortals.filter((p) => p.coupleId !== coupleId);
+    this.state.unlockedCoupleSlugs = this.state.unlockedCoupleSlugs.filter((s) => !removedSlugs.has(s));
+    this.state.usageHistory = this.state.usageHistory.filter((u) => u.coupleId !== coupleId);
+    this.notify();
+    this.broadcastRealtimePulse('portal_updated');
+    this.toast(`Deleted couple "${couple.names}" and its portal & song history.`);
+    return { ok: true };
+  }
+
+  async deleteClient(clientId) {
+    if (!this.canManageClientsAndCouples()) {
+      return { error: 'Only the studio manager or account owner can delete clients.' };
+    }
+    const client = this.state.clients.find((c) => c.id === clientId);
+    if (!client) return { error: 'Client not found.' };
+
+    if (this.workspaceId && isUuid(clientId)) {
+      const { error } = await supabase.from('clients').delete().eq('id', clientId);
+      if (error) return { error: error.message || 'Could not delete client.' };
+    }
+
+    const affectedPortals = this.state.couplePortals.filter((p) => p.clientId === clientId);
+    affectedPortals.forEach((p) => {
+      this.setSavedCouplePin(p.slug, '');
+      if (this.state.activeCoupleSlug === p.slug) this.state.activeCoupleSlug = '';
+    });
+    const removedSlugs = new Set(affectedPortals.map((p) => p.slug));
+
+    this.state.clients = this.state.clients.filter((c) => c.id !== clientId);
+    this.state.couplePortals = this.state.couplePortals.filter((p) => p.clientId !== clientId);
+    this.state.unlockedCoupleSlugs = this.state.unlockedCoupleSlugs.filter((s) => !removedSlugs.has(s));
+    this.state.usageHistory = this.state.usageHistory.filter((u) => u.clientId !== clientId);
+    this.notify();
+    this.broadcastRealtimePulse('portal_updated');
+    this.toast(`Deleted client "${client.name}", its couples, portals & song history.`);
+    return { ok: true };
   }
 
   updateCouple(clientId, coupleId, { names, weddingMonth, weddingYear }) {
@@ -2255,6 +2315,7 @@ class WedHubStore {
           id: newCouple.id,
           client_id: finalClientId,
           workspace_id: this.workspaceId,
+          owner_id: this.userId,
           names: newCouple.names,
           wedding_date: `${newCouple.weddingMonth} ${newCouple.weddingYear}`
         });
@@ -2313,6 +2374,7 @@ class WedHubStore {
         supabase.from('couple_portals').insert({
           id: portal.id,
           workspace_id: this.workspaceId,
+          owner_id: this.userId,
           client_id: finalClientId,
           couple_id: finalCoupleId,
           client_name: client.name,
@@ -2328,7 +2390,7 @@ class WedHubStore {
         });
 
       let { error: portalErr } = await insertPortal(portal.slug);
-      if (portalErr?.code === '23505') {
+      for (let attempt = 0; attempt < 4 && portalErr?.code === '23505'; attempt++) {
         const parts = portal.slug.split('/');
         if (parts.length === 3) {
           slug = `${parts[0]}/${parts[1]}-${randomShortSuffix()}/${parts[2]}`;
@@ -2430,6 +2492,62 @@ class WedHubStore {
     this.notify();
     this.toast(`Updated couple portal for "${trimmed}".`);
     return { ok: true };
+  }
+
+  async regenerateCouplePortal(portalId) {
+    if (!this.canManageCouplePortal()) {
+      return { error: 'Only the studio owner or platform admin can regenerate couple portal links.' };
+    }
+    const portal = this.state.couplePortals.find((p) => p.id === portalId);
+    if (!portal) return { error: 'Couple portal not found.' };
+
+    const oldSlug = portal.slug;
+    const nextPin = generateCryptoPin();
+    let nextSlug = generateCouplePortalSlug(
+      portal.clientName,
+      portal.coupleNames,
+      portal.weddingYear || 2026,
+      this.state.couplePortals
+    );
+    if (nextSlug === oldSlug) {
+      const parts = nextSlug.split('/');
+      nextSlug =
+        parts.length === 3
+          ? `${parts[0]}/${parts[1]}-${randomShortSuffix()}/${parts[2]}`
+          : `${nextSlug}-${randomShortSuffix()}`;
+    }
+
+    if (this.workspaceId) {
+      const tryUpdate = async (candidateSlug) =>
+        supabase
+          .from('couple_portals')
+          .update({ slug: candidateSlug, pin: nextPin })
+          .eq('id', portal.id);
+
+      let { error } = await tryUpdate(nextSlug);
+      for (let attempt = 0; attempt < 4 && error?.code === '23505'; attempt++) {
+        const parts = nextSlug.split('/');
+        nextSlug =
+          parts.length === 3
+            ? `${parts[0]}/${parts[1]}-${randomShortSuffix()}/${parts[2]}`
+            : `${nextSlug}-${randomShortSuffix()}`;
+        ({ error } = await tryUpdate(nextSlug));
+      }
+      if (error) return { error: error.message || 'Could not regenerate couple portal link.' };
+    }
+
+    this.setSavedCouplePin(oldSlug, '');
+    this.state.unlockedCoupleSlugs = this.state.unlockedCoupleSlugs.filter((s) => s !== oldSlug);
+    if (this.state.activeCoupleSlug === oldSlug) {
+      this.state.activeCoupleSlug = nextSlug;
+    }
+    this.state.couplePortals = this.state.couplePortals.map((p) =>
+      p.id === portalId ? { ...p, slug: nextSlug, pin: nextPin, updatedAt: new Date().toISOString().slice(0, 10) } : p
+    );
+    this.notify();
+    this.broadcastRealtimePulse('portal_updated', { slug: oldSlug });
+    this.toast(`Regenerated portal link & PIN (${nextPin}) for ${portal.coupleNames}.`);
+    return { ok: true, slug: nextSlug, pin: nextPin };
   }
 
   async deleteCouplePortal(portalId) {

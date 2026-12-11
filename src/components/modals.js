@@ -856,7 +856,7 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
               <input class="field-input" id="quick-couple-names" placeholder="Couple Names (e.g. Maya &amp; Rohan)" />
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
                 <button type="submit" class="btn-pill-dark btn-sm">+ Create Client &amp; Continue</button>
-                <button type="button" class="btn-pill-outline btn-sm" id="goto-studio-for-client">Open Client Tracking</button>
+                <button type="button" class="btn-pill-outline btn-sm" id="goto-studio-for-client">Open Couple Portal &amp; Clients</button>
               </div>
             </form>
           </div>`
@@ -936,7 +936,6 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
                         <div style="display:flex;align-items:center;gap:6px;white-space:nowrap;">
                           <span style="color:var(--ink-muted);">${escapeHtml(u.usedAt)}</span>
                           <button type="button" class="btn-pill-outline btn-sm edit-usage-btn" data-usage-id="${u.id}" data-note="${escapeHtml(u.filmNote || '')}" style="padding:2px 6px;font-size:10.5px;">Edit</button>
-                          <button type="button" class="btn-pill-outline btn-sm delete-usage-btn" data-usage-id="${u.id}" style="padding:2px 6px;font-size:10.5px;color:var(--danger);">Delete</button>
                         </div>
                       </div>
                     `;
@@ -1002,16 +1001,16 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
       closeModal();
       openAccountModal('billing');
     });
-    document.getElementById('quick-add-client-form')?.addEventListener('submit', (e) => {
+    document.getElementById('quick-add-client-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const cName = document.getElementById('quick-client-name')?.value?.trim() || '';
       const cpNames = document.getElementById('quick-couple-names')?.value?.trim() || '';
       if (!cName) return;
-      const res = store.addClient({ name: cName });
+      const res = await store.addClient({ name: cName });
       if (res?.error || !res?.client) return;
       selectedClientId = res.client.id;
       if (cpNames) {
-        const cpRes = store.addCoupleToClient(res.client.id, {
+        const cpRes = await store.addCoupleToClient(res.client.id, {
           names: cpNames,
           weddingMonth: 'Dec',
           weddingYear: '2026'
@@ -1050,13 +1049,6 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
         const nextNote = window.prompt('Update film note:', btn.dataset.note || '');
         if (nextNote === null) return;
         store.updateUsageLog(btn.dataset.usageId, { filmNote: nextNote.trim() });
-        serverHistoryKey = '';
-        render();
-      });
-    });
-    document.querySelectorAll('.delete-usage-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        store.deleteUsageLog(btn.dataset.usageId);
         serverHistoryKey = '';
         render();
       });
@@ -1341,10 +1333,204 @@ export function openWishlistNoteModal(portalSlug, track) {
   });
 }
 
-export function openCreateCoupleLinkModal() {
+export function openAddClientModal() {
+  let name = '';
+  let contact = '';
+  let saving = false;
+  let errorMsg = '';
+
+  const renderModal = () => {
+    mountModal(`
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">Add Client</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Add a client or planner so you can create couples, track song usage, and share portal links.</p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="add-client-modal-form">
+        <div class="field-group">
+          <label class="field-label">Client Name</label>
+          <input class="field-input" id="ac-name" value="${escapeHtml(name)}" placeholder="e.g. M-Studios" required />
+        </div>
+        <div class="field-group">
+          <label class="field-label">Email Address (Optional)</label>
+          <input class="field-input" id="ac-email" type="email" value="${escapeHtml(contact)}" placeholder="client@example.com" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="ac-cancel" ${saving ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="btn-pill-dark btn-sm" id="ac-submit" ${saving ? 'disabled' : ''}>${saving ? 'Adding...' : '+ Add Client'}</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('ac-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('ac-name')?.addEventListener('input', (e) => (name = e.target.value));
+    document.getElementById('ac-email')?.addEventListener('input', (e) => (contact = e.target.value));
+    document.getElementById('ac-name')?.focus();
+
+    document.getElementById('add-client-modal-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (saving) return;
+      saving = true;
+      errorMsg = '';
+      renderModal();
+      const res = await store.addClient({ name, contact });
+      saving = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openAddCoupleModal(clientId, { existingCouple = null } = {}) {
+  const client = (store.state.clients || []).find((c) => c.id === clientId);
+  if (!client) return;
+  const canGeneratePortal = Boolean(store.getLimits().couplePortal || store.isCurator());
+  const MONTHS_OPT = [
+    ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
+    ['7', 'Jul'], ['8', 'Aug'], ['9', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
+  ];
+  const YEARS_OPT = ['2025', '2026', '2027', '2028', '2029'];
+  const monthIdx = existingCouple?.weddingMonth
+    ? String(
+        MONTHS_OPT.find(([, lbl]) => lbl.toLowerCase() === String(existingCouple.weddingMonth).toLowerCase())?.[0] ||
+          '12'
+      )
+    : '12';
+
+  let coupleNames = existingCouple?.names || '';
+  let catalogStyle = store.state.user?.weddingFocus || 'western';
+  let weddingMonth = monthIdx;
+  let weddingYear = String(existingCouple?.weddingYear || '2026');
+  let editorMessage = 'Review our song suggestions below, explore songs, or share links you love!';
+  let saving = false;
+  let errorMsg = '';
+
+  const renderModal = () => {
+    const titleText = existingCouple
+      ? `Generate Portal Link`
+      : canGeneratePortal
+      ? `Add Couple & Generate Portal`
+      : `Add Couple`;
+    mountModal(`
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">${titleText}</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">
+        Client: <strong>${escapeHtml(client.name)}</strong>${
+          canGeneratePortal
+            ? ' · Automatically generates a 4-digit PIN and shareable Couple Portal link.'
+            : ''
+        }
+      </p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="add-couple-modal-form">
+        <div class="field-group">
+          <label class="field-label">Couple Name</label>
+          <input class="field-input" id="acp-names" value="${escapeHtml(coupleNames)}" placeholder="e.g. Maya &amp; Rohan" ${existingCouple ? 'readonly' : 'required'} />
+        </div>
+        <div class="grid-3" style="gap:10px;">
+          <div class="field-group">
+            <label class="field-label">Music Style</label>
+            <select class="field-select" id="acp-style">
+              <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Wedding Month</label>
+            <select class="field-select" id="acp-month">
+              ${MONTHS_OPT.map(([num, lbl]) => `<option value="${num}" ${weddingMonth === num ? 'selected' : ''}>${lbl}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Wedding Year</label>
+            <select class="field-select" id="acp-year">
+              ${YEARS_OPT.map((y) => `<option value="${y}" ${weddingYear === y ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        ${
+          canGeneratePortal
+            ? `
+          <div class="field-group">
+            <label class="field-label">Welcome Note for Couple (Optional)</label>
+            <input class="field-input" id="acp-msg" value="${escapeHtml(editorMessage)}" />
+          </div>`
+            : ''
+        }
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="acp-cancel" ${saving ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="btn-pill-dark btn-sm" id="acp-submit" ${saving ? 'disabled' : ''}>${
+            saving
+              ? 'Creating...'
+              : existingCouple
+              ? 'Generate Link &amp; PIN'
+              : canGeneratePortal
+              ? 'Create Couple &amp; Portal Link'
+              : '+ Add Couple'
+          }</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('acp-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('acp-names')?.addEventListener('input', (e) => (coupleNames = e.target.value));
+    document.getElementById('acp-style')?.addEventListener('change', (e) => (catalogStyle = e.target.value));
+    document.getElementById('acp-month')?.addEventListener('change', (e) => (weddingMonth = e.target.value));
+    document.getElementById('acp-year')?.addEventListener('change', (e) => (weddingYear = e.target.value));
+    document.getElementById('acp-msg')?.addEventListener('input', (e) => (editorMessage = e.target.value));
+    if (!existingCouple) document.getElementById('acp-names')?.focus();
+
+    document.getElementById('add-couple-modal-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (saving) return;
+      saving = true;
+      errorMsg = '';
+      renderModal();
+
+      let res;
+      if (canGeneratePortal) {
+        res = await store.createCouplePortal({
+          clientId: client.id,
+          coupleId: existingCouple?.id || '',
+          newCoupleNames: existingCouple ? '' : coupleNames,
+          weddingMonth,
+          weddingYear,
+          catalogStyle,
+          pin: generateCryptoPin(),
+          editorMessage
+        });
+      } else {
+        const monthLabel = MONTHS_OPT.find(([num]) => num === weddingMonth)?.[1] || 'Dec';
+        res = await store.addCoupleToClient(client.id, {
+          names: coupleNames,
+          weddingMonth: monthLabel,
+          weddingYear
+        });
+      }
+
+      saving = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
   const clients = store.state.clients || [];
   const existingPortalCoupleIds = new Set((store.state.couplePortals || []).map((p) => p.coupleId));
-  let selectedClientId = clients[0]?.id || '__new__';
+  let selectedClientId =
+    defaultClientId && clients.some((c) => c.id === defaultClientId)
+      ? defaultClientId
+      : clients[0]?.id || '__new__';
   const initialClient = clients.find((c) => c.id === selectedClientId);
   const initialUnlinkedCouple = (initialClient?.couples || []).find((cp) => !existingPortalCoupleIds.has(cp.id));
   let selectedCoupleId = initialUnlinkedCouple?.id || '__new__';
@@ -1598,14 +1784,17 @@ export function openDeleteCouplePortalModal(portal) {
 
   const renderModal = () => {
     mountModal(`
-      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--danger);">Delete Couple Portal?</h2>
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--danger);">Delete Portal Link?</h2>
       <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);line-height:1.5;">
-        This will permanently remove the Couple Portal link for <strong>${escapeHtml(portal.coupleNames)}</strong> (${escapeHtml(portal.slug)}), including their proposed songs, wishlist tracks, and custom links.
+        This will permanently remove the Couple Portal link for <strong>${escapeHtml(portal.coupleNames)}</strong> (${escapeHtml(portal.slug)}), including their portal wishlist and submissions.
+      </p>
+      <p style="margin:0 0 12px;font-size:12.5px;color:var(--ink-soft);line-height:1.45;">
+        The Couple, parent Client, and logged song usage history will stay intact so you can regenerate a portal link later.
       </p>
       ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
         <button type="button" class="btn-pill-outline btn-sm" id="dcp-cancel" ${deleting ? 'disabled' : ''}>Cancel</button>
-        <button type="button" class="btn-pill-dark btn-sm" id="dcp-confirm" style="background:var(--danger);border-color:var(--danger);" ${deleting ? 'disabled' : ''}>${deleting ? 'Deleting...' : 'Delete Portal'}</button>
+        <button type="button" class="btn-pill-dark btn-sm" id="dcp-confirm" style="background:var(--danger);border-color:var(--danger);" ${deleting ? 'disabled' : ''}>${deleting ? 'Deleting...' : 'Delete Portal Link'}</button>
       </div>
     `);
 
@@ -1616,6 +1805,129 @@ export function openDeleteCouplePortalModal(portal) {
       errorMsg = '';
       renderModal();
       const res = await store.deleteCouplePortal(portal.id);
+      deleting = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openRegenerateCouplePortalModal(portal) {
+  if (!portal) return;
+  let working = false;
+  let errorMsg = '';
+
+  const renderModal = () => {
+    mountModal(`
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;">Regenerate Portal Link?</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);line-height:1.5;">
+        Generate a brand-new link and 4-digit PIN for <strong>${escapeHtml(portal.coupleNames)}</strong>? The existing link and PIN will stop working immediately, while wishlist items remain intact.
+      </p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button type="button" class="btn-pill-outline btn-sm" id="rcp-cancel" ${working ? 'disabled' : ''}>Cancel</button>
+        <button type="button" class="btn-pill-dark btn-sm" id="rcp-confirm" ${working ? 'disabled' : ''}>${working ? 'Regenerating...' : 'Regenerate Link &amp; PIN'}</button>
+      </div>
+    `);
+
+    document.getElementById('rcp-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('rcp-confirm')?.addEventListener('click', async () => {
+      if (working) return;
+      working = true;
+      errorMsg = '';
+      renderModal();
+      const res = await store.regenerateCouplePortal(portal.id);
+      working = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openDeleteCoupleModal(client, couple, portal = null) {
+  if (!client || !couple) return;
+  let deleting = false;
+  let errorMsg = '';
+
+  const renderModal = () => {
+    mountModal(`
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--danger);">Delete Couple?</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);line-height:1.5;">
+        This will permanently delete <strong>${escapeHtml(couple.names)}</strong> under <strong>${escapeHtml(client.name)}</strong>${
+          portal ? `, revoke their Couple Portal link (${escapeHtml(portal.slug)}) and wishlist` : ''
+        }, and <strong>wipe all song usage history logged for this couple</strong>.
+      </p>
+      <p style="margin:0 0 12px;font-size:12.5px;color:var(--ink-soft);">
+        Re-adding a couple with the same name later will start fresh with zero leftover song history.
+      </p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button type="button" class="btn-pill-outline btn-sm" id="dcpl-cancel" ${deleting ? 'disabled' : ''}>Cancel</button>
+        <button type="button" class="btn-pill-dark btn-sm" id="dcpl-confirm" style="background:var(--danger);border-color:var(--danger);" ${deleting ? 'disabled' : ''}>${deleting ? 'Deleting...' : 'Delete Couple &amp; History'}</button>
+      </div>
+    `);
+
+    document.getElementById('dcpl-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('dcpl-confirm')?.addEventListener('click', async () => {
+      if (deleting) return;
+      deleting = true;
+      errorMsg = '';
+      renderModal();
+      const res = await store.deleteCouple(client.id, couple.id);
+      deleting = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openDeleteClientModal(client) {
+  if (!client) return;
+  let deleting = false;
+  let errorMsg = '';
+  const coupleCount = (client.couples || []).length;
+
+  const renderModal = () => {
+    mountModal(`
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--danger);">Delete Client?</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);line-height:1.5;">
+        This will permanently delete <strong>${escapeHtml(client.name)}</strong>, <strong>all ${coupleCount} couple${coupleCount === 1 ? '' : 's'}</strong> under this client, all their Couple Portal links &amp; wishlists, and <strong>all song usage history tied to this client</strong>.
+      </p>
+      <p style="margin:0 0 12px;font-size:12.5px;color:var(--ink-soft);">
+        If you add a client with the same name later, they will start completely fresh with zero leftover song history.
+      </p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button type="button" class="btn-pill-outline btn-sm" id="dcli-cancel" ${deleting ? 'disabled' : ''}>Cancel</button>
+        <button type="button" class="btn-pill-dark btn-sm" id="dcli-confirm" style="background:var(--danger);border-color:var(--danger);" ${deleting ? 'disabled' : ''}>${deleting ? 'Deleting...' : 'Delete Client &amp; All Data'}</button>
+      </div>
+    `);
+
+    document.getElementById('dcli-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('dcli-confirm')?.addEventListener('click', async () => {
+      if (deleting) return;
+      deleting = true;
+      errorMsg = '';
+      renderModal();
+      const res = await store.deleteClient(client.id);
       deleting = false;
       if (res?.error) {
         errorMsg = res.error;
