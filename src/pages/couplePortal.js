@@ -25,6 +25,17 @@ import {
 
 let couplePendingMeta = null;
 let playingInlineId = null;
+let coupleCustomDraft = {
+  portalSlug: '',
+  url: '',
+  title: '',
+  artist: '',
+  event: '',
+  note: '',
+  autofillHint: '',
+  manualTitle: false
+};
+let coupleAutofillSeq = 0;
 
 // Editor Portal filters & view mode
 let filterClient = '';
@@ -683,6 +694,22 @@ export function renderCoupleViewPage() {
     .map((id) => tracks.find((t) => t.id === id))
     .filter((t) => t && (t.contentType || 'music') !== 'sfx');
 
+  const defaultEventId = taxonomies.events?.[0]?.id || 'General';
+  if (coupleCustomDraft.portalSlug !== portal.slug) {
+    coupleCustomDraft = {
+      portalSlug: portal.slug,
+      url: '',
+      title: '',
+      artist: '',
+      event: defaultEventId,
+      note: '',
+      autofillHint: '',
+      manualTitle: false
+    };
+  } else if (!coupleCustomDraft.event) {
+    coupleCustomDraft.event = defaultEventId;
+  }
+
   // Default catalog matches portal.catalogStyle when search & filters are empty; search accesses all Music tracks (never SFX)
   const portalStyle = portal.catalogStyle || 'western';
   const q = coupleSearchText.trim().toLowerCase();
@@ -816,21 +843,21 @@ export function renderCoupleViewPage() {
                 <h3 style="margin:0 0 10px;font-size:15px;font-weight:700;">Add Your Own Song Link (YouTube / SoundCloud / Spotify)</h3>
                 <form id="couple-custom-link-form">
                   <div style="margin-bottom:8px;">
-                    <input class="field-input" id="cl-url" type="url" placeholder="Paste YouTube, SoundCloud, or Spotify link (title &amp; artist auto-fill)..." required />
-                    <div id="cl-autofill-hint" style="font-size:11px;color:var(--ink-soft);margin-top:4px;min-height:15px;"></div>
+                    <input class="field-input" id="cl-url" type="url" value="${escapeHtml(coupleCustomDraft.url || '')}" placeholder="Paste YouTube, SoundCloud, or Spotify link (title &amp; artist auto-fill)..." required />
+                    <div id="cl-autofill-hint" style="font-size:11px;color:var(--ink-soft);margin-top:4px;min-height:15px;">${escapeHtml(coupleCustomDraft.autofillHint || '')}</div>
                   </div>
                   <div class="grid-2" style="gap:8px;">
-                    <input class="field-input" id="cl-title" placeholder="Song name" required />
-                    <input class="field-input" id="cl-artist" placeholder="Artist (optional)" />
+                    <input class="field-input" id="cl-title" value="${escapeHtml(coupleCustomDraft.title || '')}" placeholder="Song name" required />
+                    <input class="field-input" id="cl-artist" value="${escapeHtml(coupleCustomDraft.artist || '')}" placeholder="Artist (optional)" />
                   </div>
                   <div class="grid-2" style="gap:8px;margin-top:8px;">
                     <select class="field-select" id="cl-event">
-                      ${(taxonomies.events || []).map((ev) => `<option value="${escapeHtml(ev.id)}">${escapeHtml(ev.id)}</option>`).join('')}
+                      ${(taxonomies.events || []).map((ev) => `<option value="${escapeHtml(ev.id)}" ${coupleCustomDraft.event === ev.id ? 'selected' : ''}>${escapeHtml(ev.id)}</option>`).join('')}
                     </select>
-                    <input class="field-input" id="cl-note" placeholder="Where should we use it?" />
+                    <input class="field-input" id="cl-note" value="${escapeHtml(coupleCustomDraft.note || '')}" placeholder="Where should we use it?" />
                   </div>
                   <div style="display:flex;justify-content:flex-end;margin-top:10px;">
-                    <button type="submit" class="btn-pill-dark btn-sm">Add to Wishlist</button>
+                    <button type="submit" id="cl-submit-btn" class="btn-pill-dark btn-sm">Add to Wishlist</button>
                   </div>
                 </form>
               </div>
@@ -985,21 +1012,70 @@ export function bindCoupleViewEvents() {
     bindNowPlayingEvents({ couplePortal: portal });
   }
 
+  const syncDraftFields = () => {
+    coupleCustomDraft.portalSlug = portal.slug;
+    const u = document.getElementById('cl-url');
+    const t = document.getElementById('cl-title');
+    const a = document.getElementById('cl-artist');
+    const ev = document.getElementById('cl-event');
+    const n = document.getElementById('cl-note');
+    if (u) coupleCustomDraft.url = u.value;
+    if (t) coupleCustomDraft.title = t.value;
+    if (a) coupleCustomDraft.artist = a.value;
+    if (ev) coupleCustomDraft.event = ev.value;
+    if (n) coupleCustomDraft.note = n.value;
+  };
+
+  document.getElementById('cl-url')?.addEventListener('input', (e) => {
+    coupleCustomDraft.portalSlug = portal.slug;
+    coupleCustomDraft.url = e.target.value;
+    coupleCustomDraft.manualTitle = false;
+  });
+  document.getElementById('cl-title')?.addEventListener('input', (e) => {
+    coupleCustomDraft.portalSlug = portal.slug;
+    coupleCustomDraft.title = e.target.value;
+    coupleCustomDraft.manualTitle = Boolean(e.target.value.trim());
+  });
+  document.getElementById('cl-artist')?.addEventListener('input', (e) => {
+    coupleCustomDraft.portalSlug = portal.slug;
+    coupleCustomDraft.artist = e.target.value;
+  });
+  document.getElementById('cl-event')?.addEventListener('change', (e) => {
+    coupleCustomDraft.portalSlug = portal.slug;
+    coupleCustomDraft.event = e.target.value;
+  });
+  document.getElementById('cl-note')?.addEventListener('input', (e) => {
+    coupleCustomDraft.portalSlug = portal.slug;
+    coupleCustomDraft.note = e.target.value;
+  });
+
   const runCoupleAutoFill = async () => {
-    const url = document.getElementById('cl-url')?.value.trim() || '';
+    syncDraftFields();
+    const url = (coupleCustomDraft.url || '').trim();
     if (!url || !/^https?:\/\//i.test(url)) return;
+    const seq = ++coupleAutofillSeq;
     const hint = document.getElementById('cl-autofill-hint');
-    if (hint) hint.textContent = 'Reading song details...';
+    coupleCustomDraft.autofillHint = 'Reading song details...';
+    if (hint) hint.textContent = coupleCustomDraft.autofillHint;
     const meta = await fetchTrackMetadata(url);
+    if (seq !== coupleAutofillSeq || (coupleCustomDraft.url || '').trim() !== url) return;
     couplePendingMeta = meta;
     const titleEl = document.getElementById('cl-title');
     const artistEl = document.getElementById('cl-artist');
-    if (titleEl && meta.title) {
-      titleEl.value = meta.title;
-      if (artistEl && meta.artist) artistEl.value = meta.artist;
-      if (hint) hint.textContent = `Prefilled "${meta.title}"`;
-    } else if (hint) {
-      hint.textContent = 'Could not read details from link — type the song name manually.';
+    if (meta.title) {
+      if (!coupleCustomDraft.manualTitle || !coupleCustomDraft.title.trim()) {
+        coupleCustomDraft.title = meta.title;
+        if (titleEl) titleEl.value = meta.title;
+      }
+      if (meta.artist && !coupleCustomDraft.artist.trim()) {
+        coupleCustomDraft.artist = meta.artist;
+        if (artistEl) artistEl.value = meta.artist;
+      }
+      coupleCustomDraft.autofillHint = `Prefilled "${meta.title}"`;
+      if (hint) hint.textContent = coupleCustomDraft.autofillHint;
+    } else {
+      coupleCustomDraft.autofillHint = 'Could not read details from link — type the song name manually.';
+      if (hint) hint.textContent = coupleCustomDraft.autofillHint;
     }
   };
 
@@ -1010,24 +1086,52 @@ export function bindCoupleViewEvents() {
 
   document.getElementById('couple-custom-link-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
-    const url = document.getElementById('cl-url').value.trim();
-    const title = document.getElementById('cl-title').value.trim();
-    const artist = document.getElementById('cl-artist')?.value.trim() || '';
-    if (!couplePendingMeta && /^https?:\/\//i.test(url)) {
-      couplePendingMeta = await fetchTrackMetadata(url);
+    syncDraftFields();
+    const submitBtn = document.getElementById('cl-submit-btn') || e.target.querySelector('button[type="submit"]');
+    if (submitBtn?.disabled) return;
+    const url = (coupleCustomDraft.url || '').trim();
+    const title = (coupleCustomDraft.title || '').trim();
+    const artist = (coupleCustomDraft.artist || '').trim();
+    const prevBtnText = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Adding...';
     }
-    const mergedMeta = {
-      ...(couplePendingMeta || {}),
-      artist: artist || couplePendingMeta?.artist || ''
-    };
-    store.addCoupleCustomLink(portal.slug, {
-      title: title || couplePendingMeta?.title || 'Custom Song',
-      url,
-      event: document.getElementById('cl-event').value,
-      note: document.getElementById('cl-note').value,
-      meta: mergedMeta
-    });
-    couplePendingMeta = null;
+    try {
+      if (!couplePendingMeta && /^https?:\/\//i.test(url)) {
+        couplePendingMeta = await fetchTrackMetadata(url);
+      }
+      const mergedMeta = {
+        ...(couplePendingMeta || {}),
+        artist: artist || couplePendingMeta?.artist || ''
+      };
+      const res = await store.addCoupleCustomLink(portal.slug, {
+        title: title || couplePendingMeta?.title || 'Custom Song',
+        url,
+        event: coupleCustomDraft.event || document.getElementById('cl-event')?.value || 'General',
+        note: coupleCustomDraft.note || '',
+        meta: mergedMeta
+      });
+      if (res?.ok) {
+        couplePendingMeta = null;
+        coupleCustomDraft = {
+          portalSlug: portal.slug,
+          url: '',
+          title: '',
+          artist: '',
+          event: store.state.taxonomies?.events?.[0]?.id || 'General',
+          note: '',
+          autofillHint: '',
+          manualTitle: false
+        };
+        store.notify();
+      }
+    } finally {
+      if (submitBtn && submitBtn.isConnected) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevBtnText;
+      }
+    }
   });
 
   document.getElementById('toggle-cv-filters')?.addEventListener('click', () => {

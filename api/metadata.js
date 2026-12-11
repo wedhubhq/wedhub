@@ -1,0 +1,168 @@
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    }
+  });
+}
+
+function extractYouTubeId(rawUrl = '') {
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'youtu.be') {
+      const seg = u.pathname.replace(/^\/+/, '').split('/')[0] || '';
+      return /^[A-Za-z0-9_-]{6,}$/.test(seg) ? seg : null;
+    }
+    if (host.endsWith('youtube.com') || host === 'youtube-nocookie.com') {
+      if (u.pathname === '/watch') {
+        const v = u.searchParams.get('v') || '';
+        return /^[A-Za-z0-9_-]{6,}$/.test(v) ? v : null;
+      }
+      const match = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([A-Za-z0-9_-]{6,})/);
+      if (match) return match[1];
+    }
+  } catch {
+    // Fallback below
+  }
+  const fallback = String(rawUrl || '').match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{6,})/);
+  return fallback ? fallback[1] : null;
+}
+
+function parseTitleAndArtist(rawTitle = '', authorName = '') {
+  const cleanTitle = String(rawTitle || '').trim();
+  const cleanAuthor = String(authorName || '').trim();
+  if (cleanTitle.includes(' - ')) {
+    const idx = cleanTitle.indexOf(' - ');
+    const left = cleanTitle.slice(0, idx).trim();
+    const right = cleanTitle.slice(idx + 3).trim();
+    if (left && right) {
+      return {
+        artist: cleanAuthor || left,
+        title: right
+      };
+    }
+  }
+  return {
+    title: cleanTitle,
+    artist: cleanAuthor
+  };
+}
+
+async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'WedHubMetadata/1.0 (+https://www.wedhubhq.com)'
+      }
+    });
+    if (!res.ok) return null;
+    return await res.json().catch(() => null);
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function GET(request) {
+  try {
+    const reqUrl = new URL(request.url);
+    const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
+    if (!rawTarget) {
+      return jsonResponse({ ok: false, error: 'Missing url query parameter.' }, 400);
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(rawTarget);
+    } catch {
+      return jsonResponse({ ok: false, error: 'Invalid URL.' }, 400);
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return jsonResponse({ ok: false, error: 'Unsupported URL protocol.' }, 400);
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const ytId = extractYouTubeId(rawTarget);
+
+    if (ytId) {
+      const canonicalYtUrl = `https://www.youtube.com/watch?v=${ytId}`;
+      const ytOembed = await fetchJsonWithTimeout(
+        `https://www.youtube.com/oembed?url=${encodeURIComponent(canonicalYtUrl)}&format=json`
+      );
+      if (ytOembed?.title) {
+        const parsedMeta = parseTitleAndArtist(ytOembed.title, ytOembed.author_name || '');
+        return jsonResponse({
+          ok: true,
+          source: 'YouTube',
+          url: canonicalYtUrl,
+          title: parsedMeta.title,
+          artist: parsedMeta.artist
+        });
+      }
+
+      const noembed = await fetchJsonWithTimeout(
+        `https://noembed.com/embed?url=${encodeURIComponent(canonicalYtUrl)}`
+      );
+      if (noembed?.title && !noembed.error) {
+        const parsedMeta = parseTitleAndArtist(noembed.title, noembed.author_name || '');
+        return jsonResponse({
+          ok: true,
+          source: 'YouTube',
+          url: canonicalYtUrl,
+          title: parsedMeta.title,
+          artist: parsedMeta.artist
+        });
+      }
+
+      return jsonResponse({ ok: false, source: 'YouTube', url: canonicalYtUrl, title: '', artist: '' });
+    }
+
+    if (host.includes('spotify.com')) {
+      const spOembed =
+        (await fetchJsonWithTimeout(`https://open.spotify.com/oembed?url=${encodeURIComponent(rawTarget)}`)) ||
+        (await fetchJsonWithTimeout(`https://noembed.com/embed?url=${encodeURIComponent(rawTarget)}`));
+      if (spOembed?.title && !spOembed.error) {
+        const parsedMeta = parseTitleAndArtist(spOembed.title, spOembed.author_name || '');
+        return jsonResponse({
+          ok: true,
+          source: 'Spotify',
+          url: rawTarget,
+          title: parsedMeta.title,
+          artist: parsedMeta.artist
+        });
+      }
+      return jsonResponse({ ok: false, source: 'Spotify', url: rawTarget, title: '', artist: '' });
+    }
+
+    if (host.includes('soundcloud.com')) {
+      const scOembed =
+        (await fetchJsonWithTimeout(
+          `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(rawTarget)}`
+        )) || (await fetchJsonWithTimeout(`https://noembed.com/embed?url=${encodeURIComponent(rawTarget)}`));
+      if (scOembed?.title && !scOembed.error) {
+        const parsedMeta = parseTitleAndArtist(scOembed.title, scOembed.author_name || '');
+        return jsonResponse({
+          ok: true,
+          source: 'SoundCloud',
+          url: rawTarget,
+          title: parsedMeta.title,
+          artist: parsedMeta.artist
+        });
+      }
+      return jsonResponse({ ok: false, source: 'SoundCloud', url: rawTarget, title: '', artist: '' });
+    }
+
+    return jsonResponse({ ok: false, error: 'Unsupported media host.' }, 400);
+  } catch {
+    return jsonResponse({ ok: false, error: 'Metadata lookup failed.' }, 500);
+  }
+}

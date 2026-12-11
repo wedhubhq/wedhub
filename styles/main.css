@@ -1361,6 +1361,19 @@ a {
   justify-content: center;
 }
 
+@media (min-width: 1024px) {
+  .track-row {
+    flex-wrap: nowrap;
+  }
+  .track-row-left {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .track-row-right {
+    flex-shrink: 0;
+  }
+}
+
 .track-row-right {
   display: flex;
   align-items: center;
@@ -1469,8 +1482,9 @@ a {
 
 .grid-3 {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
+  align-items: end;
 }
 
 .cp-columns-grid {
@@ -2049,7 +2063,20 @@ a {
     width: 100%;
     margin-top: 2px;
   }
+  @media (min-width: 1024px) {
+  .track-row {
+    flex-wrap: nowrap;
+  }
+  .track-row-left {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
   .track-row-right {
+    flex-shrink: 0;
+  }
+}
+
+.track-row-right {
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 6px;

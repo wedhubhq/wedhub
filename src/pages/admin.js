@@ -330,7 +330,13 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
         <div class="field-group">
           <label class="field-label">${escapeHtml(sec.label)}</label>
           <select class="field-select" id="${cfg.domId}" ${cfg.required ? 'required' : ''}>
-            ${opts.map((val) => `<option value="${escapeHtml(val)}" ${cfg.isSelected(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
+            ${
+              opts.length
+                ? opts
+                    .map((val) => `<option value="${escapeHtml(val)}" ${cfg.isSelected(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`)
+                    .join('')
+                : `<option value="">Optional</option>`
+            }
           </select>
         </div>
       `);
@@ -445,7 +451,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             `
             }
 
-            <button type="submit" class="btn-pill-dark" style="${editTrack ? '' : 'width:100%;'}">${editTrack ? (isSfxSingle ? 'Save SFX Changes' : 'Save Track Changes') : isSfxSingle ? 'Publish SFX' : 'Publish Track'}</button>
+            <button type="submit" id="curate-submit-btn" class="btn-pill-dark" style="${editTrack ? '' : 'width:100%;'}">${editTrack ? (isSfxSingle ? 'Save SFX Changes' : 'Save Track Changes') : isSfxSingle ? 'Publish SFX' : 'Publish Track'}</button>
           </form>`;
 }
 
@@ -1014,8 +1020,10 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
     await fetchAndApplySingleTrackMeta(url);
   });
 
-  document.getElementById('curate-track-form')?.addEventListener('submit', (e) => {
+  document.getElementById('curate-track-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const submitBtn = document.getElementById('curate-submit-btn') || e.target.querySelector('button[type="submit"]');
+    if (submitBtn?.disabled) return;
     const isSfxForm =
       document.querySelector('[data-cur-type].is-active')?.dataset?.curType === 'sfx' ||
       Boolean(document.getElementById('cur-sfx-category'));
@@ -1026,6 +1034,9 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
       return el ? el.value : fallbackVal;
     };
     const customFilters = collectCustomFiltersFromForm(baseData.customFilters);
+    const eventVal = valOrFallback('cur-event', '').trim();
+    const feelVal = valOrFallback('cur-feel', '').trim();
+    const videoTypeVal = valOrFallback('cur-videotype', '').trim();
 
     const payload = isSfxForm
       ? {
@@ -1062,26 +1073,24 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
           title: valOrFallback('cur-title', ''),
           artist: valOrFallback('cur-artist', ''),
           source: valOrFallback('cur-source', baseData.source || 'Spotify'),
-          language: valOrFallback('cur-lang', baseData.language || 'Hindi'),
+          language: valOrFallback('cur-lang', baseData.language || 'Hindi') || 'Hindi',
           duration: valOrFallback('cur-duration', ''),
           url: valOrFallback('cur-url', ''),
           spotifyUrl: valOrFallback('cur-spotify', ''),
           soundcloudUrl: valOrFallback('cur-soundcloud', ''),
           youtubeUrl: valOrFallback('cur-youtube', ''),
-          events: document.getElementById('cur-event')
-            ? [document.getElementById('cur-event').value]
-            : baseData.events || ['Pre-Wedding'],
-          feels: document.getElementById('cur-feel')
-            ? [document.getElementById('cur-feel').value]
-            : baseData.feels || ['Romantic'],
+          events: eventVal ? [eventVal] : baseData.events?.length ? baseData.events : ['Pre-Wedding'],
+          feels: feelVal ? [feelVal] : baseData.feels?.length ? baseData.feels : ['Romantic'],
           genre: valOrFallback('cur-genre', baseData.genre || 'Bollywood'),
-          culture: valOrFallback('cur-culture', baseData.culture || 'Universal'),
-          pace: valOrFallback('cur-pace', baseData.pace || 'Mid-Tempo'),
-          vocalType: valOrFallback('cur-vocal', baseData.vocalType || 'Vocals'),
-          era: valOrFallback('cur-era', baseData.era || '2020s'),
-          videoTypes: document.getElementById('cur-videotype')
-            ? [document.getElementById('cur-videotype').value]
-            : baseData.videoTypes || ['Highlight Film'],
+          culture: valOrFallback('cur-culture', baseData.culture || 'Universal') || 'Universal',
+          pace: valOrFallback('cur-pace', baseData.pace || 'Mid-Tempo') || 'Mid-Tempo',
+          vocalType: valOrFallback('cur-vocal', baseData.vocalType || 'Vocals') || 'Vocals',
+          era: valOrFallback('cur-era', baseData.era || '2020s') || '2020s',
+          videoTypes: videoTypeVal
+            ? [videoTypeVal]
+            : baseData.videoTypes?.length
+            ? baseData.videoTypes
+            : ['Highlight Film'],
           notes: valOrFallback('cur-notes', ''),
           catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || 'both') || 'both',
           customFilters,
@@ -1091,37 +1100,53 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
             .filter(Boolean)
         };
 
-    if (editingTrackId) {
-      const targetId = editingTrackId;
-      editingTrackId = null;
-      singleDraft = null;
-      const res = store.updateTrack(targetId, payload);
+    const prevBtnText = submitBtn ? submitBtn.textContent : '';
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = editingTrackId ? 'Saving...' : 'Publishing...';
+    }
+
+    try {
+      if (editingTrackId) {
+        const targetId = editingTrackId;
+        const draftSnapshot = snapshotSingleForm();
+        const res = await store.updateTrack(targetId, payload);
+        if (res?.error) {
+          editingTrackId = targetId;
+          singleDraft = draftSnapshot;
+          return;
+        }
+        editingTrackId = null;
+        singleDraft = null;
+        store.notify();
+        return;
+      }
+
+      const res = await store.curateNewTrack({
+        ...payload,
+        videoType: payload.videoTypes?.[0] || '',
+        trending: true
+      });
       if (res?.error) {
-        editingTrackId = targetId;
+        singleDraft = { ...payload, fetchInputUrl: valOrFallback('fetch-link-input', payload.url) };
         store.toast(res.error);
         return;
       }
-      return;
-    }
-
-    const res = store.curateNewTrack({
-      ...payload,
-      videoType: payload.videoTypes?.[0] || '',
-      trending: true
-    });
-    if (res?.error) {
-      store.toast(res.error);
-      return;
-    }
-    singleDraft = null;
-    const fetchInput = document.getElementById('fetch-link-input');
-    if (fetchInput) fetchInput.value = '';
-    store.toast(`Published "${payload.title}" to catalogue.`);
-    if (typeof onPublished === 'function') {
-      onPublished(payload);
-    } else {
-      e.target.reset();
-      store.notify();
+      singleDraft = null;
+      const fetchInput = document.getElementById('fetch-link-input');
+      if (fetchInput) fetchInput.value = '';
+      store.toast(`Published "${payload.title}" to catalogue.`);
+      if (typeof onPublished === 'function') {
+        onPublished(payload);
+      } else {
+        e.target.reset();
+        store.notify();
+      }
+    } finally {
+      if (submitBtn && submitBtn.isConnected) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = prevBtnText;
+      }
     }
   });
 }
@@ -1348,45 +1373,52 @@ export function bindAdminEvents() {
     store.notify();
   });
 
-  document.getElementById('publish-batch-btn')?.addEventListener('click', () => {
+  document.getElementById('publish-batch-btn')?.addEventListener('click', async () => {
+    const batchBtn = document.getElementById('publish-batch-btn');
+    if (batchBtn?.disabled) return;
     syncBatchRowsFromDom();
     let added = 0;
     let skippedDupes = 0;
     let lastError = '';
     const remaining = [];
+    if (batchBtn) batchBtn.disabled = true;
 
-    batchItems.forEach((item) => {
-      if (item.selected === false) {
-        remaining.push(item);
-        return;
-      }
-      if (!item.title || !item.url) {
-        remaining.push(item);
-        return;
-      }
+    try {
+      for (const item of batchItems) {
+        if (item.selected === false) {
+          remaining.push(item);
+          continue;
+        }
+        if (!item.title || !item.url) {
+          remaining.push(item);
+          continue;
+        }
 
-      const isSfxBatch = batchContentType === 'sfx';
-      const res = store.curateNewTrack({
-        ...item,
-        contentType: isSfxBatch ? 'sfx' : 'music',
-        sfxCategory: isSfxBatch ? item.sfxCategory || SFX_CATEGORIES[0] : '',
-        title: item.title,
-        artist: isSfxBatch ? item.artist || '' : item.artist || 'Unknown Artist',
-        duration: item.duration || (isSfxBatch ? '0:12' : '3:30'),
-        source: item.source || 'Spotify',
-        url: item.url,
-        events: isSfxBatch ? [] : [item.event || 'Pre-Wedding'],
-        feels: isSfxBatch ? [] : [item.feel || 'Romantic'],
-        trending: true
-      });
-      if (res?.error) {
-        skippedDupes++;
-        lastError = res.error;
-        remaining.push(item);
-      } else {
-        added++;
+        const isSfxBatch = batchContentType === 'sfx';
+        const res = await store.curateNewTrack({
+          ...item,
+          contentType: isSfxBatch ? 'sfx' : 'music',
+          sfxCategory: isSfxBatch ? item.sfxCategory || SFX_CATEGORIES[0] : '',
+          title: item.title,
+          artist: isSfxBatch ? item.artist || '' : item.artist || 'Unknown Artist',
+          duration: item.duration || (isSfxBatch ? '0:12' : '3:30'),
+          source: item.source || 'Spotify',
+          url: item.url,
+          events: isSfxBatch ? [] : [item.event || 'Pre-Wedding'],
+          feels: isSfxBatch ? [] : [item.feel || 'Romantic'],
+          trending: true
+        });
+        if (res?.error) {
+          skippedDupes++;
+          lastError = res.error;
+          remaining.push(item);
+        } else {
+          added++;
+        }
       }
-    });
+    } finally {
+      if (batchBtn && batchBtn.isConnected) batchBtn.disabled = false;
+    }
 
     if (added > 0 && skippedDupes === 0) {
       store.toast(`Published ${added} ${batchContentType === 'sfx' ? 'SFX' : 'track(s)'} to catalogue.`);

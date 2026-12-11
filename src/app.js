@@ -475,7 +475,35 @@ function applySiteTheme() {
   }
 }
 
+function captureActiveInputFocus() {
+  const active = typeof document !== 'undefined' ? document.activeElement : null;
+  if (!active || !active.id) return null;
+  if (!active.closest('#app')) return null;
+  const tag = active.tagName;
+  if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') return null;
+  return {
+    id: active.id,
+    start: typeof active.selectionStart === 'number' ? active.selectionStart : null,
+    end: typeof active.selectionEnd === 'number' ? active.selectionEnd : null
+  };
+}
+
+function restoreActiveInputFocus(snap) {
+  if (!snap?.id || typeof document === 'undefined') return;
+  const next = document.getElementById(snap.id);
+  if (!next || next === document.activeElement) return;
+  try {
+    next.focus({ preventScroll: true });
+    if (snap.start !== null && typeof next.setSelectionRange === 'function') {
+      next.setSelectionRange(snap.start, snap.end ?? snap.start);
+    }
+  } catch {
+    // Ignore non-selectable inputs
+  }
+}
+
 function render(state, meta = {}) {
+  const focusSnap = captureActiveInputFocus();
   applySiteTheme();
   const root = document.getElementById('app');
   if (!root) return;
@@ -517,6 +545,7 @@ function render(state, meta = {}) {
     renderedPlayerKey = '';
     root.innerHTML = renderCoupleViewPage();
     bindCoupleViewEvents();
+    restoreActiveInputFocus(focusSnap);
     return;
   }
 
@@ -596,6 +625,7 @@ function render(state, meta = {}) {
         </div>
       `;
       bindQuickAddEvents({ url: quickAddState.url, title: quickAddState.title });
+      restoreActiveInputFocus(focusSnap);
       return;
     }
   }
@@ -680,6 +710,7 @@ function render(state, meta = {}) {
     syncNowPlayingSlot(Boolean(meta.playerChanged));
   }
   maybePromptPendingInvite();
+  restoreActiveInputFocus(focusSnap);
 }
 
 document.addEventListener('click', (e) => {
@@ -735,6 +766,8 @@ window.addEventListener('popstate', () => {
 window.addEventListener('focus', () => {
   if (store.state.currentRoute === 'couple-view') {
     store.refreshActiveCouplePortal();
+  } else if (store.userId) {
+    store.scheduleRealtimeSync({ tracks: true, portals: true, clients: true, config: true });
   }
 });
 
@@ -748,6 +781,8 @@ window.addEventListener('resize', () => {
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && store.state.currentRoute === 'couple-view') {
     store.refreshActiveCouplePortal();
+  } else if (!document.hidden && store.userId) {
+    store.scheduleRealtimeSync({ tracks: true, portals: true, clients: true, config: true });
   }
 });
 

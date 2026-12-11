@@ -16,19 +16,25 @@ export function normalizeMediaUrl(raw = '') {
     if (u.protocol !== 'https:' && u.protocol !== 'http:') {
       return '';
     }
-    if (u.hostname === 'music.youtube.com') {
+    if (u.hostname === 'music.youtube.com' || u.hostname === 'm.youtube.com') {
       u.hostname = 'www.youtube.com';
     }
     if (u.hostname.includes('spotify.com')) {
       u.searchParams.delete('si');
       u.searchParams.delete('nd');
     }
-    if (u.hostname.includes('youtube.com') && u.pathname === '/watch') {
-      const v = u.searchParams.get('v');
-      if (v) return `https://www.youtube.com/watch?v=${v}`;
+    if (u.hostname.includes('youtube.com')) {
+      if (u.pathname === '/watch') {
+        const v = u.searchParams.get('v');
+        if (v) return `https://www.youtube.com/watch?v=${v}`;
+      }
+      const ytPathMatch = u.pathname.match(/^\/(?:shorts|live|embed|v)\/([A-Za-z0-9_-]{6,})/);
+      if (ytPathMatch) {
+        return `https://www.youtube.com/watch?v=${ytPathMatch[1]}`;
+      }
     }
     if (u.hostname === 'youtu.be') {
-      const id = u.pathname.replace(/^\//, '');
+      const id = u.pathname.replace(/^\/+/, '').split('/')[0] || '';
       if (id) return `https://www.youtube.com/watch?v=${id}`;
     }
     return u.toString().replace(/\/+$/, '');
@@ -38,7 +44,7 @@ export function normalizeMediaUrl(raw = '') {
 }
 
 export function getYouTubeId(url = '') {
-  const match = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{6,})/);
+  const match = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/|live\/)([A-Za-z0-9_-]{6,})/);
   return match ? match[1] : null;
 }
 
@@ -171,7 +177,7 @@ export async function fetchTrackMetadata(rawUrl) {
         // Ignore
       }
     }
-    if (edgeErrMsg && /unsupported domain|invalid url|authentication/i.test(edgeErrMsg)) {
+    if (edgeErrMsg && /unsupported domain|invalid url/i.test(edgeErrMsg)) {
       return {
         source,
         url,
@@ -189,25 +195,43 @@ export async function fetchTrackMetadata(rawUrl) {
     // Edge function optional; continue to client oEmbed fallback
   }
 
+  // Server-side Vercel metadata API route (avoids browser CORS issues on YouTube oEmbed / noembed)
   try {
-    const oembedUrl = `https://noembed.com/embed?url=${encodeURIComponent(url)}`;
-    const res = await fetch(oembedUrl);
-    if (res.ok) {
-      const data = await res.json();
-      if (!data.error) {
-        const rawTitle = data.title || '';
-        if (rawTitle.includes(' - ')) {
-          const [a, b] = rawTitle.split(' - ');
-          artist = data.author_name || a.trim() || null;
-          title = b.trim();
-        } else {
-          title = rawTitle;
-          artist = data.author_name || null;
-        }
+    const apiRes = await fetch(`/api/metadata?url=${encodeURIComponent(url)}`, {
+      cache: 'no-store'
+    });
+    if (apiRes.ok) {
+      const apiData = await apiRes.json().catch(() => null);
+      if (apiData?.ok && apiData.title) {
+        title = apiData.title;
+        artist = apiData.artist || null;
       }
     }
   } catch {
-    // Ignore CORS/offline failures
+    // Optional if API route unavailable in standalone static server; fall back below
+  }
+
+  if (!title) {
+    try {
+      const oembedUrl = `https://noembed.com/embed?url=${encodeURIComponent(url)}`;
+      const res = await fetch(oembedUrl);
+      if (res.ok) {
+        const data = await res.json();
+        if (!data.error) {
+          const rawTitle = data.title || '';
+          if (rawTitle.includes(' - ')) {
+            const [a, b] = rawTitle.split(' - ');
+            artist = data.author_name || a.trim() || null;
+            title = b.trim();
+          } else {
+            title = rawTitle;
+            artist = data.author_name || null;
+          }
+        }
+      }
+    } catch {
+      // Ignore CORS/offline failures
+    }
   }
 
   if (!title && source === 'SoundCloud') {

@@ -273,14 +273,14 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
             scrolling="no"
             frameborder="no"
             allow="autoplay"
-            src="https://w.soundcloud.com/player/?url=${encodeURIComponent(scUrl)}&color=%2316181d&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false"
+            src="https://w.soundcloud.com/player/?url=${encodeURIComponent(scUrl)}&color=%2316181d&auto_play=${nowPlayingPaused ? 'false' : 'true'}&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false"
           ></iframe>`
             : mode === 'youtube' && ytId
             ? `
           <iframe
             id="np-yt-iframe"
             class="np-iframe"
-            src="https://www.youtube-nocookie.com/embed/${escapeHtml(ytId)}?autoplay=1&enablejsapi=1&rel=0"
+            src="https://www.youtube-nocookie.com/embed/${escapeHtml(ytId)}?autoplay=${nowPlayingPaused ? 0 : 1}&enablejsapi=1&rel=0"
             title="${escapeHtml(track.title)}"
             referrerpolicy="strict-origin-when-cross-origin"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"

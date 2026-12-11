@@ -142,6 +142,26 @@ export function dbToUsage(row, tracks = []) {
   };
 }
 
+export function dbToClientsList(clientsRows = [], couplesRows = [], plan = 'individual_free') {
+  return (clientsRows || []).map((c) => ({
+    id: c.id,
+    name: c.name,
+    contact: c.contact_email || '',
+    couples: (couplesRows || [])
+      .filter((cp) => cp.client_id === c.id)
+      .map((cp) => {
+        const parts = String(cp.wedding_date || 'Dec 2026').split(' ');
+        return {
+          id: cp.id,
+          names: cp.names,
+          weddingMonth: parts[0] || 'Dec',
+          weddingYear: parts[1] || '2026',
+          lockedOnFree: plan === 'individual_free'
+        };
+      })
+  }));
+}
+
 export function dbToPortal(row, clients = []) {
   const cli = clients.find((c) => c.id === row.client_id);
   const cpl = cli?.couples?.find((cp) => cp.id === row.couple_id);
@@ -502,23 +522,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
   ]);
 
   const tracks = (tracksRes.data || []).map(dbToTrack);
-  const clients = (clientsRes.data || []).map((c) => ({
-    id: c.id,
-    name: c.name,
-    contact: c.contact_email || '',
-    couples: (couplesRes.data || [])
-      .filter((cp) => cp.client_id === c.id)
-      .map((cp) => {
-        const parts = String(cp.wedding_date || 'Dec 2026').split(' ');
-        return {
-          id: cp.id,
-          names: cp.names,
-          weddingMonth: parts[0] || 'Dec',
-          weddingYear: parts[1] || '2026',
-          lockedOnFree: profile.plan === 'individual_free'
-        };
-      })
-  }));
+  const clients = dbToClientsList(clientsRes.data || [], couplesRes.data || [], profile.plan);
 
   const inviteTokensByEmail = new Map();
   (invitesRes.data || []).forEach((inv) => {

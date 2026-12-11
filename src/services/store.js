@@ -24,7 +24,11 @@ import {
   adminMarkRefundResolvedRpc,
   adminRevokeCouponRedemptionRpc,
   completeOnboardingRpc,
+  dbToClientsList,
+  dbToPortal,
+  dbToPrebuilt,
   dbToTrack,
+  dbToUsage,
   deleteBetaCouponRpc,
   deleteFilterSectionDb,
   fetchBetaCouponStatsRpc,
@@ -166,7 +170,7 @@ function defaultState() {
     nowPlayingTrackId: null,
     nowPlayingPlatform: 'auto',
     nowPlayingQueuePlaylistId: null,
-    nowPlayingPaused: false,
+    nowPlayingPaused: true,
     playlistTab: 'all',
     selectedPlaylistId: null,
     siteConfig: { ...DEFAULT_SITE_CONFIG },
@@ -220,6 +224,12 @@ class WedHubStore {
       '';
     this._authBound = false;
     this._hydratingPromise = null;
+    this._hasStartedPlayback = false;
+    this._realtimeChannel = null;
+    this._publicSyncChannel = null;
+    this._publicSyncSlug = '';
+    this._realtimeSyncTimer = null;
+    this._pendingSyncFlags = { tracks: false, portals: false, config: false, clients: false, prebuilt: false };
     this.authReady = !isSupabaseConfigured;
   }
 
@@ -302,6 +312,264 @@ class WedHubStore {
       });
   }
 
+  cleanupRealtimeSubscriptions({ keepPublicPortal = false } = {}) {
+    if (this._realtimeSyncTimer) {
+      clearTimeout(this._realtimeSyncTimer);
+      this._realtimeSyncTimer = null;
+    }
+    this._pendingSyncFlags = { tracks: false, portals: false, config: false, clients: false, prebuilt: false };
+    if (this._realtimeChannel && isSupabaseConfigured) {
+      try {
+        supabase.removeChannel(this._realtimeChannel);
+      } catch {
+        // Ignore teardown issues
+      }
+      this._realtimeChannel = null;
+    }
+    if (!keepPublicPortal && this._publicSyncChannel && isSupabaseConfigured) {
+      try {
+        supabase.removeChannel(this._publicSyncChannel);
+      } catch {
+        // Ignore teardown issues
+      }
+      this._publicSyncChannel = null;
+      this._publicSyncSlug = '';
+    }
+  }
+
+  scheduleRealtimeSync(flags = {}) {
+    Object.keys(flags).forEach((k) => {
+      if (flags[k] && k in this._pendingSyncFlags) {
+        this._pendingSyncFlags[k] = true;
+      }
+    });
+    if (this._realtimeSyncTimer) clearTimeout(this._realtimeSyncTimer);
+    this._realtimeSyncTimer = setTimeout(() => {
+      this._realtimeSyncTimer = null;
+      this.flushRealtimeSync();
+    }, 180);
+  }
+
+  async flushRealtimeSync() {
+    if (!isSupabaseConfigured) return;
+    const flags = { ...this._pendingSyncFlags };
+    this._pendingSyncFlags = { tracks: false, portals: false, config: false, clients: false, prebuilt: false };
+
+    if (this.state.currentRoute === 'couple-view' && this.state.activeCoupleSlug) {
+      if (this.state.unlockedCoupleSlugs.includes(this.state.activeCoupleSlug)) {
+        await this.refreshActiveCouplePortal({ force: true });
+        return;
+      }
+    }
+
+    if (!this.userId) {
+      if (flags.config) {
+        const cfg = await fetchGlobalConfig().catch(() => null);
+        if (cfg) {
+          this.globalSiteConfig = cfg.siteConfig;
+          this.globalTaxonomies = cfg.taxonomies;
+          this.globalFilterSections = cfg.filterSections;
+          this.state.siteConfig = cfg.siteConfig;
+          this.state.taxonomies = cfg.taxonomies;
+          this.state.filterSections = cfg.filterSections;
+          this.notify();
+        }
+      }
+      return;
+    }
+
+    try {
+      const tasks = [];
+      let changed = false;
+      if (flags.tracks) {
+        tasks.push(
+          supabase
+            .from('tracks')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .then(({ data }) => {
+              if (Array.isArray(data)) {
+                this.state.tracks = data.map(dbToTrack);
+                changed = true;
+              }
+            })
+        );
+      }
+      if (flags.prebuilt) {
+        tasks.push(
+          supabase
+            .from('prebuilt_playlists')
+            .select('*')
+            .order('created_at', { ascending: false })
+            .then(({ data }) => {
+              if (Array.isArray(data)) {
+                this.state.prebuiltPlaylists = data.map((r, i) => dbToPrebuilt(r, i));
+                changed = true;
+              }
+            })
+        );
+      }
+      if (flags.config) {
+        tasks.push(
+          fetchGlobalConfig().then((cfg) => {
+            if (cfg) {
+              this.globalSiteConfig = cfg.siteConfig;
+              this.globalTaxonomies = cfg.taxonomies;
+              this.globalFilterSections = cfg.filterSections;
+              this.state.siteConfig = cfg.siteConfig;
+              this.state.taxonomies = cfg.taxonomies;
+              this.state.filterSections = cfg.filterSections;
+              changed = true;
+            }
+          })
+        );
+      }
+      if (flags.clients && this.workspaceId) {
+        tasks.push(
+          Promise.all([
+            supabase.from('clients').select('*').eq('workspace_id', this.workspaceId).order('created_at', { ascending: false }),
+            supabase.from('couples').select('*').eq('workspace_id', this.workspaceId).order('created_at', { ascending: true }),
+            supabase.from('usage_history').select('*').eq('workspace_id', this.workspaceId).order('created_at', { ascending: false })
+          ]).then(([clientsRes, couplesRes, usageRes]) => {
+            if (Array.isArray(clientsRes?.data)) {
+              this.state.clients = dbToClientsList(
+                clientsRes.data,
+                couplesRes?.data || [],
+                this.state.user?.plan || 'individual_free'
+              );
+              changed = true;
+            }
+            if (Array.isArray(usageRes?.data)) {
+              this.state.usageHistory = usageRes.data.map((u) => dbToUsage(u, this.state.tracks));
+              changed = true;
+            }
+          })
+        );
+      }
+      if (flags.portals && this.workspaceId) {
+        tasks.push(
+          supabase.rpc('get_workspace_couple_portals').then(({ data }) => {
+            if (Array.isArray(data)) {
+              this.state.couplePortals = data.map((p) => dbToPortal(p, this.state.clients));
+              changed = true;
+            }
+          })
+        );
+      }
+      await Promise.all(tasks);
+      if (changed) this.notify();
+    } catch {
+      // Ignore transient realtime sync errors
+    }
+  }
+
+  setupRealtimeSubscriptions() {
+    if (!isSupabaseConfigured || !this.userId) return;
+    if (this._realtimeChannel) {
+      try {
+        supabase.removeChannel(this._realtimeChannel);
+      } catch {
+        // Ignore
+      }
+      this._realtimeChannel = null;
+    }
+
+    const channel = supabase
+      .channel(`wedhub-live-${this.userId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tracks' }, () => {
+        this.scheduleRealtimeSync({ tracks: true });
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'prebuilt_playlists' }, () => {
+        this.scheduleRealtimeSync({ prebuilt: true });
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'filter_sections' }, () => {
+        this.scheduleRealtimeSync({ config: true });
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_config' }, () => {
+        this.scheduleRealtimeSync({ config: true });
+      });
+
+    if (this.workspaceId) {
+      const wsFilter = `workspace_id=eq.${this.workspaceId}`;
+      channel
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'couple_portals', filter: wsFilter }, () => {
+          this.scheduleRealtimeSync({ portals: true });
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'clients', filter: wsFilter }, () => {
+          this.scheduleRealtimeSync({ clients: true, portals: true });
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'couples', filter: wsFilter }, () => {
+          this.scheduleRealtimeSync({ clients: true, portals: true });
+        })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'usage_history', filter: wsFilter }, () => {
+          this.scheduleRealtimeSync({ clients: true });
+        });
+    }
+
+    channel.subscribe();
+    this._realtimeChannel = channel;
+    this.ensurePublicCoupleRealtime(this.state.activeCoupleSlug || '');
+  }
+
+  ensurePublicCoupleRealtime(slug = '') {
+    if (!isSupabaseConfigured) return;
+    const cleanSlug = String(slug || '').trim();
+    if (this._publicSyncChannel && this._publicSyncSlug === cleanSlug) return;
+
+    if (this._publicSyncChannel) {
+      try {
+        supabase.removeChannel(this._publicSyncChannel);
+      } catch {
+        // Ignore
+      }
+      this._publicSyncChannel = null;
+    }
+
+    this._publicSyncSlug = cleanSlug;
+    const ch = supabase
+      .channel('wedhub-live-pulse')
+      .on('broadcast', { event: 'catalog_updated' }, () => {
+        if (this.state.currentRoute === 'couple-view') {
+          this.refreshActiveCouplePortal({ force: true });
+        } else if (this.userId) {
+          this.scheduleRealtimeSync({ tracks: true, config: true, prebuilt: true });
+        }
+      })
+      .on('broadcast', { event: 'portal_updated' }, ({ payload }) => {
+        if (
+          this.state.currentRoute === 'couple-view' &&
+          (!payload?.slug || payload.slug === this.state.activeCoupleSlug)
+        ) {
+          this.refreshActiveCouplePortal({ force: true });
+        } else if (this.userId && this.workspaceId) {
+          this.scheduleRealtimeSync({ portals: true });
+        }
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'filter_sections' }, () => {
+        this.scheduleRealtimeSync({ config: true });
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'app_config' }, () => {
+        this.scheduleRealtimeSync({ config: true });
+      });
+
+    ch.subscribe();
+    this._publicSyncChannel = ch;
+  }
+
+  broadcastRealtimePulse(eventName, payload = {}) {
+    if (!isSupabaseConfigured) return;
+    try {
+      this.ensurePublicCoupleRealtime(this.state.activeCoupleSlug || '');
+      this._publicSyncChannel?.send({
+        type: 'broadcast',
+        event: eventName,
+        payload: { ...payload, ts: Date.now() }
+      });
+    } catch {
+      // Optional broadcast pulse
+    }
+  }
+
   async init() {
     if (!this._authBound) {
       this._authBound = true;
@@ -371,6 +639,7 @@ class WedHubStore {
   async loadPublicCouplePortal(slug) {
     const cleanSlug = String(slug || '').trim();
     if (!cleanSlug) return;
+    this.ensurePublicCoupleRealtime(cleanSlug);
     this.state.couplePortalLoading = true;
     this.state.couplePortalNotFoundSlug = '';
     this.notify();
@@ -570,8 +839,13 @@ class WedHubStore {
           team: bundle.team,
           curatorTeam: isStaffProfile ? bundle.curatorTeam : [],
           usageHistory: bundle.usageHistory,
-          couplePortals: bundle.couplePortals
+          couplePortals: bundle.couplePortals,
+          nowPlayingPaused: this._hasStartedPlayback
+            ? this.state.nowPlayingPaused
+            : Boolean(this.state.nowPlayingTrackId)
         };
+
+        this.setupRealtimeSubscriptions();
 
         if (this.isWedHubAdmin() && !bundle.config) {
           this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
@@ -613,7 +887,8 @@ class WedHubStore {
         siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
         taxonomies: mergedTax,
         filterSections: normalizeFilterSections(parsed.filterSections || [], mergedTax),
-        filters: { ...emptyFilters(), ...(parsed.filters || {}) }
+        filters: { ...emptyFilters(), ...(parsed.filters || {}) },
+        nowPlayingPaused: Boolean(parsed.nowPlayingTrackId)
       };
     } catch {
       return defaultState();
@@ -771,6 +1046,7 @@ class WedHubStore {
   }
 
   openNowPlaying(trackId, platform = 'auto', opts = {}) {
+    this._hasStartedPlayback = true;
     this.state.nowPlayingTrackId = trackId;
     this.state.nowPlayingPlatform = platform;
     this.state.nowPlayingQueuePlaylistId = opts.handcraftedPlaylistId || null;
@@ -779,6 +1055,7 @@ class WedHubStore {
   }
 
   togglePlayPauseTrack(trackId, opts = {}) {
+    this._hasStartedPlayback = true;
     if (this.state.nowPlayingTrackId !== trackId) {
       this.openNowPlaying(trackId, 'auto', opts);
       return;
@@ -984,6 +1261,11 @@ class WedHubStore {
     this.session = null;
     this.userId = null;
     this.workspaceId = null;
+    this._hasStartedPlayback = false;
+    this.cleanupRealtimeSubscriptions({ keepPublicPortal: Boolean(keepCoupleSlug) });
+    if (keepCoupleSlug) {
+      this.ensurePublicCoupleRealtime(keepCoupleSlug);
+    }
     this.activeCouplePins = keepCoupleSlug ? this.loadSessionCouplePins() : {};
     this.setPendingInviteToken('');
     localStorage.removeItem(STORAGE_KEY);
@@ -2221,6 +2503,7 @@ class WedHubStore {
         if (!this.state.unlockedCoupleSlugs.includes(cleanSlug)) {
           this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, cleanSlug];
         }
+        this.ensurePublicCoupleRealtime(cleanSlug);
         this.notify();
         return { ok: true };
       }
@@ -2233,6 +2516,7 @@ class WedHubStore {
         if (!this.state.unlockedCoupleSlugs.includes(cleanSlug)) {
           this.state.unlockedCoupleSlugs = [...this.state.unlockedCoupleSlugs, cleanSlug];
         }
+        this.ensurePublicCoupleRealtime(cleanSlug);
         this.notify();
         return { ok: true };
       }
@@ -2268,14 +2552,17 @@ class WedHubStore {
     this.persist((sb) =>
       sb.from('couple_portals').update({ proposed_tracks: nextProposed }).eq('id', portal.id)
     );
+    this.broadcastRealtimePulse('portal_updated', { slug: portal.slug });
     return { added: true };
   }
 
   removeProposedTrack(portalId, trackId) {
     const today = new Date().toISOString().slice(0, 10);
     let nextProposed = [];
+    let targetSlug = '';
     this.state.couplePortals = this.state.couplePortals.map((p) => {
       if (p.id !== portalId) return p;
+      targetSlug = p.slug || '';
       nextProposed = (p.proposedTracks || []).filter((item) => item.trackId !== trackId);
       return { ...p, proposedTracks: nextProposed, updatedAt: today };
     });
@@ -2283,6 +2570,7 @@ class WedHubStore {
     this.persist((sb) =>
       sb.from('couple_portals').update({ proposed_tracks: nextProposed }).eq('id', portalId)
     );
+    this.broadcastRealtimePulse('portal_updated', { slug: targetSlug });
   }
 
   respondToProposedTrack(slug, trackId, status) {
@@ -2320,10 +2608,13 @@ class WedHubStore {
           })
           .eq('id', updatedPortal.id)
       );
+      this.broadcastRealtimePulse('portal_updated', { slug });
     } else {
       const savedPin = this.getSavedCouplePin(slug);
       if (savedPin) {
-        mutatePublicCoupleRpc(slug, savedPin, 'respond_proposed', { trackId, status }).catch(() => {});
+        mutatePublicCoupleRpc(slug, savedPin, 'respond_proposed', { trackId, status })
+          .then(() => this.broadcastRealtimePulse('portal_updated', { slug }))
+          .catch(() => {});
       }
     }
   }
@@ -2366,17 +2657,25 @@ class WedHubStore {
           })
           .eq('id', updatedPortal.id)
       );
+      this.broadcastRealtimePulse('portal_updated', { slug });
     } else {
       const savedPin = this.getSavedCouplePin(slug);
       if (savedPin) {
-        mutatePublicCoupleRpc(slug, savedPin, 'toggle_wishlist', { trackId, note: cleanNote }).catch(() => {});
+        mutatePublicCoupleRpc(slug, savedPin, 'toggle_wishlist', { trackId, note: cleanNote })
+          .then(() => this.broadcastRealtimePulse('portal_updated', { slug }))
+          .catch(() => {});
       }
     }
   }
 
-  addCoupleCustomLink(slug, { title, url, event, note, meta }) {
+  async addCoupleCustomLink(slug, { title, url, event, note, meta }) {
     const today = new Date().toISOString().slice(0, 10);
     const cleanUrl = normalizeMediaUrl(url);
+    if (!cleanUrl) {
+      const err = 'Please enter a valid song link URL.';
+      this.toast(err);
+      return { error: err };
+    }
     const newItem = {
       id: `cl-${Date.now()}`,
       title: title.trim(),
@@ -2385,6 +2684,7 @@ class WedHubStore {
       note: (note || '').trim(),
       meta: meta || null
     };
+    const prevPortals = this.state.couplePortals;
     let updatedPortal = null;
     this.state.couplePortals = this.state.couplePortals.map((p) => {
       if (p.slug !== slug) return p;
@@ -2396,18 +2696,42 @@ class WedHubStore {
       return updatedPortal;
     });
     this.notify();
-    this.toast('Song link added and synced with editor.');
 
-    if (this.userId && updatedPortal) {
-      this.persist((sb) =>
-        sb.from('couple_portals').update({ custom_links: updatedPortal.customLinks }).eq('id', updatedPortal.id)
-      );
-    } else {
-      const savedPin = this.getSavedCouplePin(slug);
-      if (savedPin) {
-        mutatePublicCoupleRpc(slug, savedPin, 'add_custom_link', newItem).catch(() => {});
+    if (isSupabaseConfigured) {
+      if (this.userId && updatedPortal) {
+        const { error } = await supabase
+          .from('couple_portals')
+          .update({ custom_links: updatedPortal.customLinks })
+          .eq('id', updatedPortal.id);
+        if (error) {
+          this.state.couplePortals = prevPortals;
+          this.notify();
+          this.toast(error.message || 'Could not save song link.');
+          return { error: error.message || 'Could not save song link.' };
+        }
+      } else {
+        const savedPin = this.getSavedCouplePin(slug);
+        if (!savedPin) {
+          this.state.couplePortals = prevPortals;
+          this.notify();
+          const err = 'Portal PIN session expired. Please re-enter PIN.';
+          this.toast(err);
+          return { error: err };
+        }
+        const res = await mutatePublicCoupleRpc(slug, savedPin, 'add_custom_link', newItem);
+        if (!res?.ok) {
+          this.state.couplePortals = prevPortals;
+          this.notify();
+          const errMsg = res?.error || 'Could not save song link.';
+          this.toast(errMsg);
+          return { error: errMsg };
+        }
       }
     }
+
+    this.broadcastRealtimePulse('portal_updated', { slug });
+    this.toast('Song link added and synced with editor.');
+    return { ok: true, item: newItem };
   }
 
   findDuplicateTrack(candidate, excludeId = null) {
@@ -2437,7 +2761,7 @@ class WedHubStore {
     return null;
   }
 
-  curateNewTrack(trackData) {
+  async curateNewTrack(trackData) {
     const primaryUrl = normalizeMediaUrl(trackData.url || '');
     const normalizedObj = {
       title: (trackData.title || '').trim(),
@@ -2448,24 +2772,49 @@ class WedHubStore {
       soundcloudUrl: normalizeMediaUrl(trackData.soundcloudUrl || '') || (trackData.source === 'SoundCloud' ? primaryUrl : '')
     };
 
+    if (!normalizedObj.title) {
+      return { error: 'Track title is required.' };
+    }
+    if (!normalizedObj.url) {
+      return { error: 'Please enter a valid Primary URL.' };
+    }
+
     const dup = this.findDuplicateTrack(normalizedObj);
     if (dup) {
       return { error: `Already in catalogue (${dup.reason}).` };
     }
 
+    let uid = this.userId;
+    if (isSupabaseConfigured && !uid) {
+      try {
+        const { data } = await supabase.auth.getSession();
+        uid = data?.session?.user?.id || null;
+      } catch {
+        uid = null;
+      }
+      if (!uid) {
+        return { error: 'Your login session is still loading or expired. Please refresh and try again.' };
+      }
+    }
+
     const today = new Date().toISOString().slice(0, 10);
     const isSfx = trackData.contentType === 'sfx';
+    const cleanEvents = (Array.isArray(trackData.events) ? trackData.events : []).filter(Boolean);
+    const cleanFeels = (Array.isArray(trackData.feels) ? trackData.feels : []).filter(Boolean);
+    const cleanVideoTypes = (
+      Array.isArray(trackData.videoTypes) ? trackData.videoTypes : [trackData.videoType]
+    ).filter(Boolean);
     const track = {
       id: genUuid(),
       title: normalizedObj.title,
       artist: isSfx ? (trackData.artist || '').trim() : (trackData.artist || 'Unknown Artist').trim(),
-      duration: (trackData.duration || '3:30').trim(),
+      duration: (trackData.duration || (isSfx ? '0:12' : '3:30')).trim(),
       lengthBucket: trackData.lengthBucket || '3:00 - 3:45',
       year: Number(trackData.year) || 2026,
-      era: trackData.era || '2020s',
+      era: String(trackData.era || '2020s').trim() || '2020s',
       genre: isSfx ? '' : trackData.genre || 'Bollywood',
       culture: isSfx ? '' : trackData.culture || 'Universal',
-      videoTypes: isSfx ? [] : trackData.videoTypes?.length ? trackData.videoTypes : [trackData.videoType || 'Highlight Film'],
+      videoTypes: isSfx ? [] : cleanVideoTypes.length ? cleanVideoTypes : ['Highlight Film'],
       pace: isSfx ? '' : trackData.pace || 'Mid-Tempo',
       vocalType: isSfx ? '' : trackData.vocalType || 'Vocals',
       source: trackData.source || 'Spotify',
@@ -2473,8 +2822,8 @@ class WedHubStore {
       youtubeUrl: normalizedObj.youtubeUrl,
       spotifyUrl: normalizedObj.spotifyUrl,
       soundcloudUrl: normalizedObj.soundcloudUrl,
-      events: isSfx ? [] : trackData.events?.length ? trackData.events : ['Pre-Wedding'],
-      feels: isSfx ? [] : trackData.feels?.length ? trackData.feels : ['Romantic'],
+      events: isSfx ? [] : cleanEvents.length ? cleanEvents : ['Pre-Wedding'],
+      feels: isSfx ? [] : cleanFeels.length ? cleanFeels : ['Romantic'],
       language: isSfx ? '' : trackData.language || 'Hindi',
       addedAt: today,
       trending: Boolean(trackData.trending),
@@ -2498,29 +2847,52 @@ class WedHubStore {
             .map((s) => s.trim())
             .filter(Boolean)
     };
-    this.state.tracks = [track, ...this.state.tracks];
+    const prevTracks = this.state.tracks;
+    this.state.tracks = [track, ...prevTracks];
     this.notify();
-    this.persist((sb) => sb.from('tracks').insert(trackToDb(track, this.userId)));
+
+    if (isSupabaseConfigured) {
+      const { error } = await supabase.from('tracks').insert(trackToDb(track, uid));
+      if (error) {
+        console.warn('[WedHub curateNewTrack]', error);
+        this.state.tracks = prevTracks;
+        this.notify();
+        const errMsg = error.message || 'Could not save track to database.';
+        this.toast(errMsg);
+        return { error: errMsg };
+      }
+      this.broadcastRealtimePulse('catalog_updated', { trackId: track.id });
+    }
     return { track };
   }
 
-  updateTrack(trackId, patch) {
+  async updateTrack(trackId, patch) {
     const dup = this.findDuplicateTrack(patch, trackId);
     if (dup) {
       this.toast(`Duplicate error: ${dup.reason} already exists.`);
       return { error: `Duplicate error: ${dup.reason} already exists.` };
     }
+    const prevTracks = this.state.tracks;
     let updatedTrack = null;
-    this.state.tracks = this.state.tracks.map((t) => {
+    this.state.tracks = prevTracks.map((t) => {
       if (t.id !== trackId) return t;
       updatedTrack = { ...t, ...patch };
       return updatedTrack;
     });
     this.notify({ playerChanged: this.state.nowPlayingTrackId === trackId });
-    this.toast(`Updated "${patch.title || 'track'}" across catalogue.`);
-    if (updatedTrack) {
-      this.persist((sb) => sb.from('tracks').update(trackToDb(updatedTrack)).eq('id', trackId));
+    if (updatedTrack && isSupabaseConfigured && this.userId) {
+      const { error } = await supabase.from('tracks').update(trackToDb(updatedTrack)).eq('id', trackId);
+      if (error) {
+        console.warn('[WedHub updateTrack]', error);
+        this.state.tracks = prevTracks;
+        this.notify({ playerChanged: this.state.nowPlayingTrackId === trackId });
+        const errMsg = error.message || 'Could not update track in database.';
+        this.toast(errMsg);
+        return { error: errMsg };
+      }
+      this.broadcastRealtimePulse('catalog_updated', { trackId });
     }
+    this.toast(`Updated "${patch.title || 'track'}" across catalogue.`);
     return { ok: true };
   }
 
@@ -2546,6 +2918,7 @@ class WedHubStore {
     this.notify({ playerChanged: playerClosed });
     this.toast(`Removed "${target?.title || 'track'}" from catalogue.`);
     this.persist((sb) => sb.from('tracks').delete().eq('id', trackId));
+    this.broadcastRealtimePulse('catalog_updated', { trackId });
   }
 
   curatePrebuiltPlaylist({ title, tag, thumbnail, catalogStyle = 'both', trackIds = [] }) {
