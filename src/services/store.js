@@ -457,7 +457,9 @@ class WedHubStore {
         );
       }
       await Promise.all(tasks);
-      if (changed) this.notify();
+      if (changed) {
+        this.notify({ backgroundSync: this.state.currentRoute === 'admin' });
+      }
     } catch {
       // Ignore transient realtime sync errors
     }
@@ -575,6 +577,10 @@ class WedHubStore {
       this._authBound = true;
       supabase.auth.onAuthStateChange(async (event, session) => {
         if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user?.id) {
+          if (this.userId && session.user.id === this.userId) {
+            this.session = session;
+            return;
+          }
           if (session.user.id !== this.userId) {
             await this.hydrateFromSupabase(session);
           }

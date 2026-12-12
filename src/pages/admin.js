@@ -26,11 +26,243 @@ let importMode = 'single'; // single | batch | csv
 let batchContentType = 'music'; // music | sfx
 let batchItems = [];
 let batchTitle = '';
+let batchInputText = '';
+let csvContentType = 'music';
+let csvItems = [];
+let csvTitle = '';
 let singleDraft = null;
 let adminTrackQuery = '';
 let quickAddBootUrl = '';
 let quickAddFetching = false;
 let quickAddPublished = null;
+
+const ADMIN_DRAFT_STORAGE_KEY = 'wedhub_curator_import_drafts_v1';
+let draftSaveTimer = null;
+let draftsHydrated = false;
+let publishingBatchUid = '';
+
+function makeDraftUid() {
+  return `duid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function ensureBatchUids(items = []) {
+  return (Array.isArray(items) ? items : []).map((it) => ({
+    ...it,
+    _draftUid: it?._draftUid || makeDraftUid()
+  }));
+}
+
+function isNonEmptySingleDraft(draft) {
+  if (!draft || typeof draft !== 'object') return false;
+  return Boolean(
+    (draft.fetchInputUrl || '').trim() ||
+    (draft.title || '').trim() ||
+    (draft.artist || '').trim() ||
+    (draft.url || '').trim() ||
+    (draft.spotifyUrl || '').trim() ||
+    (draft.soundcloudUrl || '').trim() ||
+    (draft.youtubeUrl || '').trim() ||
+    (draft.notes || '').trim() ||
+    (Array.isArray(draft.hiddenTags) && draft.hiddenTags.length > 0) ||
+    (draft.customFilters && Object.keys(draft.customFilters).length > 0)
+  );
+}
+
+function readStoredAdminDrafts() {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(ADMIN_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (parsed.ownerId && store.userId && parsed.ownerId !== store.userId) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredAdminDrafts() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const existing = readStoredAdminDrafts();
+    const persistedSingle = editingTrackId
+      ? existing?.singleDraft || null
+      : isNonEmptySingleDraft(singleDraft)
+      ? singleDraft
+      : null;
+    const hasBatchData = Boolean(
+      (batchInputText || '').trim() ||
+      (Array.isArray(batchItems) && batchItems.length > 0)
+    );
+    const payload = {
+      ownerId: store.userId || existing?.ownerId || '',
+      importMode: ['single', 'batch', 'csv'].includes(importMode) ? importMode : 'single',
+      singleDraft: persistedSingle,
+      batch: hasBatchData
+        ? {
+            contentType: batchContentType === 'sfx' ? 'sfx' : 'music',
+            title: batchTitle || '',
+            inputText: batchInputText || '',
+            items: ensureBatchUids(batchItems)
+          }
+        : null
+    };
+    if (!payload.singleDraft && !payload.batch && payload.importMode === 'single') {
+      localStorage.removeItem(ADMIN_DRAFT_STORAGE_KEY);
+    } else {
+      localStorage.setItem(ADMIN_DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function hydrateAdminDraftsOnce() {
+  if (draftsHydrated) return;
+  draftsHydrated = true;
+  const saved = readStoredAdminDrafts();
+  if (!saved) return;
+  if (['single', 'batch', 'csv'].includes(saved.importMode)) {
+    importMode = saved.importMode;
+  }
+  if (saved.singleDraft && !editingTrackId && !isNonEmptySingleDraft(singleDraft)) {
+    singleDraft = saved.singleDraft;
+  }
+  if (saved.batch && typeof saved.batch === 'object') {
+    if (!batchInputText && saved.batch.inputText) {
+      batchInputText = String(saved.batch.inputText);
+    }
+    if (!batchItems.length && Array.isArray(saved.batch.items) && saved.batch.items.length) {
+      batchItems = ensureBatchUids(saved.batch.items);
+      batchTitle = String(saved.batch.title || `${batchItems.length} Links`);
+      batchContentType = saved.batch.contentType === 'sfx' ? 'sfx' : 'music';
+    }
+  }
+}
+
+export function flushCuratorDraftsNow() {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+  }
+  if (typeof document === 'undefined' || store.state.currentRoute !== 'admin') return;
+  if (!editingTrackId && importMode === 'single' && document.getElementById('curate-track-form')) {
+    singleDraft = snapshotSingleForm();
+  } else if (importMode === 'batch') {
+    const inp = document.getElementById('batch-input');
+    if (inp) batchInputText = inp.value;
+    if (document.querySelector('.album-batch-row')) {
+      syncBatchRowsFromDom();
+    }
+  }
+  writeStoredAdminDrafts();
+}
+
+function scheduleDraftAutosave() {
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    draftSaveTimer = null;
+    flushCuratorDraftsNow();
+  }, 300);
+}
+
+function buildBatchTrackPayload(item, isSfxBatch) {
+  return isSfxBatch
+    ? {
+        contentType: 'sfx',
+        sfxCategory: item.sfxCategory || SFX_CATEGORIES[0],
+        title: item.title,
+        artist: (item.artist || '').trim(),
+        source: item.source || 'Spotify',
+        language: '',
+        duration: item.duration || '0:12',
+        url: item.url,
+        spotifyUrl: item.spotifyUrl || '',
+        soundcloudUrl: item.soundcloudUrl || '',
+        youtubeUrl: item.youtubeUrl || '',
+        events: [],
+        feels: [],
+        genre: '',
+        culture: '',
+        pace: '',
+        vocalType: '',
+        era: '',
+        videoTypes: [],
+        notes: (item.notes || '').trim(),
+        catalogStyle: 'both',
+        customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},
+        hiddenTags: Array.isArray(item.hiddenTags) ? item.hiddenTags : [],
+        trending: true
+      }
+    : {
+        contentType: 'music',
+        sfxCategory: '',
+        title: item.title,
+        artist: (item.artist || 'Unknown Artist').trim(),
+        source: item.source || 'Spotify',
+        language: item.language || 'Hindi',
+        duration: item.duration || '3:30',
+        url: item.url,
+        spotifyUrl: item.spotifyUrl || '',
+        soundcloudUrl: item.soundcloudUrl || '',
+        youtubeUrl: item.youtubeUrl || '',
+        events: item.events?.length ? item.events.filter(Boolean) : [item.event || 'Pre-Wedding'],
+        feels: item.feels?.length ? item.feels.filter(Boolean) : [item.feel || 'Romantic'],
+        genre: item.genre || 'Bollywood',
+        culture: '',
+        pace: item.pace || 'Mid-Tempo',
+        vocalType: item.vocalType || 'Vocals',
+        era: normalizeEraValue(item.era || ''),
+        videoTypes: [],
+        notes: (item.notes || '').trim(),
+        catalogStyle: ['western', 'south_asian', 'both'].includes(item.catalogStyle) ? item.catalogStyle : 'both',
+        customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},
+        hiddenTags: Array.isArray(item.hiddenTags) ? item.hiddenTags : [],
+        trending: true
+      };
+}
+
+function bindAdminTrackRowButtons() {
+  document.querySelectorAll('.edit-track-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      flushCuratorDraftsNow();
+      editingTrackId = btn.dataset.trackId;
+      singleDraft = null;
+      importMode = 'single';
+      store.notify();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  });
+
+  document.querySelectorAll('.remove-track-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (editingTrackId === btn.dataset.trackId) {
+        editingTrackId = null;
+        singleDraft = readStoredAdminDrafts()?.singleDraft || null;
+      }
+      store.removeTrack(btn.dataset.trackId);
+    });
+  });
+}
+
+export function refreshAdminTracksInPlace() {
+  const allTracks = store.state.tracks;
+  const tabBtn = document.querySelector('[data-admin-tab="tracks"]');
+  if (tabBtn) {
+    tabBtn.textContent = `Tracks (${allTracks.length})`;
+  }
+  const filteredCount = getFilteredAdminTracks(allTracks).length;
+  const heading = document.getElementById('admin-tracks-heading');
+  if (heading) {
+    heading.textContent = `Manage & Edit Catalogue Tracks (${filteredCount}${adminTrackQuery.trim() ? ` of ${allTracks.length}` : ''})`;
+  }
+  const listEl = document.getElementById('admin-tracks-list');
+  if (listEl) {
+    listEl.innerHTML = renderAdminTrackRowsHtml(allTracks);
+    bindAdminTrackRowButtons();
+  }
+}
 
 function buildDraftPreviewTrack(raw = {}, previewId) {
   const isSfx = raw.contentType === 'sfx';
@@ -115,6 +347,8 @@ export function renderAdminPage() {
     `;
   }
 
+  hydrateAdminDraftsOnce();
+
   const isAdmin = store.isWedHubAdmin();
   const editTrack = editingTrackId ? tracks.find((t) => t.id === editingTrackId) : null;
   const editPrebuilt =
@@ -159,6 +393,7 @@ export function renderAdminPage() {
 
 function renderAlbumLinksBatchTable(tax) {
   if (batchItems.length === 0) return '';
+  batchItems = ensureBatchUids(batchItems);
   const isSfxBatch = batchContentType === 'sfx';
   const activeType = isSfxBatch ? 'sfx' : 'music';
   const visibleSections = store.getFilterSections(activeType, { visibleOnly: true });
@@ -167,6 +402,8 @@ function renderAlbumLinksBatchTable(tax) {
   const langSec = secByKey.get('language');
   const sourceOpts = sourceSec?.options?.length ? sourceSec.options : tax.sources || [];
   const langOpts = langSec?.options?.length ? langSec.options : tax.languages || [];
+  const selectedCount = batchItems.filter((it) => it.selected !== false).length;
+  const allSelected = selectedCount === batchItems.length;
 
   const renderSelectOpts = (opts, isSel, emptyLabel = '', includeBlank = false) => {
     if (!opts.length) return `<option value="">${emptyLabel || 'Optional'}</option>`;
@@ -182,8 +419,11 @@ function renderAlbumLinksBatchTable(tax) {
   return `
     <div style="border-top:1px solid var(--line-soft);padding-top:14px;margin-top:12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">${escapeHtml(batchTitle)} (${batchItems.length} tracks)</strong>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <strong style="font-size:13.5px;">${escapeHtml(batchTitle || 'Drafts')} (${batchItems.length} ${batchItems.length === 1 ? 'track' : 'tracks'})</strong>
+          <button type="button" class="btn-pill-outline btn-sm" id="toggle-select-all-batch-btn" style="padding:3px 9px;font-size:11.5px;">
+            ${allSelected ? 'Deselect All' : 'Select All'}
+          </button>
           <div class="segmented-tabs" role="tablist" aria-label="Bulk import content type">
             <button type="button" class="segmented-tab ${!isSfxBatch ? 'is-active' : ''}" data-batch-type="music">Music</button>
             <button type="button" class="segmented-tab ${isSfxBatch ? 'is-active' : ''}" data-batch-type="sfx">SFX</button>
@@ -192,7 +432,7 @@ function renderAlbumLinksBatchTable(tax) {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn-pill-outline btn-sm" id="fetch-all-batch-btn">Fetch All Metadata</button>
           <button type="button" class="btn-pill-outline btn-sm" id="clear-batch-btn">Clear</button>
-          <button type="button" class="btn-pill-dark btn-sm" id="publish-batch-btn">Publish Selected ${isSfxBatch ? 'SFX' : 'Tracks'}</button>
+          <button type="button" class="btn-pill-dark btn-sm" id="publish-batch-btn">Publish Selected (${selectedCount})</button>
         </div>
       </div>
       <div class="album-batch-list">
@@ -321,22 +561,33 @@ function renderAlbumLinksBatchTable(tax) {
               `);
             }
 
-            const previewId = `__preview_batch_${idx}`;
+            const previewId = `__preview_batch_${item._draftUid}`;
             const isPreviewActive = store.state.nowPlayingTrackId === previewId;
             const isPreviewPlaying = isPreviewActive && !store.state.nowPlayingPaused;
+            const isPublishingThis = publishingBatchUid === item._draftUid;
 
             return `
-              <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
-                <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-                  <input type="checkbox" class="batch-check" data-idx="${idx}" ${item.selected !== false ? 'checked' : ''} />
-                  <button type="button" class="play-circle-btn album-preview-play-btn" data-action="preview-batch-track" data-idx="${idx}" title="${isPreviewPlaying ? 'Pause preview' : 'Preview in Now Playing'}" aria-pressed="${isPreviewPlaying ? 'true' : 'false'}">
-                    ${isPreviewPlaying ? icons.pause : icons.play}
+              <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(item._draftUid)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
+                <div class="album-batch-card-header">
+                  <div class="album-batch-card-meta">
+                    <input type="checkbox" class="batch-check" data-idx="${idx}" ${item.selected !== false ? 'checked' : ''} />
+                    <button type="button" class="play-circle-btn album-preview-play-btn" data-action="preview-batch-track" data-idx="${idx}" title="${isPreviewPlaying ? 'Pause preview' : 'Preview in Now Playing'}" aria-pressed="${isPreviewPlaying ? 'true' : 'false'}">
+                      ${isPreviewPlaying ? icons.pause : icons.play}
+                    </button>
+                    <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
+                    <span class="mini-tag">${escapeHtml(item.source || 'Spotify')}</span>
+                    ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : item.genre ? `<span class="mini-tag">${escapeHtml(item.genre)}</span>` : ''}
+                    <span class="mini-tag album-preview-status" style="display:${isPreviewActive ? 'inline-flex' : 'none'};">${isPreviewPlaying ? 'Playing' : 'Paused'}</span>
+                  </div>
+                  <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
+                    ${isPublishingThis ? 'Publishing...' : 'Publish'}
                   </button>
-                  <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
-                  <span class="mini-tag">${escapeHtml(item.source || 'Spotify')}</span>
-                  ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : item.genre ? `<span class="mini-tag">${escapeHtml(item.genre)}</span>` : ''}
-                  <span class="mini-tag album-preview-status" style="display:${isPreviewActive ? 'inline-flex' : 'none'};">${isPreviewPlaying ? 'Playing' : 'Paused'}</span>
                 </div>
+                ${
+                  item.publishError
+                    ? `<div class="album-card-error" role="alert">${escapeHtml(item.publishError)}</div>`
+                    : ''
+                }
 
                 <div class="grid-2" style="margin-top:0;">
                   <div class="field-group">
@@ -410,8 +661,8 @@ function renderAlbumLinksBatchTable(tax) {
 }
 
 function renderBatchTable(tax) {
-  if (batchItems.length === 0) return '';
-  const isSfxBatch = batchContentType === 'sfx';
+  if (csvItems.length === 0) return '';
+  const isSfxBatch = csvContentType === 'sfx';
   const batchSections = store.getFilterSections(isSfxBatch ? 'sfx' : 'music');
   const getOpts = (key, fallback = []) => {
     const found = batchSections.find((s) => s.key === key);
@@ -425,7 +676,7 @@ function renderBatchTable(tax) {
     <div style="border-top:1px solid var(--line-soft);padding-top:14px;margin-top:12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">${escapeHtml(batchTitle)} (${batchItems.length} tracks)</strong>
+          <strong style="font-size:13.5px;">${escapeHtml(csvTitle)} (${csvItems.length} tracks)</strong>
           <div class="segmented-tabs" role="tablist" aria-label="Bulk import content type">
             <button type="button" class="segmented-tab ${!isSfxBatch ? 'is-active' : ''}" data-batch-type="music">Music</button>
             <button type="button" class="segmented-tab ${isSfxBatch ? 'is-active' : ''}" data-batch-type="sfx">SFX</button>
@@ -438,7 +689,7 @@ function renderBatchTable(tax) {
         </div>
       </div>
       <div style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow-y:auto;">
-        ${batchItems
+        ${csvItems
           .map(
             (item, idx) => `
           <div class="batch-row" data-batch-idx="${idx}" style="padding:12px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
@@ -713,6 +964,11 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
                   </button>`
                 : ''
             }
+            ${
+              !editTrack && allowPreview && isNonEmptySingleDraft(draft)
+                ? `<button type="button" class="btn-pill-outline btn-sm" id="clear-single-draft-btn">Clear</button>`
+                : ''
+            }
             <button type="button" class="btn-pill-dark btn-sm" id="fetch-link-btn">Fetch Details</button>
           </div>
 
@@ -831,7 +1087,7 @@ function renderTracksTab(editTrack, tracks, tax) {
           <div style="margin-bottom:8px;">
             <label class="field-label">Album Link or Multiple Track Links (one per line)</label>
             <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
-              <textarea class="field-textarea" id="batch-input" rows="3" placeholder="Paste an album link or paste multiple Spotify/SoundCloud/YouTube song URLs (one per line)..."></textarea>
+              <textarea class="field-textarea" id="batch-input" rows="3" placeholder="Paste an album link or paste multiple Spotify/SoundCloud/YouTube song URLs (one per line)...">${escapeHtml(batchInputText)}</textarea>
               <button type="button" class="btn-pill-dark btn-sm" id="fetch-batch-btn">Fetch All Tracks</button>
             </div>
           </div>
@@ -1216,16 +1472,16 @@ function renderTeamTab(curatorTeam, isAdmin) {
 function syncBatchRowsFromDom() {
   document.querySelectorAll('.batch-row').forEach((row) => {
     const idx = Number(row.dataset.batchIdx);
-    const prev = batchItems[idx];
-    if (!prev) return;
     const isRichAlbumRow = row.classList.contains('album-batch-row');
+    const prev = isRichAlbumRow ? batchItems[idx] : csvItems[idx];
+    if (!prev) return;
     const hiddenTagsVal = (row.querySelector('.b-hidden-tags')?.value || '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
 
     if (!isRichAlbumRow) {
-      batchItems[idx] = {
+      csvItems[idx] = {
         ...prev,
         selected: Boolean(row.querySelector('.batch-check')?.checked),
         title: row.querySelector('.b-title')?.value.trim() || '',
@@ -1408,10 +1664,13 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
         : `Detected ${meta.source} link — fill any remaining fields.`
     );
   }
+  if (!editingTrackId && store.state.currentRoute === 'admin') {
+    writeStoredAdminDrafts();
+  }
   store.notify();
 }
 
-function bindSingleTrackFormEvents({ onPublished = null } = {}) {
+function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } = {}) {
   document.querySelectorAll('[data-cur-type]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextType = btn.dataset.curType === 'sfx' ? 'sfx' : 'music';
@@ -1421,9 +1680,29 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
         contentType: nextType,
         sfxCategory: base.sfxCategory || SFX_CATEGORIES[0]
       };
+      if (persistDraft && !editingTrackId) writeStoredAdminDrafts();
       store.notify();
     });
   });
+
+  if (persistDraft && !editingTrackId) {
+    const onSingleDraftChange = () => scheduleDraftAutosave();
+    document.getElementById('fetch-link-input')?.addEventListener('input', onSingleDraftChange);
+    document.getElementById('fetch-link-input')?.addEventListener('change', onSingleDraftChange);
+    document.getElementById('curate-track-form')?.addEventListener('input', onSingleDraftChange);
+    document.getElementById('curate-track-form')?.addEventListener('change', onSingleDraftChange);
+
+    document.getElementById('clear-single-draft-btn')?.addEventListener('click', () => {
+      singleDraft = null;
+      const fetchEl = document.getElementById('fetch-link-input');
+      if (fetchEl) fetchEl.value = '';
+      if (store.state.nowPlayingTrackId === '__preview_single') {
+        store.closeNowPlaying();
+      }
+      writeStoredAdminDrafts();
+      store.notify();
+    });
+  }
 
   const getSinglePreviewCandidate = () => {
     const val = (id) => document.getElementById(id)?.value.trim() || '';
@@ -1563,7 +1842,7 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
           return;
         }
         editingTrackId = null;
-        singleDraft = null;
+        singleDraft = readStoredAdminDrafts()?.singleDraft || null;
         store.notify();
         return;
       }
@@ -1581,6 +1860,9 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
       singleDraft = null;
       const fetchInput = document.getElementById('fetch-link-input');
       if (fetchInput) fetchInput.value = '';
+      if (persistDraft) {
+        writeStoredAdminDrafts();
+      }
       store.toast(`Published "${payload.title}" to catalogue.`);
       if (typeof onPublished === 'function') {
         onPublished(payload);
@@ -1699,16 +1981,17 @@ export function bindQuickAddEvents({ url = '', title = '' } = {}) {
 
 export function bindAdminEvents() {
   document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
-    btn.addEventListener('click', () => store.setAdminTab(btn.dataset.adminTab));
+    btn.addEventListener('click', () => {
+      flushCuratorDraftsNow();
+      store.setAdminTab(btn.dataset.adminTab);
+    });
   });
 
   document.querySelectorAll('[data-imp-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      flushCuratorDraftsNow();
       importMode = btn.dataset.impMode;
-      batchContentType = 'music';
-      batchItems = [];
-      batchTitle = '';
-      singleDraft = null;
+      writeStoredAdminDrafts();
       if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_')) {
         store.closeNowPlaying();
       }
@@ -1716,7 +1999,54 @@ export function bindAdminEvents() {
     });
   });
 
-  bindSingleTrackFormEvents();
+  bindSingleTrackFormEvents({ persistDraft: true });
+
+  document.getElementById('batch-input')?.addEventListener('input', (e) => {
+    batchInputText = e.target.value;
+    scheduleDraftAutosave();
+  });
+
+  const refreshBatchHeaderSelectionCounts = () => {
+    const selectedCount = batchItems.filter((it) => it.selected !== false).length;
+    const pubBtn = document.getElementById('publish-batch-btn');
+    if (pubBtn) pubBtn.textContent = `Publish Selected (${selectedCount})`;
+    const toggleAllBtn = document.getElementById('toggle-select-all-batch-btn');
+    if (toggleAllBtn) {
+      toggleAllBtn.textContent = selectedCount === batchItems.length ? 'Deselect All' : 'Select All';
+    }
+  };
+
+  document.getElementById('toggle-select-all-batch-btn')?.addEventListener('click', () => {
+    if (!batchItems.length) return;
+    syncBatchRowsFromDom();
+    const selectedCount = batchItems.filter((it) => it.selected !== false).length;
+    const nextChecked = selectedCount !== batchItems.length;
+    batchItems = batchItems.map((it) => ({ ...it, selected: nextChecked }));
+    document.querySelectorAll('.album-batch-row .batch-check').forEach((chk) => {
+      chk.checked = nextChecked;
+    });
+    refreshBatchHeaderSelectionCounts();
+    writeStoredAdminDrafts();
+  });
+
+  document.querySelectorAll('.album-batch-row').forEach((row) => {
+    const idx = Number(row.dataset.batchIdx);
+    const onRowEdit = (e) => {
+      if (batchItems[idx]?.publishError) {
+        batchItems[idx].publishError = '';
+        row.querySelector('.album-card-error')?.remove();
+      }
+      if (e.target?.classList?.contains('batch-check') && batchItems[idx]) {
+        batchItems[idx].selected = Boolean(e.target.checked);
+        refreshBatchHeaderSelectionCounts();
+        writeStoredAdminDrafts();
+        return;
+      }
+      scheduleDraftAutosave();
+    };
+    row.addEventListener('input', onRowEdit);
+    row.addEventListener('change', onRowEdit);
+  });
 
   document.querySelectorAll('[data-action="preview-batch-track"]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1729,7 +2059,7 @@ export function bindAdminEvents() {
           ...item,
           contentType: batchContentType === 'sfx' ? 'sfx' : 'music'
         },
-        `__preview_batch_${idx}`
+        `__preview_batch_${item._draftUid || idx}`
       );
       if (!previewTrack) {
         store.toast('Paste a SoundCloud, YouTube, or Spotify URL on this card to preview.');
@@ -1739,10 +2069,76 @@ export function bindAdminEvents() {
     });
   });
 
+  document.querySelectorAll('[data-action="publish-single-batch-track"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (publishingBatchUid || btn.disabled) return;
+      syncBatchRowsFromDom();
+      const idx = Number(btn.dataset.idx);
+      const item = batchItems[idx];
+      if (!item) return;
+
+      if (!item.title || !item.url) {
+        batchItems[idx] = {
+          ...item,
+          publishError: 'Title and Primary URL are required to publish.'
+        };
+        writeStoredAdminDrafts();
+        store.toast('Fill Title and Primary URL before publishing.');
+        store.notify();
+        return;
+      }
+
+      const isSfxBatch = batchContentType === 'sfx';
+      const uid = item._draftUid || makeDraftUid();
+      publishingBatchUid = uid;
+      btn.disabled = true;
+      btn.textContent = 'Publishing...';
+
+      let res = null;
+      try {
+        res = await store.curateNewTrack(buildBatchTrackPayload(item, isSfxBatch));
+      } finally {
+        publishingBatchUid = '';
+        if (btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = 'Publish';
+        }
+      }
+
+      if (res?.error) {
+        batchItems[idx] = { ...batchItems[idx], publishError: res.error };
+        writeStoredAdminDrafts();
+        store.toast(res.error);
+        store.notify();
+        return;
+      }
+
+      if (store.state.nowPlayingTrackId === `__preview_batch_${uid}`) {
+        store.closeNowPlaying();
+      }
+      const publishedTitle = item.title;
+      batchItems.splice(idx, 1);
+      if (batchItems.length === 0) {
+        batchTitle = '';
+        batchInputText = '';
+        batchContentType = 'music';
+      }
+      writeStoredAdminDrafts();
+      store.toast(`Published: ${publishedTitle}`);
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('[data-batch-type]').forEach((btn) => {
     btn.addEventListener('click', () => {
       syncBatchRowsFromDom();
-      batchContentType = btn.dataset.batchType === 'sfx' ? 'sfx' : 'music';
+      const nextType = btn.dataset.batchType === 'sfx' ? 'sfx' : 'music';
+      if (importMode === 'csv') {
+        csvContentType = nextType;
+      } else {
+        batchContentType = nextType;
+        writeStoredAdminDrafts();
+      }
       store.notify();
     });
   });
@@ -1775,8 +2171,8 @@ export function bindAdminEvents() {
     const reader = new FileReader();
     reader.onload = () => {
       const parsed = parseCsvTracks(String(reader.result || ''));
-      batchTitle = file.name;
-      batchItems = parsed;
+      csvTitle = file.name;
+      csvItems = parsed;
       store.toast(
         parsed.length > 0
           ? `Loaded ${parsed.length} track(s) from CSV.`
@@ -1788,7 +2184,8 @@ export function bindAdminEvents() {
   });
 
   document.getElementById('fetch-batch-btn')?.addEventListener('click', async () => {
-    const raw = document.getElementById('batch-input')?.value.trim();
+    const raw = document.getElementById('batch-input')?.value.trim() || '';
+    batchInputText = raw;
     if (!raw) {
       store.toast('Paste an album URL or song links first.');
       return;
@@ -1796,27 +2193,39 @@ export function bindAdminEvents() {
     store.toast('Fetching tracks...');
     const res = await fetchBatchFromInput(raw);
     batchTitle = res.collectionTitle;
-    batchItems = res.items;
+    batchItems = ensureBatchUids(res.items);
     if (batchItems.length === 0) {
       store.toast(res.error || 'Could not extract tracks from that URL automatically. Try pasting individual links (one per line) or uploading a CSV.');
     } else {
       store.toast(`Loaded ${batchItems.length} track(s) for review.`);
     }
+    writeStoredAdminDrafts();
     store.notify();
   });
 
   document.getElementById('clear-batch-btn')?.addEventListener('click', () => {
+    if (importMode === 'csv') {
+      csvItems = [];
+      csvTitle = '';
+      csvContentType = 'music';
+      store.notify();
+      return;
+    }
     batchItems = [];
     batchTitle = '';
+    batchInputText = '';
+    batchContentType = 'music';
     if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_batch_')) {
       store.closeNowPlaying();
     }
+    writeStoredAdminDrafts();
     store.notify();
   });
 
   document.getElementById('fetch-all-batch-btn')?.addEventListener('click', async () => {
     syncBatchRowsFromDom();
-    const fetchable = batchItems.filter((item) => item.url);
+    const targetList = importMode === 'csv' ? csvItems : batchItems;
+    const fetchable = targetList.filter((item) => item.url);
     if (fetchable.length === 0) {
       store.toast('Add at least one track URL in the table first.');
       return;
@@ -1826,8 +2235,8 @@ export function bindAdminEvents() {
     const newGenres = [];
     const prefetchedYt = await fetchYouTubeBatchMetadata(fetchable.map((item) => item.url));
 
-    for (let i = 0; i < batchItems.length; i++) {
-      const item = batchItems[i];
+    for (let i = 0; i < targetList.length; i++) {
+      const item = targetList[i];
       if (!item.url) continue;
       const meta = await fetchTrackMetadata(item.url, prefetchedYt);
       if (meta.title || meta.artist || meta.duration || meta.genre || meta.era || meta.hiddenTags?.length) fetched++;
@@ -1849,8 +2258,9 @@ export function bindAdminEvents() {
       const preserveManualEra =
         item._eraTouched || Boolean(item.era && !existingEraMatchesPrevAuto);
 
-      batchItems[i] = {
+      targetList[i] = {
         ...item,
+        publishError: '',
         title: meta.title || item.title,
         artist: meta.artist || item.artist,
         duration: meta.duration ?? item.duration ?? '',
@@ -1877,6 +2287,7 @@ export function bindAdminEvents() {
       }
     }
 
+    if (importMode !== 'csv') writeStoredAdminDrafts();
     store.toast(`Fetched metadata for ${fetched} of ${fetchable.length} track(s).`);
     store.notify();
   });
@@ -1885,147 +2296,94 @@ export function bindAdminEvents() {
     const batchBtn = document.getElementById('publish-batch-btn');
     if (batchBtn?.disabled) return;
     syncBatchRowsFromDom();
+
+    const isCsv = importMode === 'csv';
+    const currentList = isCsv ? csvItems : batchItems;
+    const isSfxBatch = (isCsv ? csvContentType : batchContentType) === 'sfx';
+    const selectedCount = currentList.filter((it) => it.selected !== false).length;
+
+    if (selectedCount === 0) {
+      store.toast('Select at least one track to publish.');
+      return;
+    }
+
     let added = 0;
-    let skippedDupes = 0;
+    let failed = 0;
     let lastError = '';
     const remaining = [];
     if (batchBtn) batchBtn.disabled = true;
 
     try {
-      for (const item of batchItems) {
+      for (const item of currentList) {
         if (item.selected === false) {
-          remaining.push(item);
+          remaining.push({ ...item, publishError: '' });
           continue;
         }
         if (!item.title || !item.url) {
-          remaining.push(item);
+          failed++;
+          lastError = 'Title and Primary URL are required to publish.';
+          remaining.push({ ...item, publishError: lastError });
           continue;
         }
 
-        const isSfxBatch = batchContentType === 'sfx';
-        const batchPayload = isSfxBatch
-          ? {
-              contentType: 'sfx',
-              sfxCategory: item.sfxCategory || SFX_CATEGORIES[0],
-              title: item.title,
-              artist: (item.artist || '').trim(),
-              source: item.source || 'Spotify',
-              language: '',
-              duration: item.duration || '0:12',
-              url: item.url,
-              spotifyUrl: item.spotifyUrl || '',
-              soundcloudUrl: item.soundcloudUrl || '',
-              youtubeUrl: item.youtubeUrl || '',
-              events: [],
-              feels: [],
-              genre: '',
-              culture: '',
-              pace: '',
-              vocalType: '',
-              era: '',
-              videoTypes: [],
-              notes: (item.notes || '').trim(),
-              catalogStyle: 'both',
-              customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},
-              hiddenTags: Array.isArray(item.hiddenTags) ? item.hiddenTags : [],
-              trending: true
-            }
-          : {
-              contentType: 'music',
-              sfxCategory: '',
-              title: item.title,
-              artist: (item.artist || 'Unknown Artist').trim(),
-              source: item.source || 'Spotify',
-              language: item.language || 'Hindi',
-              duration: item.duration || '3:30',
-              url: item.url,
-              spotifyUrl: item.spotifyUrl || '',
-              soundcloudUrl: item.soundcloudUrl || '',
-              youtubeUrl: item.youtubeUrl || '',
-              events: item.events?.length ? item.events.filter(Boolean) : [item.event || 'Pre-Wedding'],
-              feels: item.feels?.length ? item.feels.filter(Boolean) : [item.feel || 'Romantic'],
-              genre: item.genre || 'Bollywood',
-              culture: '',
-              pace: item.pace || 'Mid-Tempo',
-              vocalType: item.vocalType || 'Vocals',
-              era: normalizeEraValue(item.era || ''),
-              videoTypes: [],
-              notes: (item.notes || '').trim(),
-              catalogStyle: ['western', 'south_asian', 'both'].includes(item.catalogStyle) ? item.catalogStyle : 'both',
-              customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},
-              hiddenTags: Array.isArray(item.hiddenTags) ? item.hiddenTags : [],
-              trending: true
-            };
-        const res = await store.curateNewTrack(batchPayload);
+        const res = await store.curateNewTrack(buildBatchTrackPayload(item, isSfxBatch));
         if (res?.error) {
-          skippedDupes++;
+          failed++;
           lastError = res.error;
-          remaining.push(item);
+          remaining.push({ ...item, publishError: res.error });
         } else {
           added++;
+          if (!isCsv && store.state.nowPlayingTrackId === `__preview_batch_${item._draftUid}`) {
+            store.closeNowPlaying();
+          }
         }
       }
     } finally {
       if (batchBtn && batchBtn.isConnected) batchBtn.disabled = false;
     }
 
-    if (added > 0 && skippedDupes === 0) {
-      store.toast(`Published ${added} ${batchContentType === 'sfx' ? 'SFX' : 'track(s)'} to catalogue.`);
-      batchItems = [];
-      batchTitle = '';
-      batchContentType = 'music';
+    if (isCsv) {
+      if (added > 0 && failed === 0 && remaining.length === 0) {
+        store.toast(`Published ${added} ${isSfxBatch ? 'SFX' : 'track(s)'} to catalogue.`);
+        csvItems = [];
+        csvTitle = '';
+        csvContentType = 'music';
+      } else {
+        csvItems = remaining;
+        if (added > 0) {
+          store.toast(`Published ${added} track(s). ${remaining.length} remaining.`);
+        } else {
+          store.toast(lastError || 'Could not publish selected tracks.');
+        }
+      }
       store.notify();
-    } else if (added > 0 && skippedDupes > 0) {
-      store.toast(`Published ${added} track(s). Skipped ${skippedDupes} duplicate(s).`);
-      batchItems = remaining;
-      store.notify();
-    } else if (skippedDupes > 0) {
-      store.toast(lastError || `Skipped ${skippedDupes} duplicate track(s).`);
-    } else {
-      store.toast('Select at least one track with a title and URL (run Fetch All Metadata first).');
+      return;
     }
+
+    batchItems = remaining;
+    if (batchItems.length === 0) {
+      batchTitle = '';
+      batchInputText = '';
+      batchContentType = 'music';
+      store.toast(`Published ${added} ${isSfxBatch ? 'SFX' : 'track(s)'} to catalogue.`);
+    } else {
+      if (added > 0 && failed === 0) {
+        store.toast(`Published ${added} ${isSfxBatch ? 'SFX' : 'track(s)'}. ${batchItems.length} draft(s) remaining.`);
+      } else if (added > 0 && failed > 0) {
+        store.toast(`Published ${added} track(s). ${failed} failed — see card details.`);
+      } else {
+        store.toast(lastError || `Could not publish selected track(s).`);
+      }
+    }
+    writeStoredAdminDrafts();
+    store.notify();
   });
 
-  const bindAdminTrackRowButtons = () => {
-    document.querySelectorAll('.edit-track-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        editingTrackId = btn.dataset.trackId;
-        singleDraft = null;
-        importMode = 'single';
-        store.notify();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      });
-    });
-
-    document.querySelectorAll('.remove-track-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (editingTrackId === btn.dataset.trackId) {
-          editingTrackId = null;
-          singleDraft = null;
-        }
-        store.removeTrack(btn.dataset.trackId);
-      });
-    });
-  };
   bindAdminTrackRowButtons();
-
-  const refreshAdminTracksList = () => {
-    const allTracks = store.state.tracks;
-    const filteredCount = getFilteredAdminTracks(allTracks).length;
-    const heading = document.getElementById('admin-tracks-heading');
-    if (heading) {
-      heading.textContent = `Manage & Edit Catalogue Tracks (${filteredCount}${adminTrackQuery.trim() ? ` of ${allTracks.length}` : ''})`;
-    }
-    const listEl = document.getElementById('admin-tracks-list');
-    if (listEl) {
-      listEl.innerHTML = renderAdminTrackRowsHtml(allTracks);
-      bindAdminTrackRowButtons();
-    }
-  };
 
   document.getElementById('admin-track-search')?.addEventListener('input', (e) => {
     adminTrackQuery = e.target.value;
-    refreshAdminTracksList();
+    refreshAdminTracksInPlace();
     const clearBtn = document.getElementById('clear-admin-track-search');
     if (!adminTrackQuery && clearBtn) clearBtn.remove();
     else if (adminTrackQuery && !clearBtn) {
@@ -2044,7 +2402,7 @@ export function bindAdminEvents() {
             inp.focus();
           }
           btn.remove();
-          refreshAdminTracksList();
+          refreshAdminTracksInPlace();
         });
         wrap.appendChild(btn);
       }
@@ -2059,12 +2417,12 @@ export function bindAdminEvents() {
       inp.focus();
     }
     e.currentTarget.remove();
-    refreshAdminTracksList();
+    refreshAdminTracksInPlace();
   });
 
   document.getElementById('cancel-edit-track')?.addEventListener('click', () => {
     editingTrackId = null;
-    singleDraft = null;
+    singleDraft = readStoredAdminDrafts()?.singleDraft || null;
     store.notify();
   });
 

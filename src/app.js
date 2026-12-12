@@ -9,7 +9,15 @@ import {
 } from './components/modals.js';
 import { bindNowPlayingEvents, cleanupNowPlayingEmbeds, renderNowPlayingPanelHtml, syncNowPlayingPauseState } from './components/nowPlayingPanel.js';
 import { escapeHtml } from './components/trackRow.js';
-import { bindAdminEvents, bindQuickAddEvents, renderAdminPage, renderQuickAddPage, syncDraftPreviewButtons } from './pages/admin.js';
+import {
+  bindAdminEvents,
+  bindQuickAddEvents,
+  flushCuratorDraftsNow,
+  refreshAdminTracksInPlace,
+  renderAdminPage,
+  renderQuickAddPage,
+  syncDraftPreviewButtons
+} from './pages/admin.js';
 import {
   bindCouplePortalManagerEvents,
   bindCoupleViewEvents,
@@ -380,6 +388,9 @@ function bindSidebarEvents() {
   });
   document.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (store.state.currentRoute === 'admin' && !quickAddState.active) {
+        flushCuratorDraftsNow();
+      }
       profileMenuOpen = false;
       mobileSidebarOpen = false;
       syncMobileDrawerClasses();
@@ -681,6 +692,12 @@ function render(state, meta = {}) {
     syncMobileDrawerClasses();
   }
 
+  if (meta.backgroundSync && currentRoute === 'admin' && pageSlot?.innerHTML) {
+    renderTopbarOnly();
+    refreshAdminTracksInPlace();
+    return;
+  }
+
   if ((!meta.playerChanged && !meta.playStateToggled) || !pageSlot.innerHTML) {
     renderTopbarOnly();
     if (pageSlot) {
@@ -773,6 +790,8 @@ window.addEventListener('popstate', () => {
 window.addEventListener('focus', () => {
   if (store.state.currentRoute === 'couple-view') {
     store.refreshActiveCouplePortal();
+  } else if (store.state.currentRoute === 'admin' || quickAddState.active) {
+    return;
   } else if (store.userId) {
     store.scheduleRealtimeSync({ tracks: true, portals: true, clients: true, config: true });
   }
@@ -786,10 +805,24 @@ window.addEventListener('resize', () => {
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && store.state.currentRoute === 'couple-view') {
+  if (document.hidden) {
+    if (store.state.currentRoute === 'admin' && !quickAddState.active) {
+      flushCuratorDraftsNow();
+    }
+    return;
+  }
+  if (store.state.currentRoute === 'couple-view') {
     store.refreshActiveCouplePortal();
-  } else if (!document.hidden && store.userId) {
+  } else if (store.state.currentRoute === 'admin' || quickAddState.active) {
+    return;
+  } else if (store.userId) {
     store.scheduleRealtimeSync({ tracks: true, portals: true, clients: true, config: true });
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  if (store.state.currentRoute === 'admin' && !quickAddState.active) {
+    flushCuratorDraftsNow();
   }
 });
 
