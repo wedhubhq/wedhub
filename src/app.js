@@ -9,7 +9,7 @@ import {
 } from './components/modals.js';
 import { bindNowPlayingEvents, cleanupNowPlayingEmbeds, renderNowPlayingPanelHtml, syncNowPlayingPauseState } from './components/nowPlayingPanel.js';
 import { escapeHtml } from './components/trackRow.js';
-import { bindAdminEvents, bindQuickAddEvents, renderAdminPage, renderQuickAddPage } from './pages/admin.js';
+import { bindAdminEvents, bindQuickAddEvents, renderAdminPage, renderQuickAddPage, syncDraftPreviewButtons } from './pages/admin.js';
 import {
   bindCouplePortalManagerEvents,
   bindCoupleViewEvents,
@@ -414,9 +414,15 @@ function syncNowPlayingSlot(forceReload = false) {
   const slot = document.getElementById('now-playing-slot');
   if (!slot) return;
 
-  const { nowPlayingTrackId, nowPlayingPlatform, nowPlayingQueuePlaylistId, likedTrackIds } = store.state;
+  const {
+    nowPlayingTrackId,
+    nowPlayingPreviewTrack,
+    nowPlayingPlatform,
+    nowPlayingQueuePlaylistId,
+    likedTrackIds
+  } = store.state;
   const nextKey = nowPlayingTrackId
-    ? `${nowPlayingTrackId}__${nowPlayingPlatform}__${nowPlayingQueuePlaylistId || ''}`
+    ? `${nowPlayingTrackId}__${nowPlayingPlatform}__${nowPlayingQueuePlaylistId || ''}__${nowPlayingPreviewTrack?.url || ''}`
     : '';
   slot.classList.toggle('has-queue', Boolean(nowPlayingQueuePlaylistId));
 
@@ -702,6 +708,7 @@ function render(state, meta = {}) {
         qBtn.title = isActivelyPlaying ? 'Pause' : 'Play';
       }
     });
+    syncDraftPreviewButtons();
   }
 
   if (meta.playStateToggled) {

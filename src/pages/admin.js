@@ -30,6 +30,78 @@ let quickAddBootUrl = '';
 let quickAddFetching = false;
 let quickAddPublished = null;
 
+function buildDraftPreviewTrack(raw = {}, previewId) {
+  const isSfx = raw.contentType === 'sfx';
+  const candidateUrls = [raw.url, raw.spotifyUrl, raw.soundcloudUrl, raw.youtubeUrl, raw.fetchInputUrl]
+    .map((u) => String(u || '').trim())
+    .filter(Boolean);
+  const primaryUrl = candidateUrls[0] || '';
+  if (!primaryUrl) return null;
+
+  const isYtUrl = (u) => /(?:youtube\.com|youtu\.be)/i.test(u);
+  const isSpUrl = (u) => /open\.spotify\.com/i.test(u);
+  const isScUrl = (u) => /soundcloud\.com/i.test(u);
+
+  const youtubeUrl = String(raw.youtubeUrl || '').trim() || candidateUrls.find(isYtUrl) || '';
+  const spotifyUrl = String(raw.spotifyUrl || '').trim() || candidateUrls.find(isSpUrl) || '';
+  const soundcloudUrl = String(raw.soundcloudUrl || '').trim() || candidateUrls.find(isScUrl) || '';
+
+  let source = raw.source || '';
+  if (isYtUrl(primaryUrl)) source = 'YouTube';
+  else if (isSpUrl(primaryUrl)) source = 'Spotify';
+  else if (isScUrl(primaryUrl)) source = 'SoundCloud';
+  else if (!source) source = 'YouTube';
+
+  return {
+    id: previewId,
+    isPreview: true,
+    contentType: isSfx ? 'sfx' : 'music',
+    sfxCategory: isSfx ? raw.sfxCategory || SFX_CATEGORIES[0] : '',
+    title: String(raw.title || '').trim() || (isSfx ? 'Draft SFX Preview' : 'Draft Track Preview'),
+    artist: String(raw.artist || '').trim() || (isSfx ? 'SFX Draft' : 'Draft Preview'),
+    source,
+    duration: String(raw.duration || '').trim(),
+    language: isSfx ? '' : String(raw.language || '').trim(),
+    genre: isSfx ? '' : String(raw.genre || '').trim(),
+    pace: isSfx ? '' : String(raw.pace || '').trim(),
+    notes: String(raw.notes || '').trim(),
+    url: primaryUrl,
+    spotifyUrl,
+    soundcloudUrl,
+    youtubeUrl
+  };
+}
+
+export function syncDraftPreviewButtons() {
+  const { nowPlayingTrackId, nowPlayingPaused } = store.state;
+  document.querySelectorAll('.album-batch-row[data-preview-id]').forEach((row) => {
+    const isRow = row.dataset.previewId === nowPlayingTrackId;
+    const isActivelyPlaying = isRow && !nowPlayingPaused;
+    row.classList.toggle('is-playing', isRow);
+    const playBtn = row.querySelector('[data-action="preview-batch-track"]');
+    if (playBtn) {
+      playBtn.innerHTML = isActivelyPlaying ? icons.pause : icons.play;
+      playBtn.title = isActivelyPlaying ? 'Pause preview' : 'Preview in Now Playing';
+      playBtn.setAttribute('aria-pressed', isActivelyPlaying ? 'true' : 'false');
+    }
+    const statusTag = row.querySelector('.album-preview-status');
+    if (statusTag) {
+      statusTag.style.display = isRow ? 'inline-flex' : 'none';
+      statusTag.textContent = isActivelyPlaying ? 'Playing' : 'Paused';
+    }
+  });
+
+  const singleBtn = document.getElementById('preview-single-btn');
+  if (singleBtn) {
+    const isSingleActive = nowPlayingTrackId === '__preview_single';
+    const isSinglePlaying = isSingleActive && !nowPlayingPaused;
+    singleBtn.classList.toggle('is-playing', isSinglePlaying);
+    singleBtn.innerHTML = `${isSinglePlaying ? icons.pause : icons.play} <span>${isSinglePlaying ? 'Pause' : 'Preview'}</span>`;
+    singleBtn.title = isSinglePlaying ? 'Pause preview' : 'Preview track in Now Playing';
+    singleBtn.setAttribute('aria-pressed', isSinglePlaying ? 'true' : 'false');
+  }
+}
+
 export function renderAdminPage() {
   const { tracks, prebuiltPlaylists, taxonomies, curatorTeam, adminTab } = store.state;
   if (!store.isCurator()) {
@@ -251,13 +323,21 @@ function renderAlbumLinksBatchTable(tax) {
               `);
             }
 
+            const previewId = `__preview_batch_${idx}`;
+            const isPreviewActive = store.state.nowPlayingTrackId === previewId;
+            const isPreviewPlaying = isPreviewActive && !store.state.nowPlayingPaused;
+
             return `
-              <div class="batch-row album-batch-row" data-batch-idx="${idx}" style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
-                <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
+              <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
                   <input type="checkbox" class="batch-check" data-idx="${idx}" ${item.selected !== false ? 'checked' : ''} />
+                  <button type="button" class="play-circle-btn album-preview-play-btn" data-action="preview-batch-track" data-idx="${idx}" title="${isPreviewPlaying ? 'Pause preview' : 'Preview in Now Playing'}" aria-pressed="${isPreviewPlaying ? 'true' : 'false'}">
+                    ${isPreviewPlaying ? icons.pause : icons.play}
+                  </button>
                   <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
                   <span class="mini-tag">${escapeHtml(item.source || 'Spotify')}</span>
                   ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : item.genre ? `<span class="mini-tag">${escapeHtml(item.genre)}</span>` : ''}
+                  <span class="mini-tag album-preview-status" style="display:${isPreviewActive ? 'inline-flex' : 'none'};">${isPreviewPlaying ? 'Playing' : 'Paused'}</span>
                 </div>
 
                 <div class="grid-2" style="margin-top:0;">
@@ -477,7 +557,7 @@ function renderAdminTrackRowsHtml(tracks) {
   `;
 }
 
-function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSingle = false }) {
+function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSingle = false, allowPreview = true }) {
   const activeType = isSfxSingle ? 'sfx' : 'music';
   const visibleSections = store.getFilterSections(activeType, { visibleOnly: true });
   const secByKey = new Map(visibleSections.map((s) => [s.key, s]));
@@ -619,6 +699,12 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
     `);
   }
 
+  const hasAnySingleUrl = Boolean(
+    String(draft.fetchInputUrl || draft.url || draft.spotifyUrl || draft.soundcloudUrl || draft.youtubeUrl || '').trim()
+  );
+  const isSinglePreviewActive = allowPreview && store.state.nowPlayingTrackId === '__preview_single';
+  const isSinglePreviewPlaying = isSinglePreviewActive && !store.state.nowPlayingPaused;
+
   return `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
             <div style="font-size:12px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:0.05em;">Content Type</div>
@@ -628,8 +714,15 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;margin-bottom:14px;padding:10px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
-            <input class="field-input" id="fetch-link-input" type="url" placeholder="Paste SoundCloud, YouTube, or Spotify link..." value="${escapeHtml(draft.fetchInputUrl || draft.url || '')}" />
+          <div style="display:flex;gap:8px;margin-bottom:14px;padding:10px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);flex-wrap:wrap;align-items:center;">
+            <input class="field-input" id="fetch-link-input" type="url" placeholder="Paste SoundCloud, YouTube, or Spotify link..." value="${escapeHtml(draft.fetchInputUrl || draft.url || '')}" style="flex:1;min-width:120px;" />
+            ${
+              allowPreview
+                ? `<button type="button" class="btn-pill-outline btn-sm ${isSinglePreviewPlaying ? 'is-playing' : ''}" id="preview-single-btn" title="${isSinglePreviewPlaying ? 'Pause preview' : 'Preview track in Now Playing'}" aria-pressed="${isSinglePreviewPlaying ? 'true' : 'false'}" style="display:${hasAnySingleUrl ? 'inline-flex' : 'none'};align-items:center;gap:5px;">
+                    ${isSinglePreviewPlaying ? icons.pause : icons.play} <span>${isSinglePreviewPlaying ? 'Pause' : 'Preview'}</span>
+                  </button>`
+                : ''
+            }
             <button type="button" class="btn-pill-dark btn-sm" id="fetch-link-btn">Fetch Details</button>
           </div>
 
@@ -1320,6 +1413,40 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
     });
   });
 
+  const getSinglePreviewCandidate = () => {
+    const val = (id) => document.getElementById(id)?.value.trim() || '';
+    return (
+      val('cur-url') ||
+      val('cur-spotify') ||
+      val('cur-soundcloud') ||
+      val('cur-youtube') ||
+      val('fetch-link-input')
+    );
+  };
+
+  const syncSinglePreviewVisibility = () => {
+    const btn = document.getElementById('preview-single-btn');
+    if (!btn) return;
+    btn.style.display = getSinglePreviewCandidate() ? 'inline-flex' : 'none';
+  };
+
+  ['fetch-link-input', 'cur-url', 'cur-spotify', 'cur-soundcloud', 'cur-youtube'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', syncSinglePreviewVisibility);
+    el.addEventListener('change', syncSinglePreviewVisibility);
+  });
+
+  document.getElementById('preview-single-btn')?.addEventListener('click', () => {
+    const snap = snapshotSingleForm();
+    const previewTrack = buildDraftPreviewTrack(snap, '__preview_single');
+    if (!previewTrack) {
+      store.toast('Paste a SoundCloud, YouTube, or Spotify link first.');
+      return;
+    }
+    store.togglePreviewTrack(previewTrack);
+  });
+
   document.getElementById('fetch-link-btn')?.addEventListener('click', async () => {
     const url = document.getElementById('fetch-link-input')?.value.trim();
     await fetchAndApplySingleTrackMeta(url);
@@ -1499,7 +1626,7 @@ export function renderQuickAddPage({ url = '', title = '' } = {}) {
         </div>
         <button type="button" class="btn-pill-outline btn-sm" id="quick-add-cancel-btn">Close</button>
       </div>
-      ${renderSingleTrackFormHtml({ draft, tax: taxonomies, editTrack: null, isSfxSingle })}
+      ${renderSingleTrackFormHtml({ draft, tax: taxonomies, editTrack: null, isSfxSingle, allowPreview: false })}
     </div>
   `;
 }
@@ -1568,11 +1695,35 @@ export function bindAdminEvents() {
       batchItems = [];
       batchTitle = '';
       singleDraft = null;
+      if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_')) {
+        store.closeNowPlaying();
+      }
       store.notify();
     });
   });
 
   bindSingleTrackFormEvents();
+
+  document.querySelectorAll('[data-action="preview-batch-track"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncBatchRowsFromDom();
+      const idx = Number(btn.dataset.idx);
+      const item = batchItems[idx];
+      if (!item) return;
+      const previewTrack = buildDraftPreviewTrack(
+        {
+          ...item,
+          contentType: batchContentType === 'sfx' ? 'sfx' : 'music'
+        },
+        `__preview_batch_${idx}`
+      );
+      if (!previewTrack) {
+        store.toast('Paste a SoundCloud, YouTube, or Spotify URL on this card to preview.');
+        return;
+      }
+      store.togglePreviewTrack(previewTrack);
+    });
+  });
 
   document.querySelectorAll('[data-batch-type]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1637,6 +1788,9 @@ export function bindAdminEvents() {
   document.getElementById('clear-batch-btn')?.addEventListener('click', () => {
     batchItems = [];
     batchTitle = '';
+    if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_batch_')) {
+      store.closeNowPlaying();
+    }
     store.notify();
   });
 

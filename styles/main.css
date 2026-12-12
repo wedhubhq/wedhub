@@ -2267,6 +2267,11 @@ a {
   padding-right: 2px;
 }
 
+.workspace-stage #curate-track-form .field-group,
+.album-batch-row .field-group {
+  min-width: 0;
+}
+
 .album-batch-row .field-group {
   margin-bottom: 0;
 }
@@ -2287,4 +2292,46 @@ a {
 .album-batch-row .grid-3 {
   gap: 8px;
   margin-top: 8px;
+}
+
+.album-batch-row.is-playing {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: #14161b !important;
+  box-shadow: 0 4px 14px rgba(20, 22, 27, 0.12);
+}
+
+.album-preview-play-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.album-batch-row.is-playing .album-preview-play-btn {
+  background: #14161b;
+  color: #ffffff;
+  border-color: #14161b;
+}
+
+.album-preview-status {
+  background: #14161b;
+  color: #ffffff;
+}
+
+#preview-single-btn.is-playing {
+  background: #14161b;
+  color: #ffffff;
+  border-color: #14161b;
+}
+
+.np-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(20, 22, 27, 0.08);
+  color: #14161b;
+  border: 1px solid rgba(20, 22, 27, 0.16);
 }

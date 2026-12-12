@@ -168,6 +168,7 @@ function defaultState() {
     showAllPrebuilt: false,
     showAllEvents: false,
     nowPlayingTrackId: null,
+    nowPlayingPreviewTrack: null,
     nowPlayingPlatform: 'auto',
     nowPlayingQueuePlaylistId: null,
     nowPlayingPaused: true,
@@ -874,6 +875,7 @@ class WedHubStore {
       const parsed = JSON.parse(raw);
       const restoredRoute = parsed.currentRoute === 'couple-view' ? 'landing' : parsed.currentRoute;
       const mergedTax = { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) };
+      const isStalePreview = String(parsed.nowPlayingTrackId || '').startsWith('__preview_');
       return {
         ...defaultState(),
         ...parsed,
@@ -888,7 +890,9 @@ class WedHubStore {
         taxonomies: mergedTax,
         filterSections: normalizeFilterSections(parsed.filterSections || [], mergedTax),
         filters: { ...emptyFilters(), ...(parsed.filters || {}) },
-        nowPlayingPaused: Boolean(parsed.nowPlayingTrackId)
+        nowPlayingTrackId: isStalePreview ? null : parsed.nowPlayingTrackId || null,
+        nowPlayingPreviewTrack: null,
+        nowPlayingPaused: isStalePreview ? true : Boolean(parsed.nowPlayingTrackId)
       };
     } catch {
       return defaultState();
@@ -897,12 +901,24 @@ class WedHubStore {
 
   save() {
     try {
+      const isPreviewActive =
+        Boolean(this.state.nowPlayingPreviewTrack) ||
+        String(this.state.nowPlayingTrackId || '').startsWith('__preview_');
       const stateToPersist = {
         ...this.state,
         couplePortals: [],
         unlockedCoupleSlugs: [],
         couplePortalLoading: false,
         couplePortalNotFoundSlug: '',
+        nowPlayingPreviewTrack: null,
+        ...(isPreviewActive
+          ? {
+              nowPlayingTrackId: null,
+              nowPlayingPlatform: 'auto',
+              nowPlayingQueuePlaylistId: null,
+              nowPlayingPaused: true
+            }
+          : {}),
         tracks: this.state.isAuthenticated ? this.state.tracks : []
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
@@ -1047,6 +1063,9 @@ class WedHubStore {
 
   openNowPlaying(trackId, platform = 'auto', opts = {}) {
     this._hasStartedPlayback = true;
+    if (!String(trackId || '').startsWith('__preview_')) {
+      this.state.nowPlayingPreviewTrack = null;
+    }
     this.state.nowPlayingTrackId = trackId;
     this.state.nowPlayingPlatform = platform;
     this.state.nowPlayingQueuePlaylistId = opts.handcraftedPlaylistId || null;
@@ -1056,6 +1075,9 @@ class WedHubStore {
 
   togglePlayPauseTrack(trackId, opts = {}) {
     this._hasStartedPlayback = true;
+    if (!String(trackId || '').startsWith('__preview_')) {
+      this.state.nowPlayingPreviewTrack = null;
+    }
     if (this.state.nowPlayingTrackId !== trackId) {
       this.openNowPlaying(trackId, 'auto', opts);
       return;
@@ -1067,6 +1089,33 @@ class WedHubStore {
     this.notify({ playStateToggled: true });
   }
 
+  togglePreviewTrack(draftTrack) {
+    if (!draftTrack || !draftTrack.id) return;
+    this._hasStartedPlayback = true;
+    const prev = this.state.nowPlayingPreviewTrack;
+    const isSameTrack = this.state.nowPlayingTrackId === draftTrack.id && prev;
+    const sameMediaUrls =
+      Boolean(isSameTrack) &&
+      (prev.url || '') === (draftTrack.url || '') &&
+      (prev.spotifyUrl || '') === (draftTrack.spotifyUrl || '') &&
+      (prev.soundcloudUrl || '') === (draftTrack.soundcloudUrl || '') &&
+      (prev.youtubeUrl || '') === (draftTrack.youtubeUrl || '');
+
+    this.state.nowPlayingPreviewTrack = { ...draftTrack, isPreview: true };
+
+    if (isSameTrack && sameMediaUrls) {
+      this.state.nowPlayingPaused = !this.state.nowPlayingPaused;
+      this.notify({ playStateToggled: true });
+      return;
+    }
+
+    this.state.nowPlayingTrackId = draftTrack.id;
+    this.state.nowPlayingPlatform = 'auto';
+    this.state.nowPlayingQueuePlaylistId = null;
+    this.state.nowPlayingPaused = false;
+    this.notify({ playerChanged: true });
+  }
+
   setNowPlayingPaused(paused, { fromEmbed = false } = {}) {
     const nextPaused = Boolean(paused);
     if (!this.state.nowPlayingTrackId || this.state.nowPlayingPaused === nextPaused) return;
@@ -1076,6 +1125,7 @@ class WedHubStore {
 
   closeNowPlaying() {
     this.state.nowPlayingTrackId = null;
+    this.state.nowPlayingPreviewTrack = null;
     this.state.nowPlayingQueuePlaylistId = null;
     this.state.nowPlayingPaused = false;
     this.notify({ playerChanged: true });
