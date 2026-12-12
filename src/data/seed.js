@@ -259,23 +259,21 @@ export const DEFAULT_TAXONOMIES = {
   cultures: ['Universal', 'Hindu', 'Sikh / Punjabi', 'Maharashtrian', 'South Indian', 'Sufi / Nikah', 'Western / Christian'],
   videoTypes: ['Teaser / Trailer', 'Highlight Film', 'Same-Day Edit', 'Reel / Vertical', 'Full Documentary'],
   paces: ['Slow / Ballad', 'Mid-Tempo', 'Fast / High-Energy', 'Build-Up / Drop'],
-  eras: ['2020s', '2010s', '2000s', 'Retro / Classic'],
+  eras: ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'],
   vocalTypes: ['Vocals', 'Pure Instrumental', 'Unplugged / Lo-Fi', 'Mashup / Remix'],
   lengthBuckets: ['Under 3:00', '3:00 - 3:45', '3:45 - 4:15', '4:15+']
 };
 
 export const DEFAULT_FILTER_SECTIONS = [
-  { key: 'event', label: 'Event', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 1, options: DEFAULT_TAXONOMIES.events.map((e) => e.id) },
+  { key: 'event', label: 'Suggested Event', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 1, options: DEFAULT_TAXONOMIES.events.map((e) => e.id) },
   { key: 'feel', label: 'Feel / Mood', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 2, options: [...DEFAULT_TAXONOMIES.feels] },
   { key: 'genre', label: 'Genre', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 3, options: [...DEFAULT_TAXONOMIES.genres] },
-  { key: 'culture', label: 'Cultural / Religion', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 4, options: [...DEFAULT_TAXONOMIES.cultures] },
-  { key: 'language', label: 'Language', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 5, options: [...DEFAULT_TAXONOMIES.languages] },
-  { key: 'videoType', label: 'Video Type', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 6, options: [...DEFAULT_TAXONOMIES.videoTypes] },
-  { key: 'pace', label: 'Pace / Tempo', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 7, options: [...DEFAULT_TAXONOMIES.paces] },
-  { key: 'era', label: 'Year', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 8, options: [...DEFAULT_TAXONOMIES.eras] },
-  { key: 'vocalType', label: 'Vocal / Instrumental', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 9, options: [...DEFAULT_TAXONOMIES.vocalTypes] },
-  { key: 'lengthBucket', label: 'Track Length', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 10, options: [...DEFAULT_TAXONOMIES.lengthBuckets] },
-  { key: 'source', label: 'Platform', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 11, options: [...DEFAULT_TAXONOMIES.sources] },
+  { key: 'language', label: 'Language', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 4, options: [...DEFAULT_TAXONOMIES.languages] },
+  { key: 'pace', label: 'Pace / Tempo', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 5, options: [...DEFAULT_TAXONOMIES.paces] },
+  { key: 'era', label: 'Era', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 6, options: [...DEFAULT_TAXONOMIES.eras] },
+  { key: 'vocalType', label: 'Vocal / Instrumental', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 7, options: [...DEFAULT_TAXONOMIES.vocalTypes] },
+  { key: 'lengthBucket', label: 'Track Length', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 8, options: [...DEFAULT_TAXONOMIES.lengthBuckets] },
+  { key: 'source', label: 'Platform', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 9, options: [...DEFAULT_TAXONOMIES.sources] },
   { key: 'sfxCategory', label: 'SFX Category', contentType: 'sfx', isVisible: true, isBuiltin: true, sortOrder: 1, options: [...SFX_CATEGORIES] },
   { key: 'source', label: 'Platform', contentType: 'sfx', isVisible: true, isBuiltin: true, sortOrder: 2, options: [...DEFAULT_TAXONOMIES.sources] }
 ];

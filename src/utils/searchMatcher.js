@@ -1,0 +1,175 @@
+export const ERA_BUCKETS = ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'];
+
+export const SEARCH_STOP_WORDS = new Set([
+  'song',
+  'songs',
+  'music',
+  'track',
+  'tracks',
+  'audio',
+  'for',
+  'the',
+  'a',
+  'in',
+  'of',
+  'wedding'
+]);
+
+const OLD_ERA_SYNONYMS = [
+  'old',
+  'retro',
+  'vintage',
+  'classic',
+  'purane',
+  'purana',
+  'classic retro',
+  '90s 2000s',
+  '90s',
+  '2000s',
+  '80s',
+  '70s'
+];
+
+const MODERN_ERA_SYNONYMS = ['new', 'latest', 'recent', 'fresh', 'modern', '2020s'];
+
+const TOKEN_SYNONYM_MAP = {
+  old: OLD_ERA_SYNONYMS,
+  retro: OLD_ERA_SYNONYMS,
+  vintage: OLD_ERA_SYNONYMS,
+  classic: OLD_ERA_SYNONYMS,
+  purane: OLD_ERA_SYNONYMS,
+  purana: OLD_ERA_SYNONYMS,
+  new: MODERN_ERA_SYNONYMS,
+  latest: MODERN_ERA_SYNONYMS,
+  recent: MODERN_ERA_SYNONYMS,
+  fresh: MODERN_ERA_SYNONYMS
+};
+
+export function yearToEraBucket(year) {
+  const y = Number(String(year || '').trim().slice(0, 4));
+  if (!y || Number.isNaN(y) || y < 1920 || y > new Date().getFullYear() + 2) return '';
+  if (y < 1990) return 'Classic / Retro';
+  if (y <= 2009) return '90s & 2000s';
+  if (y <= 2019) return '2010s';
+  return 'Modern';
+}
+
+export function normalizeEraValue(raw = '') {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  if (ERA_BUCKETS.includes(clean)) return clean;
+
+  const lower = clean.toLowerCase();
+  if (lower.includes('classic') || lower.includes('retro') || /\b(?:50s|60s|70s|80s)\b/.test(lower)) {
+    return 'Classic / Retro';
+  }
+  if (lower.includes('90s') || lower.includes('2000s') || lower.includes('1990s') || lower.includes('00s')) {
+    return '90s & 2000s';
+  }
+  if (lower.includes('2010s')) {
+    return '2010s';
+  }
+  if (lower.includes('modern') || lower.includes('2020s')) {
+    return 'Modern';
+  }
+  if (/^\d{4}$/.test(lower)) {
+    return yearToEraBucket(lower);
+  }
+  return clean;
+}
+
+export function normalizeSearchText(str = '') {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[/\\|_,.;:()[\]{}"'`~!@#$%^*+=?<>–—-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function parseSearchQuery(rawQuery = '') {
+  const normalized = normalizeSearchText(rawQuery);
+  if (!normalized) return { normalized: '', tokenGroups: [] };
+  const rawTokens = normalized.split(' ').filter(Boolean);
+  const meaningful = rawTokens.filter((tok) => !SEARCH_STOP_WORDS.has(tok));
+  const tokens = meaningful.length > 0 ? meaningful : rawTokens;
+  const tokenGroups = tokens.map((tok) => {
+    const syns = TOKEN_SYNONYM_MAP[tok];
+    return syns ? Array.from(new Set([tok, ...syns])) : [tok];
+  });
+  return { normalized, tokenGroups };
+}
+
+function focusSearchTerms(catalogStyle = 'both') {
+  const style = String(catalogStyle || '').toLowerCase();
+  if (style === 'western') return 'western';
+  if (style === 'south_asian') return 'south asian indian';
+  return 'both western south asian';
+}
+
+function flattenCustomFilterValues(customFilters) {
+  if (!customFilters || typeof customFilters !== 'object') return '';
+  const parts = [];
+  for (const val of Object.values(customFilters)) {
+    if (Array.isArray(val)) {
+      parts.push(val.join(' '));
+    } else if (val !== null && val !== undefined) {
+      parts.push(String(val));
+    }
+  }
+  return parts.join(' ');
+}
+
+export function buildTrackSearchHaystack(track, { titleArtistOnly = false } = {}) {
+  if (!track) return '';
+  if (titleArtistOnly) {
+    return normalizeSearchText(
+      track.contentType === 'sfx' ? track.title || '' : `${track.title || ''} ${track.artist || ''}`
+    );
+  }
+
+  const hidden = Array.isArray(track.hiddenTags) ? track.hiddenTags.join(' ') : track.hiddenTags || '';
+  const events = Array.isArray(track.events) ? track.events.join(' ') : track.event || '';
+  const feels = Array.isArray(track.feels) ? track.feels.join(' ') : track.feel || '';
+  const normalizedEra = normalizeEraValue(track.era || '');
+  const customVals = flattenCustomFilterValues(track.customFilters);
+
+  const combined = [
+    track.title || '',
+    track.artist || '',
+    track.language || '',
+    track.era || '',
+    normalizedEra,
+    feels,
+    track.genre || '',
+    track.pace || '',
+    events,
+    focusSearchTerms(track.catalogStyle),
+    track.notes || '',
+    hidden,
+    track.sfxCategory || '',
+    track.vocalType || '',
+    track.source || '',
+    customVals
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return normalizeSearchText(combined);
+}
+
+export function matchesTrackSearch(track, parsedOrRawQuery, { titleArtistOnly = false } = {}) {
+  const parsed =
+    parsedOrRawQuery && typeof parsedOrRawQuery === 'object' && Array.isArray(parsedOrRawQuery.tokenGroups)
+      ? parsedOrRawQuery
+      : parseSearchQuery(parsedOrRawQuery || '');
+
+  if (!parsed.tokenGroups.length) return true;
+  const haystack = buildTrackSearchHaystack(track, { titleArtistOnly });
+  if (!haystack) return false;
+
+  return parsed.tokenGroups.every((candidates) =>
+    candidates.some((cand) => haystack.includes(cand))
+  );
+}

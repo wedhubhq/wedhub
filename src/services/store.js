@@ -15,6 +15,7 @@ import {
   SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
+import { normalizeEraValue } from '../utils/searchMatcher.js';
 import { isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
   BUILTIN_TAX_KEY_MAP,
@@ -139,8 +140,6 @@ export function emptyFilters() {
     source: '',
     era: '',
     genre: '',
-    culture: '',
-    videoType: '',
     pace: '',
     vocalType: '',
     lengthBucket: '',
@@ -2969,9 +2968,6 @@ class WedHubStore {
     const isSfx = trackData.contentType === 'sfx';
     const cleanEvents = (Array.isArray(trackData.events) ? trackData.events : []).filter(Boolean);
     const cleanFeels = (Array.isArray(trackData.feels) ? trackData.feels : []).filter(Boolean);
-    const cleanVideoTypes = (
-      Array.isArray(trackData.videoTypes) ? trackData.videoTypes : [trackData.videoType]
-    ).filter(Boolean);
     const track = {
       id: genUuid(),
       title: normalizedObj.title,
@@ -2979,10 +2975,10 @@ class WedHubStore {
       duration: (trackData.duration || (isSfx ? '0:12' : '3:30')).trim(),
       lengthBucket: trackData.lengthBucket || '3:00 - 3:45',
       year: Number(trackData.year) || 2026,
-      era: String(trackData.era || '2020s').trim() || '2020s',
+      era: isSfx ? '' : normalizeEraValue(trackData.era || ''),
       genre: isSfx ? '' : trackData.genre || 'Bollywood',
-      culture: isSfx ? '' : trackData.culture || 'Universal',
-      videoTypes: isSfx ? [] : cleanVideoTypes.length ? cleanVideoTypes : ['Highlight Film'],
+      culture: '',
+      videoTypes: [],
       pace: isSfx ? '' : trackData.pace || 'Mid-Tempo',
       vocalType: isSfx ? '' : trackData.vocalType || 'Vocals',
       source: trackData.source || 'Spotify',

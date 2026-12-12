@@ -14,10 +14,56 @@ const ALLOWED_HOSTS = new Set([
   'youtube.com',
   'www.youtube.com',
   'm.youtube.com',
+  'music.youtube.com',
   'youtu.be',
   'open.spotify.com',
   'soundcloud.com',
   'on.soundcloud.com'
+]);
+
+const SPAM_YT_TAGS = new Set([
+  'official',
+  'official video',
+  'official music video',
+  'official audio',
+  'official lyric video',
+  'official lyrical video',
+  'music video',
+  'video song',
+  'lyrical',
+  'lyric video',
+  'lyrics',
+  'full song',
+  'full video',
+  'full audio',
+  'new song',
+  '4k',
+  'hd',
+  'uhd',
+  '1080p',
+  '720p',
+  '4k video',
+  'subscribe',
+  'whatsapp status',
+  'status',
+  'status video',
+  'shorts',
+  'youtube shorts',
+  'ytshorts',
+  't-series',
+  'tseries',
+  't series',
+  'sony music',
+  'sony music india',
+  'zee music',
+  'zee music company',
+  'yrf',
+  'tips official',
+  'saregama',
+  'saregamapa',
+  'shemaroo',
+  'speed records',
+  'vevo'
 ]);
 
 function formatDurationMs(ms: number): string | null {
@@ -39,11 +85,103 @@ function parseIsoDuration(iso: string): string | null {
 
 function eraFromYear(yearStr?: string): string {
   const y = Number(String(yearStr || '').slice(0, 4));
-  if (!y) return '2020s';
-  if (y >= 2020) return '2020s';
-  if (y >= 2010) return '2010s';
-  if (y >= 2000) return '2000s';
-  return 'Retro / Classic';
+  if (!y || Number.isNaN(y) || y < 1920 || y > new Date().getFullYear() + 2) return '';
+  if (y < 1990) return 'Classic / Retro';
+  if (y <= 2009) return '90s & 2000s';
+  if (y <= 2019) return '2010s';
+  return 'Modern';
+}
+
+function cleanYouTubeTags(rawTags: unknown, title = '', artist = ''): string[] {
+  if (!Array.isArray(rawTags) || rawTags.length === 0) return [];
+  const titleArtistWords = new Set(
+    `${title} ${artist}`
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/gi, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2)
+  );
+
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+
+  for (const raw of rawTags) {
+    const tag = String(raw || '')
+      .replace(/^#+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!tag || tag.length < 2 || tag.length > 40) continue;
+    const lower = tag.toLowerCase();
+    if (SPAM_YT_TAGS.has(lower)) continue;
+    if (/^\d{1,3}$/.test(lower)) continue;
+
+    const words = lower
+      .replace(/[^a-z0-9\s]/gi, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+    if (!words.length) continue;
+    const hasNovelWord = words.some((w) => !titleArtistWords.has(w) && !SPAM_YT_TAGS.has(w));
+    if (!hasNovelWord) continue;
+
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    cleaned.push(tag);
+    if (cleaned.length >= 18) break;
+  }
+
+  return cleaned;
+}
+
+function detectYouTubeEra(title = '', description = '', tags: string[] = []): string {
+  const desc = String(description || '');
+  const releasePatterns = [
+    /Released\s+on\s*:\s*(\d{4})(?:-\d{2}-\d{2})?/i,
+    /(?:℗|©|\(p\)|\(c\))\s*(\d{4})/i,
+    /(?:released(?:\s+in|\s+on)?|copyright)\s*[:\-]?\s*(\d{4})/i
+  ];
+  for (const re of releasePatterns) {
+    const m = desc.match(re);
+    if (m?.[1]) {
+      const bucket = eraFromYear(m[1]);
+      if (bucket) return bucket;
+    }
+  }
+
+  const cueText = `${title} ${(tags || []).join(' ')}`.toLowerCase();
+  if (/\b(?:50s|60s|70s|80s|retro|classic|vintage|old|purane|golden\s+era)\b/i.test(cueText)) {
+    return 'Classic / Retro';
+  }
+  if (/\b(?:90s|2000s|00s|nineties)\b/i.test(cueText)) {
+    return '90s & 2000s';
+  }
+  if (/\b(?:2010s|10s)\b/i.test(cueText)) {
+    return '2010s';
+  }
+  return '';
+}
+
+function mapYouTubeVideoItem(v: any) {
+  const snippet = v?.snippet || {};
+  const title = snippet.title || null;
+  const artist = (snippet.channelTitle || '').replace(/ - Topic$/i, '') || null;
+  const hiddenTags = cleanYouTubeTags(snippet.tags, title || '', artist || '');
+  const era = detectYouTubeEra(title || '', snippet.description || '', Array.isArray(snippet.tags) ? snippet.tags : []);
+  const vid = v?.id || '';
+  const canonicalUrl = vid ? `https://www.youtube.com/watch?v=${vid}` : '';
+  return {
+    videoId: vid,
+    kind: 'single',
+    source: 'YouTube',
+    url: canonicalUrl,
+    youtubeUrl: canonicalUrl,
+    title,
+    artist,
+    duration: parseIsoDuration(v?.contentDetails?.duration || ''),
+    thumbnailUrl: snippet.thumbnails?.high?.url || snippet.thumbnails?.medium?.url || null,
+    era,
+    hiddenTags,
+    genre: ''
+  };
 }
 
 function mapGenre(raw = ''): string {
@@ -81,7 +219,9 @@ function extractYouTubeId(url: string): string | null {
     if (u.hostname === 'youtu.be') return u.pathname.split('/').filter(Boolean)[0] || null;
     if (u.searchParams.get('v')) return u.searchParams.get('v');
     const parts = u.pathname.split('/').filter(Boolean);
-    if (parts[0] === 'shorts' || parts[0] === 'embed') return parts[1] || null;
+    if (parts[0] === 'shorts' || parts[0] === 'embed' || parts[0] === 'live' || parts[0] === 'v') {
+      return parts[1] || null;
+    }
   } catch {
     return null;
   }
@@ -114,7 +254,54 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { url } = await req.json();
+    const reqBody = await req.json();
+    const { url, urls } = reqBody || {};
+
+    // 0. YOUTUBE BATCH LOOKUP (batches up to 50 video IDs per videos.list request)
+    if (Array.isArray(urls) && urls.length > 0) {
+      const ytKey = Deno.env.get('YOUTUBE_API_KEY');
+      const uniqueIds: string[] = [];
+      const seenIds = new Set<string>();
+      for (const rawLink of urls) {
+        if (typeof rawLink !== 'string') continue;
+        try {
+          const u = new URL(rawLink.trim());
+          const host = u.hostname.toLowerCase();
+          if (!ALLOWED_HOSTS.has(host) || (!host.includes('youtube.com') && host !== 'youtu.be')) continue;
+          const vid = extractYouTubeId(u.toString());
+          if (vid && !seenIds.has(vid)) {
+            seenIds.add(vid);
+            uniqueIds.push(vid);
+          }
+        } catch {
+          // Ignore malformed entry
+        }
+      }
+
+      const byVideoId: Record<string, any> = {};
+      if (ytKey && uniqueIds.length > 0) {
+        for (let offset = 0; offset < uniqueIds.length; offset += 50) {
+          const chunk = uniqueIds.slice(offset, offset + 50);
+          const vRes = await fetch(
+            `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encodeURIComponent(chunk.join(','))}&key=${encodeURIComponent(ytKey)}`
+          );
+          if (vRes.ok) {
+            const vData = await vRes.json();
+            for (const v of vData.items || []) {
+              if (v?.id) {
+                byVideoId[v.id] = mapYouTubeVideoItem(v);
+              }
+            }
+          }
+        }
+      }
+
+      return new Response(
+        JSON.stringify({ kind: 'youtube_batch', byVideoId }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
     if (!url || typeof url !== 'string') {
       return new Response(JSON.stringify({ error: 'Missing url' }), {
         status: 400,
@@ -264,7 +451,8 @@ Deno.serve(async (req) => {
             artist: null,
             duration: null,
             thumbnailUrl: oe.thumbnail_url || null,
-            era: '2020s',
+            era: '',
+            hiddenTags: [],
             genre: ''
           }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -285,28 +473,35 @@ Deno.serve(async (req) => {
         if (plRes.ok) {
           const plData = await plRes.json();
           const ids = (plData.items || []).map((it: any) => it.snippet?.resourceId?.videoId).filter(Boolean);
-          const durMap: Record<string, string | null> = {};
-          if (ids.length > 0) {
+          const videoMap: Record<string, any> = {};
+          for (let offset = 0; offset < ids.length; offset += 50) {
+            const chunk = ids.slice(offset, offset + 50);
             const vRes = await fetch(
-              `https://www.googleapis.com/youtube/v3/videos?part=contentDetails&id=${ids.join(',')}&key=${encodeURIComponent(ytKey)}`
+              `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encodeURIComponent(chunk.join(','))}&key=${encodeURIComponent(ytKey)}`
             );
             if (vRes.ok) {
               const vData = await vRes.json();
               for (const v of vData.items || []) {
-                durMap[v.id] = parseIsoDuration(v.contentDetails?.duration || '');
+                if (v?.id) videoMap[v.id] = mapYouTubeVideoItem(v);
               }
             }
           }
           const items = (plData.items || []).map((it: any) => {
             const vid = it.snippet?.resourceId?.videoId;
+            const rich = vid ? videoMap[vid] : null;
+            const fallbackUrl = vid ? `https://www.youtube.com/watch?v=${vid}` : parsed.toString();
             return {
-              title: it.snippet?.title || null,
-              artist: (it.snippet?.videoOwnerChannelTitle || it.snippet?.channelTitle || '').replace(/ - Topic$/i, '') || null,
-              duration: (vid && durMap[vid]) || null,
+              title: rich?.title || it.snippet?.title || null,
+              artist:
+                rich?.artist ||
+                (it.snippet?.videoOwnerChannelTitle || it.snippet?.channelTitle || '').replace(/ - Topic$/i, '') ||
+                null,
+              duration: rich?.duration || null,
               source: 'YouTube',
-              url: vid ? `https://www.youtube.com/watch?v=${vid}` : parsed.toString(),
-              youtubeUrl: vid ? `https://www.youtube.com/watch?v=${vid}` : parsed.toString(),
-              era: eraFromYear(it.snippet?.publishedAt),
+              url: rich?.url || fallbackUrl,
+              youtubeUrl: rich?.youtubeUrl || fallbackUrl,
+              era: rich?.era || '',
+              hiddenTags: Array.isArray(rich?.hiddenTags) ? rich.hiddenTags : [],
               event: 'Pre-Wedding',
               feel: 'Romantic'
             };
@@ -326,17 +521,12 @@ Deno.serve(async (req) => {
           const vData = await vRes.json();
           const item = vData.items?.[0];
           if (item) {
+            const mapped = mapYouTubeVideoItem(item);
             return new Response(
               JSON.stringify({
-                kind: 'single',
-                source: 'YouTube',
+                ...mapped,
                 url: parsed.toString(),
-                title: item.snippet?.title || null,
-                artist: (item.snippet?.channelTitle || '').replace(/ - Topic$/i, '') || null,
-                duration: parseIsoDuration(item.contentDetails?.duration || ''),
-                thumbnailUrl: item.snippet?.thumbnails?.high?.url || null,
-                era: eraFromYear(item.snippet?.publishedAt),
-                genre: ''
+                youtubeUrl: mapped.youtubeUrl || parsed.toString()
               }),
               { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
             );
@@ -356,7 +546,8 @@ Deno.serve(async (req) => {
             artist: oe.author_name || null,
             duration: null,
             thumbnailUrl: oe.thumbnail_url || null,
-            era: '2020s',
+            era: '',
+            hiddenTags: [],
             genre: ''
           }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -423,7 +614,8 @@ Deno.serve(async (req) => {
             artist: scArtist,
             duration: scDuration,
             thumbnailUrl: scThumb,
-            era: '2020s',
+            era: '',
+            hiddenTags: [],
             genre: ''
           }),
           { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

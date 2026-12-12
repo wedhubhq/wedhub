@@ -1,4 +1,5 @@
 import { supabase } from '../services/supabaseClient.js';
+import { normalizeEraValue, yearToEraBucket } from './searchMatcher.js';
 
 export function detectPlatform(url = '') {
   const lower = url.toLowerCase();
@@ -106,12 +107,7 @@ export function computeLengthBucket(duration = '') {
 }
 
 export function yearToEra(year) {
-  const yr = Number(year);
-  if (!yr) return '2020s';
-  if (yr >= 2020) return '2020s';
-  if (yr >= 2010) return '2010s';
-  if (yr >= 2000) return '2000s';
-  return 'Retro / Classic';
+  return yearToEraBucket(year);
 }
 
 function cleanTitleForSearch(raw = '') {
@@ -123,7 +119,25 @@ function cleanTitleForSearch(raw = '') {
     .trim();
 }
 
-export async function fetchTrackMetadata(rawUrl) {
+export async function fetchYouTubeBatchMetadata(rawUrls = []) {
+  const ytUrls = (Array.isArray(rawUrls) ? rawUrls : [])
+    .map((u) => normalizeMediaUrl(u))
+    .filter((u) => u && Boolean(getYouTubeId(u)));
+  if (ytUrls.length === 0) return {};
+  try {
+    const { data, error } = await supabase.functions.invoke('fetch-metadata', {
+      body: { urls: ytUrls }
+    });
+    if (!error && data?.kind === 'youtube_batch' && data.byVideoId && typeof data.byVideoId === 'object') {
+      return data.byVideoId;
+    }
+  } catch {
+    // Optional Edge batch lookup
+  }
+  return {};
+}
+
+export async function fetchTrackMetadata(rawUrl, prefetchedYouTubeMap = null) {
   const url = normalizeMediaUrl(rawUrl);
   if (!url) {
     return {
@@ -134,7 +148,8 @@ export async function fetchTrackMetadata(rawUrl) {
       duration: null,
       year: '',
       genre: '',
-      era: '2020s',
+      era: '',
+      hiddenTags: [],
       lengthBucket: '3:00 - 3:45',
       error: 'Please enter a valid http(s) URL.'
     };
@@ -146,16 +161,35 @@ export async function fetchTrackMetadata(rawUrl) {
   let year = '';
   let genre = '';
   let edgeEra = '';
+  let hiddenTags = [];
+
+  const ytId = getYouTubeId(url);
+  if (ytId && prefetchedYouTubeMap && prefetchedYouTubeMap[ytId]) {
+    const cached = prefetchedYouTubeMap[ytId];
+    return {
+      source: cached.source || 'YouTube',
+      url: cached.url || url,
+      title: cached.title || '',
+      artist: cached.artist || null,
+      duration: cached.duration || null,
+      year: '',
+      genre: cached.genre || '',
+      era: normalizeEraValue(cached.era || ''),
+      hiddenTags: Array.isArray(cached.hiddenTags) ? cached.hiddenTags : [],
+      lengthBucket: computeLengthBucket(cached.duration || '')
+    };
+  }
 
   // Try live Supabase Edge Function first (handles Spotify API & YouTube Data API v3 cleanly)
   try {
     const { data, error } = await supabase.functions.invoke('fetch-metadata', {
       body: { url }
     });
-    if (!error && data && data.kind === 'single' && (data.title || data.duration)) {
+    if (!error && data && data.kind === 'single' && (data.title || data.duration || data.era || (Array.isArray(data.hiddenTags) && data.hiddenTags.length))) {
       duration = data.duration || null;
       genre = data.genre || '';
-      edgeEra = data.era || '2020s';
+      edgeEra = normalizeEraValue(data.era || '');
+      hiddenTags = Array.isArray(data.hiddenTags) ? data.hiddenTags : [];
       return {
         source: data.source || source,
         url: data.url || url,
@@ -165,6 +199,7 @@ export async function fetchTrackMetadata(rawUrl) {
         year: '',
         genre,
         era: edgeEra,
+        hiddenTags,
         lengthBucket: computeLengthBucket(duration || '')
       };
     }
@@ -186,7 +221,8 @@ export async function fetchTrackMetadata(rawUrl) {
         duration: null,
         year: '',
         genre: '',
-        era: '2020s',
+        era: '',
+        hiddenTags: [],
         lengthBucket: '3:00 - 3:45',
         error: edgeErrMsg
       };
@@ -279,7 +315,8 @@ export async function fetchTrackMetadata(rawUrl) {
     duration: duration || null,
     year,
     genre,
-    era: yearToEra(year),
+    era: year ? yearToEra(year) : '',
+    hiddenTags,
     lengthBucket: computeLengthBucket(duration || '')
   };
 }
@@ -291,11 +328,14 @@ export async function fetchBatchFromInput(rawInput = '') {
     .filter(Boolean);
 
   if (lines.length > 1) {
+    const prefetchedYt = await fetchYouTubeBatchMetadata(lines);
     const items = await Promise.all(
       lines.map(async (link) => {
-        const meta = await fetchTrackMetadata(link);
+        const meta = await fetchTrackMetadata(link, prefetchedYt);
         return {
           ...meta,
+          _autoEra: normalizeEraValue(meta.era || ''),
+          _autoHiddenTags: Array.isArray(meta.hiddenTags) ? [...meta.hiddenTags] : [],
           url: link,
           spotifyUrl: meta.source === 'Spotify' ? link : '',
           soundcloudUrl: meta.source === 'SoundCloud' ? link : '',
@@ -321,7 +361,13 @@ export async function fetchBatchFromInput(rawInput = '') {
       if (Array.isArray(data.items) && data.items.length > 0) {
         return {
           collectionTitle: data.collectionTitle || 'Collection',
-          items: data.items
+          items: data.items.map((it) => ({
+            ...it,
+            era: normalizeEraValue(it.era || ''),
+            _autoEra: normalizeEraValue(it.era || ''),
+            hiddenTags: Array.isArray(it.hiddenTags) ? it.hiddenTags : [],
+            _autoHiddenTags: Array.isArray(it.hiddenTags) ? [...it.hiddenTags] : []
+          }))
         };
       }
     }
@@ -450,12 +496,11 @@ export function parseCsvTracks(csvText = '') {
   const iEvent = idx(['event', 'events']);
   const iFeel = idx(['feel', 'feels', 'mood']);
   const iGenre = idx(['genre']);
-  const iCulture = idx(['culture', 'cultural / religion', 'religion']);
   const iPace = idx(['pace', 'tempo']);
   const iVocal = idx(['vocal', 'vocal type']);
   const iEra = idx(['era', 'year']);
-  const iVideo = idx(['video type', 'videotype']);
   const iNotes = idx(['notes', 'note', 'cue note']);
+  const iTags = idx(['tags', 'hidden keywords', 'hidden tags', 'keywords']);
 
   return lines
     .slice(startRow)
@@ -484,12 +529,14 @@ export function parseCsvTracks(csvText = '') {
         event: (iEvent >= 0 && cols[iEvent]) || 'Pre-Wedding',
         feel: (iFeel >= 0 && cols[iFeel]) || 'Romantic',
         genre: (iGenre >= 0 && cols[iGenre]) || 'Bollywood',
-        culture: (iCulture >= 0 && cols[iCulture]) || 'Universal',
         pace: (iPace >= 0 && cols[iPace]) || 'Mid-Tempo',
         vocalType: (iVocal >= 0 && cols[iVocal]) || 'Vocals',
-        era: (iEra >= 0 && cols[iEra]) || '2020s',
-        videoType: (iVideo >= 0 && cols[iVideo]) || 'Highlight Film',
-        notes: (iNotes >= 0 && cols[iNotes]) || ''
+        era: normalizeEraValue((iEra >= 0 && cols[iEra]) || ''),
+        notes: (iNotes >= 0 && cols[iNotes]) || '',
+        hiddenTags:
+          iTags >= 0 && cols[iTags]
+            ? cols[iTags].split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+            : []
       };
     })
     .filter((row) => row.title || row.url);

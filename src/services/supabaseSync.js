@@ -1,4 +1,5 @@
 import { DEFAULT_FILTER_SECTIONS, DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES, SFX_CATEGORIES } from '../data/seed.js';
+import { ERA_BUCKETS, normalizeEraValue } from '../utils/searchMatcher.js';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
 export function genUuid() {
@@ -30,13 +31,13 @@ export function dbToTrack(row) {
     youtubeUrl: row.youtube_url || '',
     language: row.language || 'Hindi',
     genre: row.genre || '',
-    culture: row.culture || 'Universal',
+    culture: row.culture || '',
     pace: row.pace || 'Mid-Tempo',
     vocalType: row.vocal_type || 'Vocals',
-    era: row.era || '2020s',
+    era: normalizeEraValue(row.era || ''),
     events: row.events || ['Pre-Wedding'],
     feels: row.feels || ['Romantic'],
-    videoTypes: row.video_types || ['Highlight Film'],
+    videoTypes: Array.isArray(row.video_types) ? row.video_types : [],
     notes: row.notes || '',
     trending: row.trending !== false,
     catalogStyle: row.catalog_style || 'both',
@@ -61,13 +62,13 @@ export function trackToDb(track, userId = null) {
     youtube_url: track.youtubeUrl || '',
     language: track.language || 'Hindi',
     genre: track.genre || '',
-    culture: track.culture || 'Universal',
+    culture: track.culture || '',
     pace: track.pace || 'Mid-Tempo',
     vocal_type: track.vocalType || 'Vocals',
-    era: track.era || '2020s',
+    era: normalizeEraValue(track.era || ''),
     events: track.events || ['Pre-Wedding'],
     feels: track.feels || ['Romantic'],
-    video_types: track.videoTypes || ['Highlight Film'],
+    video_types: Array.isArray(track.videoTypes) ? track.videoTypes : [],
     notes: track.notes || '',
     trending: track.trending !== false,
     catalog_style: track.catalogStyle || 'both',
@@ -225,9 +226,7 @@ export const BUILTIN_TAX_KEY_MAP = {
     event: 'events',
     feel: 'feels',
     genre: 'genres',
-    culture: 'cultures',
     language: 'languages',
-    videoType: 'videoTypes',
     pace: 'paces',
     era: 'eras',
     vocalType: 'vocalTypes',
@@ -239,6 +238,8 @@ export const BUILTIN_TAX_KEY_MAP = {
     source: 'sources'
   }
 };
+
+const REMOVED_MUSIC_SECTION_KEYS = new Set(['culture', 'videoType']);
 
 export function dbToFilterSection(row) {
   return {
@@ -256,11 +257,24 @@ export function dbToFilterSection(row) {
 export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXONOMIES) {
   const normalizedRows = (Array.isArray(rawRows) ? rawRows : [])
     .map(dbToFilterSection)
-    .filter((s) => s.key);
+    .filter((s) => s.key && !(s.contentType === 'music' && REMOVED_MUSIC_SECTION_KEYS.has(s.key)));
 
   const byComposite = new Map();
   normalizedRows.forEach((s) => {
-    byComposite.set(`${s.contentType}:${s.key}`, s);
+    const next = { ...s };
+    if (next.contentType === 'music' && next.key === 'event' && /^event$/i.test(next.label)) {
+      next.label = 'Suggested Event';
+    }
+    if (next.contentType === 'music' && next.key === 'era') {
+      const hasLegacyEraOptions =
+        !next.options.length ||
+        next.options.some((opt) => !ERA_BUCKETS.includes(opt));
+      if (/^year$/i.test(next.label) || hasLegacyEraOptions) {
+        next.label = 'Era';
+        next.options = [...ERA_BUCKETS];
+      }
+    }
+    byComposite.set(`${next.contentType}:${next.key}`, next);
   });
 
   // Ensure every built-in section exists even if the DB table hasn't been loaded or seeded yet
@@ -269,7 +283,9 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
     if (!byComposite.has(composite)) {
       let opts = def.options;
       const taxKey = BUILTIN_TAX_KEY_MAP[def.contentType]?.[def.key];
-      if (taxKey === 'events' && Array.isArray(taxonomies?.events)) {
+      if (def.key === 'era') {
+        opts = [...ERA_BUCKETS];
+      } else if (taxKey === 'events' && Array.isArray(taxonomies?.events)) {
         opts = taxonomies.events.map((e) => e.id).filter(Boolean);
       } else if (taxKey && Array.isArray(taxonomies?.[taxKey])) {
         opts = taxonomies[taxKey].map((v) => String(v ?? '').trim()).filter(Boolean);

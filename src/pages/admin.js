@@ -7,9 +7,11 @@ import { optimizeImageForUpload } from '../utils/imageCompress.js';
 import {
   fetchBatchFromInput,
   fetchTrackMetadata,
+  fetchYouTubeBatchMetadata,
   parseCsvTracks,
   SAMPLE_CSV_TEMPLATE
 } from '../utils/metadataFetcher.js';
+import { matchesTrackSearch, normalizeEraValue } from '../utils/searchMatcher.js';
 
 let editingTrackId = null;
 let editingPrebuiltId = null;
@@ -166,11 +168,15 @@ function renderAlbumLinksBatchTable(tax) {
   const sourceOpts = sourceSec?.options?.length ? sourceSec.options : tax.sources || [];
   const langOpts = langSec?.options?.length ? langSec.options : tax.languages || [];
 
-  const renderSelectOpts = (opts, isSel, emptyLabel = '') => {
+  const renderSelectOpts = (opts, isSel, emptyLabel = '', includeBlank = false) => {
     if (!opts.length) return `<option value="">${emptyLabel || 'Optional'}</option>`;
-    return opts
-      .map((val) => `<option value="${escapeHtml(val)}" ${isSel(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`)
-      .join('');
+    const blankOpt = includeBlank ? `<option value="">${emptyLabel || 'Optional'}</option>` : '';
+    return (
+      blankOpt +
+      opts
+        .map((val) => `<option value="${escapeHtml(val)}" ${isSel(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`)
+        .join('')
+    );
   };
 
   return `
@@ -222,7 +228,7 @@ function renderAlbumLinksBatchTable(tax) {
 
             const itemEvents = item.events?.length ? item.events : item.event ? [item.event] : [];
             const itemFeels = item.feels?.length ? item.feels : item.feel ? [item.feel] : [];
-            const itemVideoTypes = item.videoTypes?.length ? item.videoTypes : item.videoType ? [item.videoType] : [];
+            const normEra = normalizeEraValue(item.era || '');
 
             const builtinMeta = {
               event: {
@@ -240,11 +246,6 @@ function renderAlbumLinksBatchTable(tax) {
                 isSelected: (val) => item.genre === val,
                 fallbackOpts: tax.genres || []
               },
-              culture: {
-                cls: 'b-culture',
-                isSelected: (val) => item.culture === val,
-                fallbackOpts: tax.cultures || []
-              },
               pace: {
                 cls: 'b-pace',
                 isSelected: (val) => item.pace === val,
@@ -257,13 +258,10 @@ function renderAlbumLinksBatchTable(tax) {
               },
               era: {
                 cls: 'b-era',
-                isSelected: (val) => item.era === val,
-                fallbackOpts: tax.eras || []
-              },
-              videoType: {
-                cls: 'b-videotype',
-                isSelected: (val) => (itemVideoTypes.length ? itemVideoTypes.includes(val) : false),
-                fallbackOpts: tax.videoTypes || []
+                isSelected: (val) => normEra === val,
+                fallbackOpts: tax.eras || [],
+                allowBlank: true,
+                touched: Boolean(item._eraTouched)
               },
               sfxCategory: {
                 cls: 'b-sfx-category',
@@ -287,8 +285,8 @@ function renderAlbumLinksBatchTable(tax) {
                 dynamicFields.push(`
                   <div class="field-group">
                     <label class="field-label">${escapeHtml(sec.label)}</label>
-                    <select class="field-select ${cfg.cls}" data-idx="${idx}">
-                      ${renderSelectOpts(opts, cfg.isSelected, 'Optional')}
+                    <select class="field-select ${cfg.cls}" data-idx="${idx}" ${cfg.touched ? 'data-touched="1"' : ''}>
+                      ${renderSelectOpts(opts, cfg.isSelected, 'Optional', Boolean(cfg.allowBlank))}
                     </select>
                   </div>
                 `);
@@ -397,8 +395,8 @@ function renderAlbumLinksBatchTable(tax) {
                     </select>
                   </div>
                   <div class="field-group">
-                    <label class="field-label">Search Keywords / Hidden Tags</label>
-                    <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. haldi, entry, acoustic cover, romantic" />
+                    <label class="field-label">Hidden Keywords</label>
+                    <input class="field-input b-hidden-tags" data-idx="${idx}" ${item._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
                   </div>
                 </div>`
                 }
@@ -501,13 +499,9 @@ function renderBatchTable(tax) {
 }
 
 function getFilteredAdminTracks(tracks) {
-  const q = adminTrackQuery.trim().toLowerCase();
+  const q = adminTrackQuery.trim();
   if (!q) return tracks;
-  return tracks.filter((t) => {
-    const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-    const hay = `${t.title} ${t.artist} ${t.source} ${t.contentType || ''} ${t.sfxCategory || ''} ${t.genre || ''} ${t.catalogStyle || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden} ${t.url || ''}`.toLowerCase();
-    return hay.includes(q);
-  });
+  return tracks.filter((t) => matchesTrackSearch(t, q, { titleArtistOnly: false }));
 }
 
 function renderAdminTrackRowsHtml(tracks) {
@@ -594,6 +588,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
     </div>
   `);
 
+  const normDraftEra = normalizeEraValue(draft.era || '');
   const builtinFieldMeta = {
     event: {
       domId: 'cur-event',
@@ -610,11 +605,6 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
       isSelected: (val) => draft.genre === val,
       fallbackOpts: tax.genres || []
     },
-    culture: {
-      domId: 'cur-culture',
-      isSelected: (val) => draft.culture === val,
-      fallbackOpts: tax.cultures || []
-    },
     pace: {
       domId: 'cur-pace',
       isSelected: (val) => draft.pace === val,
@@ -627,13 +617,10 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
     },
     era: {
       domId: 'cur-era',
-      isSelected: (val) => draft.era === val,
-      fallbackOpts: tax.eras || []
-    },
-    videoType: {
-      domId: 'cur-videotype',
-      isSelected: (val) => Boolean(draft.videoTypes?.includes(val)),
-      fallbackOpts: tax.videoTypes || []
+      isSelected: (val) => normDraftEra === val,
+      fallbackOpts: tax.eras || [],
+      allowBlank: true,
+      touched: Boolean(draft._eraTouched)
     },
     sfxCategory: {
       domId: 'cur-sfx-category',
@@ -654,15 +641,18 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
         : Array.isArray(sec.options) && sec.options.length
         ? sec.options
         : cfg.fallbackOpts;
+      const blankOption = cfg.allowBlank ? `<option value="">Optional</option>` : '';
       dynamicFields.push(`
         <div class="field-group">
           <label class="field-label">${escapeHtml(sec.label)}</label>
-          <select class="field-select" id="${cfg.domId}" ${cfg.required ? 'required' : ''}>
-            ${
+          <select class="field-select" id="${cfg.domId}" ${cfg.required ? 'required' : ''} ${cfg.touched ? 'data-touched="1"' : ''}>
+            ${blankOption}${
               opts.length
                 ? opts
                     .map((val) => `<option value="${escapeHtml(val)}" ${cfg.isSelected(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`)
                     .join('')
+                : cfg.allowBlank
+                ? ''
                 : `<option value="">Optional</option>`
             }
           </select>
@@ -785,8 +775,8 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
                 </select>
               </div>
               <div class="field-group">
-                <label class="field-label">Search Keywords / Hidden Tags</label>
-                <input class="field-input" id="cur-hidden-tags" value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. haldi, entry, acoustic cover, romantic" />
+                <label class="field-label">Hidden Keywords</label>
+                <input class="field-input" id="cur-hidden-tags" ${draft._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
               </div>
             </div>
             `
@@ -1266,9 +1256,9 @@ function syncBatchRowsFromDom() {
     };
     const eventVal = elOrPrev('.b-event', prev.events?.[0] || prev.event || '').trim();
     const feelVal = elOrPrev('.b-feel', prev.feels?.[0] || prev.feel || '').trim();
-    const videoVal = elOrPrev('.b-videotype', prev.videoTypes?.[0] || prev.videoType || '').trim();
     const genreEl = row.querySelector('.b-genre');
     const eraEl = row.querySelector('.b-era');
+    const hiddenEl = row.querySelector('.b-hidden-tags');
 
     batchItems[idx] = {
       ...prev,
@@ -1288,18 +1278,16 @@ function syncBatchRowsFromDom() {
       feels: feelVal ? [feelVal] : prev.feels || [],
       genre: genreEl ? genreEl.value : prev.genre || '',
       _genreTouched: prev._genreTouched || genreEl?.dataset.touched === '1',
-      culture: elOrPrev('.b-culture', prev.culture || ''),
       pace: elOrPrev('.b-pace', prev.pace || ''),
       vocalType: elOrPrev('.b-vocal', prev.vocalType || ''),
-      era: eraEl ? eraEl.value : prev.era || '',
+      era: eraEl ? normalizeEraValue(eraEl.value) : normalizeEraValue(prev.era || ''),
       _eraTouched: prev._eraTouched || eraEl?.dataset.touched === '1',
-      videoType: videoVal || prev.videoType || '',
-      videoTypes: videoVal ? [videoVal] : prev.videoTypes || [],
       sfxCategory: elOrPrev('.b-sfx-category', prev.sfxCategory || SFX_CATEGORIES[0]),
       notes: row.querySelector('.b-notes')?.value || '',
       catalogStyle: elOrPrev('.b-style', prev.catalogStyle || 'both') || 'both',
       customFilters,
-      hiddenTags: hiddenTagsVal
+      hiddenTags: hiddenTagsVal,
+      _hiddenTagsTouched: prev._hiddenTagsTouched || hiddenEl?.dataset.touched === '1'
     };
   });
 }
@@ -1338,18 +1326,20 @@ function snapshotSingleForm() {
     events: hasEl('cur-event') ? (val('cur-event') ? [val('cur-event')] : []) : fallback.events || [],
     feels: hasEl('cur-feel') ? (val('cur-feel') ? [val('cur-feel')] : []) : fallback.feels || [],
     genre: hasEl('cur-genre') ? val('cur-genre') : fallback.genre || '',
-    culture: hasEl('cur-culture') ? val('cur-culture') : fallback.culture || '',
     pace: hasEl('cur-pace') ? val('cur-pace') : fallback.pace || '',
     vocalType: hasEl('cur-vocal') ? val('cur-vocal') : fallback.vocalType || '',
-    era: hasEl('cur-era') ? val('cur-era') : fallback.era || '',
-    videoTypes: hasEl('cur-videotype') ? (val('cur-videotype') ? [val('cur-videotype')] : []) : fallback.videoTypes || [],
+    era: hasEl('cur-era') ? normalizeEraValue(val('cur-era')) : normalizeEraValue(fallback.era || ''),
+    _eraTouched: Boolean(document.getElementById('cur-era')?.dataset.touched === '1' || fallback._eraTouched),
+    _autoEra: fallback._autoEra || '',
     notes: val('cur-notes'),
     catalogStyle: val('cur-catalog-style') || 'both',
     customFilters: collectCustomFiltersFromForm(fallback.customFilters),
     hiddenTags: val('cur-hidden-tags')
       .split(',')
       .map((s) => s.trim())
-      .filter(Boolean)
+      .filter(Boolean),
+    _hiddenTagsTouched: Boolean(document.getElementById('cur-hidden-tags')?.dataset.touched === '1' || fallback._hiddenTagsTouched),
+    _autoHiddenTags: Array.isArray(fallback._autoHiddenTags) ? fallback._autoHiddenTags : []
   };
 }
 
@@ -1367,6 +1357,23 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     return;
   }
 
+  const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
+  const existingMatchesPrevAuto =
+    Array.isArray(base.hiddenTags) &&
+    base.hiddenTags.length > 0 &&
+    Array.isArray(base._autoHiddenTags) &&
+    base._autoHiddenTags.length > 0 &&
+    JSON.stringify(base.hiddenTags) === JSON.stringify(base._autoHiddenTags);
+  const preserveManualHidden =
+    base._hiddenTagsTouched ||
+    (Array.isArray(base.hiddenTags) && base.hiddenTags.length > 0 && !existingMatchesPrevAuto);
+
+  const fetchedEra = normalizeEraValue(meta.era || '');
+  const existingEraMatchesPrevAuto = Boolean(base.era && base._autoEra && base.era === base._autoEra);
+  const preserveManualEra =
+    base._eraTouched ||
+    Boolean(base.era && !existingEraMatchesPrevAuto);
+
   singleDraft = {
     ...base,
     fetchInputUrl: cleanUrl,
@@ -1376,7 +1383,12 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     artist: meta.artist ?? base.artist,
     duration: meta.duration ?? base.duration,
     genre: meta.genre || base.genre,
-    era: meta.era || base.era,
+    era: preserveManualEra ? base.era : fetchedEra || '',
+    _autoEra: fetchedEra || base._autoEra || '',
+    _eraTouched: preserveManualEra,
+    hiddenTags: preserveManualHidden ? base.hiddenTags : fetchedHidden,
+    _autoHiddenTags: fetchedHidden.length ? fetchedHidden : base._autoHiddenTags || [],
+    _hiddenTagsTouched: preserveManualHidden,
     spotifyUrl: meta.source === 'Spotify' ? meta.url || cleanUrl : base.spotifyUrl,
     soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || cleanUrl : base.soundcloudUrl,
     youtubeUrl: meta.source === 'YouTube' ? meta.url || cleanUrl : base.youtubeUrl
@@ -1437,6 +1449,13 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
     el.addEventListener('change', syncSinglePreviewVisibility);
   });
 
+  document.getElementById('cur-hidden-tags')?.addEventListener('input', (e) => {
+    e.currentTarget.dataset.touched = '1';
+  });
+  document.getElementById('cur-era')?.addEventListener('change', (e) => {
+    e.currentTarget.dataset.touched = '1';
+  });
+
   document.getElementById('preview-single-btn')?.addEventListener('click', () => {
     const snap = snapshotSingleForm();
     const previewTrack = buildDraftPreviewTrack(snap, '__preview_single');
@@ -1468,7 +1487,6 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
     const customFilters = collectCustomFiltersFromForm(baseData.customFilters);
     const eventVal = valOrFallback('cur-event', '').trim();
     const feelVal = valOrFallback('cur-feel', '').trim();
-    const videoTypeVal = valOrFallback('cur-videotype', '').trim();
 
     const payload = isSfxForm
       ? {
@@ -1489,7 +1507,7 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
           culture: '',
           pace: '',
           vocalType: '',
-          era: baseData.era || '2020s',
+          era: '',
           videoTypes: [],
           notes: valOrFallback('cur-notes', ''),
           catalogStyle: 'both',
@@ -1514,15 +1532,11 @@ function bindSingleTrackFormEvents({ onPublished = null } = {}) {
           events: eventVal ? [eventVal] : baseData.events?.length ? baseData.events : ['Pre-Wedding'],
           feels: feelVal ? [feelVal] : baseData.feels?.length ? baseData.feels : ['Romantic'],
           genre: valOrFallback('cur-genre', baseData.genre || 'Bollywood'),
-          culture: valOrFallback('cur-culture', baseData.culture || 'Universal') || 'Universal',
+          culture: '',
           pace: valOrFallback('cur-pace', baseData.pace || 'Mid-Tempo') || 'Mid-Tempo',
           vocalType: valOrFallback('cur-vocal', baseData.vocalType || 'Vocals') || 'Vocals',
-          era: valOrFallback('cur-era', baseData.era || '2020s') || '2020s',
-          videoTypes: videoTypeVal
-            ? [videoTypeVal]
-            : baseData.videoTypes?.length
-            ? baseData.videoTypes
-            : ['Highlight Film'],
+          era: normalizeEraValue(valOrFallback('cur-era', baseData.era || '')),
+          videoTypes: [],
           notes: valOrFallback('cur-notes', ''),
           catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || 'both') || 'both',
           customFilters,
@@ -1739,6 +1753,12 @@ export function bindAdminEvents() {
     });
   });
 
+  document.querySelectorAll('.album-batch-row .b-hidden-tags').forEach((el) => {
+    el.addEventListener('input', () => {
+      el.dataset.touched = '1';
+    });
+  });
+
   document.getElementById('download-sample-csv')?.addEventListener('click', () => {
     const blob = new Blob([SAMPLE_CSV_TEMPLATE], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -1804,13 +1824,31 @@ export function bindAdminEvents() {
     store.toast(`Fetching metadata for ${fetchable.length} track(s)...`);
     let fetched = 0;
     const newGenres = [];
+    const prefetchedYt = await fetchYouTubeBatchMetadata(fetchable.map((item) => item.url));
 
     for (let i = 0; i < batchItems.length; i++) {
       const item = batchItems[i];
       if (!item.url) continue;
-      const meta = await fetchTrackMetadata(item.url);
-      if (meta.title || meta.artist || meta.duration || meta.genre) fetched++;
+      const meta = await fetchTrackMetadata(item.url, prefetchedYt);
+      if (meta.title || meta.artist || meta.duration || meta.genre || meta.era || meta.hiddenTags?.length) fetched++;
       if (meta.genre) newGenres.push(meta.genre);
+
+      const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
+      const existingMatchesPrevAuto =
+        Array.isArray(item.hiddenTags) &&
+        item.hiddenTags.length > 0 &&
+        Array.isArray(item._autoHiddenTags) &&
+        item._autoHiddenTags.length > 0 &&
+        JSON.stringify(item.hiddenTags) === JSON.stringify(item._autoHiddenTags);
+      const preserveManualHidden =
+        item._hiddenTagsTouched ||
+        (Array.isArray(item.hiddenTags) && item.hiddenTags.length > 0 && !existingMatchesPrevAuto);
+
+      const fetchedEra = normalizeEraValue(meta.era || '');
+      const existingEraMatchesPrevAuto = Boolean(item.era && item._autoEra && item.era === item._autoEra);
+      const preserveManualEra =
+        item._eraTouched || Boolean(item.era && !existingEraMatchesPrevAuto);
+
       batchItems[i] = {
         ...item,
         title: meta.title || item.title,
@@ -1819,7 +1857,12 @@ export function bindAdminEvents() {
         source: meta.source || item.source || 'Spotify',
         url: meta.url || item.url,
         genre: item._genreTouched ? item.genre : meta.genre || item.genre,
-        era: item._eraTouched ? item.era : meta.era || item.era,
+        era: preserveManualEra ? item.era : fetchedEra || '',
+        _autoEra: fetchedEra || item._autoEra || '',
+        _eraTouched: preserveManualEra,
+        hiddenTags: preserveManualHidden ? item.hiddenTags : fetchedHidden,
+        _autoHiddenTags: fetchedHidden.length ? fetchedHidden : item._autoHiddenTags || [],
+        _hiddenTagsTouched: preserveManualHidden,
         spotifyUrl: item.spotifyUrl || (meta.source === 'Spotify' ? meta.url || item.url : ''),
         soundcloudUrl: item.soundcloudUrl || (meta.source === 'SoundCloud' ? meta.url || item.url : ''),
         youtubeUrl: item.youtubeUrl || (meta.source === 'YouTube' ? meta.url || item.url : '')
@@ -1879,7 +1922,7 @@ export function bindAdminEvents() {
               culture: '',
               pace: '',
               vocalType: '',
-              era: item.era || '2020s',
+              era: '',
               videoTypes: [],
               notes: (item.notes || '').trim(),
               catalogStyle: 'both',
@@ -1902,12 +1945,11 @@ export function bindAdminEvents() {
               events: item.events?.length ? item.events.filter(Boolean) : [item.event || 'Pre-Wedding'],
               feels: item.feels?.length ? item.feels.filter(Boolean) : [item.feel || 'Romantic'],
               genre: item.genre || 'Bollywood',
-              culture: item.culture || 'Universal',
+              culture: '',
               pace: item.pace || 'Mid-Tempo',
               vocalType: item.vocalType || 'Vocals',
-              era: item.era || '2020s',
-              videoTypes: item.videoTypes?.length ? item.videoTypes.filter(Boolean) : [item.videoType || 'Highlight Film'],
-              videoType: item.videoTypes?.[0] || item.videoType || 'Highlight Film',
+              era: normalizeEraValue(item.era || ''),
+              videoTypes: [],
               notes: (item.notes || '').trim(),
               catalogStyle: ['western', 'south_asian', 'both'].includes(item.catalogStyle) ? item.catalogStyle : 'both',
               customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},

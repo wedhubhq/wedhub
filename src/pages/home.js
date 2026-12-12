@@ -2,6 +2,7 @@ import { openAccountModal, openPrebuiltPlaylistModal } from '../components/modal
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { matchesTrackSearch, parseSearchQuery } from '../utils/searchMatcher.js';
 
 function matchesFocus(itemStyle, userFocus) {
   const style = itemStyle || 'both';
@@ -23,27 +24,13 @@ export function renderHomePage() {
   const visibleEvents = showAllEvents ? focusEvents : focusEvents.slice(0, limitCount);
 
   const q = searchQuery.trim().toLowerCase();
+  const parsedQ = q ? parseSearchQuery(q) : null;
   const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !store.isCurator());
   const eventCardsLocked = Boolean(!limits.homeEventCards && !store.isCurator());
   const recentTracks = focusTracks
     .filter((t) => {
-      if (!q) return true;
-      if (isFreeSearchOnly) {
-        return t.contentType === 'sfx'
-          ? t.title.toLowerCase().includes(q)
-          : t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
-      }
-      const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-      return (
-        t.title.toLowerCase().includes(q) ||
-        t.artist.toLowerCase().includes(q) ||
-        (t.sfxCategory || '').toLowerCase().includes(q) ||
-        t.language.toLowerCase().includes(q) ||
-        (t.genre || '').toLowerCase().includes(q) ||
-        t.events.some((e) => e.toLowerCase().includes(q)) ||
-        t.feels.some((f) => f.toLowerCase().includes(q)) ||
-        hidden.toLowerCase().includes(q)
-      );
+      if (!parsedQ || !parsedQ.tokenGroups.length) return true;
+      return matchesTrackSearch(t, parsedQ, { titleArtistOnly: isFreeSearchOnly });
     })
     .slice(0, 10);
 

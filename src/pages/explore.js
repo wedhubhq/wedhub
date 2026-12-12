@@ -2,6 +2,7 @@ import { openAccountModal } from '../components/modals.js';
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { matchesTrackSearch, normalizeEraValue, parseSearchQuery } from '../utils/searchMatcher.js';
 
 let exploreVisibleLimit = 20;
 
@@ -47,10 +48,8 @@ const BUILTIN_FILTER_MATCHERS = {
   feel: (t, val) => (t.feels || []).includes(val),
   language: (t, val) => t.language === val,
   source: (t, val) => t.source === val,
-  era: (t, val) => t.era === val,
+  era: (t, val) => normalizeEraValue(t.era || '') === val,
   genre: (t, val) => t.genre === val,
-  culture: (t, val) => t.culture === val,
-  videoType: (t, val) => (t.videoTypes || []).includes(val),
   pace: (t, val) => t.pace === val,
   vocalType: (t, val) => t.vocalType === val,
   lengthBucket: (t, val) => t.lengthBucket === val
@@ -80,6 +79,7 @@ export function filterExploreTracks(
   likedTrackIds = [],
   { titleArtistOnly = false, visibleFilterKeys = null } = {}
 ) {
+  const parsedQ = q ? parseSearchQuery(q) : null;
   return tracks.filter((t) => {
     for (const [key, val] of Object.entries(filters || {})) {
       if (!val || key === 'likedOnly') continue;
@@ -97,16 +97,8 @@ export function filterExploreTracks(
       }
     }
     if (filters?.likedOnly && !likedTrackIds.includes(t.id)) return false;
-    if (q) {
-      if (titleArtistOnly) {
-        const hay = t.contentType === 'sfx' ? String(t.title || '').toLowerCase() : `${t.title} ${t.artist}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      } else {
-        const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-        const customVals = t.customFilters ? Object.values(t.customFilters).join(' ') : '';
-        const hay = `${t.title} ${t.artist} ${t.sfxCategory || ''} ${t.language || ''} ${t.genre || ''} ${t.culture || ''} ${t.era || ''} ${(t.events || []).join(' ')} ${(t.feels || []).join(' ')} ${hidden} ${customVals}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
+    if (parsedQ && parsedQ.tokenGroups.length > 0) {
+      if (!matchesTrackSearch(t, parsedQ, { titleArtistOnly })) return false;
     }
     return true;
   });

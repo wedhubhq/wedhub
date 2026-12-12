@@ -2,6 +2,7 @@ import { openAccountModal, openPrebuiltPlaylistModal } from '../components/modal
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { matchesTrackSearch, parseSearchQuery } from '../utils/searchMatcher.js';
 
 let playlistSearchQuery = '';
 let renamingPlaylist = false;
@@ -9,11 +10,11 @@ let renamingPlaylist = false;
 function matchesSearch(itemTitle = '', itemSub = '', trackIds = [], tracks = [], q = '') {
   if (!q) return true;
   if (itemTitle.toLowerCase().includes(q) || itemSub.toLowerCase().includes(q)) return true;
+  const parsedQ = parseSearchQuery(q);
   return trackIds.some((tid) => {
     const t = tracks.find((tr) => tr.id === tid);
     if (!t) return false;
-    const hidden = Array.isArray(t.hiddenTags) ? t.hiddenTags.join(' ') : '';
-    return `${t.title} ${t.artist} ${hidden}`.toLowerCase().includes(q);
+    return matchesTrackSearch(t, parsedQ, { titleArtistOnly: false });
   });
 }
 
