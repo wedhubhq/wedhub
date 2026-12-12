@@ -2256,3 +2256,35 @@ a {
     grid-template-columns: 1fr;
   }
 }
+
+/* Curator Album / Links Multi-Track Card Grid (strictly scoped) */
+.album-batch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 68vh;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.album-batch-row .field-group {
+  margin-bottom: 0;
+}
+
+.album-batch-row .field-label {
+  font-size: 10.5px;
+  margin-bottom: 3px;
+}
+
+.album-batch-row .field-input,
+.album-batch-row .field-select {
+  padding: 6px 9px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+.album-batch-row .grid-2,
+.album-batch-row .grid-3 {
+  gap: 8px;
+  margin-top: 8px;
+}
