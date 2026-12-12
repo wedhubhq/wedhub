@@ -3303,7 +3303,11 @@ class WedHubStore {
         let nextTrack = t;
         if (!targetSec.isBuiltin) {
           const cf = { ...(t.customFilters || {}) };
-          if (cf[key] === oldVal) {
+          if (Array.isArray(cf[key]) && cf[key].includes(oldVal)) {
+            cf[key] = Array.from(new Set(cf[key].map((v) => (v === oldVal ? newVal : v))));
+            nextTrack = { ...nextTrack, customFilters: cf };
+            changed = true;
+          } else if (cf[key] === oldVal) {
             cf[key] = newVal;
             nextTrack = { ...nextTrack, customFilters: cf };
             changed = true;

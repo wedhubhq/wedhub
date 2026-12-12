@@ -89,10 +89,15 @@ export function filterExploreTracks(
         if (!matcher(t, val)) return false;
       } else {
         const cfVal = t.customFilters?.[key];
+        const targetLower = String(val).trim().toLowerCase();
         if (Array.isArray(cfVal)) {
-          if (!cfVal.includes(val)) return false;
-        } else if (cfVal !== val) {
-          return false;
+          if (!cfVal.some((v) => String(v ?? '').trim().toLowerCase() === targetLower)) return false;
+        } else {
+          const parts = String(cfVal ?? '')
+            .split(/[;,|]+/)
+            .map((v) => v.trim().toLowerCase())
+            .filter(Boolean);
+          if (!parts.includes(targetLower)) return false;
         }
       }
     }

@@ -501,6 +501,7 @@ export function parseCsvTracks(csvText = '') {
   const iEra = idx(['era', 'year']);
   const iNotes = idx(['notes', 'note', 'cue note']);
   const iTags = idx(['tags', 'hidden keywords', 'hidden tags', 'keywords']);
+  const iInstrument = idx(['instrument', 'instruments', 'custom_instrument']);
 
   return lines
     .slice(startRow)
@@ -515,6 +516,17 @@ export function parseCsvTracks(csvText = '') {
       const url = normalizeMediaUrl(rawUrl);
       const source = (iSource >= 0 && cols[iSource]) || detectPlatform(url);
       const duration = (iLen >= 0 && cols[iLen]) || '';
+      const parsedInstruments =
+        iInstrument >= 0 && cols[iInstrument]
+          ? Array.from(
+              new Set(
+                cols[iInstrument]
+                  .split(/[,;|]+/)
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+              )
+            )
+          : [];
       return {
         title: (iTitle >= 0 && cols[iTitle]) || '',
         artist: (iArtist >= 0 && cols[iArtist]) || '',
@@ -536,7 +548,9 @@ export function parseCsvTracks(csvText = '') {
         hiddenTags:
           iTags >= 0 && cols[iTags]
             ? cols[iTags].split(/[,|]/).map((s) => s.trim()).filter(Boolean)
-            : []
+            : [],
+        customFilters: parsedInstruments.length ? { custom_instrument: parsedInstruments } : {},
+        csvInstruments: parsedInstruments
       };
     })
     .filter((row) => row.title || row.url);

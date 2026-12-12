@@ -2369,3 +2369,135 @@ a {
   background: rgba(220, 38, 38, 0.08);
   border: 1px solid rgba(220, 38, 38, 0.25);
 }
+
+/* Curator-only compact multi-select checklist dropdown */
+.multi-checklist-dropdown {
+  position: relative;
+  width: 100%;
+}
+
+.multi-checklist-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(22, 24, 29, 0.16);
+  background: rgba(255, 255, 255, 0.85);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.multi-checklist-trigger.has-selection {
+  font-weight: 600;
+  border-color: rgba(20, 22, 27, 0.34);
+}
+
+.multi-checklist-trigger-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.multi-checklist-caret {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.album-batch-row .multi-checklist-trigger {
+  padding: 6px 9px;
+  font-size: 12.5px;
+  border-radius: 8px;
+}
+
+.multi-checklist-menu {
+  display: none;
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(22, 24, 29, 0.18);
+  background: #ffffff;
+  box-shadow: 0 8px 22px rgba(20, 22, 27, 0.1);
+}
+
+.multi-checklist-dropdown.is-open .multi-checklist-menu {
+  display: block;
+}
+
+.multi-checklist-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+  max-height: 185px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+@media (max-width: 480px) {
+  .multi-checklist-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.multi-checklist-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+  user-select: none;
+  min-width: 0;
+}
+
+.multi-checklist-item:hover {
+  background: rgba(20, 22, 27, 0.05);
+}
+
+.multi-checklist-item.is-checked {
+  background: rgba(20, 22, 27, 0.08);
+  font-weight: 600;
+}
+
+.multi-checklist-item input[type='checkbox'] {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.multi-checklist-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.multi-checklist-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.multi-checklist-clear-btn {
+  background: none;
+  border: none;
+  padding: 2px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  text-decoration: underline;
+}

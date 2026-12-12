@@ -391,6 +391,189 @@ export function renderAdminPage() {
   `;
 }
 
+function isMultiSelectCustomFilterSection(sec) {
+  if (!sec || sec.isBuiltin) return false;
+  return sec.key === 'custom_instrument' || /\binstrument\b/i.test(sec.label || '');
+}
+
+function normalizeCustomFilterArray(val) {
+  if (Array.isArray(val)) {
+    return Array.from(new Set(val.map((v) => String(v ?? '').trim()).filter(Boolean)));
+  }
+  const clean = String(val ?? '').trim();
+  if (!clean) return [];
+  if (clean.includes(',') || clean.includes(';') || clean.includes('|')) {
+    return Array.from(new Set(clean.split(/[;,|]+/).map((s) => s.trim()).filter(Boolean)));
+  }
+  return [clean];
+}
+
+function formatMultiChecklistSummary(selected = []) {
+  if (!selected.length) return 'All / Optional';
+  if (selected.length <= 2) return selected.join(', ');
+  return `${selected.slice(0, 2).join(', ')} +${selected.length - 2}`;
+}
+
+function syncMultiChecklistDropdownUi(dropdownEl) {
+  if (!dropdownEl) return;
+  const checkedVals = Array.from(
+    dropdownEl.querySelectorAll('input.multi-checklist-checkbox:checked')
+  )
+    .map((el) => el.value.trim())
+    .filter(Boolean);
+  dropdownEl.querySelectorAll('.multi-checklist-item').forEach((lbl) => {
+    const chk = lbl.querySelector('input.multi-checklist-checkbox');
+    lbl.classList.toggle('is-checked', Boolean(chk?.checked));
+  });
+  const trigger = dropdownEl.querySelector('.multi-checklist-trigger');
+  const triggerText = dropdownEl.querySelector('.multi-checklist-trigger-text');
+  const countEl = dropdownEl.querySelector('.multi-checklist-count');
+  if (trigger) {
+    trigger.classList.toggle('has-selection', checkedVals.length > 0);
+    trigger.title = checkedVals.join(', ') || 'All / Optional';
+  }
+  if (triggerText) {
+    triggerText.textContent = formatMultiChecklistSummary(checkedVals);
+  }
+  if (countEl) {
+    countEl.textContent = `${checkedVals.length} selected`;
+  }
+}
+
+function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null, csvInstruments = null } = {}) {
+  const opts = Array.isArray(sec.options) ? sec.options : [];
+  const isMulti = isMultiSelectCustomFilterSection(sec);
+  const rowAttr = rowIdx !== null && rowIdx !== undefined ? `data-idx="${rowIdx}"` : '';
+
+  if (!isMulti) {
+    const rawVal = customFilters?.[sec.key];
+    const currentVal = Array.isArray(rawVal) ? rawVal[0] || '' : rawVal || '';
+    return `
+      <div class="field-group">
+        <label class="field-label">${escapeHtml(sec.label)}</label>
+        <select class="field-select ${rowAttr ? 'b-custom-filter' : ''}" ${rowAttr} data-custom-filter-key="${escapeHtml(sec.key)}">
+          <option value="">All / Optional</option>
+          ${opts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
+        </select>
+      </div>
+    `;
+  }
+
+  let rawSelected = customFilters?.[sec.key];
+  if (
+    (!rawSelected || (Array.isArray(rawSelected) && !rawSelected.length)) &&
+    Array.isArray(csvInstruments) &&
+    csvInstruments.length
+  ) {
+    rawSelected = csvInstruments;
+  }
+  const selectedArr = normalizeCustomFilterArray(rawSelected);
+  const selectedLowerSet = new Set(selectedArr.map((v) => v.toLowerCase()));
+  const mergedOpts = [...opts];
+  selectedArr.forEach((v) => {
+    if (!mergedOpts.some((o) => o.toLowerCase() === v.toLowerCase())) {
+      mergedOpts.push(v);
+    }
+  });
+
+  return `
+    <div class="field-group">
+      <label class="field-label">${escapeHtml(sec.label)}</label>
+      <div class="multi-checklist-dropdown ${rowAttr ? 'b-custom-filter-multi' : ''}" ${rowAttr} data-custom-filter-key="${escapeHtml(sec.key)}">
+        <button
+          type="button"
+          class="multi-checklist-trigger ${selectedArr.length ? 'has-selection' : ''}"
+          aria-expanded="false"
+          title="${escapeHtml(selectedArr.join(', ') || 'All / Optional')}"
+        >
+          <span class="multi-checklist-trigger-text">${escapeHtml(formatMultiChecklistSummary(selectedArr))}</span>
+          <span class="multi-checklist-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="multi-checklist-menu" role="group" aria-label="${escapeHtml(sec.label)} options">
+          <div class="multi-checklist-grid">
+            ${
+              mergedOpts.length
+                ? mergedOpts
+                    .map((val) => {
+                      const checked = selectedLowerSet.has(val.toLowerCase());
+                      return `
+                        <label class="multi-checklist-item ${checked ? 'is-checked' : ''}">
+                          <input type="checkbox" class="multi-checklist-checkbox" data-custom-filter-key="${escapeHtml(sec.key)}" value="${escapeHtml(val)}" ${checked ? 'checked' : ''} />
+                          <span>${escapeHtml(val)}</span>
+                        </label>
+                      `;
+                    })
+                    .join('')
+                : `<div style="font-size:11.5px;color:var(--ink-soft);padding:4px 2px;">No options added yet.</div>`
+            }
+          </div>
+          ${
+            mergedOpts.length
+              ? `<div class="multi-checklist-footer">
+                  <span class="multi-checklist-count">${selectedArr.length} selected</span>
+                  <button type="button" class="multi-checklist-clear-btn">Clear</button>
+                </div>`
+              : ''
+          }
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+let outsideChecklistClickBound = false;
+
+function bindMultiChecklistEvents(containerEl, onChanged = null) {
+  if (!containerEl) return;
+  if (!outsideChecklistClickBound && typeof document !== 'undefined') {
+    outsideChecklistClickBound = true;
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('.multi-checklist-dropdown')) return;
+      document.querySelectorAll('.multi-checklist-dropdown.is-open').forEach((dd) => {
+        dd.classList.remove('is-open');
+        dd.querySelector('.multi-checklist-trigger')?.setAttribute('aria-expanded', 'false');
+      });
+    });
+  }
+
+  containerEl.querySelectorAll('.multi-checklist-dropdown').forEach((dd) => {
+    const trigger = dd.querySelector('.multi-checklist-trigger');
+    trigger?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const willOpen = !dd.classList.contains('is-open');
+      document.querySelectorAll('.multi-checklist-dropdown.is-open').forEach((other) => {
+        if (other !== dd) {
+          other.classList.remove('is-open');
+          other.querySelector('.multi-checklist-trigger')?.setAttribute('aria-expanded', 'false');
+        }
+      });
+      dd.classList.toggle('is-open', willOpen);
+      trigger.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      if (willOpen) {
+        dd.querySelector('.multi-checklist-menu')?.scrollIntoView({ block: 'nearest' });
+      }
+    });
+
+    dd.querySelectorAll('input.multi-checklist-checkbox').forEach((chk) => {
+      chk.addEventListener('change', (e) => {
+        syncMultiChecklistDropdownUi(dd);
+        if (typeof onChanged === 'function') onChanged(dd, e);
+      });
+    });
+
+    dd.querySelector('.multi-checklist-clear-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dd.querySelectorAll('input.multi-checklist-checkbox:checked').forEach((chk) => {
+        chk.checked = false;
+      });
+      syncMultiChecklistDropdownUi(dd);
+      if (typeof onChanged === 'function') onChanged(dd, e);
+    });
+  });
+}
+
 function renderAlbumLinksBatchTable(tax) {
   if (batchItems.length === 0) return '';
   batchItems = ensureBatchUids(batchItems);
@@ -531,17 +714,7 @@ function renderAlbumLinksBatchTable(tax) {
                   </div>
                 `);
               } else {
-                const currentVal = item.customFilters?.[sec.key] || '';
-                const opts = Array.isArray(sec.options) ? sec.options : [];
-                dynamicFields.push(`
-                  <div class="field-group">
-                    <label class="field-label">${escapeHtml(sec.label)}</label>
-                    <select class="field-select b-custom-filter" data-idx="${idx}" data-custom-filter-key="${escapeHtml(sec.key)}">
-                      <option value="">All / Optional</option>
-                      ${opts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
-                    </select>
-                  </div>
-                `);
+                dynamicFields.push(renderCustomFilterControlHtml(sec, item.customFilters, { rowIdx: idx }));
               }
             });
 
@@ -664,6 +837,7 @@ function renderBatchTable(tax) {
   if (csvItems.length === 0) return '';
   const isSfxBatch = csvContentType === 'sfx';
   const batchSections = store.getFilterSections(isSfxBatch ? 'sfx' : 'music');
+  const customBatchSections = batchSections.filter((s) => !s.isBuiltin && s.isVisible !== false);
   const getOpts = (key, fallback = []) => {
     const found = batchSections.find((s) => s.key === key);
     return found?.options?.length ? found.options : fallback;
@@ -737,6 +911,13 @@ function renderBatchTable(tax) {
               </select>
               <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="Hidden keywords (comma-separated)" />
             </div>
+            ${
+              customBatchSections.length
+                ? `<div class="grid-2 csv-custom-filters-grid" style="gap:8px;margin-top:8px;">
+                    ${customBatchSections.map((sec) => renderCustomFilterControlHtml(sec, item.customFilters, { rowIdx: idx, csvInstruments: item.csvInstruments })).join('')}
+                  </div>`
+                : ''
+            }
             `
             }
             <input class="field-input b-url" data-idx="${idx}" value="${escapeHtml(item.url)}" placeholder="Track link" style="margin-top:8px;" />
@@ -910,17 +1091,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
         </div>
       `);
     } else {
-      const currentVal = draft.customFilters?.[sec.key] || '';
-      const opts = Array.isArray(sec.options) ? sec.options : [];
-      dynamicFields.push(`
-        <div class="field-group">
-          <label class="field-label">${escapeHtml(sec.label)}</label>
-          <select class="field-select" data-custom-filter-key="${escapeHtml(sec.key)}">
-            <option value="">All / Optional</option>
-            ${opts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
-          </select>
-        </div>
-      `);
+      dynamicFields.push(renderCustomFilterControlHtml(sec, draft.customFilters));
     }
   });
 
@@ -1469,6 +1640,27 @@ function renderTeamTab(curatorTeam, isAdmin) {
   `;
 }
 
+function collectCustomFiltersFromContainer(containerEl, existing = {}) {
+  const customFilters = { ...(existing || {}) };
+  if (!containerEl) return customFilters;
+  containerEl.querySelectorAll('select[data-custom-filter-key]').forEach((el) => {
+    const k = el.dataset.customFilterKey;
+    if (!k) return;
+    if (el.value) customFilters[k] = el.value;
+    else delete customFilters[k];
+  });
+  containerEl.querySelectorAll('.multi-checklist-dropdown[data-custom-filter-key]').forEach((dd) => {
+    const k = dd.dataset.customFilterKey;
+    if (!k) return;
+    const vals = Array.from(dd.querySelectorAll('input.multi-checklist-checkbox:checked'))
+      .map((chk) => chk.value.trim())
+      .filter(Boolean);
+    if (vals.length > 0) customFilters[k] = vals;
+    else delete customFilters[k];
+  });
+  return customFilters;
+}
+
 function syncBatchRowsFromDom() {
   document.querySelectorAll('.batch-row').forEach((row) => {
     const idx = Number(row.dataset.batchIdx);
@@ -1479,6 +1671,7 @@ function syncBatchRowsFromDom() {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const customFilters = collectCustomFiltersFromContainer(row, prev.customFilters);
 
     if (!isRichAlbumRow) {
       csvItems[idx] = {
@@ -1492,19 +1685,12 @@ function syncBatchRowsFromDom() {
         feel: row.querySelector('.b-feel')?.value || prev.feel || 'Romantic',
         catalogStyle: row.querySelector('.b-style')?.value || prev.catalogStyle || 'both',
         sfxCategory: row.querySelector('.b-sfx-category')?.value || prev.sfxCategory || SFX_CATEGORIES[0],
+        customFilters,
         hiddenTags: hiddenTagsVal,
         url: row.querySelector('.b-url')?.value.trim() || ''
       };
       return;
     }
-
-    const customFilters = { ...(prev.customFilters || {}) };
-    row.querySelectorAll('select.b-custom-filter[data-custom-filter-key]').forEach((el) => {
-      const k = el.dataset.customFilterKey;
-      if (!k) return;
-      if (el.value) customFilters[k] = el.value;
-      else delete customFilters[k];
-    });
 
     const elOrPrev = (sel, fallbackVal = '') => {
       const el = row.querySelector(sel);
@@ -1549,14 +1735,10 @@ function syncBatchRowsFromDom() {
 }
 
 function collectCustomFiltersFromForm(existing = {}) {
-  const customFilters = { ...(existing || {}) };
-  document.querySelectorAll('#curate-track-form select[data-custom-filter-key]').forEach((el) => {
-    const k = el.dataset.customFilterKey;
-    if (!k) return;
-    if (el.value) customFilters[k] = el.value;
-    else delete customFilters[k];
-  });
-  return customFilters;
+  return collectCustomFiltersFromContainer(
+    typeof document !== 'undefined' ? document.getElementById('curate-track-form') : null,
+    existing
+  );
 }
 
 function snapshotSingleForm() {
@@ -1703,6 +1885,12 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
       store.notify();
     });
   }
+
+  bindMultiChecklistEvents(document.getElementById('curate-track-form'), () => {
+    if (persistDraft && !editingTrackId) {
+      scheduleDraftAutosave();
+    }
+  });
 
   const getSinglePreviewCandidate = () => {
     const val = (id) => document.getElementById(id)?.value.trim() || '';
@@ -2001,6 +2189,23 @@ export function bindAdminEvents() {
 
   bindSingleTrackFormEvents({ persistDraft: true });
 
+  const batchListRoot = document.querySelector('.album-batch-list') || document.querySelector('.csv-custom-filters-grid')?.closest('.card-surface');
+  bindMultiChecklistEvents(batchListRoot, (dd) => {
+    const albumRow = dd.closest('.album-batch-row');
+    if (albumRow) {
+      const rIdx = Number(albumRow.dataset.batchIdx);
+      if (batchItems[rIdx]?.publishError) {
+        batchItems[rIdx].publishError = '';
+        albumRow.querySelector('.album-card-error')?.remove();
+      }
+      scheduleDraftAutosave();
+      return;
+    }
+    if (dd.closest('.batch-row')) {
+      syncBatchRowsFromDom();
+    }
+  });
+
   document.getElementById('batch-input')?.addEventListener('input', (e) => {
     batchInputText = e.target.value;
     scheduleDraftAutosave();
@@ -2171,8 +2376,22 @@ export function bindAdminEvents() {
     const reader = new FileReader();
     reader.onload = () => {
       const parsed = parseCsvTracks(String(reader.result || ''));
+      const instrumentSec = store
+        .getFilterSections(csvContentType === 'sfx' ? 'sfx' : 'music', { visibleOnly: true })
+        .find(isMultiSelectCustomFilterSection);
       csvTitle = file.name;
-      csvItems = parsed;
+      csvItems = parsed.map((row) => {
+        if (!instrumentSec || !Array.isArray(row.csvInstruments) || !row.csvInstruments.length) {
+          return row;
+        }
+        return {
+          ...row,
+          customFilters: {
+            ...(row.customFilters || {}),
+            [instrumentSec.key]: row.csvInstruments
+          }
+        };
+      });
       store.toast(
         parsed.length > 0
           ? `Loaded ${parsed.length} track(s) from CSV.`
