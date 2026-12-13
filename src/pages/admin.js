@@ -11,7 +11,7 @@ import {
   parseCsvTracks,
   SAMPLE_CSV_TEMPLATE
 } from '../utils/metadataFetcher.js';
-import { matchesTrackSearch, normalizeEraValue } from '../utils/searchMatcher.js';
+import { matchesTrackSearch, normalizeEraValue, splitMultiValue } from '../utils/searchMatcher.js';
 
 let editingTrackId = null;
 let editingPrebuiltId = null;
@@ -40,13 +40,51 @@ const ADMIN_DRAFT_STORAGE_KEY = 'wedhub_curator_import_drafts_v1';
 let draftSaveTimer = null;
 let draftsHydrated = false;
 let publishingBatchUid = '';
+let singleInvalidKeys = new Set();
+let singlePublishError = '';
+let bulkFillOpen = false;
+
+function createEmptyBulkFillDraft() {
+  return {
+    source: '',
+    language: '',
+    catalogStyle: '',
+    events: [],
+    feels: [],
+    genres: [],
+    pace: '',
+    era: '',
+    vocalType: '',
+    sfxCategory: '',
+    customFilters: {},
+    hiddenTags: '',
+    replaceExisting: false
+  };
+}
+
+let bulkFillDraft = createEmptyBulkFillDraft();
+
+const MULTI_SELECT_BUILTIN_KEYS = new Set(['event', 'feel', 'genre']);
+
+function isInstrumentSection(sec) {
+  if (!sec || sec.isBuiltin) return false;
+  return sec.key === 'custom_instrument' || /\binstrument\b/i.test(sec.label || '');
+}
+
+function isMultiSelectSection(sec) {
+  if (!sec) return false;
+  if (sec.isBuiltin) return MULTI_SELECT_BUILTIN_KEYS.has(sec.key);
+  return isInstrumentSection(sec);
+}
 
 function makeDraftUid() {
   return `duid_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
 function ensureBatchUids(items = []) {
-  return (Array.isArray(items) ? items : []).map((it) => ({
+  if (!Array.isArray(items)) return [];
+  if (items.every((it) => it?._draftUid)) return items;
+  return items.map((it) => ({
     ...it,
     _draftUid: it?._draftUid || makeDraftUid()
   }));
@@ -58,11 +96,21 @@ function isNonEmptySingleDraft(draft) {
     (draft.fetchInputUrl || '').trim() ||
     (draft.title || '').trim() ||
     (draft.artist || '').trim() ||
+    (draft.source || '').trim() ||
+    (draft.language || '').trim() ||
+    (draft.pace || '').trim() ||
+    (draft.vocalType || '').trim() ||
+    (draft.era || '').trim() ||
+    (draft.catalogStyle || '').trim() ||
     (draft.url || '').trim() ||
     (draft.spotifyUrl || '').trim() ||
     (draft.soundcloudUrl || '').trim() ||
     (draft.youtubeUrl || '').trim() ||
     (draft.notes || '').trim() ||
+    (Array.isArray(draft.events) && draft.events.length > 0) ||
+    (Array.isArray(draft.feels) && draft.feels.length > 0) ||
+    (Array.isArray(draft.genres) && draft.genres.length > 0) ||
+    Boolean((draft.genre || '').trim()) ||
     (Array.isArray(draft.hiddenTags) && draft.hiddenTags.length > 0) ||
     (draft.customFilters && Object.keys(draft.customFilters).length > 0)
   );
@@ -168,21 +216,25 @@ function scheduleDraftAutosave() {
 }
 
 function buildBatchTrackPayload(item, isSfxBatch) {
+  const cleanEvents = splitMultiValue(item.events?.length ? item.events : item.event);
+  const cleanFeels = splitMultiValue(item.feels?.length ? item.feels : item.feel);
+  const cleanGenres = splitMultiValue(item.genres?.length ? item.genres : item.genre);
   return isSfxBatch
     ? {
         contentType: 'sfx',
-        sfxCategory: item.sfxCategory || SFX_CATEGORIES[0],
-        title: item.title,
+        sfxCategory: item.sfxCategory || '',
+        title: (item.title || '').trim(),
         artist: (item.artist || '').trim(),
-        source: item.source || 'Spotify',
+        source: item.source || '',
         language: '',
-        duration: item.duration || '0:12',
-        url: item.url,
+        duration: (item.duration || '').trim() || '0:12',
+        url: (item.url || '').trim(),
         spotifyUrl: item.spotifyUrl || '',
         soundcloudUrl: item.soundcloudUrl || '',
         youtubeUrl: item.youtubeUrl || '',
         events: [],
         feels: [],
+        genres: [],
         genre: '',
         culture: '',
         pace: '',
@@ -198,29 +250,101 @@ function buildBatchTrackPayload(item, isSfxBatch) {
     : {
         contentType: 'music',
         sfxCategory: '',
-        title: item.title,
-        artist: (item.artist || 'Unknown Artist').trim(),
-        source: item.source || 'Spotify',
-        language: item.language || 'Hindi',
-        duration: item.duration || '3:30',
-        url: item.url,
+        title: (item.title || '').trim(),
+        artist: (item.artist || '').trim(),
+        source: item.source || '',
+        language: item.language || '',
+        duration: (item.duration || '').trim() || '3:30',
+        url: (item.url || '').trim(),
         spotifyUrl: item.spotifyUrl || '',
         soundcloudUrl: item.soundcloudUrl || '',
         youtubeUrl: item.youtubeUrl || '',
-        events: item.events?.length ? item.events.filter(Boolean) : [item.event || 'Pre-Wedding'],
-        feels: item.feels?.length ? item.feels.filter(Boolean) : [item.feel || 'Romantic'],
-        genre: item.genre || 'Bollywood',
+        events: cleanEvents,
+        feels: cleanFeels,
+        genres: cleanGenres,
+        genre: cleanGenres.join(', '),
         culture: '',
-        pace: item.pace || 'Mid-Tempo',
-        vocalType: item.vocalType || 'Vocals',
+        pace: item.pace || '',
+        vocalType: item.vocalType || '',
         era: normalizeEraValue(item.era || ''),
         videoTypes: [],
         notes: (item.notes || '').trim(),
-        catalogStyle: ['western', 'south_asian', 'both'].includes(item.catalogStyle) ? item.catalogStyle : 'both',
+        catalogStyle: ['western', 'south_asian', 'both'].includes(item.catalogStyle) ? item.catalogStyle : '',
         customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},
         hiddenTags: Array.isArray(item.hiddenTags) ? item.hiddenTags : [],
         trending: true
       };
+}
+
+function validateTrackForPublish(payload, isSfx) {
+  const missingKeys = [];
+  const missingLabels = [];
+  const addMissing = (key, label) => {
+    if (!missingKeys.includes(key)) {
+      missingKeys.push(key);
+      missingLabels.push(label);
+    }
+  };
+
+  if (!String(payload.title || '').trim()) {
+    addMissing('title', isSfx ? 'SFX Title' : 'Track Name');
+  }
+  if (!isSfx && !String(payload.artist || '').trim()) {
+    addMissing('artist', 'Artist');
+  }
+  if (!String(payload.url || '').trim()) {
+    addMissing('url', 'Primary URL');
+  }
+
+  const activeSections = store.getFilterSections(isSfx ? 'sfx' : 'music', { visibleOnly: true });
+  const secByKey = new Map(activeSections.map((s) => [s.key, s]));
+
+  if (isSfx) {
+    const srcSec = secByKey.get('source');
+    if (srcSec && !String(payload.source || '').trim()) {
+      addMissing('source', srcSec.label || 'Platform');
+    }
+    const catSec = secByKey.get('sfxCategory');
+    if (catSec && !String(payload.sfxCategory || '').trim()) {
+      addMissing('sfxCategory', catSec.label || 'SFX Category');
+    }
+  } else {
+    const requiredMusicCheckers = [
+      { key: 'source', fallbackLabel: 'Platform', ok: () => Boolean(String(payload.source || '').trim()) },
+      { key: 'language', fallbackLabel: 'Language', ok: () => Boolean(String(payload.language || '').trim()) },
+      { key: 'event', fallbackLabel: 'Suggested Event', ok: () => splitMultiValue(payload.events).length > 0 },
+      { key: 'feel', fallbackLabel: 'Feel / Mood', ok: () => splitMultiValue(payload.feels).length > 0 },
+      { key: 'genre', fallbackLabel: 'Genre', ok: () => splitMultiValue(payload.genres?.length ? payload.genres : payload.genre).length > 0 },
+      { key: 'pace', fallbackLabel: 'Pace / Tempo', ok: () => Boolean(String(payload.pace || '').trim()) },
+      { key: 'era', fallbackLabel: 'Era', ok: () => Boolean(normalizeEraValue(payload.era || '')) },
+      { key: 'vocalType', fallbackLabel: 'Vocal / Instrumental', ok: () => Boolean(String(payload.vocalType || '').trim()) }
+    ];
+    requiredMusicCheckers.forEach(({ key, fallbackLabel, ok }) => {
+      const sec = secByKey.get(key);
+      if (sec && !ok()) {
+        addMissing(key, sec.label || fallbackLabel);
+      }
+    });
+
+    const instrumentSec = activeSections.find(isInstrumentSection);
+    if (instrumentSec) {
+      const instVals = splitMultiValue(payload.customFilters?.[instrumentSec.key]);
+      if (instVals.length === 0) {
+        addMissing(instrumentSec.key, instrumentSec.label || 'Instrument');
+      }
+    }
+
+    if (!['western', 'south_asian', 'both'].includes(payload.catalogStyle)) {
+      addMissing('catalogStyle', 'Type of Wedding');
+    }
+  }
+
+  return {
+    valid: missingKeys.length === 0,
+    missingKeys,
+    missingLabels,
+    message: missingLabels.length ? `Missing required fields: ${missingLabels.join(', ')}.` : ''
+  };
 }
 
 function bindAdminTrackRowButtons() {
@@ -229,6 +353,8 @@ function bindAdminTrackRowButtons() {
       flushCuratorDraftsNow();
       editingTrackId = btn.dataset.trackId;
       singleDraft = null;
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
       importMode = 'single';
       store.notify();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -239,6 +365,8 @@ function bindAdminTrackRowButtons() {
     btn.addEventListener('click', () => {
       if (editingTrackId === btn.dataset.trackId) {
         editingTrackId = null;
+        singleInvalidKeys = new Set();
+        singlePublishError = '';
         singleDraft = readStoredAdminDrafts()?.singleDraft || null;
       }
       store.removeTrack(btn.dataset.trackId);
@@ -391,31 +519,19 @@ export function renderAdminPage() {
   `;
 }
 
-function isMultiSelectCustomFilterSection(sec) {
-  if (!sec || sec.isBuiltin) return false;
-  return sec.key === 'custom_instrument' || /\binstrument\b/i.test(sec.label || '');
+function normalizeMultiArr(val) {
+  return splitMultiValue(val);
 }
 
-function normalizeCustomFilterArray(val) {
-  if (Array.isArray(val)) {
-    return Array.from(new Set(val.map((v) => String(v ?? '').trim()).filter(Boolean)));
-  }
-  const clean = String(val ?? '').trim();
-  if (!clean) return [];
-  if (clean.includes(',') || clean.includes(';') || clean.includes('|')) {
-    return Array.from(new Set(clean.split(/[;,|]+/).map((s) => s.trim()).filter(Boolean)));
-  }
-  return [clean];
-}
-
-function formatMultiChecklistSummary(selected = []) {
-  if (!selected.length) return 'All / Optional';
+function formatMultiChecklistSummary(selected = [], emptyLabel = 'Not selected') {
+  if (!selected.length) return emptyLabel;
   if (selected.length <= 2) return selected.join(', ');
   return `${selected.slice(0, 2).join(', ')} +${selected.length - 2}`;
 }
 
 function syncMultiChecklistDropdownUi(dropdownEl) {
   if (!dropdownEl) return;
+  const emptyLabel = dropdownEl.dataset.emptyLabel || 'Not selected';
   const checkedVals = Array.from(
     dropdownEl.querySelectorAll('input.multi-checklist-checkbox:checked')
   )
@@ -430,66 +546,69 @@ function syncMultiChecklistDropdownUi(dropdownEl) {
   const countEl = dropdownEl.querySelector('.multi-checklist-count');
   if (trigger) {
     trigger.classList.toggle('has-selection', checkedVals.length > 0);
-    trigger.title = checkedVals.join(', ') || 'All / Optional';
+    if (checkedVals.length > 0) trigger.classList.remove('field-invalid');
+    trigger.title = checkedVals.join(', ') || emptyLabel;
   }
   if (triggerText) {
-    triggerText.textContent = formatMultiChecklistSummary(checkedVals);
+    triggerText.textContent = formatMultiChecklistSummary(checkedVals, emptyLabel);
   }
   if (countEl) {
     countEl.textContent = `${checkedVals.length} selected`;
   }
 }
 
-function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null, csvInstruments = null } = {}) {
-  const opts = Array.isArray(sec.options) ? sec.options : [];
-  const isMulti = isMultiSelectCustomFilterSection(sec);
-  const rowAttr = rowIdx !== null && rowIdx !== undefined ? `data-idx="${rowIdx}"` : '';
-
-  if (!isMulti) {
-    const rawVal = customFilters?.[sec.key];
-    const currentVal = Array.isArray(rawVal) ? rawVal[0] || '' : rawVal || '';
-    return `
-      <div class="field-group">
-        <label class="field-label">${escapeHtml(sec.label)}</label>
-        <select class="field-select ${rowAttr ? 'b-custom-filter' : ''}" ${rowAttr} data-custom-filter-key="${escapeHtml(sec.key)}">
-          <option value="">All / Optional</option>
-          ${opts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
-        </select>
-      </div>
-    `;
-  }
-
-  let rawSelected = customFilters?.[sec.key];
-  if (
-    (!rawSelected || (Array.isArray(rawSelected) && !rawSelected.length)) &&
-    Array.isArray(csvInstruments) &&
-    csvInstruments.length
-  ) {
-    rawSelected = csvInstruments;
-  }
-  const selectedArr = normalizeCustomFilterArray(rawSelected);
+function renderChecklistDropdownHtml({
+  label,
+  options = [],
+  selectedValues = [],
+  emptyLabel = 'Not selected',
+  domId = '',
+  fieldKey = '',
+  customKey = '',
+  rowIdx = null,
+  wrapperClass = '',
+  invalid = false
+}) {
+  const selectedArr = normalizeMultiArr(selectedValues);
   const selectedLowerSet = new Set(selectedArr.map((v) => v.toLowerCase()));
-  const mergedOpts = [...opts];
+  const mergedOpts = [...(Array.isArray(options) ? options : [])];
   selectedArr.forEach((v) => {
     if (!mergedOpts.some((o) => o.toLowerCase() === v.toLowerCase())) {
       mergedOpts.push(v);
     }
   });
+  const rowAttr = rowIdx !== null && rowIdx !== undefined ? `data-idx="${rowIdx}"` : '';
+  const idAttr = domId ? `id="${escapeHtml(domId)}"` : '';
+  const fieldAttr = fieldKey ? `data-field-key="${escapeHtml(fieldKey)}"` : '';
+  const customAttr = customKey ? `data-custom-filter-key="${escapeHtml(customKey)}"` : '';
+  const chkAttrs = [
+    fieldKey ? `data-field-key="${escapeHtml(fieldKey)}"` : '',
+    customKey ? `data-custom-filter-key="${escapeHtml(customKey)}"` : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return `
     <div class="field-group">
-      <label class="field-label">${escapeHtml(sec.label)}</label>
-      <div class="multi-checklist-dropdown ${rowAttr ? 'b-custom-filter-multi' : ''}" ${rowAttr} data-custom-filter-key="${escapeHtml(sec.key)}">
+      <label class="field-label">${escapeHtml(label)}</label>
+      <div
+        class="multi-checklist-dropdown ${wrapperClass}"
+        ${idAttr}
+        ${rowAttr}
+        ${fieldAttr}
+        ${customAttr}
+        data-empty-label="${escapeHtml(emptyLabel)}"
+      >
         <button
           type="button"
-          class="multi-checklist-trigger ${selectedArr.length ? 'has-selection' : ''}"
+          class="multi-checklist-trigger ${selectedArr.length ? 'has-selection' : ''} ${invalid ? 'field-invalid' : ''}"
           aria-expanded="false"
-          title="${escapeHtml(selectedArr.join(', ') || 'All / Optional')}"
+          title="${escapeHtml(selectedArr.join(', ') || emptyLabel)}"
         >
-          <span class="multi-checklist-trigger-text">${escapeHtml(formatMultiChecklistSummary(selectedArr))}</span>
-          <span class="multi-checklist-caret" aria-hidden="true">▾</span>
+          <span class="multi-checklist-trigger-text">${escapeHtml(formatMultiChecklistSummary(selectedArr, emptyLabel))}</span>
+          <span class="multi-checklist-caret" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></span>
         </button>
-        <div class="multi-checklist-menu" role="group" aria-label="${escapeHtml(sec.label)} options">
+        <div class="multi-checklist-menu" role="group" aria-label="${escapeHtml(label)} options">
           <div class="multi-checklist-grid">
             ${
               mergedOpts.length
@@ -498,7 +617,7 @@ function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null,
                       const checked = selectedLowerSet.has(val.toLowerCase());
                       return `
                         <label class="multi-checklist-item ${checked ? 'is-checked' : ''}">
-                          <input type="checkbox" class="multi-checklist-checkbox" data-custom-filter-key="${escapeHtml(sec.key)}" value="${escapeHtml(val)}" ${checked ? 'checked' : ''} />
+                          <input type="checkbox" class="multi-checklist-checkbox" ${chkAttrs} value="${escapeHtml(val)}" ${checked ? 'checked' : ''} />
                           <span>${escapeHtml(val)}</span>
                         </label>
                       `;
@@ -519,6 +638,47 @@ function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null,
       </div>
     </div>
   `;
+}
+
+function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null, csvInstruments = null, invalid = false, optionalEmptyLabel = 'Not selected' } = {}) {
+  const opts = Array.isArray(sec.options) ? sec.options : [];
+  const isMulti = isMultiSelectSection(sec);
+  const rowAttr = rowIdx !== null && rowIdx !== undefined ? `data-idx="${rowIdx}"` : '';
+
+  if (!isMulti) {
+    const rawVal = customFilters?.[sec.key];
+    const currentVal = Array.isArray(rawVal) ? rawVal[0] || '' : rawVal || '';
+    return `
+      <div class="field-group">
+        <label class="field-label">${escapeHtml(sec.label)}</label>
+        <select class="field-select ${rowAttr ? 'b-custom-filter' : ''} ${invalid ? 'field-invalid' : ''}" ${rowAttr} data-custom-filter-key="${escapeHtml(sec.key)}" data-field-key="${escapeHtml(sec.key)}">
+          <option value="">${escapeHtml(optionalEmptyLabel)}</option>
+          ${opts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
+        </select>
+      </div>
+    `;
+  }
+
+  let rawSelected = customFilters?.[sec.key];
+  if (
+    (!rawSelected || (Array.isArray(rawSelected) && !rawSelected.length)) &&
+    Array.isArray(csvInstruments) &&
+    csvInstruments.length
+  ) {
+    rawSelected = csvInstruments;
+  }
+
+  return renderChecklistDropdownHtml({
+    label: sec.label,
+    options: opts,
+    selectedValues: rawSelected,
+    emptyLabel: optionalEmptyLabel,
+    fieldKey: sec.key,
+    customKey: sec.key,
+    rowIdx,
+    wrapperClass: rowAttr ? 'b-custom-filter-multi' : '',
+    invalid
+  });
 }
 
 let outsideChecklistClickBound = false;
@@ -574,10 +734,17 @@ function bindMultiChecklistEvents(containerEl, onChanged = null) {
   });
 }
 
-function renderAlbumLinksBatchTable(tax) {
-  if (batchItems.length === 0) return '';
-  batchItems = ensureBatchUids(batchItems);
-  const isSfxBatch = batchContentType === 'sfx';
+function renderSelectOptionsHtml(opts, isSel, emptyLabel = 'Not selected') {
+  return (
+    `<option value="">${escapeHtml(emptyLabel)}</option>` +
+    (opts || [])
+      .map((val) => `<option value="${escapeHtml(val)}" ${isSel(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`)
+      .join('')
+  );
+}
+
+function renderBulkFillPanelHtml(isSfxBatch, tax) {
+  if (!bulkFillOpen) return '';
   const activeType = isSfxBatch ? 'sfx' : 'music';
   const visibleSections = store.getFilterSections(activeType, { visibleOnly: true });
   const secByKey = new Map(visibleSections.map((s) => [s.key, s]));
@@ -585,25 +752,180 @@ function renderAlbumLinksBatchTable(tax) {
   const langSec = secByKey.get('language');
   const sourceOpts = sourceSec?.options?.length ? sourceSec.options : tax.sources || [];
   const langOpts = langSec?.options?.length ? langSec.options : tax.languages || [];
-  const selectedCount = batchItems.filter((it) => it.selected !== false).length;
-  const allSelected = selectedCount === batchItems.length;
+  const fieldsHtml = [];
 
-  const renderSelectOpts = (opts, isSel, emptyLabel = '', includeBlank = false) => {
-    if (!opts.length) return `<option value="">${emptyLabel || 'Optional'}</option>`;
-    const blankOpt = includeBlank ? `<option value="">${emptyLabel || 'Optional'}</option>` : '';
-    return (
-      blankOpt +
-      opts
-        .map((val) => `<option value="${escapeHtml(val)}" ${isSel(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`)
-        .join('')
-    );
+  if (sourceSec) {
+    fieldsHtml.push(`
+      <div class="field-group">
+        <label class="field-label">${escapeHtml(sourceSec.label || 'Platform')}</label>
+        <select class="field-select" id="bf-source">
+          ${renderSelectOptionsHtml(sourceOpts, (s) => bulkFillDraft.source === s, 'Not selected (Leave as-is)')}
+        </select>
+      </div>
+    `);
+  }
+  if (!isSfxBatch && langSec) {
+    fieldsHtml.push(`
+      <div class="field-group">
+        <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
+        <select class="field-select" id="bf-language">
+          ${renderSelectOptionsHtml(langOpts, (l) => bulkFillDraft.language === l, 'Not selected (Leave as-is)')}
+        </select>
+      </div>
+    `);
+  }
+
+  const builtinBulkMeta = {
+    event: {
+      multi: true,
+      domId: 'bf-event',
+      selected: bulkFillDraft.events || [],
+      fallbackOpts: (tax.events || []).map((e) => e.id)
+    },
+    feel: {
+      multi: true,
+      domId: 'bf-feel',
+      selected: bulkFillDraft.feels || [],
+      fallbackOpts: tax.feels || []
+    },
+    genre: {
+      multi: true,
+      domId: 'bf-genre',
+      selected: bulkFillDraft.genres || [],
+      fallbackOpts: tax.genres || []
+    },
+    pace: {
+      domId: 'bf-pace',
+      selectedVal: bulkFillDraft.pace || '',
+      fallbackOpts: tax.paces || []
+    },
+    vocalType: {
+      domId: 'bf-vocal',
+      selectedVal: bulkFillDraft.vocalType || '',
+      fallbackOpts: tax.vocalTypes || []
+    },
+    era: {
+      domId: 'bf-era',
+      selectedVal: normalizeEraValue(bulkFillDraft.era || ''),
+      fallbackOpts: tax.eras || []
+    },
+    sfxCategory: {
+      domId: 'bf-sfx-category',
+      selectedVal: bulkFillDraft.sfxCategory || '',
+      fallbackOpts: SFX_CATEGORIES
+    }
   };
+
+  visibleSections.forEach((sec) => {
+    if (sec.key === 'source' || sec.key === 'language' || sec.key === 'lengthBucket') return;
+    if (sec.isBuiltin) {
+      const cfg = builtinBulkMeta[sec.key];
+      if (!cfg) return;
+      const opts =
+        sec.key === 'event'
+          ? (tax.events || []).map((e) => e.id)
+          : Array.isArray(sec.options) && sec.options.length
+          ? sec.options
+          : cfg.fallbackOpts;
+      if (cfg.multi) {
+        fieldsHtml.push(
+          renderChecklistDropdownHtml({
+            label: sec.label,
+            options: opts,
+            selectedValues: cfg.selected,
+            emptyLabel: 'Not selected (Leave as-is)',
+            domId: cfg.domId,
+            fieldKey: sec.key
+          })
+        );
+      } else {
+        fieldsHtml.push(`
+          <div class="field-group">
+            <label class="field-label">${escapeHtml(sec.label)}</label>
+            <select class="field-select" id="${cfg.domId}">
+              ${renderSelectOptionsHtml(opts, (v) => cfg.selectedVal === v, 'Not selected (Leave as-is)')}
+            </select>
+          </div>
+        `);
+      }
+    } else {
+      fieldsHtml.push(
+        renderCustomFilterControlHtml(sec, bulkFillDraft.customFilters, {
+          optionalEmptyLabel: 'Not selected (Leave as-is)'
+        })
+      );
+    }
+  });
+
+  if (!isSfxBatch) {
+    fieldsHtml.push(`
+      <div class="field-group">
+        <label class="field-label">Type of Wedding</label>
+        <select class="field-select" id="bf-style">
+          <option value="" ${!bulkFillDraft.catalogStyle ? 'selected' : ''}>Not selected (Leave as-is)</option>
+          <option value="both" ${bulkFillDraft.catalogStyle === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
+          <option value="western" ${bulkFillDraft.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
+          <option value="south_asian" ${bulkFillDraft.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, Sri Lankan, etc.)</option>
+        </select>
+      </div>
+    `);
+  }
+
+  fieldsHtml.push(`
+    <div class="field-group">
+      <label class="field-label">${isSfxBatch ? 'Tags' : 'Hidden Keywords (Optional)'}</label>
+      <input class="field-input" id="bf-hidden-tags" value="${escapeHtml(bulkFillDraft.hiddenTags || '')}" placeholder="e.g. teaser, reel, haldi" />
+    </div>
+  `);
+
+  return `
+    <div class="bulk-fill-panel" id="bulk-fill-panel">
+      <div class="bulk-fill-panel-header">
+        <div>
+          <strong style="font-size:13px;">Bulk Fill Filters &amp; Tags</strong>
+          <div style="font-size:11.5px;color:var(--ink-soft);">Only fields selected here are applied. Checklists and keywords merge cleanly unless replace mode is checked.</div>
+        </div>
+        <button type="button" class="btn-pill-outline btn-sm" id="close-bulk-fill-btn">Close</button>
+      </div>
+      <div class="${isSfxBatch ? 'grid-2' : 'grid-3'}" style="gap:10px;">
+        ${fieldsHtml.join('')}
+      </div>
+      <div class="bulk-fill-actions">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-soft);cursor:pointer;">
+          <input type="checkbox" id="bf-replace-existing" ${bulkFillDraft.replaceExisting ? 'checked' : ''} />
+          Replace existing checklist &amp; keyword values instead of merging
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn-pill-outline btn-sm" id="reset-bulk-fill-btn">Reset</button>
+          <button type="button" class="btn-pill-outline btn-sm" id="apply-bulk-selected-btn">Apply to Selected</button>
+          <button type="button" class="btn-pill-dark btn-sm" id="apply-bulk-all-btn">Apply to All</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
+  if (!items || items.length === 0) return '';
+  const isCsv = mode === 'csv';
+  const activeItems = isCsv ? items : ensureBatchUids(items);
+  if (!isCsv) batchItems = activeItems;
+
+  const activeType = isSfxBatch ? 'sfx' : 'music';
+  const visibleSections = store.getFilterSections(activeType, { visibleOnly: true });
+  const secByKey = new Map(visibleSections.map((s) => [s.key, s]));
+  const sourceSec = secByKey.get('source');
+  const langSec = secByKey.get('language');
+  const sourceOpts = sourceSec?.options?.length ? sourceSec.options : tax.sources || [];
+  const langOpts = langSec?.options?.length ? langSec.options : tax.languages || [];
+  const selectedCount = activeItems.filter((it) => it.selected !== false).length;
+  const allSelected = selectedCount === activeItems.length;
 
   return `
     <div style="border-top:1px solid var(--line-soft);padding-top:14px;margin-top:12px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">${escapeHtml(batchTitle || 'Drafts')} (${batchItems.length} ${batchItems.length === 1 ? 'track' : 'tracks'})</strong>
+          <strong style="font-size:13.5px;">${escapeHtml(title || 'Drafts')} (${activeItems.length} ${activeItems.length === 1 ? 'track' : 'tracks'})</strong>
           <button type="button" class="btn-pill-outline btn-sm" id="toggle-select-all-batch-btn" style="padding:3px 9px;font-size:11.5px;">
             ${allSelected ? 'Deselect All' : 'Select All'}
           </button>
@@ -613,21 +935,24 @@ function renderAlbumLinksBatchTable(tax) {
           </div>
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn-pill-outline btn-sm ${bulkFillOpen ? 'is-active' : ''}" id="toggle-bulk-fill-btn">Bulk Fill</button>
           <button type="button" class="btn-pill-outline btn-sm" id="fetch-all-batch-btn">Fetch All Metadata</button>
           <button type="button" class="btn-pill-outline btn-sm" id="clear-batch-btn">Clear</button>
           <button type="button" class="btn-pill-dark btn-sm" id="publish-batch-btn">Publish Selected (${selectedCount})</button>
         </div>
       </div>
+      ${renderBulkFillPanelHtml(isSfxBatch, tax)}
       <div class="album-batch-list">
-        ${batchItems
+        ${activeItems
           .map((item, idx) => {
+            const invalidSet = new Set(Array.isArray(item.invalidKeys) ? item.invalidKeys : []);
             const topFields = [];
             if (sourceSec) {
               topFields.push(`
                 <div class="field-group">
-                  <label class="field-label">${escapeHtml(sourceSec.label || 'Primary Source')}</label>
-                  <select class="field-select b-source" data-idx="${idx}">
-                    ${renderSelectOpts(sourceOpts, (s) => (item.source || 'Spotify') === s)}
+                  <label class="field-label">${escapeHtml(sourceSec.label || 'Platform')}</label>
+                  <select class="field-select b-source ${invalidSet.has('source') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="source">
+                    ${renderSelectOptionsHtml(sourceOpts, (s) => item.source === s, 'Not selected')}
                   </select>
                 </div>
               `);
@@ -636,8 +961,8 @@ function renderAlbumLinksBatchTable(tax) {
               topFields.push(`
                 <div class="field-group">
                   <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
-                  <select class="field-select b-language" data-idx="${idx}">
-                    ${renderSelectOpts(langOpts, (l) => (item.language || langOpts[0] || '') === l)}
+                  <select class="field-select b-language ${invalidSet.has('language') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="language">
+                    ${renderSelectOptionsHtml(langOpts, (l) => item.language === l, 'Not selected')}
                   </select>
                 </div>
               `);
@@ -649,24 +974,28 @@ function renderAlbumLinksBatchTable(tax) {
               </div>
             `);
 
-            const itemEvents = item.events?.length ? item.events : item.event ? [item.event] : [];
-            const itemFeels = item.feels?.length ? item.feels : item.feel ? [item.feel] : [];
+            const itemEvents = splitMultiValue(item.events?.length ? item.events : item.event);
+            const itemFeels = splitMultiValue(item.feels?.length ? item.feels : item.feel);
+            const itemGenres = splitMultiValue(item.genres?.length ? item.genres : item.genre);
             const normEra = normalizeEraValue(item.era || '');
 
             const builtinMeta = {
               event: {
-                cls: 'b-event',
-                isSelected: (val) => (itemEvents.length ? itemEvents.includes(val) : false),
+                multi: true,
+                wrapperClass: 'b-event-multi',
+                selectedValues: itemEvents,
                 fallbackOpts: (tax.events || []).map((e) => e.id)
               },
               feel: {
-                cls: 'b-feel',
-                isSelected: (val) => (itemFeels.length ? itemFeels.includes(val) : false),
+                multi: true,
+                wrapperClass: 'b-feel-multi',
+                selectedValues: itemFeels,
                 fallbackOpts: tax.feels || []
               },
               genre: {
-                cls: 'b-genre',
-                isSelected: (val) => item.genre === val,
+                multi: true,
+                wrapperClass: 'b-genre-multi',
+                selectedValues: itemGenres,
                 fallbackOpts: tax.genres || []
               },
               pace: {
@@ -683,12 +1012,11 @@ function renderAlbumLinksBatchTable(tax) {
                 cls: 'b-era',
                 isSelected: (val) => normEra === val,
                 fallbackOpts: tax.eras || [],
-                allowBlank: true,
                 touched: Boolean(item._eraTouched)
               },
               sfxCategory: {
                 cls: 'b-sfx-category',
-                isSelected: (val) => (item.sfxCategory || SFX_CATEGORIES[0]) === val,
+                isSelected: (val) => item.sfxCategory === val,
                 fallbackOpts: SFX_CATEGORIES
               }
             };
@@ -705,42 +1033,66 @@ function renderAlbumLinksBatchTable(tax) {
                     : Array.isArray(sec.options) && sec.options.length
                     ? sec.options
                     : cfg.fallbackOpts;
-                dynamicFields.push(`
-                  <div class="field-group">
-                    <label class="field-label">${escapeHtml(sec.label)}</label>
-                    <select class="field-select ${cfg.cls}" data-idx="${idx}" ${cfg.touched ? 'data-touched="1"' : ''}>
-                      ${renderSelectOpts(opts, cfg.isSelected, 'Optional', Boolean(cfg.allowBlank))}
-                    </select>
-                  </div>
-                `);
+                if (cfg.multi) {
+                  dynamicFields.push(
+                    renderChecklistDropdownHtml({
+                      label: sec.label,
+                      options: opts,
+                      selectedValues: cfg.selectedValues,
+                      emptyLabel: 'Not selected',
+                      fieldKey: sec.key,
+                      rowIdx: idx,
+                      wrapperClass: cfg.wrapperClass,
+                      invalid: invalidSet.has(sec.key)
+                    })
+                  );
+                } else {
+                  dynamicFields.push(`
+                    <div class="field-group">
+                      <label class="field-label">${escapeHtml(sec.label)}</label>
+                      <select class="field-select ${cfg.cls} ${invalidSet.has(sec.key) ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="${escapeHtml(sec.key)}" ${cfg.touched ? 'data-touched="1"' : ''}>
+                        ${renderSelectOptionsHtml(opts, cfg.isSelected, 'Not selected')}
+                      </select>
+                    </div>
+                  `);
+                }
               } else {
-                dynamicFields.push(renderCustomFilterControlHtml(sec, item.customFilters, { rowIdx: idx }));
+                dynamicFields.push(
+                  renderCustomFilterControlHtml(sec, item.customFilters, {
+                    rowIdx: idx,
+                    csvInstruments: item.csvInstruments,
+                    invalid: invalidSet.has(sec.key),
+                    optionalEmptyLabel: 'Not selected'
+                  })
+                );
               }
             });
 
             if (isSfxBatch) {
               dynamicFields.push(`
                 <div class="field-group">
-                  <label class="field-label">Tags</label>
+                  <label class="field-label">Tags (Optional)</label>
                   <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. swoosh, transition, film burn" />
                 </div>
               `);
             } else {
               dynamicFields.push(`
                 <div class="field-group">
-                  <label class="field-label">Cue Note</label>
+                  <label class="field-label">Cue Note (Optional)</label>
                   <input class="field-input b-notes" data-idx="${idx}" value="${escapeHtml(item.notes || '')}" placeholder="Timestamp / note" />
                 </div>
               `);
             }
 
-            const previewId = `__preview_batch_${item._draftUid}`;
+            const uidKey = item._draftUid || `csv_${idx}`;
+            const previewId = `__preview_batch_${uidKey}`;
             const isPreviewActive = store.state.nowPlayingTrackId === previewId;
             const isPreviewPlaying = isPreviewActive && !store.state.nowPlayingPaused;
-            const isPublishingThis = publishingBatchUid === item._draftUid;
+            const isPublishingThis = publishingBatchUid === uidKey;
+            const firstGenreTag = itemGenres[0] || '';
 
             return `
-              <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(item._draftUid)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
+              <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(uidKey)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
                 <div class="album-batch-card-header">
                   <div class="album-batch-card-meta">
                     <input type="checkbox" class="batch-check" data-idx="${idx}" ${item.selected !== false ? 'checked' : ''} />
@@ -748,13 +1100,18 @@ function renderAlbumLinksBatchTable(tax) {
                       ${isPreviewPlaying ? icons.pause : icons.play}
                     </button>
                     <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
-                    <span class="mini-tag">${escapeHtml(item.source || 'Spotify')}</span>
-                    ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : item.genre ? `<span class="mini-tag">${escapeHtml(item.genre)}</span>` : ''}
+                    ${item.source ? `<span class="mini-tag">${escapeHtml(item.source)}</span>` : ''}
+                    ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : firstGenreTag ? `<span class="mini-tag">${escapeHtml(firstGenreTag)}</span>` : ''}
                     <span class="mini-tag album-preview-status" style="display:${isPreviewActive ? 'inline-flex' : 'none'};">${isPreviewPlaying ? 'Playing' : 'Paused'}</span>
                   </div>
-                  <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
-                    ${isPublishingThis ? 'Publishing...' : 'Publish'}
-                  </button>
+                  <div class="album-card-header-actions">
+                    <button type="button" class="btn-pill-outline btn-sm album-card-remove-btn" data-action="remove-batch-track" data-idx="${idx}" title="Remove track from list">
+                      × Remove
+                    </button>
+                    <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
+                      ${isPublishingThis ? 'Publishing...' : 'Publish'}
+                    </button>
+                  </div>
                 </div>
                 ${
                   item.publishError
@@ -765,11 +1122,11 @@ function renderAlbumLinksBatchTable(tax) {
                 <div class="grid-2" style="margin-top:0;">
                   <div class="field-group">
                     <label class="field-label">${isSfxBatch ? 'SFX Title' : 'Track Name'}</label>
-                    <input class="field-input b-title" data-idx="${idx}" value="${escapeHtml(item.title || '')}" placeholder="${isSfxBatch ? 'e.g. Analog Tape Whoosh' : 'Track title'}" />
+                    <input class="field-input b-title ${invalidSet.has('title') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="title" value="${escapeHtml(item.title || '')}" placeholder="${isSfxBatch ? 'e.g. Analog Tape Whoosh' : 'Track title'}" />
                   </div>
                   <div class="field-group">
                     <label class="field-label">${isSfxBatch ? 'Creator / Artist (Optional)' : 'Artist'}</label>
-                    <input class="field-input b-artist" data-idx="${idx}" value="${escapeHtml(item.artist || '')}" placeholder="${isSfxBatch ? 'Optional creator or pack name' : 'Artist name'}" />
+                    <input class="field-input b-artist ${invalidSet.has('artist') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="artist" value="${escapeHtml(item.artist || '')}" placeholder="${isSfxBatch ? 'Optional creator or pack name' : 'Artist name'}" />
                   </div>
                 </div>
 
@@ -779,7 +1136,7 @@ function renderAlbumLinksBatchTable(tax) {
 
                 <div class="field-group" style="margin-top:8px;">
                   <label class="field-label">Primary URL</label>
-                  <input class="field-input b-url" data-idx="${idx}" type="url" value="${escapeHtml(item.url || '')}" placeholder="https://..." />
+                  <input class="field-input b-url ${invalidSet.has('url') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="url" type="url" value="${escapeHtml(item.url || '')}" placeholder="https://..." />
                 </div>
 
                 <div class="grid-3">
@@ -812,14 +1169,15 @@ function renderAlbumLinksBatchTable(tax) {
                 <div class="grid-2">
                   <div class="field-group">
                     <label class="field-label">Type of Wedding</label>
-                    <select class="field-select b-style" data-idx="${idx}">
-                      <option value="both" ${(item.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
+                    <select class="field-select b-style ${invalidSet.has('catalogStyle') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="catalogStyle">
+                      <option value="" ${!item.catalogStyle ? 'selected' : ''}>Not selected</option>
+                      <option value="both" ${item.catalogStyle === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
                       <option value="western" ${item.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
                       <option value="south_asian" ${item.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, Sri Lankan, etc.)</option>
                     </select>
                   </div>
                   <div class="field-group">
-                    <label class="field-label">Hidden Keywords</label>
+                    <label class="field-label">Hidden Keywords (Optional)</label>
                     <input class="field-input b-hidden-tags" data-idx="${idx}" ${item._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
                   </div>
                 </div>`
@@ -833,101 +1191,24 @@ function renderAlbumLinksBatchTable(tax) {
   `;
 }
 
+function renderAlbumLinksBatchTable(tax) {
+  return renderBatchCardsSectionHtml({
+    mode: 'batch',
+    items: batchItems,
+    title: batchTitle || 'Drafts',
+    isSfxBatch: batchContentType === 'sfx',
+    tax
+  });
+}
+
 function renderBatchTable(tax) {
-  if (csvItems.length === 0) return '';
-  const isSfxBatch = csvContentType === 'sfx';
-  const batchSections = store.getFilterSections(isSfxBatch ? 'sfx' : 'music');
-  const customBatchSections = batchSections.filter((s) => !s.isBuiltin && s.isVisible !== false);
-  const getOpts = (key, fallback = []) => {
-    const found = batchSections.find((s) => s.key === key);
-    return found?.options?.length ? found.options : fallback;
-  };
-  const sourceOpts = getOpts('source', tax.sources || []);
-  const sfxCatOpts = getOpts('sfxCategory', SFX_CATEGORIES);
-  const eventOpts = getOpts('event', (tax.events || []).map((e) => e.id));
-  const feelOpts = getOpts('feel', tax.feels || []);
-  return `
-    <div style="border-top:1px solid var(--line-soft);padding-top:14px;margin-top:12px;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <strong style="font-size:13.5px;">${escapeHtml(csvTitle)} (${csvItems.length} tracks)</strong>
-          <div class="segmented-tabs" role="tablist" aria-label="Bulk import content type">
-            <button type="button" class="segmented-tab ${!isSfxBatch ? 'is-active' : ''}" data-batch-type="music">Music</button>
-            <button type="button" class="segmented-tab ${isSfxBatch ? 'is-active' : ''}" data-batch-type="sfx">SFX</button>
-          </div>
-        </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn-pill-outline btn-sm" id="fetch-all-batch-btn">Fetch All Metadata</button>
-          <button type="button" class="btn-pill-outline btn-sm" id="clear-batch-btn">Clear</button>
-          <button type="button" class="btn-pill-dark btn-sm" id="publish-batch-btn">Publish Selected ${isSfxBatch ? 'SFX' : 'Tracks'}</button>
-        </div>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow-y:auto;">
-        ${csvItems
-          .map(
-            (item, idx) => `
-          <div class="batch-row" data-batch-idx="${idx}" style="padding:12px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap;">
-              <input type="checkbox" class="batch-check" data-idx="${idx}" ${item.selected !== false ? 'checked' : ''} />
-              <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
-              <span class="mini-tag">${escapeHtml(item.source || 'Spotify')}</span>
-              ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : item.genre ? `<span class="mini-tag">${escapeHtml(item.genre)}</span>` : ''}
-            </div>
-            <div class="grid-3" style="gap:8px;">
-              <input class="field-input b-title" data-idx="${idx}" value="${escapeHtml(item.title)}" placeholder="Title" />
-              <input class="field-input b-artist" data-idx="${idx}" value="${escapeHtml(item.artist)}" placeholder="${isSfxBatch ? 'Creator / Artist (Optional)' : 'Artist'}" />
-              <input class="field-input b-duration" data-idx="${idx}" value="${escapeHtml(item.duration)}" placeholder="Length (e.g. 0:12)" />
-            </div>
-            ${
-              isSfxBatch
-                ? `
-            <div class="grid-2" style="gap:8px;margin-top:8px;">
-              <select class="field-select b-source" data-idx="${idx}">
-                ${sourceOpts.map((s) => `<option value="${escapeHtml(s)}" ${item.source === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-              </select>
-              <select class="field-select b-sfx-category" data-idx="${idx}">
-                ${sfxCatOpts.map((cat) => `<option value="${escapeHtml(cat)}" ${(item.sfxCategory || sfxCatOpts[0] || '') === cat ? 'selected' : ''}>${escapeHtml(cat)}</option>`).join('')}
-              </select>
-            </div>
-            <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="Tags (comma-separated, e.g. transition, whoosh)" style="margin-top:8px;" />
-            `
-                : `
-            <div class="grid-3" style="gap:8px;margin-top:8px;">
-              <select class="field-select b-source" data-idx="${idx}">
-                ${sourceOpts.map((s) => `<option value="${escapeHtml(s)}" ${item.source === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
-              </select>
-              <select class="field-select b-event" data-idx="${idx}">
-                ${eventOpts.map((evId) => `<option value="${escapeHtml(evId)}" ${item.event === evId ? 'selected' : ''}>${escapeHtml(evId)}</option>`).join('')}
-              </select>
-              <select class="field-select b-feel" data-idx="${idx}">
-                ${feelOpts.map((f) => `<option value="${escapeHtml(f)}" ${item.feel === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="grid-2" style="gap:8px;margin-top:8px;">
-              <select class="field-select b-style" data-idx="${idx}">
-                <option value="both" ${(item.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
-                <option value="western" ${item.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
-                <option value="south_asian" ${item.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, etc.)</option>
-              </select>
-              <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="Hidden keywords (comma-separated)" />
-            </div>
-            ${
-              customBatchSections.length
-                ? `<div class="grid-2 csv-custom-filters-grid" style="gap:8px;margin-top:8px;">
-                    ${customBatchSections.map((sec) => renderCustomFilterControlHtml(sec, item.customFilters, { rowIdx: idx, csvInstruments: item.csvInstruments })).join('')}
-                  </div>`
-                : ''
-            }
-            `
-            }
-            <input class="field-input b-url" data-idx="${idx}" value="${escapeHtml(item.url)}" placeholder="Track link" style="margin-top:8px;" />
-          </div>
-        `
-          )
-          .join('')}
-      </div>
-    </div>
-  `;
+  return renderBatchCardsSectionHtml({
+    mode: 'csv',
+    items: csvItems,
+    title: csvTitle || 'CSV Tracks',
+    isSfxBatch: csvContentType === 'sfx',
+    tax
+  });
 }
 
 function getFilteredAdminTracks(tracks) {
@@ -983,21 +1264,177 @@ function renderAdminTrackRowsHtml(tracks) {
   `;
 }
 
+function readSingleChecklistValues(domId) {
+  const dd = typeof document !== 'undefined' ? document.getElementById(domId) : null;
+  if (!dd) return [];
+  return Array.from(dd.querySelectorAll('input.multi-checklist-checkbox:checked'))
+    .map((chk) => chk.value.trim())
+    .filter(Boolean);
+}
+
+function readRowChecklistValues(rowEl, fieldKey) {
+  const dd = rowEl?.querySelector(`.multi-checklist-dropdown[data-field-key="${fieldKey}"]`);
+  if (!dd) return null;
+  return Array.from(dd.querySelectorAll('input.multi-checklist-checkbox:checked'))
+    .map((chk) => chk.value.trim())
+    .filter(Boolean);
+}
+
+function syncBulkFillFromDom() {
+  const panel = typeof document !== 'undefined' ? document.getElementById('bulk-fill-panel') : null;
+  if (!panel) return;
+  const val = (id) => panel.querySelector(`#${id}`)?.value || '';
+  const hasEl = (id) => Boolean(panel.querySelector(`#${id}`));
+  bulkFillDraft = {
+    source: hasEl('bf-source') ? val('bf-source') : bulkFillDraft.source,
+    language: hasEl('bf-language') ? val('bf-language') : bulkFillDraft.language,
+    catalogStyle: hasEl('bf-style') ? val('bf-style') : bulkFillDraft.catalogStyle,
+    events: hasEl('bf-event') ? readSingleChecklistValues('bf-event') : bulkFillDraft.events,
+    feels: hasEl('bf-feel') ? readSingleChecklistValues('bf-feel') : bulkFillDraft.feels,
+    genres: hasEl('bf-genre') ? readSingleChecklistValues('bf-genre') : bulkFillDraft.genres,
+    pace: hasEl('bf-pace') ? val('bf-pace') : bulkFillDraft.pace,
+    era: hasEl('bf-era') ? normalizeEraValue(val('bf-era')) : bulkFillDraft.era,
+    vocalType: hasEl('bf-vocal') ? val('bf-vocal') : bulkFillDraft.vocalType,
+    sfxCategory: hasEl('bf-sfx-category') ? val('bf-sfx-category') : bulkFillDraft.sfxCategory,
+    customFilters: collectCustomFiltersFromContainer(panel, {}),
+    hiddenTags: hasEl('bf-hidden-tags') ? val('bf-hidden-tags') : bulkFillDraft.hiddenTags,
+    replaceExisting: Boolean(panel.querySelector('#bf-replace-existing')?.checked)
+  };
+}
+
+function applyBulkFillToItems(items, isSfxBatch, targetAll) {
+  syncBulkFillFromDom();
+  const bf = bulkFillDraft;
+  const bfHiddenTags = splitMultiValue(bf.hiddenTags);
+  const bfCustomKeys = Object.keys(bf.customFilters || {}).filter((k) => {
+    const v = bf.customFilters[k];
+    return Array.isArray(v) ? v.length > 0 : Boolean(String(v || '').trim());
+  });
+
+  const hasAnyScalar = Boolean(
+    bf.source ||
+      (!isSfxBatch && (bf.language || bf.pace || bf.era || bf.vocalType || bf.catalogStyle)) ||
+      (isSfxBatch && bf.sfxCategory) ||
+      bfCustomKeys.length > 0 ||
+      bfHiddenTags.length > 0 ||
+      (!isSfxBatch && (bf.events.length > 0 || bf.feels.length > 0 || bf.genres.length > 0))
+  );
+
+  if (!hasAnyScalar) {
+    store.toast('Select or enter at least one filter or keyword in Bulk Fill first.');
+    return { applied: 0, items };
+  }
+
+  let applied = 0;
+  const replace = Boolean(bf.replaceExisting);
+  const mergeUnique = (existingList, incomingList) =>
+    replace ? [...incomingList] : Array.from(new Set([...splitMultiValue(existingList), ...incomingList]));
+
+  const nextItems = items.map((item) => {
+    if (!targetAll && item.selected === false) return item;
+    applied++;
+    const filledKeys = new Set();
+    const next = { ...item };
+
+    if (bf.source) {
+      next.source = bf.source;
+      filledKeys.add('source');
+    }
+
+    if (isSfxBatch) {
+      if (bf.sfxCategory) {
+        next.sfxCategory = bf.sfxCategory;
+        filledKeys.add('sfxCategory');
+      }
+    } else {
+      if (bf.language) {
+        next.language = bf.language;
+        filledKeys.add('language');
+      }
+      if (bf.pace) {
+        next.pace = bf.pace;
+        filledKeys.add('pace');
+      }
+      if (bf.era) {
+        next.era = bf.era;
+        next._eraTouched = true;
+        filledKeys.add('era');
+      }
+      if (bf.vocalType) {
+        next.vocalType = bf.vocalType;
+        filledKeys.add('vocalType');
+      }
+      if (bf.catalogStyle) {
+        next.catalogStyle = bf.catalogStyle;
+        filledKeys.add('catalogStyle');
+      }
+      if (bf.events.length) {
+        const merged = mergeUnique(next.events?.length ? next.events : next.event, bf.events);
+        next.events = merged;
+        next.event = merged[0] || '';
+        filledKeys.add('event');
+      }
+      if (bf.feels.length) {
+        const merged = mergeUnique(next.feels?.length ? next.feels : next.feel, bf.feels);
+        next.feels = merged;
+        next.feel = merged[0] || '';
+        filledKeys.add('feel');
+      }
+      if (bf.genres.length) {
+        const merged = mergeUnique(next.genres?.length ? next.genres : next.genre, bf.genres);
+        next.genres = merged;
+        next.genre = merged.join(', ');
+        next._genreTouched = true;
+        filledKeys.add('genre');
+      }
+    }
+
+    if (bfCustomKeys.length) {
+      const nextCustom = { ...(next.customFilters || {}) };
+      bfCustomKeys.forEach((k) => {
+        const val = bf.customFilters[k];
+        if (Array.isArray(val)) {
+          nextCustom[k] = mergeUnique(nextCustom[k], val);
+        } else {
+          nextCustom[k] = val;
+        }
+        filledKeys.add(k);
+      });
+      next.customFilters = nextCustom;
+      if (next.csvInstruments) next.csvInstruments = [];
+    }
+
+    if (bfHiddenTags.length) {
+      next.hiddenTags = mergeUnique(next.hiddenTags, bfHiddenTags);
+      next._hiddenTagsTouched = true;
+    }
+
+    if (Array.isArray(next.invalidKeys) && next.invalidKeys.length) {
+      next.invalidKeys = next.invalidKeys.filter((k) => !filledKeys.has(k));
+      if (!next.invalidKeys.length) next.publishError = '';
+    }
+    return next;
+  });
+
+  return { applied, items: nextItems };
+}
+
 function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSingle = false, allowPreview = true }) {
   const activeType = isSfxSingle ? 'sfx' : 'music';
   const visibleSections = store.getFilterSections(activeType, { visibleOnly: true });
   const secByKey = new Map(visibleSections.map((s) => [s.key, s]));
   const sourceSec = secByKey.get('source');
   const langSec = secByKey.get('language');
+  const invalidSet = singleInvalidKeys;
 
   const topFields = [];
   if (sourceSec) {
     const opts = sourceSec.options?.length ? sourceSec.options : tax.sources || [];
     topFields.push(`
       <div class="field-group">
-        <label class="field-label">${escapeHtml(sourceSec.label || 'Primary Source')}</label>
-        <select class="field-select" id="cur-source">
-          ${opts.map((s) => `<option value="${escapeHtml(s)}" ${(draft.source || 'Spotify') === s ? 'selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+        <label class="field-label">${escapeHtml(sourceSec.label || 'Platform')}</label>
+        <select class="field-select ${invalidSet.has('source') ? 'field-invalid' : ''}" id="cur-source" data-field-key="source">
+          ${renderSelectOptionsHtml(opts, (s) => draft.source === s, 'Not selected')}
         </select>
       </div>
     `);
@@ -1007,8 +1444,8 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
     topFields.push(`
       <div class="field-group">
         <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
-        <select class="field-select" id="cur-lang">
-          ${opts.map((l) => `<option value="${escapeHtml(l)}" ${draft.language === l ? 'selected' : ''}>${escapeHtml(l)}</option>`).join('')}
+        <select class="field-select ${invalidSet.has('language') ? 'field-invalid' : ''}" id="cur-lang" data-field-key="language">
+          ${renderSelectOptionsHtml(opts, (l) => draft.language === l, 'Not selected')}
         </select>
       </div>
     `);
@@ -1016,25 +1453,32 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
   topFields.push(`
     <div class="field-group">
       <label class="field-label">Length</label>
-      <input class="field-input" id="cur-duration" value="${escapeHtml(draft.duration || '')}" placeholder="${isSfxSingle ? 'e.g. 0:12' : 'e.g. 3:44'}" required />
+      <input class="field-input" id="cur-duration" value="${escapeHtml(draft.duration || '')}" placeholder="${isSfxSingle ? 'e.g. 0:12' : 'e.g. 3:44'}" />
     </div>
   `);
 
+  const draftEvents = splitMultiValue(draft.events?.length ? draft.events : draft.event);
+  const draftFeels = splitMultiValue(draft.feels?.length ? draft.feels : draft.feel);
+  const draftGenres = splitMultiValue(draft.genres?.length ? draft.genres : draft.genre);
   const normDraftEra = normalizeEraValue(draft.era || '');
+
   const builtinFieldMeta = {
     event: {
+      multi: true,
       domId: 'cur-event',
-      isSelected: (val) => Boolean(draft.events?.includes(val)),
+      selectedValues: draftEvents,
       fallbackOpts: (tax.events || []).map((e) => e.id)
     },
     feel: {
+      multi: true,
       domId: 'cur-feel',
-      isSelected: (val) => Boolean(draft.feels?.includes(val)),
+      selectedValues: draftFeels,
       fallbackOpts: tax.feels || []
     },
     genre: {
+      multi: true,
       domId: 'cur-genre',
-      isSelected: (val) => draft.genre === val,
+      selectedValues: draftGenres,
       fallbackOpts: tax.genres || []
     },
     pace: {
@@ -1051,14 +1495,12 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
       domId: 'cur-era',
       isSelected: (val) => normDraftEra === val,
       fallbackOpts: tax.eras || [],
-      allowBlank: true,
       touched: Boolean(draft._eraTouched)
     },
     sfxCategory: {
       domId: 'cur-sfx-category',
-      isSelected: (val) => (draft.sfxCategory || SFX_CATEGORIES[0]) === val,
-      fallbackOpts: SFX_CATEGORIES,
-      required: true
+      isSelected: (val) => draft.sfxCategory === val,
+      fallbackOpts: SFX_CATEGORIES
     }
   };
 
@@ -1073,39 +1515,49 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
         : Array.isArray(sec.options) && sec.options.length
         ? sec.options
         : cfg.fallbackOpts;
-      const blankOption = cfg.allowBlank ? `<option value="">Optional</option>` : '';
-      dynamicFields.push(`
-        <div class="field-group">
-          <label class="field-label">${escapeHtml(sec.label)}</label>
-          <select class="field-select" id="${cfg.domId}" ${cfg.required ? 'required' : ''} ${cfg.touched ? 'data-touched="1"' : ''}>
-            ${blankOption}${
-              opts.length
-                ? opts
-                    .map((val) => `<option value="${escapeHtml(val)}" ${cfg.isSelected(val) ? 'selected' : ''}>${escapeHtml(val)}</option>`)
-                    .join('')
-                : cfg.allowBlank
-                ? ''
-                : `<option value="">Optional</option>`
-            }
-          </select>
-        </div>
-      `);
+      if (cfg.multi) {
+        dynamicFields.push(
+          renderChecklistDropdownHtml({
+            label: sec.label,
+            options: opts,
+            selectedValues: cfg.selectedValues,
+            emptyLabel: 'Not selected',
+            domId: cfg.domId,
+            fieldKey: sec.key,
+            invalid: invalidSet.has(sec.key)
+          })
+        );
+      } else {
+        dynamicFields.push(`
+          <div class="field-group">
+            <label class="field-label">${escapeHtml(sec.label)}</label>
+            <select class="field-select ${invalidSet.has(sec.key) ? 'field-invalid' : ''}" id="${cfg.domId}" data-field-key="${escapeHtml(sec.key)}" ${cfg.touched ? 'data-touched="1"' : ''}>
+              ${renderSelectOptionsHtml(opts, cfg.isSelected, 'Not selected')}
+            </select>
+          </div>
+        `);
+      }
     } else {
-      dynamicFields.push(renderCustomFilterControlHtml(sec, draft.customFilters));
+      dynamicFields.push(
+        renderCustomFilterControlHtml(sec, draft.customFilters, {
+          invalid: invalidSet.has(sec.key),
+          optionalEmptyLabel: 'Not selected'
+        })
+      );
     }
   });
 
   if (isSfxSingle) {
     dynamicFields.push(`
       <div class="field-group">
-        <label class="field-label">Tags</label>
+        <label class="field-label">Tags (Optional)</label>
         <input class="field-input" id="cur-hidden-tags" value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. swoosh, transition, film burn" />
       </div>
     `);
   } else {
     dynamicFields.push(`
       <div class="field-group">
-        <label class="field-label">Cue Note</label>
+        <label class="field-label">Cue Note (Optional)</label>
         <input class="field-input" id="cur-notes" value="${escapeHtml(draft.notes || '')}" placeholder="Timestamp / note" />
       </div>
     `);
@@ -1143,15 +1595,15 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             <button type="button" class="btn-pill-dark btn-sm" id="fetch-link-btn">Fetch Details</button>
           </div>
 
-          <form id="curate-track-form">
+          <form id="curate-track-form" novalidate>
             <div class="grid-2" style="gap:10px;">
               <div class="field-group">
                 <label class="field-label">${isSfxSingle ? 'SFX Title' : 'Track Name'}</label>
-                <input class="field-input" id="cur-title" value="${escapeHtml(draft.title || '')}" placeholder="${isSfxSingle ? 'e.g. Analog Tape Whoosh' : 'Track title'}" required />
+                <input class="field-input ${invalidSet.has('title') ? 'field-invalid' : ''}" id="cur-title" data-field-key="title" value="${escapeHtml(draft.title || '')}" placeholder="${isSfxSingle ? 'e.g. Analog Tape Whoosh' : 'Track title'}" />
               </div>
               <div class="field-group">
                 <label class="field-label">${isSfxSingle ? 'Creator / Artist (Optional)' : 'Artist'}</label>
-                <input class="field-input" id="cur-artist" value="${escapeHtml(draft.artist || '')}" placeholder="${isSfxSingle ? 'Optional creator or pack name' : 'Artist name'}" ${isSfxSingle ? '' : 'required'} />
+                <input class="field-input ${invalidSet.has('artist') ? 'field-invalid' : ''}" id="cur-artist" data-field-key="artist" value="${escapeHtml(draft.artist || '')}" placeholder="${isSfxSingle ? 'Optional creator or pack name' : 'Artist name'}" />
               </div>
             </div>
 
@@ -1161,7 +1613,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
 
             <div class="field-group">
               <label class="field-label">Primary URL</label>
-              <input class="field-input" id="cur-url" type="url" value="${escapeHtml(draft.url || '')}" placeholder="https://..." required />
+              <input class="field-input ${invalidSet.has('url') ? 'field-invalid' : ''}" id="cur-url" data-field-key="url" type="url" value="${escapeHtml(draft.url || '')}" placeholder="https://..." />
             </div>
 
             <div class="grid-3" style="gap:10px;">
@@ -1195,20 +1647,21 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             <div class="grid-2" style="gap:10px;">
               <div class="field-group">
                 <label class="field-label">Type of Wedding</label>
-                <select class="field-select" id="cur-catalog-style">
-                  <option value="both" ${(draft.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
+                <select class="field-select ${invalidSet.has('catalogStyle') ? 'field-invalid' : ''}" id="cur-catalog-style" data-field-key="catalogStyle">
+                  <option value="" ${!draft.catalogStyle ? 'selected' : ''}>Not selected</option>
+                  <option value="both" ${draft.catalogStyle === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
                   <option value="western" ${draft.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
                   <option value="south_asian" ${draft.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, Sri Lankan, etc.)</option>
                 </select>
               </div>
               <div class="field-group">
-                <label class="field-label">Hidden Keywords</label>
+                <label class="field-label">Hidden Keywords (Optional)</label>
                 <input class="field-input" id="cur-hidden-tags" ${draft._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
               </div>
             </div>
             `
             }
-
+            ${singlePublishError ? `<div class="album-card-error" id="curate-form-error" role="alert" style="margin-bottom:10px;">${escapeHtml(singlePublishError)}</div>` : ''}
             <button type="submit" id="curate-submit-btn" class="btn-pill-dark" style="${editTrack ? '' : 'width:100%;'}">${editTrack ? (isSfxSingle ? 'Save SFX Changes' : 'Save Track Changes') : isSfxSingle ? 'Publish SFX' : 'Publish Track'}</button>
           </form>`;
 }
@@ -1664,8 +2117,9 @@ function collectCustomFiltersFromContainer(containerEl, existing = {}) {
 function syncBatchRowsFromDom() {
   document.querySelectorAll('.batch-row').forEach((row) => {
     const idx = Number(row.dataset.batchIdx);
-    const isRichAlbumRow = row.classList.contains('album-batch-row');
-    const prev = isRichAlbumRow ? batchItems[idx] : csvItems[idx];
+    const isCsvMode = importMode === 'csv';
+    const targetArr = isCsvMode ? csvItems : batchItems;
+    const prev = targetArr[idx];
     if (!prev) return;
     const hiddenTagsVal = (row.querySelector('.b-hidden-tags')?.value || '')
       .split(',')
@@ -1673,60 +2127,45 @@ function syncBatchRowsFromDom() {
       .filter(Boolean);
     const customFilters = collectCustomFiltersFromContainer(row, prev.customFilters);
 
-    if (!isRichAlbumRow) {
-      csvItems[idx] = {
-        ...prev,
-        selected: Boolean(row.querySelector('.batch-check')?.checked),
-        title: row.querySelector('.b-title')?.value.trim() || '',
-        artist: row.querySelector('.b-artist')?.value.trim() || '',
-        duration: row.querySelector('.b-duration')?.value.trim() || prev.duration || '',
-        source: row.querySelector('.b-source')?.value || prev.source || 'Spotify',
-        event: row.querySelector('.b-event')?.value || prev.event || 'Pre-Wedding',
-        feel: row.querySelector('.b-feel')?.value || prev.feel || 'Romantic',
-        catalogStyle: row.querySelector('.b-style')?.value || prev.catalogStyle || 'both',
-        sfxCategory: row.querySelector('.b-sfx-category')?.value || prev.sfxCategory || SFX_CATEGORIES[0],
-        customFilters,
-        hiddenTags: hiddenTagsVal,
-        url: row.querySelector('.b-url')?.value.trim() || ''
-      };
-      return;
-    }
-
     const elOrPrev = (sel, fallbackVal = '') => {
       const el = row.querySelector(sel);
       return el ? el.value : fallbackVal;
     };
-    const eventVal = elOrPrev('.b-event', prev.events?.[0] || prev.event || '').trim();
-    const feelVal = elOrPrev('.b-feel', prev.feels?.[0] || prev.feel || '').trim();
-    const genreEl = row.querySelector('.b-genre');
+    const eventVals = readRowChecklistValues(row, 'event');
+    const feelVals = readRowChecklistValues(row, 'feel');
+    const genreVals = readRowChecklistValues(row, 'genre');
     const eraEl = row.querySelector('.b-era');
     const hiddenEl = row.querySelector('.b-hidden-tags');
 
-    batchItems[idx] = {
+    const nextEvents = eventVals !== null ? eventVals : splitMultiValue(prev.events?.length ? prev.events : prev.event);
+    const nextFeels = feelVals !== null ? feelVals : splitMultiValue(prev.feels?.length ? prev.feels : prev.feel);
+    const nextGenres = genreVals !== null ? genreVals : splitMultiValue(prev.genres?.length ? prev.genres : prev.genre);
+
+    targetArr[idx] = {
       ...prev,
       selected: Boolean(row.querySelector('.batch-check')?.checked),
       title: row.querySelector('.b-title')?.value.trim() || '',
       artist: row.querySelector('.b-artist')?.value.trim() || '',
       duration: row.querySelector('.b-duration')?.value.trim() || '',
-      source: elOrPrev('.b-source', prev.source || 'Spotify'),
+      source: elOrPrev('.b-source', prev.source || ''),
       language: elOrPrev('.b-language', prev.language || ''),
       url: row.querySelector('.b-url')?.value.trim() || '',
       spotifyUrl: row.querySelector('.b-spotify')?.value.trim() || '',
       soundcloudUrl: row.querySelector('.b-soundcloud')?.value.trim() || '',
       youtubeUrl: row.querySelector('.b-youtube')?.value.trim() || '',
-      event: eventVal || prev.event || 'Pre-Wedding',
-      events: eventVal ? [eventVal] : prev.events || [],
-      feel: feelVal || prev.feel || 'Romantic',
-      feels: feelVal ? [feelVal] : prev.feels || [],
-      genre: genreEl ? genreEl.value : prev.genre || '',
-      _genreTouched: prev._genreTouched || genreEl?.dataset.touched === '1',
+      event: nextEvents[0] || '',
+      events: nextEvents,
+      feel: nextFeels[0] || '',
+      feels: nextFeels,
+      genre: nextGenres.join(', '),
+      genres: nextGenres,
       pace: elOrPrev('.b-pace', prev.pace || ''),
       vocalType: elOrPrev('.b-vocal', prev.vocalType || ''),
       era: eraEl ? normalizeEraValue(eraEl.value) : normalizeEraValue(prev.era || ''),
       _eraTouched: prev._eraTouched || eraEl?.dataset.touched === '1',
-      sfxCategory: elOrPrev('.b-sfx-category', prev.sfxCategory || SFX_CATEGORIES[0]),
+      sfxCategory: elOrPrev('.b-sfx-category', prev.sfxCategory || ''),
       notes: row.querySelector('.b-notes')?.value || '',
-      catalogStyle: elOrPrev('.b-style', prev.catalogStyle || 'both') || 'both',
+      catalogStyle: elOrPrev('.b-style', prev.catalogStyle || ''),
       customFilters,
       hiddenTags: hiddenTagsVal,
       _hiddenTagsTouched: prev._hiddenTagsTouched || hiddenEl?.dataset.touched === '1'
@@ -1748,29 +2187,35 @@ function snapshotSingleForm() {
   const contentType = activeTypeBtn?.dataset?.curType === 'sfx' ? 'sfx' : 'music';
   const baseEdit = editingTrackId ? store.state.tracks.find((t) => t.id === editingTrackId) : null;
   const fallback = singleDraft || baseEdit || {};
+  const nextEvents = hasEl('cur-event') ? readSingleChecklistValues('cur-event') : splitMultiValue(fallback.events);
+  const nextFeels = hasEl('cur-feel') ? readSingleChecklistValues('cur-feel') : splitMultiValue(fallback.feels);
+  const nextGenres = hasEl('cur-genre')
+    ? readSingleChecklistValues('cur-genre')
+    : splitMultiValue(fallback.genres?.length ? fallback.genres : fallback.genre);
   return {
     contentType,
     fetchInputUrl: val('fetch-link-input').trim(),
     title: val('cur-title'),
     artist: val('cur-artist'),
-    source: hasEl('cur-source') ? val('cur-source') || 'Spotify' : fallback.source || 'Spotify',
+    source: hasEl('cur-source') ? val('cur-source') : fallback.source || '',
     language: hasEl('cur-lang') ? val('cur-lang') : fallback.language || '',
     duration: val('cur-duration'),
     url: val('cur-url'),
     spotifyUrl: val('cur-spotify'),
     soundcloudUrl: val('cur-soundcloud'),
     youtubeUrl: val('cur-youtube'),
-    sfxCategory: hasEl('cur-sfx-category') ? val('cur-sfx-category') || SFX_CATEGORIES[0] : fallback.sfxCategory || SFX_CATEGORIES[0],
-    events: hasEl('cur-event') ? (val('cur-event') ? [val('cur-event')] : []) : fallback.events || [],
-    feels: hasEl('cur-feel') ? (val('cur-feel') ? [val('cur-feel')] : []) : fallback.feels || [],
-    genre: hasEl('cur-genre') ? val('cur-genre') : fallback.genre || '',
+    sfxCategory: hasEl('cur-sfx-category') ? val('cur-sfx-category') : fallback.sfxCategory || '',
+    events: nextEvents,
+    feels: nextFeels,
+    genres: nextGenres,
+    genre: nextGenres.join(', '),
     pace: hasEl('cur-pace') ? val('cur-pace') : fallback.pace || '',
     vocalType: hasEl('cur-vocal') ? val('cur-vocal') : fallback.vocalType || '',
     era: hasEl('cur-era') ? normalizeEraValue(val('cur-era')) : normalizeEraValue(fallback.era || ''),
     _eraTouched: Boolean(document.getElementById('cur-era')?.dataset.touched === '1' || fallback._eraTouched),
     _autoEra: fallback._autoEra || '',
     notes: val('cur-notes'),
-    catalogStyle: val('cur-catalog-style') || 'both',
+    catalogStyle: hasEl('cur-catalog-style') ? val('cur-catalog-style') : fallback.catalogStyle || '',
     customFilters: collectCustomFiltersFromForm(fallback.customFilters),
     hiddenTags: val('cur-hidden-tags')
       .split(',')
@@ -1812,15 +2257,17 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     base._eraTouched ||
     Boolean(base.era && !existingEraMatchesPrevAuto);
 
+  singleInvalidKeys = new Set();
+  singlePublishError = '';
+
   singleDraft = {
     ...base,
     fetchInputUrl: cleanUrl,
-    source: meta.source || base.source || 'Spotify',
+    source: base.source || meta.source || '',
     url: meta.url || cleanUrl,
     title: meta.title || base.title || fallbackTitle || '',
     artist: meta.artist ?? base.artist,
     duration: meta.duration ?? base.duration,
-    genre: meta.genre || base.genre,
     era: preserveManualEra ? base.era : fetchedEra || '',
     _autoEra: fetchedEra || base._autoEra || '',
     _eraTouched: preserveManualEra,
@@ -1831,13 +2278,6 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || cleanUrl : base.soundcloudUrl,
     youtubeUrl: meta.source === 'YouTube' ? meta.url || cleanUrl : base.youtubeUrl
   };
-
-  const genreExists =
-    meta.genre &&
-    store.state.taxonomies.genres.some((g) => g.toLowerCase() === meta.genre.toLowerCase());
-  if (meta.genre && !genreExists && store.isWedHubAdmin()) {
-    store.addTaxonomyItem('genres', meta.genre);
-  }
 
   if (!quiet) {
     store.toast(
@@ -1853,29 +2293,51 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
 }
 
 function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } = {}) {
+  const clearSingleInvalidField = (el) => {
+    const key = el?.dataset?.fieldKey;
+    if (!key) return;
+    singleInvalidKeys.delete(key);
+    el.classList.remove('field-invalid');
+    el.querySelector('.multi-checklist-trigger')?.classList.remove('field-invalid');
+    if (singleInvalidKeys.size === 0 && singlePublishError) {
+      singlePublishError = '';
+      document.getElementById('curate-form-error')?.remove();
+    }
+  };
+
   document.querySelectorAll('[data-cur-type]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const nextType = btn.dataset.curType === 'sfx' ? 'sfx' : 'music';
       const base = snapshotSingleForm();
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
       singleDraft = {
         ...base,
-        contentType: nextType,
-        sfxCategory: base.sfxCategory || SFX_CATEGORIES[0]
+        contentType: nextType
       };
       if (persistDraft && !editingTrackId) writeStoredAdminDrafts();
       store.notify();
     });
   });
 
+  document.getElementById('curate-track-form')?.addEventListener('input', (e) => {
+    clearSingleInvalidField(e.target);
+    if (persistDraft && !editingTrackId) scheduleDraftAutosave();
+  });
+  document.getElementById('curate-track-form')?.addEventListener('change', (e) => {
+    clearSingleInvalidField(e.target);
+    if (persistDraft && !editingTrackId) scheduleDraftAutosave();
+  });
+
   if (persistDraft && !editingTrackId) {
-    const onSingleDraftChange = () => scheduleDraftAutosave();
-    document.getElementById('fetch-link-input')?.addEventListener('input', onSingleDraftChange);
-    document.getElementById('fetch-link-input')?.addEventListener('change', onSingleDraftChange);
-    document.getElementById('curate-track-form')?.addEventListener('input', onSingleDraftChange);
-    document.getElementById('curate-track-form')?.addEventListener('change', onSingleDraftChange);
+    const onFetchInputChange = () => scheduleDraftAutosave();
+    document.getElementById('fetch-link-input')?.addEventListener('input', onFetchInputChange);
+    document.getElementById('fetch-link-input')?.addEventListener('change', onFetchInputChange);
 
     document.getElementById('clear-single-draft-btn')?.addEventListener('click', () => {
       singleDraft = null;
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
       const fetchEl = document.getElementById('fetch-link-input');
       if (fetchEl) fetchEl.value = '';
       if (store.state.nowPlayingTrackId === '__preview_single') {
@@ -1886,7 +2348,8 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
     });
   }
 
-  bindMultiChecklistEvents(document.getElementById('curate-track-form'), () => {
+  bindMultiChecklistEvents(document.getElementById('curate-track-form'), (dd) => {
+    clearSingleInvalidField(dd);
     if (persistDraft && !editingTrackId) {
       scheduleDraftAutosave();
     }
@@ -1947,36 +2410,45 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
       Boolean(document.getElementById('cur-sfx-category'));
     const existingTrack = editingTrackId ? store.state.tracks.find((t) => t.id === editingTrackId) : null;
     const baseData = existingTrack || singleDraft || {};
+    const snap = snapshotSingleForm();
     const valOrFallback = (id, fallbackVal = '') => {
       const el = document.getElementById(id);
       return el ? el.value : fallbackVal;
     };
     const customFilters = collectCustomFiltersFromForm(baseData.customFilters);
-    const eventVal = valOrFallback('cur-event', '').trim();
-    const feelVal = valOrFallback('cur-feel', '').trim();
+    const selectedEvents = document.getElementById('cur-event')
+      ? readSingleChecklistValues('cur-event')
+      : splitMultiValue(baseData.events);
+    const selectedFeels = document.getElementById('cur-feel')
+      ? readSingleChecklistValues('cur-feel')
+      : splitMultiValue(baseData.feels);
+    const selectedGenres = document.getElementById('cur-genre')
+      ? readSingleChecklistValues('cur-genre')
+      : splitMultiValue(baseData.genres?.length ? baseData.genres : baseData.genre);
 
     const payload = isSfxForm
       ? {
           contentType: 'sfx',
-          sfxCategory: valOrFallback('cur-sfx-category', baseData.sfxCategory || SFX_CATEGORIES[0]),
-          title: valOrFallback('cur-title', ''),
+          sfxCategory: valOrFallback('cur-sfx-category', baseData.sfxCategory || ''),
+          title: valOrFallback('cur-title', '').trim(),
           artist: valOrFallback('cur-artist', '').trim(),
-          source: valOrFallback('cur-source', baseData.source || 'Spotify'),
+          source: valOrFallback('cur-source', baseData.source || ''),
           language: '',
-          duration: valOrFallback('cur-duration', ''),
-          url: valOrFallback('cur-url', ''),
-          spotifyUrl: valOrFallback('cur-spotify', ''),
-          soundcloudUrl: valOrFallback('cur-soundcloud', ''),
-          youtubeUrl: valOrFallback('cur-youtube', ''),
+          duration: valOrFallback('cur-duration', '').trim() || '0:12',
+          url: valOrFallback('cur-url', '').trim(),
+          spotifyUrl: valOrFallback('cur-spotify', '').trim(),
+          soundcloudUrl: valOrFallback('cur-soundcloud', '').trim(),
+          youtubeUrl: valOrFallback('cur-youtube', '').trim(),
           events: [],
           feels: [],
+          genres: [],
           genre: '',
           culture: '',
           pace: '',
           vocalType: '',
           era: '',
           videoTypes: [],
-          notes: valOrFallback('cur-notes', ''),
+          notes: valOrFallback('cur-notes', '').trim(),
           catalogStyle: 'both',
           customFilters,
           hiddenTags: valOrFallback('cur-hidden-tags', '')
@@ -1987,31 +2459,50 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
       : {
           contentType: 'music',
           sfxCategory: '',
-          title: valOrFallback('cur-title', ''),
-          artist: valOrFallback('cur-artist', ''),
-          source: valOrFallback('cur-source', baseData.source || 'Spotify'),
-          language: valOrFallback('cur-lang', baseData.language || 'Hindi') || 'Hindi',
-          duration: valOrFallback('cur-duration', ''),
-          url: valOrFallback('cur-url', ''),
-          spotifyUrl: valOrFallback('cur-spotify', ''),
-          soundcloudUrl: valOrFallback('cur-soundcloud', ''),
-          youtubeUrl: valOrFallback('cur-youtube', ''),
-          events: eventVal ? [eventVal] : baseData.events?.length ? baseData.events : ['Pre-Wedding'],
-          feels: feelVal ? [feelVal] : baseData.feels?.length ? baseData.feels : ['Romantic'],
-          genre: valOrFallback('cur-genre', baseData.genre || 'Bollywood'),
+          title: valOrFallback('cur-title', '').trim(),
+          artist: valOrFallback('cur-artist', '').trim(),
+          source: valOrFallback('cur-source', baseData.source || ''),
+          language: valOrFallback('cur-lang', baseData.language || ''),
+          duration: valOrFallback('cur-duration', '').trim() || '3:30',
+          url: valOrFallback('cur-url', '').trim(),
+          spotifyUrl: valOrFallback('cur-spotify', '').trim(),
+          soundcloudUrl: valOrFallback('cur-soundcloud', '').trim(),
+          youtubeUrl: valOrFallback('cur-youtube', '').trim(),
+          events: selectedEvents,
+          feels: selectedFeels,
+          genres: selectedGenres,
+          genre: selectedGenres.join(', '),
           culture: '',
-          pace: valOrFallback('cur-pace', baseData.pace || 'Mid-Tempo') || 'Mid-Tempo',
-          vocalType: valOrFallback('cur-vocal', baseData.vocalType || 'Vocals') || 'Vocals',
+          pace: valOrFallback('cur-pace', baseData.pace || ''),
+          vocalType: valOrFallback('cur-vocal', baseData.vocalType || ''),
           era: normalizeEraValue(valOrFallback('cur-era', baseData.era || '')),
           videoTypes: [],
-          notes: valOrFallback('cur-notes', ''),
-          catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || 'both') || 'both',
+          notes: valOrFallback('cur-notes', '').trim(),
+          catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || ''),
           customFilters,
           hiddenTags: valOrFallback('cur-hidden-tags', '')
             .split(',')
             .map((s) => s.trim())
             .filter(Boolean)
         };
+
+    const validation = validateTrackForPublish(payload, isSfxForm);
+    if (!validation.valid) {
+      singleInvalidKeys = new Set(validation.missingKeys);
+      singlePublishError = validation.message;
+      singleDraft = {
+        ...snap,
+        duration: valOrFallback('cur-duration', ''),
+        fetchInputUrl: valOrFallback('fetch-link-input', payload.url).trim()
+      };
+      if (persistDraft && !editingTrackId) writeStoredAdminDrafts();
+      store.toast(validation.message);
+      store.notify();
+      return;
+    }
+
+    singleInvalidKeys = new Set();
+    singlePublishError = '';
 
     const prevBtnText = submitBtn ? submitBtn.textContent : '';
     if (submitBtn) {
@@ -2022,14 +2513,17 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
     try {
       if (editingTrackId) {
         const targetId = editingTrackId;
-        const draftSnapshot = snapshotSingleForm();
         const res = await store.updateTrack(targetId, payload);
         if (res?.error) {
           editingTrackId = targetId;
-          singleDraft = draftSnapshot;
+          singleDraft = snap;
+          singlePublishError = res.error;
+          store.notify();
           return;
         }
         editingTrackId = null;
+        singleInvalidKeys = new Set();
+        singlePublishError = '';
         singleDraft = readStoredAdminDrafts()?.singleDraft || null;
         store.notify();
         return;
@@ -2041,11 +2535,15 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
         trending: true
       });
       if (res?.error) {
-        singleDraft = { ...payload, fetchInputUrl: valOrFallback('fetch-link-input', payload.url) };
+        singleDraft = { ...snap, fetchInputUrl: valOrFallback('fetch-link-input', payload.url).trim() };
+        singlePublishError = res.error;
         store.toast(res.error);
+        store.notify();
         return;
       }
       singleDraft = null;
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
       const fetchInput = document.getElementById('fetch-link-input');
       if (fetchInput) fetchInput.value = '';
       if (persistDraft) {
@@ -2179,6 +2677,8 @@ export function bindAdminEvents() {
     btn.addEventListener('click', () => {
       flushCuratorDraftsNow();
       importMode = btn.dataset.impMode;
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
       writeStoredAdminDrafts();
       if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_')) {
         store.closeNowPlaying();
@@ -2189,22 +2689,73 @@ export function bindAdminEvents() {
 
   bindSingleTrackFormEvents({ persistDraft: true });
 
-  const batchListRoot = document.querySelector('.album-batch-list') || document.querySelector('.csv-custom-filters-grid')?.closest('.card-surface');
-  bindMultiChecklistEvents(batchListRoot, (dd) => {
-    const albumRow = dd.closest('.album-batch-row');
-    if (albumRow) {
-      const rIdx = Number(albumRow.dataset.batchIdx);
-      if (batchItems[rIdx]?.publishError) {
-        batchItems[rIdx].publishError = '';
-        albumRow.querySelector('.album-card-error')?.remove();
-      }
-      scheduleDraftAutosave();
+  const importCardRoot = document.querySelector('.album-batch-list')?.closest('.card-surface') || document.getElementById('bulk-fill-panel')?.closest('.card-surface');
+  bindMultiChecklistEvents(importCardRoot, (dd) => {
+    if (dd.closest('#bulk-fill-panel')) {
+      syncBulkFillFromDom();
       return;
     }
-    if (dd.closest('.batch-row')) {
-      syncBatchRowsFromDom();
+    const batchRow = dd.closest('.batch-row');
+    if (batchRow) {
+      const rIdx = Number(batchRow.dataset.batchIdx);
+      const isCsvMode = importMode === 'csv';
+      const targetArr = isCsvMode ? csvItems : batchItems;
+      const fieldKey = dd.dataset.fieldKey || dd.dataset.customFilterKey || '';
+      if (fieldKey) {
+        dd.querySelector('.multi-checklist-trigger')?.classList.remove('field-invalid');
+        if (targetArr[rIdx]?.invalidKeys) {
+          targetArr[rIdx].invalidKeys = targetArr[rIdx].invalidKeys.filter((k) => k !== fieldKey);
+          if (!targetArr[rIdx].invalidKeys.length && targetArr[rIdx].publishError) {
+            targetArr[rIdx].publishError = '';
+            batchRow.querySelector('.album-card-error')?.remove();
+          }
+        }
+      }
+      if (!isCsvMode) scheduleDraftAutosave();
+      else syncBatchRowsFromDom();
     }
   });
+
+  document.getElementById('toggle-bulk-fill-btn')?.addEventListener('click', () => {
+    syncBatchRowsFromDom();
+    bulkFillOpen = !bulkFillOpen;
+    store.notify();
+  });
+
+  document.getElementById('close-bulk-fill-btn')?.addEventListener('click', () => {
+    syncBulkFillFromDom();
+    bulkFillOpen = false;
+    store.notify();
+  });
+
+  document.getElementById('reset-bulk-fill-btn')?.addEventListener('click', () => {
+    bulkFillDraft = createEmptyBulkFillDraft();
+    store.notify();
+  });
+
+  const handleBulkApply = (targetAll) => {
+    syncBatchRowsFromDom();
+    const isCsv = importMode === 'csv';
+    const currentList = isCsv ? csvItems : batchItems;
+    const isSfxBatch = (isCsv ? csvContentType : batchContentType) === 'sfx';
+    const { applied, items: nextItems } = applyBulkFillToItems(currentList, isSfxBatch, targetAll);
+    if (!applied) {
+      if (!targetAll && currentList.some((it) => it.selected !== false) === false) {
+        store.toast('Select at least one track first.');
+      }
+      return;
+    }
+    if (isCsv) csvItems = nextItems;
+    else {
+      batchItems = nextItems;
+      writeStoredAdminDrafts();
+    }
+    store.toast(`Applied bulk fill to ${applied} track(s).`);
+    store.notify();
+  };
+
+  document.getElementById('apply-bulk-all-btn')?.addEventListener('click', () => handleBulkApply(true));
+  document.getElementById('apply-bulk-selected-btn')?.addEventListener('click', () => handleBulkApply(false));
 
   document.getElementById('batch-input')?.addEventListener('input', (e) => {
     batchInputText = e.target.value;
@@ -2212,42 +2763,58 @@ export function bindAdminEvents() {
   });
 
   const refreshBatchHeaderSelectionCounts = () => {
-    const selectedCount = batchItems.filter((it) => it.selected !== false).length;
+    const activeList = importMode === 'csv' ? csvItems : batchItems;
+    const selectedCount = activeList.filter((it) => it.selected !== false).length;
     const pubBtn = document.getElementById('publish-batch-btn');
     if (pubBtn) pubBtn.textContent = `Publish Selected (${selectedCount})`;
     const toggleAllBtn = document.getElementById('toggle-select-all-batch-btn');
     if (toggleAllBtn) {
-      toggleAllBtn.textContent = selectedCount === batchItems.length ? 'Deselect All' : 'Select All';
+      toggleAllBtn.textContent = selectedCount === activeList.length ? 'Deselect All' : 'Select All';
     }
   };
 
   document.getElementById('toggle-select-all-batch-btn')?.addEventListener('click', () => {
-    if (!batchItems.length) return;
+    const isCsv = importMode === 'csv';
+    const activeList = isCsv ? csvItems : batchItems;
+    if (!activeList.length) return;
     syncBatchRowsFromDom();
-    const selectedCount = batchItems.filter((it) => it.selected !== false).length;
-    const nextChecked = selectedCount !== batchItems.length;
-    batchItems = batchItems.map((it) => ({ ...it, selected: nextChecked }));
+    const selectedCount = activeList.filter((it) => it.selected !== false).length;
+    const nextChecked = selectedCount !== activeList.length;
+    const updated = activeList.map((it) => ({ ...it, selected: nextChecked }));
+    if (isCsv) csvItems = updated;
+    else batchItems = updated;
     document.querySelectorAll('.album-batch-row .batch-check').forEach((chk) => {
       chk.checked = nextChecked;
     });
     refreshBatchHeaderSelectionCounts();
-    writeStoredAdminDrafts();
+    if (!isCsv) writeStoredAdminDrafts();
   });
 
   document.querySelectorAll('.album-batch-row').forEach((row) => {
     const idx = Number(row.dataset.batchIdx);
     const onRowEdit = (e) => {
-      if (batchItems[idx]?.publishError) {
-        batchItems[idx].publishError = '';
-        row.querySelector('.album-card-error')?.remove();
+      const isCsv = importMode === 'csv';
+      const targetList = isCsv ? csvItems : batchItems;
+      if (targetList[idx]) {
+        const fieldKey = e.target?.dataset?.fieldKey || e.target?.dataset?.customFilterKey || '';
+        if (fieldKey) {
+          e.target.classList.remove('field-invalid');
+          if (Array.isArray(targetList[idx].invalidKeys)) {
+            targetList[idx].invalidKeys = targetList[idx].invalidKeys.filter((k) => k !== fieldKey);
+          }
+        }
+        if (targetList[idx].publishError && (!targetList[idx].invalidKeys || targetList[idx].invalidKeys.length === 0)) {
+          targetList[idx].publishError = '';
+          row.querySelector('.album-card-error')?.remove();
+        }
       }
-      if (e.target?.classList?.contains('batch-check') && batchItems[idx]) {
-        batchItems[idx].selected = Boolean(e.target.checked);
+      if (e.target?.classList?.contains('batch-check') && targetList[idx]) {
+        targetList[idx].selected = Boolean(e.target.checked);
         refreshBatchHeaderSelectionCounts();
-        writeStoredAdminDrafts();
+        if (!isCsv) writeStoredAdminDrafts();
         return;
       }
-      scheduleDraftAutosave();
+      if (!isCsv) scheduleDraftAutosave();
     };
     row.addEventListener('input', onRowEdit);
     row.addEventListener('change', onRowEdit);
@@ -2256,15 +2823,19 @@ export function bindAdminEvents() {
   document.querySelectorAll('[data-action="preview-batch-track"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       syncBatchRowsFromDom();
+      const isCsv = importMode === 'csv';
+      const activeList = isCsv ? csvItems : batchItems;
+      const isSfxBatch = (isCsv ? csvContentType : batchContentType) === 'sfx';
       const idx = Number(btn.dataset.idx);
-      const item = batchItems[idx];
+      const item = activeList[idx];
       if (!item) return;
+      const uidKey = item._draftUid || `csv_${idx}`;
       const previewTrack = buildDraftPreviewTrack(
         {
           ...item,
-          contentType: batchContentType === 'sfx' ? 'sfx' : 'music'
+          contentType: isSfxBatch ? 'sfx' : 'music'
         },
-        `__preview_batch_${item._draftUid || idx}`
+        `__preview_batch_${uidKey}`
       );
       if (!previewTrack) {
         store.toast('Paste a SoundCloud, YouTube, or Spotify URL on this card to preview.');
@@ -2274,34 +2845,64 @@ export function bindAdminEvents() {
     });
   });
 
+  document.querySelectorAll('[data-action="remove-batch-track"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncBatchRowsFromDom();
+      const isCsv = importMode === 'csv';
+      const activeList = isCsv ? csvItems : batchItems;
+      const idx = Number(btn.dataset.idx);
+      const item = activeList[idx];
+      if (!item) return;
+      const uidKey = item._draftUid || `csv_${idx}`;
+      if (store.state.nowPlayingTrackId === `__preview_batch_${uidKey}`) {
+        store.closeNowPlaying();
+      }
+      activeList.splice(idx, 1);
+      if (!isCsv) {
+        if (batchItems.length === 0) {
+          batchTitle = '';
+        }
+        writeStoredAdminDrafts();
+      } else if (csvItems.length === 0) {
+        csvTitle = '';
+      }
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('[data-action="publish-single-batch-track"]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       if (publishingBatchUid || btn.disabled) return;
       syncBatchRowsFromDom();
+      const isCsv = importMode === 'csv';
+      const activeList = isCsv ? csvItems : batchItems;
+      const isSfxBatch = (isCsv ? csvContentType : batchContentType) === 'sfx';
       const idx = Number(btn.dataset.idx);
-      const item = batchItems[idx];
+      const item = activeList[idx];
       if (!item) return;
 
-      if (!item.title || !item.url) {
-        batchItems[idx] = {
+      const payload = buildBatchTrackPayload(item, isSfxBatch);
+      const validation = validateTrackForPublish(payload, isSfxBatch);
+      if (!validation.valid) {
+        activeList[idx] = {
           ...item,
-          publishError: 'Title and Primary URL are required to publish.'
+          invalidKeys: validation.missingKeys,
+          publishError: validation.message
         };
-        writeStoredAdminDrafts();
-        store.toast('Fill Title and Primary URL before publishing.');
+        if (!isCsv) writeStoredAdminDrafts();
+        store.toast(validation.message);
         store.notify();
         return;
       }
 
-      const isSfxBatch = batchContentType === 'sfx';
-      const uid = item._draftUid || makeDraftUid();
+      const uid = item._draftUid || `csv_${idx}`;
       publishingBatchUid = uid;
       btn.disabled = true;
       btn.textContent = 'Publishing...';
 
       let res = null;
       try {
-        res = await store.curateNewTrack(buildBatchTrackPayload(item, isSfxBatch));
+        res = await store.curateNewTrack(payload);
       } finally {
         publishingBatchUid = '';
         if (btn.isConnected) {
@@ -2311,8 +2912,12 @@ export function bindAdminEvents() {
       }
 
       if (res?.error) {
-        batchItems[idx] = { ...batchItems[idx], publishError: res.error };
-        writeStoredAdminDrafts();
+        const listRef = isCsv ? csvItems : batchItems;
+        const errIdx = listRef.findIndex((it) => (it._draftUid || '') === uid || it === item);
+        if (errIdx >= 0) {
+          listRef[errIdx] = { ...listRef[errIdx], publishError: res.error };
+        }
+        if (!isCsv) writeStoredAdminDrafts();
         store.toast(res.error);
         store.notify();
         return;
@@ -2322,13 +2927,24 @@ export function bindAdminEvents() {
         store.closeNowPlaying();
       }
       const publishedTitle = item.title;
-      batchItems.splice(idx, 1);
-      if (batchItems.length === 0) {
-        batchTitle = '';
-        batchInputText = '';
-        batchContentType = 'music';
+      const listRef = isCsv ? csvItems : batchItems;
+      const removeIdx = listRef.findIndex((it) => (it._draftUid || '') === uid || it === item);
+      if (removeIdx >= 0) {
+        listRef.splice(removeIdx, 1);
       }
-      writeStoredAdminDrafts();
+      if (!isCsv) {
+        if (batchItems.length === 0) {
+          batchTitle = '';
+          batchInputText = '';
+          batchContentType = 'music';
+          bulkFillOpen = false;
+        }
+        writeStoredAdminDrafts();
+      } else if (csvItems.length === 0) {
+        csvTitle = '';
+        csvContentType = 'music';
+        bulkFillOpen = false;
+      }
       store.toast(`Published: ${publishedTitle}`);
       store.notify();
     });
@@ -2348,7 +2964,7 @@ export function bindAdminEvents() {
     });
   });
 
-  document.querySelectorAll('.album-batch-row .b-genre, .album-batch-row .b-era').forEach((el) => {
+  document.querySelectorAll('.album-batch-row .b-era').forEach((el) => {
     el.addEventListener('change', () => {
       el.dataset.touched = '1';
     });
@@ -2378,20 +2994,22 @@ export function bindAdminEvents() {
       const parsed = parseCsvTracks(String(reader.result || ''));
       const instrumentSec = store
         .getFilterSections(csvContentType === 'sfx' ? 'sfx' : 'music', { visibleOnly: true })
-        .find(isMultiSelectCustomFilterSection);
+        .find(isInstrumentSection);
       csvTitle = file.name;
-      csvItems = parsed.map((row) => {
-        if (!instrumentSec || !Array.isArray(row.csvInstruments) || !row.csvInstruments.length) {
-          return row;
-        }
-        return {
-          ...row,
-          customFilters: {
-            ...(row.customFilters || {}),
-            [instrumentSec.key]: row.csvInstruments
+      csvItems = ensureBatchUids(
+        parsed.map((row) => {
+          if (!instrumentSec || !Array.isArray(row.csvInstruments) || !row.csvInstruments.length) {
+            return row;
           }
-        };
-      });
+          return {
+            ...row,
+            customFilters: {
+              ...(row.customFilters || {}),
+              [instrumentSec.key]: row.csvInstruments
+            }
+          };
+        })
+      );
       store.toast(
         parsed.length > 0
           ? `Loaded ${parsed.length} track(s) from CSV.`
@@ -2423,6 +3041,7 @@ export function bindAdminEvents() {
   });
 
   document.getElementById('clear-batch-btn')?.addEventListener('click', () => {
+    bulkFillOpen = false;
     if (importMode === 'csv') {
       csvItems = [];
       csvTitle = '';
@@ -2451,15 +3070,13 @@ export function bindAdminEvents() {
     }
     store.toast(`Fetching metadata for ${fetchable.length} track(s)...`);
     let fetched = 0;
-    const newGenres = [];
     const prefetchedYt = await fetchYouTubeBatchMetadata(fetchable.map((item) => item.url));
 
     for (let i = 0; i < targetList.length; i++) {
       const item = targetList[i];
       if (!item.url) continue;
       const meta = await fetchTrackMetadata(item.url, prefetchedYt);
-      if (meta.title || meta.artist || meta.duration || meta.genre || meta.era || meta.hiddenTags?.length) fetched++;
-      if (meta.genre) newGenres.push(meta.genre);
+      if (meta.title || meta.artist || meta.duration || meta.era || meta.hiddenTags?.length) fetched++;
 
       const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
       const existingMatchesPrevAuto =
@@ -2480,12 +3097,12 @@ export function bindAdminEvents() {
       targetList[i] = {
         ...item,
         publishError: '',
+        invalidKeys: [],
         title: meta.title || item.title,
         artist: meta.artist || item.artist,
         duration: meta.duration ?? item.duration ?? '',
-        source: meta.source || item.source || 'Spotify',
+        source: item.source || meta.source || '',
         url: meta.url || item.url,
-        genre: item._genreTouched ? item.genre : meta.genre || item.genre,
         era: preserveManualEra ? item.era : fetchedEra || '',
         _autoEra: fetchedEra || item._autoEra || '',
         _eraTouched: preserveManualEra,
@@ -2496,14 +3113,6 @@ export function bindAdminEvents() {
         soundcloudUrl: item.soundcloudUrl || (meta.source === 'SoundCloud' ? meta.url || item.url : ''),
         youtubeUrl: item.youtubeUrl || (meta.source === 'YouTube' ? meta.url || item.url : '')
       };
-    }
-
-    if (store.isWedHubAdmin()) {
-      for (const g of new Set(newGenres)) {
-        if (!store.state.taxonomies.genres.some((existing) => existing.toLowerCase() === g.toLowerCase())) {
-          store.addTaxonomyItem('genres', g);
-        }
-      }
     }
 
     if (importMode !== 'csv') writeStoredAdminDrafts();
@@ -2535,24 +3144,30 @@ export function bindAdminEvents() {
     try {
       for (const item of currentList) {
         if (item.selected === false) {
-          remaining.push({ ...item, publishError: '' });
+          remaining.push({ ...item, publishError: '', invalidKeys: [] });
           continue;
         }
-        if (!item.title || !item.url) {
+        const payload = buildBatchTrackPayload(item, isSfxBatch);
+        const validation = validateTrackForPublish(payload, isSfxBatch);
+        if (!validation.valid) {
           failed++;
-          lastError = 'Title and Primary URL are required to publish.';
-          remaining.push({ ...item, publishError: lastError });
+          lastError = validation.message;
+          remaining.push({
+            ...item,
+            invalidKeys: validation.missingKeys,
+            publishError: validation.message
+          });
           continue;
         }
 
-        const res = await store.curateNewTrack(buildBatchTrackPayload(item, isSfxBatch));
+        const res = await store.curateNewTrack(payload);
         if (res?.error) {
           failed++;
           lastError = res.error;
           remaining.push({ ...item, publishError: res.error });
         } else {
           added++;
-          if (!isCsv && store.state.nowPlayingTrackId === `__preview_batch_${item._draftUid}`) {
+          if (store.state.nowPlayingTrackId === `__preview_batch_${item._draftUid}`) {
             store.closeNowPlaying();
           }
         }
@@ -2567,12 +3182,13 @@ export function bindAdminEvents() {
         csvItems = [];
         csvTitle = '';
         csvContentType = 'music';
+        bulkFillOpen = false;
       } else {
         csvItems = remaining;
         if (added > 0) {
-          store.toast(`Published ${added} track(s). ${remaining.length} remaining.`);
+          store.toast(`Published ${added} track(s). ${failed ? `${failed} need attention — see card details.` : `${remaining.length} remaining.`}`);
         } else {
-          store.toast(lastError || 'Could not publish selected tracks.');
+          store.toast(lastError || 'Fill all missing required fields before publishing.');
         }
       }
       store.notify();
@@ -2584,14 +3200,15 @@ export function bindAdminEvents() {
       batchTitle = '';
       batchInputText = '';
       batchContentType = 'music';
+      bulkFillOpen = false;
       store.toast(`Published ${added} ${isSfxBatch ? 'SFX' : 'track(s)'} to catalogue.`);
     } else {
       if (added > 0 && failed === 0) {
         store.toast(`Published ${added} ${isSfxBatch ? 'SFX' : 'track(s)'}. ${batchItems.length} draft(s) remaining.`);
       } else if (added > 0 && failed > 0) {
-        store.toast(`Published ${added} track(s). ${failed} failed — see card details.`);
+        store.toast(`Published ${added} track(s). ${failed} need attention — see card details.`);
       } else {
-        store.toast(lastError || `Could not publish selected track(s).`);
+        store.toast(lastError || `Fill all missing required fields before publishing.`);
       }
     }
     writeStoredAdminDrafts();
@@ -2641,6 +3258,8 @@ export function bindAdminEvents() {
 
   document.getElementById('cancel-edit-track')?.addEventListener('click', () => {
     editingTrackId = null;
+    singleInvalidKeys = new Set();
+    singlePublishError = '';
     singleDraft = readStoredAdminDrafts()?.singleDraft || null;
     store.notify();
   });

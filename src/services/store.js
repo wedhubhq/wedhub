@@ -15,7 +15,7 @@ import {
   SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
-import { normalizeEraValue } from '../utils/searchMatcher.js';
+import { normalizeEraValue, splitMultiValue } from '../utils/searchMatcher.js';
 import { isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
   BUILTIN_TAX_KEY_MAP,
@@ -2972,29 +2972,31 @@ class WedHubStore {
 
     const today = new Date().toISOString().slice(0, 10);
     const isSfx = trackData.contentType === 'sfx';
-    const cleanEvents = (Array.isArray(trackData.events) ? trackData.events : []).filter(Boolean);
-    const cleanFeels = (Array.isArray(trackData.feels) ? trackData.feels : []).filter(Boolean);
+    const cleanEvents = splitMultiValue(trackData.events?.length ? trackData.events : trackData.event);
+    const cleanFeels = splitMultiValue(trackData.feels?.length ? trackData.feels : trackData.feel);
+    const cleanGenres = splitMultiValue(trackData.genres?.length ? trackData.genres : trackData.genre);
     const track = {
       id: genUuid(),
       title: normalizedObj.title,
-      artist: isSfx ? (trackData.artist || '').trim() : (trackData.artist || 'Unknown Artist').trim(),
+      artist: (trackData.artist || '').trim(),
       duration: (trackData.duration || (isSfx ? '0:12' : '3:30')).trim(),
       lengthBucket: trackData.lengthBucket || '3:00 - 3:45',
       year: Number(trackData.year) || 2026,
       era: isSfx ? '' : normalizeEraValue(trackData.era || ''),
-      genre: isSfx ? '' : trackData.genre || 'Bollywood',
+      genre: isSfx ? '' : cleanGenres.join(', '),
+      genres: isSfx ? [] : cleanGenres,
       culture: '',
       videoTypes: [],
-      pace: isSfx ? '' : trackData.pace || 'Mid-Tempo',
-      vocalType: isSfx ? '' : trackData.vocalType || 'Vocals',
+      pace: isSfx ? '' : trackData.pace || '',
+      vocalType: isSfx ? '' : trackData.vocalType || '',
       source: trackData.source || 'Spotify',
       url: normalizedObj.url,
       youtubeUrl: normalizedObj.youtubeUrl,
       spotifyUrl: normalizedObj.spotifyUrl,
       soundcloudUrl: normalizedObj.soundcloudUrl,
-      events: isSfx ? [] : cleanEvents.length ? cleanEvents : ['Pre-Wedding'],
-      feels: isSfx ? [] : cleanFeels.length ? cleanFeels : ['Romantic'],
-      language: isSfx ? '' : trackData.language || 'Hindi',
+      events: isSfx ? [] : cleanEvents,
+      feels: isSfx ? [] : cleanFeels,
+      language: isSfx ? '' : trackData.language || '',
       addedAt: today,
       trending: Boolean(trackData.trending),
       bpm: 98,
@@ -3046,7 +3048,13 @@ class WedHubStore {
     let updatedTrack = null;
     this.state.tracks = prevTracks.map((t) => {
       if (t.id !== trackId) return t;
-      updatedTrack = { ...t, ...patch };
+      const merged = { ...t, ...patch };
+      if (patch.genres !== undefined || patch.genre !== undefined) {
+        const nextGenres = splitMultiValue(patch.genres !== undefined ? patch.genres : patch.genre);
+        merged.genres = nextGenres;
+        merged.genre = nextGenres.join(', ');
+      }
+      updatedTrack = merged;
       return updatedTrack;
     });
     this.notify({ playerChanged: this.state.nowPlayingTrackId === trackId });
@@ -3319,6 +3327,13 @@ class WedHubStore {
               ...nextTrack,
               [prop]: Array.from(new Set(t[prop].map((v) => (v === oldVal ? newVal : v))))
             };
+            changed = true;
+          }
+        } else if (key === 'genre') {
+          const existingGenres = splitMultiValue(t.genres?.length ? t.genres : t.genre);
+          if (existingGenres.includes(oldVal)) {
+            const nextGenres = Array.from(new Set(existingGenres.map((v) => (v === oldVal ? newVal : v))));
+            nextTrack = { ...nextTrack, genre: nextGenres.join(', '), genres: nextGenres };
             changed = true;
           }
         } else if (scalarPropMap[key]) {

@@ -1,26 +1,26 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { splitMultiValue } from '../utils/searchMatcher.js';
 
 function extractCompactMetaValue(val) {
-  if (Array.isArray(val)) {
-    const first = val.map((v) => String(v ?? '').trim()).find(Boolean);
-    return first || '';
-  }
-  return String(val ?? '').trim();
+  return splitMultiValue(val)[0] || '';
 }
 
 export function getTrackMetadataPills(track) {
   if (!track) return [];
   if (track.contentType === 'sfx') {
-    return ['SFX', extractCompactMetaValue(track.sfxCategory)].filter(Boolean);
+    return ['SFX', extractCompactMetaValue(track.sfxCategory)].filter(Boolean).slice(0, 4);
   }
   const feelSource = track.feels?.length ? track.feels : track.moods || track.mood;
+  const genreSource = track.genres?.length ? track.genres : track.genre;
   return [
     extractCompactMetaValue(track.events?.length ? track.events : track.event),
     extractCompactMetaValue(track.language),
     extractCompactMetaValue(feelSource),
-    extractCompactMetaValue(track.genre)
-  ].filter(Boolean);
+    extractCompactMetaValue(genreSource)
+  ]
+    .filter(Boolean)
+    .slice(0, 4);
 }
 
 export function renderTrackSublineHtml(track) {

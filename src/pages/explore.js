@@ -2,7 +2,7 @@ import { openAccountModal } from '../components/modals.js';
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { matchesTrackSearch, normalizeEraValue, parseSearchQuery } from '../utils/searchMatcher.js';
+import { matchesTrackSearch, normalizeEraValue, parseSearchQuery, splitMultiValue } from '../utils/searchMatcher.js';
 
 let exploreVisibleLimit = 20;
 
@@ -42,14 +42,20 @@ function matchesFocusPriority(track, focus) {
   return style === (focus === 'south_asian' ? 'south_asian' : 'western');
 }
 
+function matchesMultiFilterValue(rawVal, targetVal) {
+  const targetLower = String(targetVal ?? '').trim().toLowerCase();
+  if (!targetLower) return true;
+  return splitMultiValue(rawVal).some((v) => v.toLowerCase() === targetLower);
+}
+
 const BUILTIN_FILTER_MATCHERS = {
   sfxCategory: (t, val) => t.sfxCategory === val,
-  event: (t, val) => (t.events || []).includes(val),
-  feel: (t, val) => (t.feels || []).includes(val),
+  event: (t, val) => matchesMultiFilterValue(t.events?.length ? t.events : t.event, val),
+  feel: (t, val) => matchesMultiFilterValue(t.feels?.length ? t.feels : t.feel, val),
   language: (t, val) => t.language === val,
   source: (t, val) => t.source === val,
   era: (t, val) => normalizeEraValue(t.era || '') === val,
-  genre: (t, val) => t.genre === val,
+  genre: (t, val) => matchesMultiFilterValue(t.genres?.length ? t.genres : t.genre, val),
   pace: (t, val) => t.pace === val,
   vocalType: (t, val) => t.vocalType === val,
   lengthBucket: (t, val) => t.lengthBucket === val
@@ -88,17 +94,7 @@ export function filterExploreTracks(
       if (matcher) {
         if (!matcher(t, val)) return false;
       } else {
-        const cfVal = t.customFilters?.[key];
-        const targetLower = String(val).trim().toLowerCase();
-        if (Array.isArray(cfVal)) {
-          if (!cfVal.some((v) => String(v ?? '').trim().toLowerCase() === targetLower)) return false;
-        } else {
-          const parts = String(cfVal ?? '')
-            .split(/[;,|]+/)
-            .map((v) => v.trim().toLowerCase())
-            .filter(Boolean);
-          if (!parts.includes(targetLower)) return false;
-        }
+        if (!matchesMultiFilterValue(t.customFilters?.[key], val)) return false;
       }
     }
     if (filters?.likedOnly && !likedTrackIds.includes(t.id)) return false;

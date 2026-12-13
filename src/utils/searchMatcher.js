@@ -1,5 +1,14 @@
 export const ERA_BUCKETS = ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'];
 
+export function splitMultiValue(val) {
+  if (Array.isArray(val)) {
+    return Array.from(new Set(val.map((v) => String(v ?? '').trim()).filter(Boolean)));
+  }
+  const clean = String(val ?? '').trim();
+  if (!clean) return [];
+  return Array.from(new Set(clean.split(/[;,|]+/).map((v) => v.trim()).filter(Boolean)));
+}
+
 export const SEARCH_STOP_WORDS = new Set([
   'song',
   'songs',

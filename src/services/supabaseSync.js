@@ -1,5 +1,5 @@
 import { DEFAULT_FILTER_SECTIONS, DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES, SFX_CATEGORIES } from '../data/seed.js';
-import { ERA_BUCKETS, normalizeEraValue } from '../utils/searchMatcher.js';
+import { ERA_BUCKETS, normalizeEraValue, splitMultiValue } from '../utils/searchMatcher.js';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
 export function genUuid() {
@@ -18,29 +18,31 @@ export function isUuid(val) {
 }
 
 export function dbToTrack(row) {
+  const genres = splitMultiValue(row.genre);
   return {
     id: row.id,
     title: row.title || '',
     artist: row.artist || '',
-    source: row.source || 'Spotify',
+    source: row.source || '',
     duration: row.duration || '3:30',
     lengthBucket: row.length_bucket || '3:00 - 3:45',
     url: row.url || '',
     spotifyUrl: row.spotify_url || '',
     soundcloudUrl: row.soundcloud_url || '',
     youtubeUrl: row.youtube_url || '',
-    language: row.language || 'Hindi',
-    genre: row.genre || '',
+    language: row.language || '',
+    genre: genres.join(', '),
+    genres,
     culture: row.culture || '',
-    pace: row.pace || 'Mid-Tempo',
-    vocalType: row.vocal_type || 'Vocals',
+    pace: row.pace || '',
+    vocalType: row.vocal_type || '',
     era: normalizeEraValue(row.era || ''),
-    events: row.events || ['Pre-Wedding'],
-    feels: row.feels || ['Romantic'],
+    events: Array.isArray(row.events) ? row.events.filter(Boolean) : [],
+    feels: Array.isArray(row.feels) ? row.feels.filter(Boolean) : [],
     videoTypes: Array.isArray(row.video_types) ? row.video_types : [],
     notes: row.notes || '',
     trending: row.trending !== false,
-    catalogStyle: row.catalog_style || 'both',
+    catalogStyle: row.catalog_style || '',
     hiddenTags: Array.isArray(row.hidden_tags) ? row.hidden_tags : [],
     contentType: row.content_type === 'sfx' ? 'sfx' : 'music',
     sfxCategory: row.sfx_category || '',
@@ -49,32 +51,36 @@ export function dbToTrack(row) {
 }
 
 export function trackToDb(track, userId = null) {
+  const isSfx = track.contentType === 'sfx';
+  const cleanEvents = splitMultiValue(track.events?.length ? track.events : track.event);
+  const cleanFeels = splitMultiValue(track.feels?.length ? track.feels : track.feel);
+  const cleanGenres = splitMultiValue(track.genres?.length ? track.genres : track.genre);
   const row = {
     id: track.id,
     title: track.title,
     artist: track.artist,
-    source: track.source,
+    source: track.source || '',
     duration: track.duration,
     length_bucket: track.lengthBucket || '3:00 - 3:45',
     url: track.url,
     spotify_url: track.spotifyUrl || '',
     soundcloud_url: track.soundcloudUrl || '',
     youtube_url: track.youtubeUrl || '',
-    language: track.language || 'Hindi',
-    genre: track.genre || '',
+    language: isSfx ? '' : track.language || '',
+    genre: isSfx ? '' : cleanGenres.join(', '),
     culture: track.culture || '',
-    pace: track.pace || 'Mid-Tempo',
-    vocal_type: track.vocalType || 'Vocals',
-    era: normalizeEraValue(track.era || ''),
-    events: track.events || ['Pre-Wedding'],
-    feels: track.feels || ['Romantic'],
+    pace: isSfx ? '' : track.pace || '',
+    vocal_type: isSfx ? '' : track.vocalType || '',
+    era: isSfx ? '' : normalizeEraValue(track.era || ''),
+    events: isSfx ? [] : cleanEvents,
+    feels: isSfx ? [] : cleanFeels,
     video_types: Array.isArray(track.videoTypes) ? track.videoTypes : [],
     notes: track.notes || '',
     trending: track.trending !== false,
-    catalog_style: track.catalogStyle || 'both',
+    catalog_style: isSfx ? 'both' : track.catalogStyle || 'both',
     hidden_tags: Array.isArray(track.hiddenTags) ? track.hiddenTags : [],
-    content_type: track.contentType === 'sfx' ? 'sfx' : 'music',
-    sfx_category: track.contentType === 'sfx' ? track.sfxCategory || '' : null,
+    content_type: isSfx ? 'sfx' : 'music',
+    sfx_category: isSfx ? track.sfxCategory || '' : null,
     custom_filters: track.customFilters && typeof track.customFilters === 'object' ? track.customFilters : {}
   };
   if (isUuid(userId)) row.created_by = userId;

@@ -2,6 +2,7 @@ import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import { openAddToCoupleListModal, openAddToPlaylistModal, openUseTrackModal, openWishlistNoteModal } from './modals.js';
 import { escapeHtml } from './trackRow.js';
+import { splitMultiValue } from '../utils/searchMatcher.js';
 
 function getYouTubeId(url = '') {
   const match = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{6,})/);
@@ -263,7 +264,7 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
           ${isPreview && track.contentType === 'sfx' && track.sfxCategory ? `<span class="np-chip">${escapeHtml(track.sfxCategory)}</span>` : ''}
           ${track.duration ? `<span class="np-chip">${escapeHtml(track.duration)}</span>` : ''}
           ${track.language ? `<span class="np-chip">${escapeHtml(track.language)}</span>` : ''}
-          ${track.genre ? `<span class="np-chip">${escapeHtml(track.genre)}</span>` : ''}
+          ${splitMultiValue(track.genres?.length ? track.genres : track.genre).slice(0, 2).map((g) => `<span class="np-chip">${escapeHtml(g)}</span>`).join('')}
           ${track.pace ? `<span class="np-chip">${escapeHtml(track.pace)}</span>` : ''}
         </div>
       </div>

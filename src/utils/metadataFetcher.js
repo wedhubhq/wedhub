@@ -1,5 +1,5 @@
 import { supabase } from '../services/supabaseClient.js';
-import { normalizeEraValue, yearToEraBucket } from './searchMatcher.js';
+import { normalizeEraValue, splitMultiValue, yearToEraBucket } from './searchMatcher.js';
 
 export function detectPlatform(url = '') {
   const lower = url.toLowerCase();
@@ -187,7 +187,6 @@ export async function fetchTrackMetadata(rawUrl, prefetchedYouTubeMap = null) {
     });
     if (!error && data && data.kind === 'single' && (data.title || data.duration || data.era || (Array.isArray(data.hiddenTags) && data.hiddenTags.length))) {
       duration = data.duration || null;
-      genre = data.genre || '';
       edgeEra = normalizeEraValue(data.era || '');
       hiddenTags = Array.isArray(data.hiddenTags) ? data.hiddenTags : [];
       return {
@@ -197,7 +196,7 @@ export async function fetchTrackMetadata(rawUrl, prefetchedYouTubeMap = null) {
         artist: data.artist || null,
         duration,
         year: '',
-        genre,
+        genre: '',
         era: edgeEra,
         hiddenTags,
         lengthBucket: computeLengthBucket(duration || '')
@@ -298,7 +297,6 @@ export async function fetchTrackMetadata(rawUrl, prefetchedYouTubeMap = null) {
             artist = hit.artistName;
           }
           if (hit.releaseDate) year = hit.releaseDate.slice(0, 4);
-          if (hit.primaryGenreName) genre = hit.primaryGenreName;
           if (title.length > 55 && hit.trackName) title = hit.trackName;
         }
       }
@@ -363,6 +361,8 @@ export async function fetchBatchFromInput(rawInput = '') {
           collectionTitle: data.collectionTitle || 'Collection',
           items: data.items.map((it) => ({
             ...it,
+            genre: '',
+            genres: [],
             era: normalizeEraValue(it.era || ''),
             _autoEra: normalizeEraValue(it.era || ''),
             hiddenTags: Array.isArray(it.hiddenTags) ? it.hiddenTags : [],
@@ -420,7 +420,7 @@ export async function fetchBatchFromInput(rawInput = '') {
                 lengthBucket: computeLengthBucket(dur),
                 year: yr,
                 era: yearToEra(yr),
-                genre: s.primaryGenreName || 'Bollywood',
+                genre: '',
                 source,
                 url,
                 spotifyUrl: source === 'Spotify' ? url : '',
@@ -493,12 +493,13 @@ export function parseCsvTracks(csvText = '') {
   const iYt = idx(['youtube', 'youtube url', 'youtube link']);
   const iSc = idx(['soundcloud', 'soundcloud url', 'soundcloud link']);
   const iLang = idx(['language', 'lang']);
-  const iEvent = idx(['event', 'events']);
-  const iFeel = idx(['feel', 'feels', 'mood']);
-  const iGenre = idx(['genre']);
-  const iPace = idx(['pace', 'tempo']);
-  const iVocal = idx(['vocal', 'vocal type']);
+  const iEvent = idx(['suggested event', 'event', 'events']);
+  const iFeel = idx(['feel', 'feels', 'mood', 'feel / mood']);
+  const iGenre = idx(['genre', 'genres']);
+  const iPace = idx(['pace', 'tempo', 'pace / tempo']);
+  const iVocal = idx(['vocal', 'vocal type', 'vocal / instrumental', 'vocals']);
   const iEra = idx(['era', 'year']);
+  const iStyle = idx(['type of wedding', 'wedding focus', 'catalog style', 'style']);
   const iNotes = idx(['notes', 'note', 'cue note']);
   const iTags = idx(['tags', 'hidden keywords', 'hidden tags', 'keywords']);
   const iInstrument = idx(['instrument', 'instruments', 'custom_instrument']);
@@ -514,19 +515,23 @@ export function parseCsvTracks(csvText = '') {
         (iSc >= 0 ? cols[iSc] : '') ||
         (cols[0]?.startsWith('http') ? cols[0] : '');
       const url = normalizeMediaUrl(rawUrl);
-      const source = (iSource >= 0 && cols[iSource]) || detectPlatform(url);
+      const source = (iSource >= 0 && cols[iSource]) || (url ? detectPlatform(url) : '');
       const duration = (iLen >= 0 && cols[iLen]) || '';
-      const parsedInstruments =
-        iInstrument >= 0 && cols[iInstrument]
-          ? Array.from(
-              new Set(
-                cols[iInstrument]
-                  .split(/[,;|]+/)
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-              )
-            )
-          : [];
+      const parsedEvents = iEvent >= 0 && cols[iEvent] ? splitMultiValue(cols[iEvent]) : [];
+      const parsedFeels = iFeel >= 0 && cols[iFeel] ? splitMultiValue(cols[iFeel]) : [];
+      const parsedGenres = iGenre >= 0 && cols[iGenre] ? splitMultiValue(cols[iGenre]) : [];
+      const parsedInstruments = iInstrument >= 0 && cols[iInstrument] ? splitMultiValue(cols[iInstrument]) : [];
+      const rawStyle = iStyle >= 0 ? String(cols[iStyle] || '').trim().toLowerCase() : '';
+      const catalogStyle =
+        rawStyle === 'western' || rawStyle === 'south_asian' || rawStyle === 'both'
+          ? rawStyle
+          : rawStyle.includes('south')
+          ? 'south_asian'
+          : rawStyle.includes('west')
+          ? 'western'
+          : rawStyle.includes('both')
+          ? 'both'
+          : '';
       return {
         title: (iTitle >= 0 && cols[iTitle]) || '',
         artist: (iArtist >= 0 && cols[iArtist]) || '',
@@ -537,17 +542,21 @@ export function parseCsvTracks(csvText = '') {
         spotifyUrl: iSp >= 0 ? normalizeMediaUrl(cols[iSp]) : source === 'Spotify' ? url : '',
         youtubeUrl: iYt >= 0 ? normalizeMediaUrl(cols[iYt]) : source === 'YouTube' ? url : '',
         soundcloudUrl: iSc >= 0 ? normalizeMediaUrl(cols[iSc]) : source === 'SoundCloud' ? url : '',
-        language: (iLang >= 0 && cols[iLang]) || 'Hindi',
-        event: (iEvent >= 0 && cols[iEvent]) || 'Pre-Wedding',
-        feel: (iFeel >= 0 && cols[iFeel]) || 'Romantic',
-        genre: (iGenre >= 0 && cols[iGenre]) || 'Bollywood',
-        pace: (iPace >= 0 && cols[iPace]) || 'Mid-Tempo',
-        vocalType: (iVocal >= 0 && cols[iVocal]) || 'Vocals',
+        language: (iLang >= 0 && cols[iLang]) || '',
+        events: parsedEvents,
+        event: parsedEvents[0] || '',
+        feels: parsedFeels,
+        feel: parsedFeels[0] || '',
+        genres: parsedGenres,
+        genre: parsedGenres.join(', '),
+        pace: (iPace >= 0 && cols[iPace]) || '',
+        vocalType: (iVocal >= 0 && cols[iVocal]) || '',
         era: normalizeEraValue((iEra >= 0 && cols[iEra]) || ''),
+        catalogStyle,
         notes: (iNotes >= 0 && cols[iNotes]) || '',
         hiddenTags:
           iTags >= 0 && cols[iTags]
-            ? cols[iTags].split(/[,|]/).map((s) => s.trim()).filter(Boolean)
+            ? cols[iTags].split(/[,;|]/).map((s) => s.trim()).filter(Boolean)
             : [],
         customFilters: parsedInstruments.length ? { custom_instrument: parsedInstruments } : {},
         csvInstruments: parsedInstruments
