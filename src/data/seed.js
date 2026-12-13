@@ -44,7 +44,7 @@ export const FEEL_OPTIONS = [
 
 export const LYRICS_INSTRUMENTAL_OPTIONS = ['With Lyrics', 'Instrumental'];
 
-export const VOCAL_GENDER_OPTIONS = ['Male', 'Female', 'Duet', 'N/A'];
+export const VOCAL_GENDER_OPTIONS = ['Male', 'Female', 'Duet'];
 
 export const SFX_CATEGORIES = [
   'Transitions & Whooshes',

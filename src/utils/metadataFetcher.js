@@ -524,7 +524,8 @@ export function parseCsvTracks(csvText = '') {
       const parsedInstruments = iInstrument >= 0 && cols[iInstrument] ? splitMultiValue(cols[iInstrument]) : [];
       const rawVocal = iVocal >= 0 && cols[iVocal] ? normalizeVocalTypeValue(cols[iVocal]) : '';
       const rawVocalsGender = iVocalsGender >= 0 && cols[iVocalsGender] ? String(cols[iVocalsGender]).trim() : '';
-      const resolvedVocalsGender = rawVocal === 'Instrumental' ? 'N/A' : rawVocalsGender;
+      const resolvedVocalsGender =
+        rawVocal === 'Instrumental' || /^n\/?a$/i.test(rawVocalsGender) ? '' : rawVocalsGender;
       const customFilters = {
         ...(parsedInstruments.length ? { custom_instrument: parsedInstruments } : {}),
         ...(resolvedVocalsGender ? { custom_vocal_gender: resolvedVocalsGender } : {})

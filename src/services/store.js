@@ -15,7 +15,7 @@ import {
   SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
-import { normalizeEraValue, splitMultiValue } from '../utils/searchMatcher.js';
+import { normalizeEraValue, normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
 import { isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
   BUILTIN_TAX_KEY_MAP,
@@ -50,6 +50,7 @@ import {
   uploadThumbnailDataUrl,
   upsertBetaCouponRpc,
   upsertFilterSectionDb,
+  upsertFilterSectionsBatchDb,
   upsertGlobalConfig
 } from './supabaseSync.js';
 
@@ -2981,6 +2982,14 @@ class WedHubStore {
     const cleanEvents = splitMultiValue(trackData.events?.length ? trackData.events : trackData.event);
     const cleanFeels = splitMultiValue(trackData.feels?.length ? trackData.feels : trackData.feel);
     const cleanGenres = splitMultiValue(trackData.genres?.length ? trackData.genres : trackData.genre);
+    const cleanVocalType = isSfx ? '' : normalizeVocalTypeValue(trackData.vocalType || '');
+    const cleanCustomFilters =
+      trackData.customFilters && typeof trackData.customFilters === 'object'
+        ? { ...trackData.customFilters }
+        : {};
+    if (isSfx || cleanVocalType === 'Instrumental' || /^n\/?a$/i.test(String(cleanCustomFilters.custom_vocal_gender || ''))) {
+      delete cleanCustomFilters.custom_vocal_gender;
+    }
     const track = {
       id: genUuid(),
       title: normalizedObj.title,
@@ -2994,7 +3003,7 @@ class WedHubStore {
       culture: '',
       videoTypes: [],
       pace: isSfx ? '' : trackData.pace || '',
-      vocalType: isSfx ? '' : trackData.vocalType || '',
+      vocalType: cleanVocalType,
       source: trackData.source || 'Spotify',
       url: normalizedObj.url,
       youtubeUrl: normalizedObj.youtubeUrl,
@@ -3014,10 +3023,7 @@ class WedHubStore {
         : 'both',
       contentType: isSfx ? 'sfx' : 'music',
       sfxCategory: isSfx ? String(trackData.sfxCategory || SFX_CATEGORIES[0] || '').trim() : '',
-      customFilters:
-        trackData.customFilters && typeof trackData.customFilters === 'object'
-          ? { ...trackData.customFilters }
-          : {},
+      customFilters: cleanCustomFilters,
       hiddenTags: Array.isArray(trackData.hiddenTags)
         ? trackData.hiddenTags.map((s) => String(s).trim()).filter(Boolean)
         : String(trackData.hiddenTags || '')
@@ -3059,6 +3065,14 @@ class WedHubStore {
         const nextGenres = splitMultiValue(patch.genres !== undefined ? patch.genres : patch.genre);
         merged.genres = nextGenres;
         merged.genre = nextGenres.join(', ');
+      }
+      if (merged.contentType !== 'sfx') {
+        merged.vocalType = normalizeVocalTypeValue(merged.vocalType || '');
+        const cf = merged.customFilters && typeof merged.customFilters === 'object' ? { ...merged.customFilters } : {};
+        if (merged.vocalType === 'Instrumental' || /^n\/?a$/i.test(String(cf.custom_vocal_gender || ''))) {
+          delete cf.custom_vocal_gender;
+        }
+        merged.customFilters = cf;
       }
       updatedTrack = merged;
       return updatedTrack;
@@ -3559,6 +3573,49 @@ class WedHubStore {
     const [moved] = list.splice(fromIndex, 1);
     list.splice(toIndex, 0, moved);
     this._updateSectionOptionsAndSync(cleanType, key, list);
+  }
+
+  _applySectionOrder(cleanType, orderedForType, allSections) {
+    const updatedTypeSections = orderedForType.map((sec, idx) => ({
+      ...sec,
+      sortOrder: idx + 1
+    }));
+    const otherSections = allSections.filter((s) => s.contentType !== cleanType);
+    this.state.filterSections =
+      cleanType === 'music' ? [...updatedTypeSections, ...otherSections] : [...otherSections, ...updatedTypeSections];
+    this.globalFilterSections = JSON.parse(JSON.stringify(this.state.filterSections));
+    this.notify();
+    this.toast('Filter order updated & saved.');
+    this.persist(() => upsertFilterSectionsBatchDb(updatedTypeSections));
+  }
+
+  moveFilterSection(contentType, key, dir) {
+    if (!this.isWedHubAdmin()) return;
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const allSections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const forType = allSections.filter((s) => s.contentType === cleanType);
+    const idx = forType.findIndex((s) => s.key === key);
+    const targetIdx = idx + dir;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= forType.length) return;
+    const nextList = [...forType];
+    const [moved] = nextList.splice(idx, 1);
+    nextList.splice(targetIdx, 0, moved);
+    this._applySectionOrder(cleanType, nextList, allSections);
+  }
+
+  reorderFilterSectionByKey(contentType, dragKey, targetKey) {
+    if (!this.isWedHubAdmin()) return;
+    if (!dragKey || !targetKey || dragKey === targetKey) return;
+    const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
+    const allSections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
+    const forType = allSections.filter((s) => s.contentType === cleanType);
+    const fromIdx = forType.findIndex((s) => s.key === dragKey);
+    const toIdx = forType.findIndex((s) => s.key === targetKey);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const nextList = [...forType];
+    const [moved] = nextList.splice(fromIdx, 1);
+    nextList.splice(toIdx, 0, moved);
+    this._applySectionOrder(cleanType, nextList, allSections);
   }
 
   addTaxonomyItem(key, value) {

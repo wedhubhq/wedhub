@@ -20,6 +20,12 @@ export function isUuid(val) {
 export function dbToTrack(row) {
   const genres = splitMultiValue(row.genre);
   const events = Array.isArray(row.events) ? row.events.map(normalizeEventLabel).filter(Boolean) : [];
+  const rawVocalType = normalizeVocalTypeValue(row.vocal_type || '');
+  const cleanCustomFilters =
+    row.custom_filters && typeof row.custom_filters === 'object' ? { ...row.custom_filters } : {};
+  if (rawVocalType === 'Instrumental' || /^n\/?a$/i.test(String(cleanCustomFilters.custom_vocal_gender || ''))) {
+    delete cleanCustomFilters.custom_vocal_gender;
+  }
   return {
     id: row.id,
     title: row.title || '',
@@ -36,7 +42,7 @@ export function dbToTrack(row) {
     genres,
     culture: row.culture || '',
     pace: row.pace || '',
-    vocalType: normalizeVocalTypeValue(row.vocal_type || ''),
+    vocalType: rawVocalType,
     era: normalizeEraValue(row.era || ''),
     events,
     feels: Array.isArray(row.feels) ? row.feels.filter(Boolean) : [],
@@ -47,7 +53,7 @@ export function dbToTrack(row) {
     hiddenTags: Array.isArray(row.hidden_tags) ? row.hidden_tags : [],
     contentType: row.content_type === 'sfx' ? 'sfx' : 'music',
     sfxCategory: row.sfx_category || '',
-    customFilters: row.custom_filters && typeof row.custom_filters === 'object' ? row.custom_filters : {}
+    customFilters: cleanCustomFilters
   };
 }
 
@@ -59,8 +65,8 @@ export function trackToDb(track, userId = null) {
   const cleanVocalType = isSfx ? '' : normalizeVocalTypeValue(track.vocalType || '');
   const cleanCustomFilters =
     track.customFilters && typeof track.customFilters === 'object' ? { ...track.customFilters } : {};
-  if (!isSfx && cleanVocalType === 'Instrumental') {
-    cleanCustomFilters.custom_vocal_gender = 'N/A';
+  if (!isSfx && (cleanVocalType === 'Instrumental' || /^n\/?a$/i.test(String(cleanCustomFilters.custom_vocal_gender || '')))) {
+    delete cleanCustomFilters.custom_vocal_gender;
   }
   const row = {
     id: track.id,
@@ -281,21 +287,21 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
       next.options = Array.from(new Set(next.options.map(normalizeEventLabel).filter(Boolean)));
     }
     if (next.contentType === 'music' && next.key === 'era') {
-      const hasLegacyEraOptions =
-        !next.options.length ||
-        next.options.some((opt) => !ERA_BUCKETS.includes(opt));
-      if (/^year$/i.test(next.label) || hasLegacyEraOptions) {
+      const hasLegacyYearOpts = next.options.some((opt) => /^(?:19\d\d|20[012]\d)$/.test(opt));
+      if (/^year$/i.test(next.label) || hasLegacyYearOpts) {
         next.label = 'Era';
-        next.options = [...ERA_BUCKETS];
+        if (hasLegacyYearOpts || !next.options.length) {
+          next.options = [...ERA_BUCKETS];
+        }
       }
     }
     if (next.contentType === 'music' && next.key === 'vocalType') {
       if (/^vocal\s*\/?\s*instrumental$/i.test(next.label)) {
         next.label = 'Lyrics / Instrumental';
       }
-      const hasLegacyVocalOpts =
-        !next.options.length ||
-        next.options.some((opt) => /^(?:vocals|pure instrumental|acapella|unplugged \/ lo-fi|mashup \/ remix)$/i.test(opt));
+      const hasLegacyVocalOpts = next.options.some((opt) =>
+        /^(?:vocals|pure instrumental|acapella|unplugged \/ lo-fi|mashup \/ remix)$/i.test(opt)
+      );
       if (hasLegacyVocalOpts) {
         next.options = [...LYRICS_INSTRUMENTAL_OPTIONS];
       }
@@ -304,20 +310,16 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
       if (/^vocal(?:\s*gender)?$/i.test(next.label)) {
         next.label = 'Vocals';
       }
-      const existingLower = new Set(next.options.map((o) => o.toLowerCase()));
-      if (!existingLower.has('n/a') || next.options.length < 4) {
-        const merged = [...VOCAL_GENDER_OPTIONS];
-        next.options.forEach((o) => {
-          if (!merged.some((m) => m.toLowerCase() === o.toLowerCase())) merged.push(o);
-        });
-        next.options = merged;
-      }
+      next.options = next.options.filter((o) => !/^n\/?a$/i.test(o));
     }
     byComposite.set(`${next.contentType}:${next.key}`, next);
   });
 
-  // Ensure every built-in section exists even if the DB table hasn't been loaded or seeded yet
+  // Only backfill missing built-in sections when DB rows already exist (so deleted custom sections stay deleted);
+  // seed all defaults only when DB table hasn't been loaded or seeded yet.
+  const hasDbRows = normalizedRows.length > 0;
   for (const def of DEFAULT_FILTER_SECTIONS) {
+    if (hasDbRows && !def.isBuiltin) continue;
     const composite = `${def.contentType}:${def.key}`;
     if (!byComposite.has(composite)) {
       let opts = def.options;
@@ -348,6 +350,10 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
 export function syncTaxonomiesFromFilterSections(taxonomies = {}, filterSections = []) {
   const next = { ...DEFAULT_TAXONOMIES, ...(taxonomies || {}) };
   for (const sec of filterSections || []) {
+    if (sec.contentType === 'music' && sec.key === 'custom_vocal_gender') {
+      next.vocalGenders = (sec.options || []).filter((o) => !/^n\/?a$/i.test(o));
+      continue;
+    }
     if (!sec.isBuiltin) continue;
     const taxKey = BUILTIN_TAX_KEY_MAP[sec.contentType]?.[sec.key];
     if (!taxKey) continue;
@@ -408,6 +414,26 @@ export async function upsertFilterSectionDb(section) {
     )
     .select('id, key, label, content_type, is_visible, is_builtin, sort_order, options')
     .maybeSingle();
+}
+
+export async function upsertFilterSectionsBatchDb(sections = []) {
+  const list = (Array.isArray(sections) ? sections : []).filter((s) => s?.key);
+  if (!list.length) return { data: [], error: null };
+  const nowIso = new Date().toISOString();
+  const payload = list.map((section) => ({
+    key: section.key,
+    label: section.label,
+    content_type: section.contentType === 'sfx' ? 'sfx' : 'music',
+    is_visible: section.isVisible !== false,
+    is_builtin: Boolean(section.isBuiltin),
+    sort_order: Number(section.sortOrder) || 0,
+    options: Array.isArray(section.options) ? section.options : [],
+    updated_at: nowIso
+  }));
+  return supabase
+    .from('filter_sections')
+    .upsert(payload, { onConflict: 'content_type,key' })
+    .select('id, key, label, content_type, is_visible, is_builtin, sort_order, options');
 }
 
 export async function deleteFilterSectionDb(contentType, key) {

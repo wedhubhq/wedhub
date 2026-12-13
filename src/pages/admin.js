@@ -224,20 +224,11 @@ function syncVocalsControlState(vocalTypeVal, vocalsSelectEl) {
   if (!vocalsSelectEl) return;
   const isInstrumental = normalizeVocalTypeValue(vocalTypeVal) === 'Instrumental';
   if (isInstrumental) {
-    if (!Array.from(vocalsSelectEl.options).some((o) => o.value === 'N/A')) {
-      const opt = document.createElement('option');
-      opt.value = 'N/A';
-      opt.textContent = 'N/A';
-      vocalsSelectEl.appendChild(opt);
-    }
-    vocalsSelectEl.value = 'N/A';
+    vocalsSelectEl.value = '';
     vocalsSelectEl.disabled = true;
     vocalsSelectEl.classList.remove('field-invalid');
   } else {
     vocalsSelectEl.disabled = false;
-    if (vocalsSelectEl.value === 'N/A') {
-      vocalsSelectEl.value = '';
-    }
   }
 }
 
@@ -248,8 +239,8 @@ function buildBatchTrackPayload(item, isSfxBatch) {
   const cleanVocalType = isSfxBatch ? '' : normalizeVocalTypeValue(item.vocalType || '');
   const cleanCustomFilters =
     item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {};
-  if (!isSfxBatch && cleanVocalType === 'Instrumental') {
-    cleanCustomFilters.custom_vocal_gender = 'N/A';
+  if (isSfxBatch || cleanVocalType === 'Instrumental' || /^n\/?a$/i.test(String(cleanCustomFilters.custom_vocal_gender || ''))) {
+    delete cleanCustomFilters.custom_vocal_gender;
   }
   return isSfxBatch
     ? {
@@ -353,22 +344,20 @@ function validateTrackForPublish(payload, isSfx) {
     ];
     requiredMusicCheckers.forEach(({ key, fallbackLabel, ok }) => {
       const sec = secByKey.get(key);
-      if (sec && !ok()) {
+      if (!sec) return;
+      const hasOpts = key === 'event' ? true : Array.isArray(sec.options) && sec.options.length > 0;
+      if (hasOpts && !ok()) {
         addMissing(key, sec.label || fallbackLabel);
       }
     });
 
     const vocalsSec = activeSections.find((s) => s.key === 'custom_vocal_gender');
-    if (vocalsSec) {
+    if (vocalsSec && Array.isArray(vocalsSec.options) && vocalsSec.options.length > 0) {
       const normVocalType = normalizeVocalTypeValue(payload.vocalType || '');
-      if (normVocalType !== 'Instrumental') {
+      if (normVocalType === 'With Lyrics') {
         const rawVocals = payload.customFilters?.[vocalsSec.key];
         const vocalsVal = String(Array.isArray(rawVocals) ? rawVocals[0] || '' : rawVocals || '').trim();
-        if (normVocalType === 'With Lyrics') {
-          if (!vocalsVal || /^n\/?a$/i.test(vocalsVal)) {
-            addMissing(vocalsSec.key, vocalsSec.label || 'Vocals');
-          }
-        } else if (!vocalsVal) {
+        if (!vocalsVal || /^n\/?a$/i.test(vocalsVal)) {
           addMissing(vocalsSec.key, vocalsSec.label || 'Vocals');
         }
       }
@@ -697,11 +686,13 @@ function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null,
     const isVocalsSec = sec.key === 'custom_vocal_gender';
     const rawVal = customFilters?.[sec.key];
     const currentVal = isVocalsSec && isInstrumental
-      ? 'N/A'
+      ? ''
       : Array.isArray(rawVal)
       ? rawVal[0] || ''
       : rawVal || '';
-    const selectOpts = isVocalsSec && isInstrumental && !opts.includes('N/A') ? [...opts, 'N/A'] : opts;
+    const selectOpts = isVocalsSec
+      ? opts.filter((o) => !/^n\/?a$/i.test(String(o || '')))
+      : opts;
     return `
       <div class="field-group">
         <label class="field-label">${escapeHtml(sec.label)}</label>
@@ -804,8 +795,8 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
   const secByKey = new Map(visibleSections.map((s) => [s.key, s]));
   const sourceSec = secByKey.get('source');
   const langSec = secByKey.get('language');
-  const sourceOpts = sourceSec?.options?.length ? sourceSec.options : tax.sources || [];
-  const langOpts = langSec?.options?.length ? langSec.options : tax.languages || [];
+  const sourceOpts = Array.isArray(sourceSec?.options) ? sourceSec.options : tax.sources || [];
+  const langOpts = Array.isArray(langSec?.options) ? langSec.options : tax.languages || [];
   const fieldsHtml = [];
 
   if (sourceSec) {
@@ -878,7 +869,7 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
       const opts =
         sec.key === 'event'
           ? (tax.events || []).map((e) => e.id)
-          : Array.isArray(sec.options) && sec.options.length
+          : Array.isArray(sec.options)
           ? sec.options
           : cfg.fallbackOpts;
       if (cfg.multi) {
@@ -971,8 +962,8 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
   const secByKey = new Map(visibleSections.map((s) => [s.key, s]));
   const sourceSec = secByKey.get('source');
   const langSec = secByKey.get('language');
-  const sourceOpts = sourceSec?.options?.length ? sourceSec.options : tax.sources || [];
-  const langOpts = langSec?.options?.length ? langSec.options : tax.languages || [];
+  const sourceOpts = Array.isArray(sourceSec?.options) ? sourceSec.options : tax.sources || [];
+  const langOpts = Array.isArray(langSec?.options) ? langSec.options : tax.languages || [];
   const selectedCount = activeItems.filter((it) => it.selected !== false).length;
   const allSelected = selectedCount === activeItems.length;
 
@@ -1085,7 +1076,7 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                 const opts =
                   sec.key === 'event'
                     ? (tax.events || []).map((e) => e.id)
-                    : Array.isArray(sec.options) && sec.options.length
+                    : Array.isArray(sec.options)
                     ? sec.options
                     : cfg.fallbackOpts;
                 if (cfg.multi) {
@@ -1421,7 +1412,9 @@ function applyBulkFillToItems(items, isSfxBatch, targetAll) {
         next.vocalType = cleanBfVocal;
         filledKeys.add('vocalType');
         if (cleanBfVocal === 'Instrumental') {
-          next.customFilters = { ...(next.customFilters || {}), custom_vocal_gender: 'N/A' };
+          const cf = { ...(next.customFilters || {}) };
+          delete cf.custom_vocal_gender;
+          next.customFilters = cf;
           filledKeys.add('custom_vocal_gender');
         }
       }
@@ -1490,7 +1483,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
 
   const topFields = [];
   if (sourceSec) {
-    const opts = sourceSec.options?.length ? sourceSec.options : tax.sources || [];
+    const opts = Array.isArray(sourceSec.options) ? sourceSec.options : tax.sources || [];
     topFields.push(`
       <div class="field-group">
         <label class="field-label">${escapeHtml(sourceSec.label || 'Platform')}</label>
@@ -1501,7 +1494,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
     `);
   }
   if (!isSfxSingle && langSec) {
-    const opts = langSec.options?.length ? langSec.options : tax.languages || [];
+    const opts = Array.isArray(langSec.options) ? langSec.options : tax.languages || [];
     topFields.push(`
       <div class="field-group">
         <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
@@ -1573,7 +1566,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
       if (!cfg) return;
       const opts = sec.key === 'event'
         ? (tax.events || []).map((e) => e.id)
-        : Array.isArray(sec.options) && sec.options.length
+        : Array.isArray(sec.options)
         ? sec.options
         : cfg.fallbackOpts;
       if (cfg.multi) {
@@ -2022,12 +2015,14 @@ function renderTaxonomiesTab(tax) {
 
       <div class="grid-2">
         ${sections
-          .map((sec) => {
+          .map((sec, secIdx) => {
             const composite = `${sec.contentType}:${sec.key}`;
             const isRenaming = editingSectionKey === composite;
             const items = sec.key === 'event' && sec.contentType === 'music' ? allEvents.map((e) => e.id) : sec.options || [];
+            const isFirst = secIdx === 0;
+            const isLast = secIdx === sections.length - 1;
             return `
-              <div class="card-surface" data-filter-section-card="${escapeHtml(composite)}" style="${!sec.isVisible ? 'opacity:0.74;' : ''}">
+              <div class="card-surface dnd-filter-section-card" draggable="${isRenaming ? 'false' : 'true'}" data-dnd-sec-type="${escapeHtml(sec.contentType)}" data-dnd-sec-key="${escapeHtml(sec.key)}" data-filter-section-card="${escapeHtml(composite)}" style="${!sec.isVisible ? 'opacity:0.74;' : ''}">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
                   ${
                     isRenaming
@@ -2039,11 +2034,15 @@ function renderTaxonomiesTab(tax) {
                     </form>`
                       : `
                     <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                      <span class="dnd-grip dnd-sec-grip" title="Drag to reorder filter section" aria-hidden="true">⋮⋮</span>
+                      <span class="mini-tag" style="font-variant-numeric:tabular-nums;">#${secIdx + 1}</span>
                       <h4 style="margin:0;font-size:14px;font-weight:700;">${escapeHtml(sec.label)}</h4>
                       <span class="mini-tag">${sec.isBuiltin ? 'Built-in' : 'Custom'}</span>
                       ${!sec.isVisible ? `<span class="mini-tag" style="color:var(--danger);">Hidden</span>` : ''}
                     </div>
                     <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap;">
+                      <button type="button" class="btn-pill-outline btn-sm move-sec-up-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}" title="Move filter section up" ${isFirst ? 'disabled' : ''}>↑</button>
+                      <button type="button" class="btn-pill-outline btn-sm move-sec-down-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}" title="Move filter section down" ${isLast ? 'disabled' : ''}>↓</button>
                       <button type="button" class="btn-pill-outline btn-sm start-rename-sec-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}">${icons.edit} Rename</button>
                       <button type="button" class="${sec.isVisible ? 'btn-pill-outline' : 'btn-pill-dark'} btn-sm toggle-sec-vis-btn" data-sec-type="${escapeHtml(sec.contentType)}" data-sec-key="${escapeHtml(sec.key)}">${sec.isVisible ? 'Hide' : 'Show'}</button>
                       ${
@@ -2204,8 +2203,8 @@ function syncBatchRowsFromDom() {
     const nextGenres = genreVals !== null ? genreVals : splitMultiValue(prev.genres?.length ? prev.genres : prev.genre);
 
     const nextVocalType = normalizeVocalTypeValue(elOrPrev('.b-vocal', prev.vocalType || ''));
-    if (nextVocalType === 'Instrumental' && row.querySelector('select[data-custom-filter-key="custom_vocal_gender"]')) {
-      customFilters.custom_vocal_gender = 'N/A';
+    if (nextVocalType === 'Instrumental' || /^n\/?a$/i.test(String(customFilters.custom_vocal_gender || ''))) {
+      delete customFilters.custom_vocal_gender;
     }
 
     targetArr[idx] = {
@@ -2263,8 +2262,11 @@ function snapshotSingleForm() {
     hasEl('cur-vocal') ? val('cur-vocal') : fallback.vocalType || ''
   );
   const nextCustomFilters = collectCustomFiltersFromForm(fallback.customFilters);
-  if (contentType !== 'sfx' && nextVocalType === 'Instrumental' && hasEl('cur-vocal')) {
-    nextCustomFilters.custom_vocal_gender = 'N/A';
+  if (
+    contentType !== 'sfx' &&
+    (nextVocalType === 'Instrumental' || /^n\/?a$/i.test(String(nextCustomFilters.custom_vocal_gender || '')))
+  ) {
+    delete nextCustomFilters.custom_vocal_gender;
   }
   return {
     contentType,
@@ -2564,10 +2566,14 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
           videoTypes: [],
           notes: valOrFallback('cur-notes', '').trim(),
           catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || ''),
-          customFilters:
-            normalizeVocalTypeValue(valOrFallback('cur-vocal', baseData.vocalType || '')) === 'Instrumental'
-              ? { ...customFilters, custom_vocal_gender: 'N/A' }
-              : customFilters,
+          customFilters: (() => {
+            const nextCf = { ...customFilters };
+            const normVt = normalizeVocalTypeValue(valOrFallback('cur-vocal', baseData.vocalType || ''));
+            if (normVt === 'Instrumental' || /^n\/?a$/i.test(String(nextCf.custom_vocal_gender || ''))) {
+              delete nextCf.custom_vocal_gender;
+            }
+            return nextCf;
+          })(),
           hiddenTags: valOrFallback('cur-hidden-tags', '')
             .split(',')
             .map((s) => s.trim())
@@ -2892,7 +2898,9 @@ export function bindAdminEvents() {
         const vocalsEl = row.querySelector('select[data-custom-filter-key="custom_vocal_gender"]');
         syncVocalsControlState(e.target.value, vocalsEl);
         if (targetList[idx] && normalizeVocalTypeValue(e.target.value) === 'Instrumental') {
-          targetList[idx].customFilters = { ...(targetList[idx].customFilters || {}), custom_vocal_gender: 'N/A' };
+          const cf = { ...(targetList[idx].customFilters || {}) };
+          delete cf.custom_vocal_gender;
+          targetList[idx].customFilters = cf;
           if (Array.isArray(targetList[idx].invalidKeys)) {
             targetList[idx].invalidKeys = targetList[idx].invalidKeys.filter((k) => k !== 'custom_vocal_gender');
           }
@@ -3592,6 +3600,60 @@ export function bindAdminEvents() {
     });
   });
 
+  document.querySelectorAll('.move-sec-up-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.moveFilterSection(btn.dataset.secType, btn.dataset.secKey, -1);
+    });
+  });
+
+  document.querySelectorAll('.move-sec-down-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.moveFilterSection(btn.dataset.secType, btn.dataset.secKey, 1);
+    });
+  });
+
+  let draggedSec = null;
+  document.querySelectorAll('.dnd-filter-section-card[draggable="true"]').forEach((card) => {
+    card.addEventListener('dragstart', (e) => {
+      if (e.target.closest('.dnd-tax-row')) return;
+      draggedSec = {
+        secType: card.dataset.dndSecType || filterManagerTab,
+        key: card.dataset.dndSecKey || ''
+      };
+      card.classList.add('is-dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', `${draggedSec.secType}:${draggedSec.key}`);
+      }
+    });
+    card.addEventListener('dragover', (e) => {
+      if (!draggedSec || draggedSec.secType !== (card.dataset.dndSecType || filterManagerTab)) return;
+      if (draggedSec.key === card.dataset.dndSecKey) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      card.classList.add('is-drag-over');
+    });
+    card.addEventListener('dragleave', (e) => {
+      if (!card.contains(e.relatedTarget)) card.classList.remove('is-drag-over');
+    });
+    card.addEventListener('drop', (e) => {
+      if (!draggedSec) return;
+      e.preventDefault();
+      card.classList.remove('is-drag-over');
+      const targetType = card.dataset.dndSecType || filterManagerTab;
+      const targetKey = card.dataset.dndSecKey || '';
+      const src = draggedSec;
+      draggedSec = null;
+      if (src && src.secType === targetType && src.key && targetKey && src.key !== targetKey) {
+        store.reorderFilterSectionByKey(targetType, src.key, targetKey);
+      }
+    });
+    card.addEventListener('dragend', () => {
+      draggedSec = null;
+      document.querySelectorAll('.dnd-filter-section-card').forEach((c) => c.classList.remove('is-dragging', 'is-drag-over'));
+    });
+  });
+
   document.querySelectorAll('.toggle-sec-vis-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       store.toggleFilterSectionVisibility(btn.dataset.secType, btn.dataset.secKey);
@@ -3655,6 +3717,7 @@ export function bindAdminEvents() {
   let draggedTax = null;
   document.querySelectorAll('.dnd-tax-row[draggable="true"]').forEach((row) => {
     row.addEventListener('dragstart', (e) => {
+      e.stopPropagation();
       draggedTax = {
         secType: row.dataset.dndSecType || filterManagerTab,
         key: row.dataset.dndTaxKey || '',
@@ -3674,12 +3737,14 @@ export function bindAdminEvents() {
       ) {
         return;
       }
+      e.stopPropagation();
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
       row.classList.add('is-drag-over');
     });
     row.addEventListener('dragleave', () => row.classList.remove('is-drag-over'));
     row.addEventListener('drop', (e) => {
+      e.stopPropagation();
       e.preventDefault();
       row.classList.remove('is-drag-over');
       const targetType = row.dataset.dndSecType || filterManagerTab;

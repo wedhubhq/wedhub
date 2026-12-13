@@ -1,6 +1,7 @@
 import { openAccountModal } from '../components/modals.js';
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
+import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
 import { matchesTrackSearch, normalizeEraValue, normalizeEventLabel, normalizeVocalTypeValue, parseSearchQuery, splitMultiValue } from '../utils/searchMatcher.js';
 
@@ -90,16 +91,23 @@ const BUILTIN_FILTER_MATCHERS = {
 
 export function buildExploreFilterOptions(tracks, taxonomies = {}, filterSections = null, contentType = 'music') {
   const sections = Array.isArray(filterSections) && filterSections.length
-    ? filterSections.filter((s) => s.contentType === contentType && s.isVisible !== false)
+    ? normalizeFilterSections(filterSections, taxonomies).filter(
+        (s) => s.contentType === contentType && s.isVisible !== false
+      )
     : store.getFilterSections(contentType, { visibleOnly: true });
 
   const byKey = {};
   sections.forEach((sec) => {
+    const rawOpts = Array.isArray(sec.options) ? sec.options : [];
+    const cleanOpts =
+      sec.key === 'custom_vocal_gender'
+        ? rawOpts.filter((o) => !/^n\/?a$/i.test(String(o || '')))
+        : rawOpts;
     if (sec.key === 'event' && contentType === 'music') {
       const eventIds = (taxonomies?.events || []).map((e) => e.id).filter(Boolean);
-      byKey[sec.key] = eventIds.length ? eventIds : sec.options || [];
+      byKey[sec.key] = sec.id !== null ? cleanOpts : eventIds.length ? eventIds : cleanOpts;
     } else {
-      byKey[sec.key] = Array.isArray(sec.options) ? sec.options : [];
+      byKey[sec.key] = cleanOpts;
     }
   });
   return { sections, byKey };
