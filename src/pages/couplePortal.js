@@ -14,7 +14,7 @@ import {
 } from '../components/nowPlayingPanel.js';
 import { escapeHtml, renderTrackSublineHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
-import { brandLogo, icons } from '../utils/icons.js';
+import { brandLogo, icons, renderThemeToggleBtn } from '../utils/icons.js';
 import { fetchTrackMetadata, getEmbedHtml } from '../utils/metadataFetcher.js';
 import {
   buildExploreFilterOptions,
@@ -126,7 +126,7 @@ function renderCoupleTrackRow(track, portal) {
   `;
 }
 
-function renderCoupleStatusPanelHtml(portal, activeTab, { pending, approved, approvedIds, declined, wishlistTracks, noteByTrackId }) {
+function renderCoupleStatusPanelHtml(portal, activeTab, { pending, declined, shortlistedItems }) {
   if (!activeTab) return '';
 
   let listContent = '';
@@ -137,7 +137,7 @@ function renderCoupleStatusPanelHtml(portal, activeTab, { pending, approved, app
         : pending
             .map(
               (p) => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.85);">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:var(--surface-strong);">
               <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
               <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
                 <span class="mini-tag">Pending</span>
@@ -146,47 +146,44 @@ function renderCoupleStatusPanelHtml(portal, activeTab, { pending, approved, app
             </div>`
             )
             .join('');
-  } else if (activeTab === 'approved') {
+  } else if (activeTab === 'shortlisted') {
     listContent =
-      approved.length === 0
-        ? `<div style="font-size:12px;color:var(--ink-muted);">No approved proposals yet.</div>`
-        : approved
-            .map(
-              (p) => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(4,120,87,0.08);">
-              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
-              <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
-                <button type="button" class="btn-pill-outline btn-sm editor-cp-play" data-track-id="${p.trackId}" style="padding:3px 8px;">${icons.play}</button>
-                <button type="button" class="btn-pill-dark btn-sm editor-cp-use" data-track-id="${p.trackId}" data-client-id="${portal.clientId}" data-couple-id="${portal.coupleId}" style="padding:3px 9px;">USE</button>
-              </div>
-            </div>`
-            )
-            .join('');
-  } else if (activeTab === 'declined') {
-    listContent =
-      declined.length === 0
-        ? `<div style="font-size:12px;color:var(--ink-muted);">No declined proposals.</div>`
-        : declined
-            .map(
-              (p) => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(239,68,68,0.08);">
-              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
-              <span class="mini-tag" style="color:var(--danger);">Declined</span>
-            </div>`
-            )
-            .join('');
-  } else if (activeTab === 'wishlisted') {
-    listContent =
-      wishlistTracks.length === 0
-        ? `<div style="font-size:12px;color:var(--ink-muted);">No tracks wishlisted yet.</div>`
-        : wishlistTracks
-            .map((t) => {
-              const wishNote = noteByTrackId.get(t.id) || '';
+      shortlistedItems.length === 0
+        ? `<div style="font-size:12px;color:var(--ink-muted);">No songs shortlisted by couple yet.</div>`
+        : shortlistedItems
+            .map((entry) => {
+              if (entry.kind === 'custom') {
+                const cl = entry.link;
+                const m = cl.meta;
+                const metaSummary = m ? [m.artist, m.duration, m.genre, m.year].filter(Boolean).join(' · ') : '';
+                const isOpen = playingInlineId === cl.id;
+                return `
+                  <div style="padding:7px 9px;border-radius:8px;background:var(--surface-strong);font-size:12px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                      <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cl.title)}</strong>
+                      <span class="mini-tag">${escapeHtml(cl.event)}</span>
+                    </div>
+                    <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">
+                      <span>${escapeHtml(entry.sourceNote)}</span>${metaSummary ? ` · ${escapeHtml(metaSummary)}` : ''}${cl.note ? ` · "${escapeHtml(cl.note)}"` : ''}
+                    </div>
+                    <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
+                      <button type="button" class="btn-pill-outline btn-sm toggle-inline-embed" data-embed-id="${cl.id}" style="padding:4px 9px;">${isOpen ? 'Hide Player' : 'Play'}</button>
+                      <button type="button" class="btn-pill-dark btn-sm editor-use-custom" data-portal-id="${portal.id}" data-link-id="${cl.id}" style="padding:4px 10px;">USE</button>
+                    </div>
+                    ${
+                      isOpen
+                        ? `<div class="np-embed-box" style="margin-top:8px;">${getEmbedHtml(cl.url, cl.title, { autoplay: false }) || `<a href="${escapeHtml(cl.url)}" target="_blank" rel="noopener noreferrer" style="display:block;padding:10px;color:var(--ink);">Open Link ↗</a>`}</div>`
+                        : ''
+                    }
+                  </div>`;
+              }
+
+              const t = entry.track;
               return `
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:rgba(255,255,255,0.85);">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:var(--surface-strong);">
                   <div style="min-width:0;">
                     <div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.title)}</div>
-                    <div style="font-size:11px;color:var(--ink-soft);">${approvedIds.has(t.id) ? 'Approved by couple' : 'Wishlisted by couple'}${wishNote ? ` · "${escapeHtml(wishNote)}"` : ''}</div>
+                    <div style="font-size:11px;color:var(--ink-soft);"><span>${escapeHtml(entry.sourceNote)}</span>${entry.note ? ` · "${escapeHtml(entry.note)}"` : ''}</div>
                   </div>
                   <div style="display:flex;gap:4px;flex-shrink:0;">
                     <button type="button" class="btn-pill-outline btn-sm editor-cp-play" data-track-id="${t.id}" style="padding:4px 8px;">${icons.play}</button>
@@ -195,40 +192,23 @@ function renderCoupleStatusPanelHtml(portal, activeTab, { pending, approved, app
                 </div>`;
             })
             .join('');
-  } else if (activeTab === 'custom') {
-    const customLinks = portal.customLinks || [];
+  } else if (activeTab === 'declined') {
     listContent =
-      customLinks.length === 0
-        ? `<div style="font-size:12px;color:var(--ink-muted);">No links added by couple yet.</div>`
-        : customLinks
-            .map((cl) => {
-              const m = cl.meta;
-              const metaSummary = m ? [m.artist, m.duration, m.genre, m.year].filter(Boolean).join(' · ') : '';
-              const isOpen = playingInlineId === cl.id;
-              return `
-                <div style="padding:7px 9px;border-radius:8px;background:rgba(255,255,255,0.85);font-size:12px;">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-                    <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cl.title)}</strong>
-                    <span class="mini-tag">${escapeHtml(cl.event)}</span>
-                  </div>
-                  ${metaSummary ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(metaSummary)}</div>` : ''}
-                  ${cl.note ? `<div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">"${escapeHtml(cl.note)}"</div>` : ''}
-                  <div style="display:flex;gap:6px;margin-top:6px;flex-wrap:wrap;">
-                    <button type="button" class="btn-pill-outline btn-sm toggle-inline-embed" data-embed-id="${cl.id}" style="padding:4px 9px;">${isOpen ? 'Hide Player' : 'Play'}</button>
-                    <button type="button" class="btn-pill-dark btn-sm editor-use-custom" data-portal-id="${portal.id}" data-link-id="${cl.id}" style="padding:4px 10px;">USE</button>
-                  </div>
-                  ${
-                    isOpen
-                      ? `<div class="np-embed-box" style="margin-top:8px;">${getEmbedHtml(cl.url, cl.title, { autoplay: false }) || `<a href="${escapeHtml(cl.url)}" target="_blank" rel="noopener noreferrer" style="display:block;padding:10px;color:#fff;">Open Link ↗</a>`}</div>`
-                      : ''
-                  }
-                </div>`;
-            })
+      declined.length === 0
+        ? `<div style="font-size:12px;color:var(--ink-muted);">No declined proposals.</div>`
+        : declined
+            .map(
+              (p) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:var(--danger-bg);">
+              <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
+              <span class="mini-tag" style="color:var(--danger);">Declined</span>
+            </div>`
+            )
             .join('');
   }
 
   return `
-    <div style="margin-top:10px;padding:10px;border-radius:9px;background:rgba(255,255,255,0.62);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:6px;">
+    <div style="margin-top:10px;padding:10px;border-radius:9px;background:var(--surface-subtle);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:6px;">
       ${listContent}
     </div>
   `;
@@ -249,14 +229,46 @@ function renderCouplePortalBodyHtml(portal, tracks) {
   const wishlistTracks = (portal.wishlistTrackIds || [])
     .map((id) => tracks.find((t) => t.id === id))
     .filter((t) => t && (t.contentType || 'music') !== 'sfx');
-  const activeTab = activePortalStatusTab.get(portal.id) || '';
+
+  const shortlistedItems = [];
+  const seenShortlistTrackIds = new Set();
+  approved.forEach((p) => {
+    if (!seenShortlistTrackIds.has(p.trackId)) {
+      seenShortlistTrackIds.add(p.trackId);
+      shortlistedItems.push({
+        kind: 'track',
+        track: p.track,
+        sourceNote: 'Approved from editor list',
+        note: noteByTrackId.get(p.trackId) || p.note || ''
+      });
+    }
+  });
+  wishlistTracks.forEach((t) => {
+    if (!approvedIds.has(t.id) && !seenShortlistTrackIds.has(t.id)) {
+      seenShortlistTrackIds.add(t.id);
+      shortlistedItems.push({
+        kind: 'track',
+        track: t,
+        sourceNote: 'Wishlisted from WedHub',
+        note: noteByTrackId.get(t.id) || ''
+      });
+    }
+  });
+  (portal.customLinks || []).forEach((cl) => {
+    shortlistedItems.push({
+      kind: 'custom',
+      link: cl,
+      sourceNote: 'Added by couple'
+    });
+  });
+
+  const rawTab = activePortalStatusTab.get(portal.id) || '';
+  const activeTab = ['approved', 'wishlisted', 'custom'].includes(rawTab) ? 'shortlisted' : rawTab;
 
   const pills = [
     { key: 'pending', label: `Pending (${pending.length})` },
-    { key: 'approved', label: `Approved (${approved.length})` },
-    { key: 'declined', label: `Declined (${declined.length})` },
-    { key: 'wishlisted', label: `Wishlisted (${wishlistTracks.length})` },
-    { key: 'custom', label: `Added by Couple (${(portal.customLinks || []).length})` }
+    { key: 'shortlisted', label: `Shortlisted by Couple (${shortlistedItems.length})` },
+    { key: 'declined', label: `Declined (${declined.length})` }
   ];
 
   return `
@@ -267,7 +279,7 @@ function renderCouplePortalBodyHtml(portal, tracks) {
           )
           .join('')}
       </div>
-      ${renderCoupleStatusPanelHtml(portal, activeTab, { pending, approved, approvedIds, declined, wishlistTracks, noteByTrackId })}
+      ${renderCoupleStatusPanelHtml(portal, activeTab, { pending, declined, shortlistedItems })}
   `;
 }
 
@@ -286,7 +298,7 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks, { canUseCoupleP
   const hasVisiblePin = Boolean(portal?.pin && portal.pin !== '****');
 
   return `
-    <div style="padding:12px 14px;border-radius:10px;background:rgba(255,255,255,0.58);border:1px solid rgba(22,24,29,0.12);" data-couple-card="${couple.id}">
+    <div style="padding:12px 14px;border-radius:10px;background:var(--surface-card);border:1px solid var(--border-card);" data-couple-card="${couple.id}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:${portal && canUseCouplePortals ? '10px' : '0'};">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
           <strong style="font-size:15px;">${escapeHtml(couple.names)}</strong>
@@ -726,7 +738,7 @@ export function renderCoupleViewPage() {
         <header class="topbar couple-portal-topbar">
           <div aria-hidden="true"></div>
           <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
-          <div aria-hidden="true"></div>
+          <div class="couple-topbar-right">${renderThemeToggleBtn()}</div>
         </header>
         <div style="padding:32px;max-width:640px;margin:0 auto;width:100%;">
           <div class="card-surface" style="text-align:center;padding:34px;">
@@ -744,7 +756,7 @@ export function renderCoupleViewPage() {
         <header class="topbar couple-portal-topbar">
           <div aria-hidden="true"></div>
           <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
-          <div aria-hidden="true"></div>
+          <div class="couple-topbar-right">${renderThemeToggleBtn()}</div>
         </header>
         <div style="padding:32px;max-width:640px;margin:0 auto;width:100%;">
           <div class="card-surface" style="text-align:center;padding:34px;">
@@ -765,7 +777,7 @@ export function renderCoupleViewPage() {
         <header class="topbar couple-portal-topbar">
           <div aria-hidden="true"></div>
           <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
-          <div aria-hidden="true"></div>
+          <div class="couple-topbar-right">${renderThemeToggleBtn()}</div>
         </header>
         <div style="padding:24px 28px 60px;max-width:720px;margin:0 auto;width:100%;">
           <div class="pin-gate-card">
@@ -842,6 +854,7 @@ export function renderCoupleViewPage() {
         <div aria-hidden="true"></div>
         <button type="button" id="cv-logo-btn" class="couple-topbar-logo-btn" aria-label="Go to WedHub">${brandLogo('nav')}</button>
         <div class="couple-topbar-right">
+          ${renderThemeToggleBtn()}
           ${
             couplePortals.length > 1 && isAuthenticated
               ? `<select class="filter-select" id="switch-couple-portal" style="width:auto;max-width:240px;">

@@ -2,7 +2,7 @@ import { openLegalDocumentModal } from '../components/modals.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
-import { brandLogo, icons } from '../utils/icons.js';
+import { brandLogo, icons, renderThemeToggleBtn } from '../utils/icons.js';
 
 let step = 1;
 let draft = {
@@ -62,7 +62,10 @@ export function renderOnboardingPage() {
         <button id="ob-logo-btn" style="background:none;border:none;padding:0;display:flex;align-items:center;">
           ${brandLogo('nav')}
         </button>
-        <div class="onboard-steps">${stepDots}</div>
+        <div style="display:flex;align-items:center;gap:10px;">
+          ${renderThemeToggleBtn()}
+          <div class="onboard-steps">${stepDots}</div>
+        </div>
       </div>
 
       <div class="card-surface onboarding-card">
@@ -94,14 +97,14 @@ export function renderOnboardingPage() {
               <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'western' ? 'is-selected' : ''}" data-focus="western" aria-pressed="${draft.weddingFocus === 'western' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <div style="font-weight:700;font-size:13.5px;">Western Weddings</div>
-                  ${draft.weddingFocus === 'western' ? '<span class="mini-tag" style="background:#14161b;color:#fff;border-color:#14161b;">Selected ✓</span>' : ''}
+                  ${draft.weddingFocus === 'western' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
                 </div>
                 <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">US, UK, Europe, Australia, NZ &amp; Christian ceremonies</div>
               </button>
               <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" aria-pressed="${draft.weddingFocus === 'south_asian' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <div style="font-weight:700;font-size:13.5px;">South Asian Weddings</div>
-                  ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:#14161b;color:#fff;border-color:#14161b;">Selected ✓</span>' : ''}
+                  ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
                 </div>
                 <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian, Nepali, Sri Lankan &amp; multi-day celebrations</div>
               </button>
@@ -183,7 +186,7 @@ export function renderOnboardingPage() {
             </div>`
             }
 
-            <div class="field-group" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:rgba(255,255,255,0.62);border:1px solid var(--line-soft);">
+            <div class="field-group" style="margin-top:8px;padding:10px 12px;border-radius:10px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
               <label style="display:flex;align-items:flex-start;gap:10px;font-size:12.5px;line-height:1.45;cursor:pointer;">
                 <input type="checkbox" id="ob-terms-checkbox" ${draft.termsAccepted ? 'checked' : ''} style="margin-top:2px;" required />
                 <span>

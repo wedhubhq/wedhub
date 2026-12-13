@@ -389,7 +389,7 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
               const isActive =
                 user.plan === p.id || (p.id === 'studio_paid' && user.plan === 'studio_trial');
               return `
-            <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:#14161b;background:rgba(255,255,255,0.85);' : ''}">
+            <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:var(--ink);background:var(--surface-strong);' : ''}">
               <div>
                 <div style="font-weight:700;font-size:14px;">${escapeHtml(p.name)}</div>
                 <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(p.summary)}</div>

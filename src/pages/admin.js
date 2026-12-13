@@ -1092,7 +1092,7 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
             const firstGenreTag = itemGenres[0] || '';
 
             return `
-              <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(uidKey)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);">
+              <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(uidKey)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
                 <div class="album-batch-card-header">
                   <div class="album-batch-card-meta">
                     <input type="checkbox" class="batch-check" data-idx="${idx}" ${item.selected !== false ? 'checked' : ''} />
@@ -1236,7 +1236,7 @@ function renderAdminTrackRowsHtml(tracks) {
               ? [t.artist, t.sfxCategory || 'SFX'].filter(Boolean)
               : [t.artist, (t.events || []).join(', '), t.genre || ''].filter(Boolean);
             return `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
           <div style="min-width:0;">
             <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span>${escapeHtml(t.title)}</span>
@@ -1578,7 +1578,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;margin-bottom:14px;padding:10px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);flex-wrap:wrap;align-items:center;">
+          <div style="display:flex;gap:8px;margin-bottom:14px;padding:10px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);flex-wrap:wrap;align-items:center;">
             <input class="field-input" id="fetch-link-input" type="url" placeholder="Paste SoundCloud, YouTube, or Spotify link..." value="${escapeHtml(draft.fetchInputUrl || draft.url || '')}" style="flex:1;min-width:120px;" />
             ${
               allowPreview
@@ -1691,7 +1691,7 @@ function renderTracksTab(editTrack, tracks, tax) {
         ${
           !editTrack && importMode === 'csv'
             ? `
-          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
+          <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
             <div>
               <div style="font-weight:700;font-size:13.5px;">Upload Track Links CSV</div>
               <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">Upload a links-only CSV (one URL per row, with or without headers) or a metadata CSV. Click "Fetch All Metadata" before publishing.</div>
@@ -1770,7 +1770,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
           ${prebuiltPlaylists
             .map(
               (pl) => `
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,0.65);border:1px solid ${editingPrebuiltId === pl.id ? '#14161b' : 'var(--line-soft)'};">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:12px;background:var(--surface-subtle);border:1px solid ${editingPrebuiltId === pl.id ? 'var(--ink)' : 'var(--line-soft)'};">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;">
                 <img src="${escapeHtml(pl.thumbnail || '')}" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex-shrink:0;" />
                 <div style="min-width:0;">
@@ -1886,7 +1886,7 @@ function renderTaxonomiesTab(tax) {
                   .map((ev, visIdx) => {
                     const evStyle = ev.catalogStyle || 'both';
                     return `
-            <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid ${editingEventId === ev.id ? '#14161b' : 'var(--line-soft)'};">
+            <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:var(--surface-subtle);border:1px solid ${editingEventId === ev.id ? 'var(--ink)' : 'var(--line-soft)'};">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
                 <span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
                 <img src="${escapeHtml(ev.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" alt="" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;" />
@@ -2003,7 +2003,7 @@ function renderTaxonomiesTab(tax) {
                             const isEditingOpt = editingOptionKey === optComposite;
                             const isEvent = sec.contentType === 'music' && sec.key === 'event';
                             return `
-                    <div class="dnd-item dnd-tax-row" ${isEvent ? '' : 'draggable="true"'} data-dnd-sec-type="${escapeHtml(sec.contentType)}" data-dnd-tax-key="${escapeHtml(sec.key)}" data-dnd-tax-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);font-size:12.5px;">
+                    <div class="dnd-item dnd-tax-row" ${isEvent ? '' : 'draggable="true"'} data-dnd-sec-type="${escapeHtml(sec.contentType)}" data-dnd-tax-key="${escapeHtml(sec.key)}" data-dnd-tax-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;background:var(--surface-subtle);border:1px solid var(--line-soft);font-size:12.5px;">
                       ${
                         isEditingOpt
                           ? `
@@ -2064,7 +2064,7 @@ function renderTeamTab(curatorTeam, isAdmin) {
         ${curatorTeam
           .map(
             (m) => `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
             <div>
               <div style="font-weight:700;font-size:13.5px;">${escapeHtml(m.name)} <span class="mini-tag">${escapeHtml(m.status || 'Active')}</span></div>
               <div style="font-size:12px;color:var(--ink-soft);">${escapeHtml(m.email)}</div>

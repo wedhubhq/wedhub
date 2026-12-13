@@ -5,6 +5,7 @@ import { icons } from '../utils/icons.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 
 let draftLogoUrl = '';
+let draftDarkLogoUrl = '';
 let draftFaviconUrl = '';
 let activeAdminTab = 'settings'; // settings | users | feedback | coupons
 let usersSearchQuery = '';
@@ -71,6 +72,8 @@ async function loadAdminFeedback(force = false) {
 function renderGeneralTab() {
   const cfg = store.state.siteConfig;
   const activeLogo = draftLogoUrl || cfg.customLogoUrl || '/assets/logo-black-trimmed.png';
+  const hasCustomDarkLogo = Boolean(draftDarkLogoUrl || cfg.darkLogoUrl);
+  const activeDarkLogo = draftDarkLogoUrl || cfg.darkLogoUrl || activeLogo;
   const activeFavicon = draftFaviconUrl || cfg.faviconUrl || '/favicon.png?v=2';
 
   return `
@@ -78,13 +81,13 @@ function renderGeneralTab() {
       <form id="site-settings-form">
         <div class="grid-2" style="gap:12px;">
           <div class="field-group">
-            <label class="field-label">Brand Logo Mark</label>
+            <label class="field-label">Light Mode Logo</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-              <div style="padding:10px 14px;border-radius:9px;background:rgba(255,255,255,0.75);border:1px solid var(--line-soft);">
-                <img src="${escapeHtml(activeLogo)}" alt="Brand logo" style="height:26px;width:auto;display:block;" />
+              <div style="padding:10px 14px;border-radius:9px;background:#f4f6fa;border:1px solid var(--line-soft);">
+                <img src="${escapeHtml(activeLogo)}" alt="Light mode logo" style="height:26px;width:auto;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
-                Upload New Logo
+                Upload Light Logo
                 <input type="file" id="cfg-logo-upload" accept="image/*" style="display:none;" />
               </label>
               ${
@@ -96,9 +99,29 @@ function renderGeneralTab() {
           </div>
 
           <div class="field-group">
+            <label class="field-label">Dark Mode Logo (Optional)</label>
+            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+              <div style="padding:10px 14px;border-radius:9px;background:#0f1115;border:1px solid #2a2f3a;">
+                <img src="${escapeHtml(activeDarkLogo)}" alt="Dark mode logo" class="${!hasCustomDarkLogo ? 'brand-mark-img--auto-invert' : ''}" style="height:26px;width:auto;display:block;" />
+              </div>
+              <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
+                Upload Dark Logo
+                <input type="file" id="cfg-dark-logo-upload" accept="image/*" style="display:none;" />
+              </label>
+              ${
+                hasCustomDarkLogo
+                  ? `<button type="button" class="btn-pill-outline btn-sm" id="cfg-dark-logo-reset">Remove Dark Logo</button>`
+                  : `<span style="font-size:11px;color:var(--ink-soft);">Auto-inverted until a dark logo is uploaded</span>`
+              }
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="gap:12px;">
+          <div class="field-group">
             <label class="field-label">Browser Tab Favicon</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-              <div style="padding:10px;border-radius:9px;background:rgba(255,255,255,0.75);border:1px solid var(--line-soft);">
+              <div style="padding:10px;border-radius:9px;background:var(--surface-strong);border:1px solid var(--line-soft);">
                 <img src="${escapeHtml(activeFavicon)}" alt="Favicon preview" style="height:24px;width:24px;object-fit:contain;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
@@ -112,30 +135,27 @@ function renderGeneralTab() {
               }
             </div>
           </div>
-        </div>
-
-        <div class="grid-2" style="gap:12px;">
           <div class="field-group">
             <label class="field-label">Site Font</label>
             <select class="field-select" id="cfg-font">
               ${FONT_OPTIONS.map((f) => `<option value="${escapeHtml(f.id)}" ${cfg.fontFamily === f.id ? 'selected' : ''}>${escapeHtml(f.label)}</option>`).join('')}
             </select>
           </div>
-          <div class="field-group">
-            <label class="field-label">Home Initial Tiles Count</label>
-            <input class="field-input" type="number" min="2" max="12" id="cfg-home-count" value="${cfg.homeInitialCount || 4}" />
-          </div>
         </div>
 
         <div class="grid-2" style="gap:12px;">
           <div class="field-group">
+            <label class="field-label">Home Initial Tiles Count</label>
+            <input class="field-input" type="number" min="2" max="12" id="cfg-home-count" value="${cfg.homeInitialCount || 4}" />
+          </div>
+          <div class="field-group">
             <label class="field-label">Landing Tagline Pill</label>
             <input class="field-input" id="cfg-tagline" value="${escapeHtml(cfg.tagline)}" required />
           </div>
-          <div class="field-group">
-            <label class="field-label">Onboarding Intro Video URL (Optional)</label>
-            <input class="field-input" id="cfg-video" value="${escapeHtml(cfg.onboardingVideoUrl || '')}" placeholder="YouTube, Loom, or .mp4 URL" />
-          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label">Onboarding Intro Video URL (Optional)</label>
+          <input class="field-input" id="cfg-video" value="${escapeHtml(cfg.onboardingVideoUrl || '')}" placeholder="YouTube, Loom, or .mp4 URL" />
         </div>
 
         <div class="field-group">
@@ -348,7 +368,7 @@ function renderCouponsTab() {
                   .map((c) => {
                     const redemptions = Array.isArray(c.redemptions) ? c.redemptions : [];
                     return `
-                  <div style="padding:11px 13px;border-radius:9px;background:rgba(255,255,255,0.68);border:1px solid var(--line-soft);">
+                  <div style="padding:11px 13px;border-radius:9px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                       <div>
                         <div style="font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums;">
@@ -497,6 +517,27 @@ export function bindSiteSettingsEvents() {
     store.updateSiteConfig({ customLogoUrl: '' });
   });
 
+  document.getElementById('cfg-dark-logo-upload')?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      draftDarkLogoUrl = await optimizeImageForUpload(file, {
+        maxDim: 600,
+        quality: 0.88,
+        maxBytes: 300 * 1024,
+        preserveAlpha: true
+      });
+      store.notify();
+    } catch (err) {
+      store.toast(err?.message || 'Could not load dark logo image.');
+    }
+  });
+
+  document.getElementById('cfg-dark-logo-reset')?.addEventListener('click', () => {
+    draftDarkLogoUrl = '';
+    store.updateSiteConfig({ darkLogoUrl: '' });
+  });
+
   document.getElementById('cfg-favicon-upload')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -540,6 +581,10 @@ export function bindSiteSettingsEvents() {
     if (draftLogoUrl) {
       patch.customLogoUrl = draftLogoUrl;
       draftLogoUrl = '';
+    }
+    if (draftDarkLogoUrl) {
+      patch.darkLogoUrl = draftDarkLogoUrl;
+      draftDarkLogoUrl = '';
     }
     if (draftFaviconUrl) {
       patch.faviconUrl = draftFaviconUrl;

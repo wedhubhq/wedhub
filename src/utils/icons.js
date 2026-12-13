@@ -1,18 +1,41 @@
 import { store } from '../services/store.js';
+import { getActiveTheme } from './theme.js';
 
 export function brandLogo(size = 'nav') {
   const isHero = size === 'hero';
-  const customLogo = store?.state?.siteConfig?.customLogoUrl;
-  const src = customLogo || '/assets/logo-black-trimmed.png';
+  const cfg = store?.state?.siteConfig || {};
+  const isDark = getActiveTheme() === 'dark';
+  const hasCustomDarkLogo = Boolean(isDark && cfg.darkLogoUrl);
+  const src = hasCustomDarkLogo
+    ? cfg.darkLogoUrl
+    : cfg.customLogoUrl || '/assets/logo-black-trimmed.png';
+  const autoInvertClass = isDark && !hasCustomDarkLogo ? 'brand-mark-img--auto-invert' : '';
   return `
     <span class="brand-lockup ${isHero ? 'brand-lockup--hero' : ''}">
       <img
         src="${src}"
         alt="wedhub logo"
-        class="brand-mark-img ${isHero ? 'brand-mark-img--hero' : 'brand-mark-img--nav'}"
+        class="brand-mark-img ${isHero ? 'brand-mark-img--hero' : 'brand-mark-img--nav'} ${autoInvertClass}"
       />
       <span class="brand-wordmark ${isHero ? 'brand-wordmark--hero' : 'brand-wordmark--nav'}">wedhub</span>
     </span>
+  `;
+}
+
+export function renderThemeToggleBtn(extraClass = '') {
+  const isDark = getActiveTheme() === 'dark';
+  const label = isDark ? 'Switch to light mode' : 'Switch to dark mode';
+  return `
+    <button
+      type="button"
+      class="icon-action-btn theme-toggle-btn ${extraClass}"
+      data-theme-toggle="1"
+      aria-label="${label}"
+      title="${label}"
+      aria-pressed="${isDark ? 'true' : 'false'}"
+    >
+      ${isDark ? icons.sun : icons.moon}
+    </button>
   `;
 }
 
@@ -42,5 +65,7 @@ export const icons = {
   edit: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>`,
   warn: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
   instagram: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>`,
-  mail: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>`
+  mail: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>`,
+  sun: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`,
+  moon: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`
 };

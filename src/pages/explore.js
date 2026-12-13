@@ -136,7 +136,7 @@ export function renderExploreFilterGridHtml(
         includeLiked
           ? `
         <div style="display:flex;align-items:flex-end;">
-          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:${disabled ? 'not-allowed' : 'pointer'};opacity:${disabled ? '0.55' : '1'};padding:8px 12px;border-radius:10px;border:1px solid rgba(22,24,29,0.2);background:rgba(255,255,255,0.68);width:100%;">
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;cursor:${disabled ? 'not-allowed' : 'pointer'};opacity:${disabled ? '0.55' : '1'};padding:8px 12px;border-radius:10px;border:1px solid var(--line-soft);background:var(--surface-strong);width:100%;">
             <input type="checkbox" id="${idPrefix}-liked" ${filters.likedOnly ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
             Liked Only
           </label>

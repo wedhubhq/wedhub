@@ -302,7 +302,7 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
             allowfullscreen
           ></iframe>
-          <div style="font-size:11px;color:var(--ink-soft);padding:8px 10px;line-height:1.4;background:rgba(255,255,255,0.65);">
+          <div style="font-size:11px;color:var(--ink-soft);padding:8px 10px;line-height:1.4;background:var(--surface-subtle);">
             Some music labels disable third-party YouTube embeds. If blocked, switch to Spotify/SoundCloud above or click <strong>Open on YouTube ↗</strong> below.
           </div>`
             : `
@@ -315,7 +315,7 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
       ${
         track.notes
           ? `
-        <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:rgba(255,255,255,0.72);border:1px solid var(--line-soft);font-size:12px;line-height:1.45;color:var(--ink);">
+        <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:12px;line-height:1.45;color:var(--ink);">
           <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:2px;">${couplePortal ? 'Note' : 'Editor Cue Note'}</strong>
           ${escapeHtml(track.notes)}
         </div>`

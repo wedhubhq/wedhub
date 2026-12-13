@@ -1,7 +1,7 @@
 import { openSignInModal } from '../components/modals.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
-import { brandLogo, icons } from '../utils/icons.js';
+import { brandLogo, icons, renderThemeToggleBtn } from '../utils/icons.js';
 
 export function renderLandingPage() {
   const cfg = store.state.siteConfig;
@@ -11,11 +11,14 @@ export function renderLandingPage() {
     <div class="landing-page">
       <div class="landing-top">
         <span></span>
-        ${
-          hasPortals
-            ? `<button class="btn-pill-outline btn-sm" id="landing-couple-demo">Couple Portal</button>`
-            : `<span></span>`
-        }
+        <div style="display:flex;align-items:center;gap:10px;">
+          ${
+            hasPortals
+              ? `<button class="btn-pill-outline btn-sm" id="landing-couple-demo">Couple Portal</button>`
+              : ''
+          }
+          ${renderThemeToggleBtn()}
+        </div>
       </div>
 
       <main class="landing-center">

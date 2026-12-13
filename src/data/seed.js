@@ -34,6 +34,7 @@ export const DEFAULT_SITE_CONFIG = {
   footerRightBottom: 'FOR ARTISTS',
   onboardingVideoUrl: '',
   customLogoUrl: '',
+  darkLogoUrl: '',
   faviconUrl: '',
   fontFamily: FONT_OPTIONS[0].id,
   homeInitialCount: 4,

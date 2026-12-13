@@ -38,7 +38,7 @@ export function renderStudioPage() {
                   ${team
                     .map(
                       (m) => `
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:9px;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);">
+                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:9px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
                       <div>
                         <div style="font-weight:700;font-size:13px;">${escapeHtml(m.name)} <span class="mini-tag">${escapeHtml(m.status || 'Active')}</span></div>
                         <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(m.email)}</div>

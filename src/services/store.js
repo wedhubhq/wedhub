@@ -3793,6 +3793,16 @@ class WedHubStore {
           this.globalSiteConfig = { ...this.state.siteConfig };
           this.notify();
         }
+        if (this.state.siteConfig.darkLogoUrl?.startsWith('data:')) {
+          const uploadedDark = await uploadThumbnailDataUrl(this.state.siteConfig.darkLogoUrl, 'branding');
+          if (uploadedDark && typeof uploadedDark === 'object' && uploadedDark.error) {
+            this.toast(`Dark logo upload failed: ${uploadedDark.error}`);
+            return;
+          }
+          this.state.siteConfig.darkLogoUrl = uploadedDark || '';
+          this.globalSiteConfig = { ...this.state.siteConfig };
+          this.notify();
+        }
         if (this.state.siteConfig.faviconUrl?.startsWith('data:')) {
           const uploadedFav = await uploadThumbnailDataUrl(this.state.siteConfig.faviconUrl, 'branding');
           if (uploadedFav && typeof uploadedFav === 'object' && uploadedFav.error) {

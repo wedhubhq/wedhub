@@ -35,7 +35,8 @@ import { bindStudioEvents, renderStudioPage } from './pages/studio.js';
 import { SEO_LANDING_DESCRIPTION, SEO_LANDING_TITLE } from './data/seed.js';
 import { store } from './services/store.js';
 import { renderUserAvatar } from './utils/avatars.js';
-import { brandLogo, icons } from './utils/icons.js';
+import { brandLogo, icons, renderThemeToggleBtn } from './utils/icons.js';
+import { initThemeListener, toggleTheme } from './utils/theme.js';
 
 let profileMenuOpen = false;
 let mobileSidebarOpen = false;
@@ -162,6 +163,7 @@ function renderTopbarSlot() {
     </div>
 
     <div class="topbar-right">
+      ${renderThemeToggleBtn()}
       <button class="avatar-btn" id="avatar-menu-btn" title="${escapeHtml(user.name)}">
         ${renderUserAvatar(user, 36)}
       </button>
@@ -584,14 +586,17 @@ function render(state, meta = {}) {
         <div class="quick-add-shell">
           <div class="quick-add-header">
             ${brandLogo('nav')}
-            <button type="button" class="btn-pill-outline btn-sm" id="quick-add-login-close-btn">Close</button>
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${renderThemeToggleBtn()}
+              <button type="button" class="btn-pill-outline btn-sm" id="quick-add-login-close-btn">Close</button>
+            </div>
           </div>
           <div class="quick-add-card" style="text-align:center;padding:28px 20px;">
             <h2 style="margin:0 0 6px;font-size:18px;font-weight:700;">Quick Add Track</h2>
             <p style="margin:0 0 12px;font-size:13px;color:var(--ink-soft);">
               Sign in with your WedHub Curator account to add this track cleanly.
             </p>
-            <div style="font-size:11.5px;color:var(--ink-muted);word-break:break-all;background:rgba(255,255,255,0.65);border:1px solid var(--line-soft);border-radius:8px;padding:8px 10px;margin-bottom:16px;">
+            <div style="font-size:11.5px;color:var(--ink-muted);word-break:break-all;background:var(--surface-subtle);border:1px solid var(--line-soft);border-radius:8px;padding:8px 10px;margin-bottom:16px;">
               ${escapeHtml(quickAddState.url)}
             </div>
             <button type="button" class="btn-pill-dark" id="quick-add-login-btn">Log in to WedHub to Quick Add</button>
@@ -636,7 +641,10 @@ function render(state, meta = {}) {
         <div class="quick-add-shell">
           <div class="quick-add-header">
             ${brandLogo('nav')}
-            <span class="mini-tag">${escapeHtml(store.state.user.name || 'Curator')}</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              ${renderThemeToggleBtn()}
+              <span class="mini-tag">${escapeHtml(store.state.user.name || 'Curator')}</span>
+            </div>
           </div>
           ${renderQuickAddPage({ url: quickAddState.url, title: quickAddState.title })}
         </div>
@@ -832,6 +840,17 @@ const isInitialLegacyEmailInvite = initialInviteParam.includes('@');
 const initialInviteToken = initialInviteParam && !isInitialLegacyEmailInvite ? initialInviteParam : '';
 if (initialInviteToken) {
   store.setPendingInviteToken(initialInviteToken);
+}
+
+initThemeListener(() => store.notify());
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-theme-toggle]');
+    if (!btn) return;
+    e.preventDefault();
+    toggleTheme();
+    store.notify();
+  });
 }
 
 store.subscribe(render);
