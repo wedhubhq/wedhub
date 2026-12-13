@@ -379,14 +379,6 @@ function validateTrackForPublish(payload, isSfx) {
       }
     }
 
-    const instrumentSec = activeSections.find(isInstrumentSection);
-    if (instrumentSec) {
-      const instVals = splitMultiValue(payload.customFilters?.[instrumentSec.key]);
-      if (instVals.length === 0) {
-        addMissing(instrumentSec.key, instrumentSec.label || 'Instrument');
-      }
-    }
-
     if (!['western', 'south_asian', 'both'].includes(payload.catalogStyle)) {
       addMissing('catalogStyle', 'Type of Wedding');
     }
