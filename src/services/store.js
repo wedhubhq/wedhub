@@ -1488,7 +1488,12 @@ class WedHubStore {
     if (cleanDetails.avatar && cleanDetails.avatar.type !== 'character') {
       cleanDetails.avatar = { type: 'character', value: 'char-director' };
     }
-    this.state.user = { ...this.state.user, ...cleanDetails };
+    const isStudioEditor = this.state.user.role === 'studio_editor';
+    const sanitizedDetails = isStudioEditor ? { ...cleanDetails } : cleanDetails;
+    if (isStudioEditor) {
+      delete sanitizedDetails.agency;
+    }
+    this.state.user = { ...this.state.user, ...sanitizedDetails };
     if (this.state.currentRoute === 'admin' && !this.isCurator()) {
       this.state.currentRoute = 'home';
     }
@@ -1500,15 +1505,16 @@ class WedHubStore {
           this.state.user.avatar?.type === 'character'
             ? this.state.user.avatar
             : { type: 'character', value: 'char-director' };
+        const profilePatch = {
+          name: this.state.user.name,
+          phone: this.state.user.phone,
+          avatar: av,
+          updated_at: new Date().toISOString(),
+          ...(isStudioEditor ? {} : { agency: this.state.user.agency })
+        };
         const { error: profErr } = await supabase
           .from('profiles')
-          .update({
-            name: this.state.user.name,
-            phone: this.state.user.phone,
-            agency: this.state.user.agency,
-            avatar: av,
-            updated_at: new Date().toISOString()
-          })
+          .update(profilePatch)
           .eq('id', this.userId);
         if (profErr) {
           this.toast(profErr.message || 'Could not save account details.');
@@ -1517,7 +1523,7 @@ class WedHubStore {
           this.state.user.role === 'studio_admin' ||
           this.state.user.role === 'individual_editor' ||
           this.isWedHubAdmin();
-        if (this.workspaceId && cleanDetails.agency !== undefined && canUpdateWs) {
+        if (this.workspaceId && sanitizedDetails.agency !== undefined && canUpdateWs) {
           await supabase
             .from('workspaces')
             .update({ name: this.state.user.agency })

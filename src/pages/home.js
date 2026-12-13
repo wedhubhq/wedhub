@@ -54,7 +54,7 @@ export function renderHomePage() {
               .map(
                 (pl) => `
               <button class="square-tile square-tile--compact prebuilt-card" data-prebuilt-id="${pl.id}" style="background:${pl.gradient};">
-                ${pl.thumbnail ? `<img src="${escapeHtml(pl.thumbnail)}" alt="${escapeHtml(pl.title)}" class="square-tile-img" />` : ''}
+                ${pl.thumbnail ? `<img src="${escapeHtml(pl.thumbnail)}" alt="${escapeHtml(pl.title)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
                 <div class="square-tile-overlay"></div>
                 ${!limits.prebuiltPlaylists && !store.isCurator() ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
                 <div class="square-tile-meta">
@@ -83,7 +83,7 @@ export function renderHomePage() {
             .map(
               (ev) => `
             <button class="square-tile square-tile--compact event-card ${eventCardsLocked ? 'is-locked' : ''}" data-event="${escapeHtml(ev.id)}" style="background:${ev.gradient};">
-              ${ev.thumbnail ? `<img src="${escapeHtml(ev.thumbnail)}" alt="${escapeHtml(ev.label)}" class="square-tile-img" />` : ''}
+              ${ev.thumbnail ? `<img src="${escapeHtml(ev.thumbnail)}" alt="${escapeHtml(ev.label)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
               <div class="square-tile-overlay"></div>
               ${eventCardsLocked ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
               <div class="square-tile-center">${escapeHtml(ev.label)}</div>

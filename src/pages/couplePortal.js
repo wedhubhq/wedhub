@@ -290,9 +290,9 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks, { canUseCoupleP
     : [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ');
   const styleLabel = portal
     ? portal.catalogStyle === 'south_asian'
-      ? 'South Asian'
+      ? 'Indian'
       : portal.catalogStyle === 'both'
-      ? 'Western & South Asian'
+      ? 'Both (Indian & Western)'
       : 'Western'
     : '';
   const hasVisiblePin = Boolean(portal?.pin && portal.pin !== '****');

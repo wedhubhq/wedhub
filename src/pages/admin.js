@@ -11,7 +11,12 @@ import {
   parseCsvTracks,
   SAMPLE_CSV_TEMPLATE
 } from '../utils/metadataFetcher.js';
-import { matchesTrackSearch, normalizeEraValue, splitMultiValue } from '../utils/searchMatcher.js';
+import {
+  matchesTrackSearch,
+  normalizeEraValue,
+  normalizeVocalTypeValue,
+  splitMultiValue
+} from '../utils/searchMatcher.js';
 
 let editingTrackId = null;
 let editingPrebuiltId = null;
@@ -215,10 +220,37 @@ function scheduleDraftAutosave() {
   }, 300);
 }
 
+function syncVocalsControlState(vocalTypeVal, vocalsSelectEl) {
+  if (!vocalsSelectEl) return;
+  const isInstrumental = normalizeVocalTypeValue(vocalTypeVal) === 'Instrumental';
+  if (isInstrumental) {
+    if (!Array.from(vocalsSelectEl.options).some((o) => o.value === 'N/A')) {
+      const opt = document.createElement('option');
+      opt.value = 'N/A';
+      opt.textContent = 'N/A';
+      vocalsSelectEl.appendChild(opt);
+    }
+    vocalsSelectEl.value = 'N/A';
+    vocalsSelectEl.disabled = true;
+    vocalsSelectEl.classList.remove('field-invalid');
+  } else {
+    vocalsSelectEl.disabled = false;
+    if (vocalsSelectEl.value === 'N/A') {
+      vocalsSelectEl.value = '';
+    }
+  }
+}
+
 function buildBatchTrackPayload(item, isSfxBatch) {
   const cleanEvents = splitMultiValue(item.events?.length ? item.events : item.event);
   const cleanFeels = splitMultiValue(item.feels?.length ? item.feels : item.feel);
   const cleanGenres = splitMultiValue(item.genres?.length ? item.genres : item.genre);
+  const cleanVocalType = isSfxBatch ? '' : normalizeVocalTypeValue(item.vocalType || '');
+  const cleanCustomFilters =
+    item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {};
+  if (!isSfxBatch && cleanVocalType === 'Instrumental') {
+    cleanCustomFilters.custom_vocal_gender = 'N/A';
+  }
   return isSfxBatch
     ? {
         contentType: 'sfx',
@@ -243,7 +275,7 @@ function buildBatchTrackPayload(item, isSfxBatch) {
         videoTypes: [],
         notes: (item.notes || '').trim(),
         catalogStyle: 'both',
-        customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},
+        customFilters: cleanCustomFilters,
         hiddenTags: Array.isArray(item.hiddenTags) ? item.hiddenTags : [],
         trending: true
       }
@@ -265,12 +297,12 @@ function buildBatchTrackPayload(item, isSfxBatch) {
         genre: cleanGenres.join(', '),
         culture: '',
         pace: item.pace || '',
-        vocalType: item.vocalType || '',
+        vocalType: cleanVocalType,
         era: normalizeEraValue(item.era || ''),
         videoTypes: [],
         notes: (item.notes || '').trim(),
         catalogStyle: ['western', 'south_asian', 'both'].includes(item.catalogStyle) ? item.catalogStyle : '',
-        customFilters: item.customFilters && typeof item.customFilters === 'object' ? { ...item.customFilters } : {},
+        customFilters: cleanCustomFilters,
         hiddenTags: Array.isArray(item.hiddenTags) ? item.hiddenTags : [],
         trending: true
       };
@@ -317,7 +349,7 @@ function validateTrackForPublish(payload, isSfx) {
       { key: 'genre', fallbackLabel: 'Genre', ok: () => splitMultiValue(payload.genres?.length ? payload.genres : payload.genre).length > 0 },
       { key: 'pace', fallbackLabel: 'Pace / Tempo', ok: () => Boolean(String(payload.pace || '').trim()) },
       { key: 'era', fallbackLabel: 'Era', ok: () => Boolean(normalizeEraValue(payload.era || '')) },
-      { key: 'vocalType', fallbackLabel: 'Vocal / Instrumental', ok: () => Boolean(String(payload.vocalType || '').trim()) }
+      { key: 'vocalType', fallbackLabel: 'Lyrics / Instrumental', ok: () => Boolean(normalizeVocalTypeValue(payload.vocalType || '')) }
     ];
     requiredMusicCheckers.forEach(({ key, fallbackLabel, ok }) => {
       const sec = secByKey.get(key);
@@ -325,6 +357,22 @@ function validateTrackForPublish(payload, isSfx) {
         addMissing(key, sec.label || fallbackLabel);
       }
     });
+
+    const vocalsSec = activeSections.find((s) => s.key === 'custom_vocal_gender');
+    if (vocalsSec) {
+      const normVocalType = normalizeVocalTypeValue(payload.vocalType || '');
+      if (normVocalType !== 'Instrumental') {
+        const rawVocals = payload.customFilters?.[vocalsSec.key];
+        const vocalsVal = String(Array.isArray(rawVocals) ? rawVocals[0] || '' : rawVocals || '').trim();
+        if (normVocalType === 'With Lyrics') {
+          if (!vocalsVal || /^n\/?a$/i.test(vocalsVal)) {
+            addMissing(vocalsSec.key, vocalsSec.label || 'Vocals');
+          }
+        } else if (!vocalsVal) {
+          addMissing(vocalsSec.key, vocalsSec.label || 'Vocals');
+        }
+      }
+    }
 
     const instrumentSec = activeSections.find(isInstrumentSection);
     if (instrumentSec) {
@@ -640,20 +688,26 @@ function renderChecklistDropdownHtml({
   `;
 }
 
-function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null, csvInstruments = null, invalid = false, optionalEmptyLabel = 'Not selected' } = {}) {
+function renderCustomFilterControlHtml(sec, customFilters = {}, { rowIdx = null, csvInstruments = null, invalid = false, optionalEmptyLabel = 'Not selected', isInstrumental = false } = {}) {
   const opts = Array.isArray(sec.options) ? sec.options : [];
   const isMulti = isMultiSelectSection(sec);
   const rowAttr = rowIdx !== null && rowIdx !== undefined ? `data-idx="${rowIdx}"` : '';
 
   if (!isMulti) {
+    const isVocalsSec = sec.key === 'custom_vocal_gender';
     const rawVal = customFilters?.[sec.key];
-    const currentVal = Array.isArray(rawVal) ? rawVal[0] || '' : rawVal || '';
+    const currentVal = isVocalsSec && isInstrumental
+      ? 'N/A'
+      : Array.isArray(rawVal)
+      ? rawVal[0] || ''
+      : rawVal || '';
+    const selectOpts = isVocalsSec && isInstrumental && !opts.includes('N/A') ? [...opts, 'N/A'] : opts;
     return `
       <div class="field-group">
         <label class="field-label">${escapeHtml(sec.label)}</label>
-        <select class="field-select ${rowAttr ? 'b-custom-filter' : ''} ${invalid ? 'field-invalid' : ''}" ${rowAttr} data-custom-filter-key="${escapeHtml(sec.key)}" data-field-key="${escapeHtml(sec.key)}">
+        <select class="field-select ${rowAttr ? 'b-custom-filter' : ''} ${invalid ? 'field-invalid' : ''}" ${rowAttr} data-custom-filter-key="${escapeHtml(sec.key)}" data-field-key="${escapeHtml(sec.key)}" ${isVocalsSec && isInstrumental ? 'disabled' : ''}>
           <option value="">${escapeHtml(optionalEmptyLabel)}</option>
-          ${opts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
+          ${selectOpts.map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`).join('')}
         </select>
       </div>
     `;
@@ -851,7 +905,8 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
     } else {
       fieldsHtml.push(
         renderCustomFilterControlHtml(sec, bulkFillDraft.customFilters, {
-          optionalEmptyLabel: 'Not selected (Leave as-is)'
+          optionalEmptyLabel: 'Not selected (Leave as-is)',
+          isInstrumental: !isSfxBatch && normalizeVocalTypeValue(bulkFillDraft.vocalType || '') === 'Instrumental'
         })
       );
     }
@@ -863,9 +918,9 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
         <label class="field-label">Type of Wedding</label>
         <select class="field-select" id="bf-style">
           <option value="" ${!bulkFillDraft.catalogStyle ? 'selected' : ''}>Not selected (Leave as-is)</option>
-          <option value="both" ${bulkFillDraft.catalogStyle === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
-          <option value="western" ${bulkFillDraft.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
-          <option value="south_asian" ${bulkFillDraft.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, Sri Lankan, etc.)</option>
+          <option value="both" ${bulkFillDraft.catalogStyle === 'both' ? 'selected' : ''}>Both (Indian &amp; Western)</option>
+          <option value="western" ${bulkFillDraft.catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+          <option value="south_asian" ${bulkFillDraft.catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
         </select>
       </div>
     `);
@@ -1005,7 +1060,7 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
               },
               vocalType: {
                 cls: 'b-vocal',
-                isSelected: (val) => item.vocalType === val,
+                isSelected: (val) => normalizeVocalTypeValue(item.vocalType || '') === normalizeVocalTypeValue(val),
                 fallbackOpts: tax.vocalTypes || []
               },
               era: {
@@ -1062,7 +1117,8 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     rowIdx: idx,
                     csvInstruments: item.csvInstruments,
                     invalid: invalidSet.has(sec.key),
-                    optionalEmptyLabel: 'Not selected'
+                    optionalEmptyLabel: 'Not selected',
+                    isInstrumental: !isSfxBatch && normalizeVocalTypeValue(item.vocalType || '') === 'Instrumental'
                   })
                 );
               }
@@ -1171,9 +1227,9 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     <label class="field-label">Type of Wedding</label>
                     <select class="field-select b-style ${invalidSet.has('catalogStyle') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="catalogStyle">
                       <option value="" ${!item.catalogStyle ? 'selected' : ''}>Not selected</option>
-                      <option value="both" ${item.catalogStyle === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
-                      <option value="western" ${item.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
-                      <option value="south_asian" ${item.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, Sri Lankan, etc.)</option>
+                      <option value="both" ${item.catalogStyle === 'both' ? 'selected' : ''}>Both (Indian &amp; Western)</option>
+                      <option value="western" ${item.catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+                      <option value="south_asian" ${item.catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
                     </select>
                   </div>
                   <div class="field-group">
@@ -1361,8 +1417,13 @@ function applyBulkFillToItems(items, isSfxBatch, targetAll) {
         filledKeys.add('era');
       }
       if (bf.vocalType) {
-        next.vocalType = bf.vocalType;
+        const cleanBfVocal = normalizeVocalTypeValue(bf.vocalType);
+        next.vocalType = cleanBfVocal;
         filledKeys.add('vocalType');
+        if (cleanBfVocal === 'Instrumental') {
+          next.customFilters = { ...(next.customFilters || {}), custom_vocal_gender: 'N/A' };
+          filledKeys.add('custom_vocal_gender');
+        }
       }
       if (bf.catalogStyle) {
         next.catalogStyle = bf.catalogStyle;
@@ -1488,7 +1549,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
     },
     vocalType: {
       domId: 'cur-vocal',
-      isSelected: (val) => draft.vocalType === val,
+      isSelected: (val) => normalizeVocalTypeValue(draft.vocalType || '') === normalizeVocalTypeValue(val),
       fallbackOpts: tax.vocalTypes || []
     },
     era: {
@@ -1541,7 +1602,8 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
       dynamicFields.push(
         renderCustomFilterControlHtml(sec, draft.customFilters, {
           invalid: invalidSet.has(sec.key),
-          optionalEmptyLabel: 'Not selected'
+          optionalEmptyLabel: 'Not selected',
+          isInstrumental: !isSfxSingle && normalizeVocalTypeValue(draft.vocalType || '') === 'Instrumental'
         })
       );
     }
@@ -1649,9 +1711,9 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
                 <label class="field-label">Type of Wedding</label>
                 <select class="field-select ${invalidSet.has('catalogStyle') ? 'field-invalid' : ''}" id="cur-catalog-style" data-field-key="catalogStyle">
                   <option value="" ${!draft.catalogStyle ? 'selected' : ''}>Not selected</option>
-                  <option value="both" ${draft.catalogStyle === 'both' ? 'selected' : ''}>Both (Western &amp; South Asian)</option>
-                  <option value="western" ${draft.catalogStyle === 'western' ? 'selected' : ''}>Western (US, UK, Europe, Australia, etc.)</option>
-                  <option value="south_asian" ${draft.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian (Indian, Nepali, Sri Lankan, etc.)</option>
+                  <option value="both" ${draft.catalogStyle === 'both' ? 'selected' : ''}>Both (Indian &amp; Western)</option>
+                  <option value="western" ${draft.catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+                  <option value="south_asian" ${draft.catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
                 </select>
               </div>
               <div class="field-group">
@@ -1753,7 +1815,7 @@ function renderTracksTab(editTrack, tracks, tax) {
 
 function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
   const focusLabel = (style) =>
-    style === 'south_asian' ? 'South Asian' : style === 'western' ? 'Western' : 'Both';
+    style === 'south_asian' ? 'Indian' : style === 'western' ? 'Western' : 'Both';
   return `
     <div class="card-surface" style="max-width:680px;">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
@@ -1772,7 +1834,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
               (pl) => `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:12px;background:var(--surface-subtle);border:1px solid ${editingPrebuiltId === pl.id ? 'var(--ink)' : 'var(--line-soft)'};">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-                <img src="${escapeHtml(pl.thumbnail || '')}" alt="" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex-shrink:0;" />
+                <img src="${escapeHtml(pl.thumbnail || '')}" alt="" loading="lazy" decoding="async" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex-shrink:0;" />
                 <div style="min-width:0;">
                   <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     ${escapeHtml(pl.title)}
@@ -1817,7 +1879,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
               <select class="field-select" id="pre-catalog-style">
                 <option value="both" ${(editPrebuilt?.catalogStyle || 'both') === 'both' ? 'selected' : ''}>Both</option>
                 <option value="western" ${editPrebuilt?.catalogStyle === 'western' ? 'selected' : ''}>Western</option>
-                <option value="south_asian" ${editPrebuilt?.catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+                <option value="south_asian" ${editPrebuilt?.catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
               </select>
             </div>
           </div>
@@ -1860,7 +1922,7 @@ function renderTaxonomiesTab(tax) {
       : allEvents.filter((ev) => (ev.catalogStyle || 'both') === eventFocusTab);
   const editEv = editingEventId ? allEvents.find((ev) => ev.id === editingEventId) : null;
   const focusBadgeText = (style) =>
-    style === 'south_asian' ? 'South Asian' : style === 'western' ? 'Western' : 'Both';
+    style === 'south_asian' ? 'Indian' : style === 'western' ? 'Western' : 'Both';
 
   const eventsCardHtml =
     cleanType === 'music'
@@ -1874,7 +1936,7 @@ function renderTaxonomiesTab(tax) {
           <div class="segmented-tabs">
             <button type="button" class="segmented-tab ${eventFocusTab === 'all' ? 'is-active' : ''}" data-ev-focus-tab="all">All (${countByFocus.all})</button>
             <button type="button" class="segmented-tab ${eventFocusTab === 'western' ? 'is-active' : ''}" data-ev-focus-tab="western">Western (${countByFocus.western})</button>
-            <button type="button" class="segmented-tab ${eventFocusTab === 'south_asian' ? 'is-active' : ''}" data-ev-focus-tab="south_asian">South Asian (${countByFocus.south_asian})</button>
+            <button type="button" class="segmented-tab ${eventFocusTab === 'south_asian' ? 'is-active' : ''}" data-ev-focus-tab="south_asian">Indian (${countByFocus.south_asian})</button>
             <button type="button" class="segmented-tab ${eventFocusTab === 'both' ? 'is-active' : ''}" data-ev-focus-tab="both">Both (${countByFocus.both})</button>
           </div>
         </div>
@@ -1889,7 +1951,7 @@ function renderTaxonomiesTab(tax) {
             <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:var(--surface-subtle);border:1px solid ${editingEventId === ev.id ? 'var(--ink)' : 'var(--line-soft)'};">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
                 <span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
-                <img src="${escapeHtml(ev.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" alt="" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;" />
+                <img src="${escapeHtml(ev.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" alt="" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;" />
                 <div style="min-width:0;">
                   <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                     <span style="font-size:13px;font-weight:700;">${visIdx + 1}. ${escapeHtml(ev.id)}</span>
@@ -1919,7 +1981,7 @@ function renderTaxonomiesTab(tax) {
             <select class="field-select" id="new-ev-focus" style="width:auto;" title="Wedding Focus">
               <option value="both" ${(editEv?.catalogStyle || (eventFocusTab !== 'all' ? eventFocusTab : 'both')) === 'both' ? 'selected' : ''}>Both</option>
               <option value="western" ${(editEv?.catalogStyle || (eventFocusTab !== 'all' ? eventFocusTab : 'both')) === 'western' ? 'selected' : ''}>Western</option>
-              <option value="south_asian" ${(editEv?.catalogStyle || (eventFocusTab !== 'all' ? eventFocusTab : 'both')) === 'south_asian' ? 'selected' : ''}>South Asian</option>
+              <option value="south_asian" ${(editEv?.catalogStyle || (eventFocusTab !== 'all' ? eventFocusTab : 'both')) === 'south_asian' ? 'selected' : ''}>Indian</option>
             </select>
             <input class="field-input" id="new-ev-thumb" value="${escapeHtml(eventDraftThumb || editEv?.thumbnail || '')}" placeholder="Image URL or upload" style="flex:1.2;min-width:160px;" />
             <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
@@ -2141,6 +2203,11 @@ function syncBatchRowsFromDom() {
     const nextFeels = feelVals !== null ? feelVals : splitMultiValue(prev.feels?.length ? prev.feels : prev.feel);
     const nextGenres = genreVals !== null ? genreVals : splitMultiValue(prev.genres?.length ? prev.genres : prev.genre);
 
+    const nextVocalType = normalizeVocalTypeValue(elOrPrev('.b-vocal', prev.vocalType || ''));
+    if (nextVocalType === 'Instrumental' && row.querySelector('select[data-custom-filter-key="custom_vocal_gender"]')) {
+      customFilters.custom_vocal_gender = 'N/A';
+    }
+
     targetArr[idx] = {
       ...prev,
       selected: Boolean(row.querySelector('.batch-check')?.checked),
@@ -2160,7 +2227,7 @@ function syncBatchRowsFromDom() {
       genre: nextGenres.join(', '),
       genres: nextGenres,
       pace: elOrPrev('.b-pace', prev.pace || ''),
-      vocalType: elOrPrev('.b-vocal', prev.vocalType || ''),
+      vocalType: nextVocalType,
       era: eraEl ? normalizeEraValue(eraEl.value) : normalizeEraValue(prev.era || ''),
       _eraTouched: prev._eraTouched || eraEl?.dataset.touched === '1',
       sfxCategory: elOrPrev('.b-sfx-category', prev.sfxCategory || ''),
@@ -2192,6 +2259,13 @@ function snapshotSingleForm() {
   const nextGenres = hasEl('cur-genre')
     ? readSingleChecklistValues('cur-genre')
     : splitMultiValue(fallback.genres?.length ? fallback.genres : fallback.genre);
+  const nextVocalType = normalizeVocalTypeValue(
+    hasEl('cur-vocal') ? val('cur-vocal') : fallback.vocalType || ''
+  );
+  const nextCustomFilters = collectCustomFiltersFromForm(fallback.customFilters);
+  if (contentType !== 'sfx' && nextVocalType === 'Instrumental' && hasEl('cur-vocal')) {
+    nextCustomFilters.custom_vocal_gender = 'N/A';
+  }
   return {
     contentType,
     fetchInputUrl: val('fetch-link-input').trim(),
@@ -2210,13 +2284,13 @@ function snapshotSingleForm() {
     genres: nextGenres,
     genre: nextGenres.join(', '),
     pace: hasEl('cur-pace') ? val('cur-pace') : fallback.pace || '',
-    vocalType: hasEl('cur-vocal') ? val('cur-vocal') : fallback.vocalType || '',
+    vocalType: nextVocalType,
     era: hasEl('cur-era') ? normalizeEraValue(val('cur-era')) : normalizeEraValue(fallback.era || ''),
     _eraTouched: Boolean(document.getElementById('cur-era')?.dataset.touched === '1' || fallback._eraTouched),
     _autoEra: fallback._autoEra || '',
     notes: val('cur-notes'),
     catalogStyle: hasEl('cur-catalog-style') ? val('cur-catalog-style') : fallback.catalogStyle || '',
-    customFilters: collectCustomFiltersFromForm(fallback.customFilters),
+    customFilters: nextCustomFilters,
     hiddenTags: val('cur-hidden-tags')
       .split(',')
       .map((s) => s.trim())
@@ -2326,6 +2400,17 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
   });
   document.getElementById('curate-track-form')?.addEventListener('change', (e) => {
     clearSingleInvalidField(e.target);
+    if (e.target?.id === 'cur-vocal') {
+      const vocalsEl = document.querySelector('#curate-track-form select[data-custom-filter-key="custom_vocal_gender"]');
+      syncVocalsControlState(e.target.value, vocalsEl);
+      if (normalizeVocalTypeValue(e.target.value) === 'Instrumental') {
+        singleInvalidKeys.delete('custom_vocal_gender');
+        if (singleInvalidKeys.size === 0 && singlePublishError) {
+          singlePublishError = '';
+          document.getElementById('curate-form-error')?.remove();
+        }
+      }
+    }
     if (persistDraft && !editingTrackId) scheduleDraftAutosave();
   });
 
@@ -2474,12 +2559,15 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
           genre: selectedGenres.join(', '),
           culture: '',
           pace: valOrFallback('cur-pace', baseData.pace || ''),
-          vocalType: valOrFallback('cur-vocal', baseData.vocalType || ''),
+          vocalType: normalizeVocalTypeValue(valOrFallback('cur-vocal', baseData.vocalType || '')),
           era: normalizeEraValue(valOrFallback('cur-era', baseData.era || '')),
           videoTypes: [],
           notes: valOrFallback('cur-notes', '').trim(),
           catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || ''),
-          customFilters,
+          customFilters:
+            normalizeVocalTypeValue(valOrFallback('cur-vocal', baseData.vocalType || '')) === 'Instrumental'
+              ? { ...customFilters, custom_vocal_gender: 'N/A' }
+              : customFilters,
           hiddenTags: valOrFallback('cur-hidden-tags', '')
             .split(',')
             .map((s) => s.trim())
@@ -2733,6 +2821,11 @@ export function bindAdminEvents() {
     store.notify();
   });
 
+  document.getElementById('bf-vocal')?.addEventListener('change', (e) => {
+    const vocalsEl = document.querySelector('#bulk-fill-panel select[data-custom-filter-key="custom_vocal_gender"]');
+    syncVocalsControlState(e.target.value, vocalsEl);
+  });
+
   const handleBulkApply = (targetAll) => {
     syncBatchRowsFromDom();
     const isCsv = importMode === 'csv';
@@ -2795,6 +2888,16 @@ export function bindAdminEvents() {
     const onRowEdit = (e) => {
       const isCsv = importMode === 'csv';
       const targetList = isCsv ? csvItems : batchItems;
+      if (e.target?.classList?.contains('b-vocal')) {
+        const vocalsEl = row.querySelector('select[data-custom-filter-key="custom_vocal_gender"]');
+        syncVocalsControlState(e.target.value, vocalsEl);
+        if (targetList[idx] && normalizeVocalTypeValue(e.target.value) === 'Instrumental') {
+          targetList[idx].customFilters = { ...(targetList[idx].customFilters || {}), custom_vocal_gender: 'N/A' };
+          if (Array.isArray(targetList[idx].invalidKeys)) {
+            targetList[idx].invalidKeys = targetList[idx].invalidKeys.filter((k) => k !== 'custom_vocal_gender');
+          }
+        }
+      }
       if (targetList[idx]) {
         const fieldKey = e.target?.dataset?.fieldKey || e.target?.dataset?.customFilterKey || '';
         if (fieldKey) {
@@ -3296,16 +3399,17 @@ export function bindAdminEvents() {
     if (!file) return;
     try {
       const compressed = await optimizeImageForUpload(file, {
-        maxDim: 1000,
-        quality: 0.84,
-        maxBytes: 500 * 1024
+        maxDim: 800,
+        quality: 0.82,
+        maxBytes: 150 * 1024
       });
       prebuiltDraftThumb = compressed;
       const input = document.getElementById('pre-thumb-url');
       if (input) input.value = compressed;
       store.toast('Cover thumbnail compressed & ready — click Save.');
-    } catch {
-      store.toast('Could not load thumbnail image.');
+    } catch (err) {
+      e.target.value = '';
+      store.toast(err?.message || 'Thumbnail exceeds 150 KB limit.');
     }
   });
 
@@ -3355,16 +3459,17 @@ export function bindAdminEvents() {
     if (!file) return;
     try {
       const compressed = await optimizeImageForUpload(file, {
-        maxDim: 1000,
-        quality: 0.84,
-        maxBytes: 500 * 1024
+        maxDim: 800,
+        quality: 0.82,
+        maxBytes: 150 * 1024
       });
       eventDraftThumb = compressed;
       const input = document.getElementById('new-ev-thumb');
       if (input) input.value = compressed;
       store.toast('Event thumbnail compressed & ready — click Save.');
-    } catch {
-      store.toast('Could not load event thumbnail.');
+    } catch (err) {
+      e.target.value = '';
+      store.toast(err?.message || 'Event thumbnail exceeds 150 KB limit.');
     }
   });
 

@@ -2,7 +2,7 @@ import { openAccountModal } from '../components/modals.js';
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { matchesTrackSearch, normalizeEraValue, parseSearchQuery, splitMultiValue } from '../utils/searchMatcher.js';
+import { matchesTrackSearch, normalizeEraValue, normalizeEventLabel, normalizeVocalTypeValue, parseSearchQuery, splitMultiValue } from '../utils/searchMatcher.js';
 
 let exploreVisibleLimit = 20;
 
@@ -42,22 +42,49 @@ function matchesFocusPriority(track, focus) {
   return style === (focus === 'south_asian' ? 'south_asian' : 'western');
 }
 
-function matchesMultiFilterValue(rawVal, targetVal) {
-  const targetLower = String(targetVal ?? '').trim().toLowerCase();
+const LEGACY_FEEL_SYNONYMS = {
+  happy: 'happy / joyful',
+  soulful: 'soulful / intimate',
+  upbeat: 'energetic / party',
+  grand: 'cinematic / epic',
+  cinematic: 'cinematic / epic'
+};
+
+const LEGACY_GENRE_SYNONYMS = {
+  acoustic: 'acoustic / unplugged',
+  'indie / acoustic': 'acoustic / unplugged',
+  'electronic / edm': 'electronic / house',
+  ambient: 'ambient / minimal',
+  'orchestral / ambient': 'ambient / minimal',
+  'traditional / folk': 'folk / traditional',
+  jazz: 'jazz / vintage',
+  rock: 'rock / alternative',
+  'indie rock': 'indie',
+  'pop / soul': 'pop'
+};
+
+function matchesMultiFilterValue(rawVal, targetVal, synonymMap = null, valueNormalizer = null) {
+  const targetClean = valueNormalizer ? valueNormalizer(targetVal) : targetVal;
+  const targetLower = String(targetClean ?? '').trim().toLowerCase();
   if (!targetLower) return true;
-  return splitMultiValue(rawVal).some((v) => v.toLowerCase() === targetLower);
+  return splitMultiValue(rawVal).some((v) => {
+    const cleanV = valueNormalizer ? valueNormalizer(v) : v;
+    const lowerV = cleanV.toLowerCase();
+    if (lowerV === targetLower) return true;
+    return Boolean(synonymMap && synonymMap[lowerV] === targetLower);
+  });
 }
 
 const BUILTIN_FILTER_MATCHERS = {
   sfxCategory: (t, val) => t.sfxCategory === val,
-  event: (t, val) => matchesMultiFilterValue(t.events?.length ? t.events : t.event, val),
-  feel: (t, val) => matchesMultiFilterValue(t.feels?.length ? t.feels : t.feel, val),
+  event: (t, val) => matchesMultiFilterValue(t.events?.length ? t.events : t.event, val, null, normalizeEventLabel),
+  feel: (t, val) => matchesMultiFilterValue(t.feels?.length ? t.feels : t.feel, val, LEGACY_FEEL_SYNONYMS),
   language: (t, val) => t.language === val,
   source: (t, val) => t.source === val,
   era: (t, val) => normalizeEraValue(t.era || '') === val,
-  genre: (t, val) => matchesMultiFilterValue(t.genres?.length ? t.genres : t.genre, val),
+  genre: (t, val) => matchesMultiFilterValue(t.genres?.length ? t.genres : t.genre, val, LEGACY_GENRE_SYNONYMS),
   pace: (t, val) => t.pace === val,
-  vocalType: (t, val) => t.vocalType === val,
+  vocalType: (t, val) => normalizeVocalTypeValue(t.vocalType || '') === normalizeVocalTypeValue(val),
   lengthBucket: (t, val) => t.lengthBucket === val
 };
 

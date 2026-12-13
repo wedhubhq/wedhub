@@ -25,7 +25,7 @@ function matchesFocus(itemStyle, userFocus) {
 }
 
 function focusBadgeLabel(style) {
-  if (style === 'south_asian') return 'South Asian';
+  if (style === 'south_asian') return 'Indian';
   if (style === 'western') return 'Western';
   return 'Both';
 }
@@ -225,7 +225,7 @@ export function renderPlaylistsPage() {
           <select class="field-select" id="new-pre-style" style="width:auto;">
             <option value="both">Both</option>
             <option value="western">Western</option>
-            <option value="south_asian">South Asian</option>
+            <option value="south_asian">Indian</option>
           </select>
           <button type="submit" class="btn-pill-dark btn-sm">+ Create Handcrafted</button>
         </form>`

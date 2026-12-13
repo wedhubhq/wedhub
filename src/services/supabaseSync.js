@@ -1,5 +1,5 @@
-import { DEFAULT_FILTER_SECTIONS, DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES, SFX_CATEGORIES } from '../data/seed.js';
-import { ERA_BUCKETS, normalizeEraValue, splitMultiValue } from '../utils/searchMatcher.js';
+import { DEFAULT_FILTER_SECTIONS, DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES, FEEL_OPTIONS, GENRE_OPTIONS, LYRICS_INSTRUMENTAL_OPTIONS, SFX_CATEGORIES, VOCAL_GENDER_OPTIONS } from '../data/seed.js';
+import { ERA_BUCKETS, normalizeEraValue, normalizeEventLabel, normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
 export function genUuid() {
@@ -19,6 +19,7 @@ export function isUuid(val) {
 
 export function dbToTrack(row) {
   const genres = splitMultiValue(row.genre);
+  const events = Array.isArray(row.events) ? row.events.map(normalizeEventLabel).filter(Boolean) : [];
   return {
     id: row.id,
     title: row.title || '',
@@ -35,9 +36,9 @@ export function dbToTrack(row) {
     genres,
     culture: row.culture || '',
     pace: row.pace || '',
-    vocalType: row.vocal_type || '',
+    vocalType: normalizeVocalTypeValue(row.vocal_type || ''),
     era: normalizeEraValue(row.era || ''),
-    events: Array.isArray(row.events) ? row.events.filter(Boolean) : [],
+    events,
     feels: Array.isArray(row.feels) ? row.feels.filter(Boolean) : [],
     videoTypes: Array.isArray(row.video_types) ? row.video_types : [],
     notes: row.notes || '',
@@ -52,9 +53,15 @@ export function dbToTrack(row) {
 
 export function trackToDb(track, userId = null) {
   const isSfx = track.contentType === 'sfx';
-  const cleanEvents = splitMultiValue(track.events?.length ? track.events : track.event);
+  const cleanEvents = splitMultiValue(track.events?.length ? track.events : track.event).map(normalizeEventLabel);
   const cleanFeels = splitMultiValue(track.feels?.length ? track.feels : track.feel);
   const cleanGenres = splitMultiValue(track.genres?.length ? track.genres : track.genre);
+  const cleanVocalType = isSfx ? '' : normalizeVocalTypeValue(track.vocalType || '');
+  const cleanCustomFilters =
+    track.customFilters && typeof track.customFilters === 'object' ? { ...track.customFilters } : {};
+  if (!isSfx && cleanVocalType === 'Instrumental') {
+    cleanCustomFilters.custom_vocal_gender = 'N/A';
+  }
   const row = {
     id: track.id,
     title: track.title,
@@ -70,7 +77,7 @@ export function trackToDb(track, userId = null) {
     genre: isSfx ? '' : cleanGenres.join(', '),
     culture: track.culture || '',
     pace: isSfx ? '' : track.pace || '',
-    vocal_type: isSfx ? '' : track.vocalType || '',
+    vocal_type: cleanVocalType,
     era: isSfx ? '' : normalizeEraValue(track.era || ''),
     events: isSfx ? [] : cleanEvents,
     feels: isSfx ? [] : cleanFeels,
@@ -81,7 +88,7 @@ export function trackToDb(track, userId = null) {
     hidden_tags: Array.isArray(track.hiddenTags) ? track.hiddenTags : [],
     content_type: isSfx ? 'sfx' : 'music',
     sfx_category: isSfx ? track.sfxCategory || '' : null,
-    custom_filters: track.customFilters && typeof track.customFilters === 'object' ? track.customFilters : {}
+    custom_filters: cleanCustomFilters
   };
   if (isUuid(userId)) row.created_by = userId;
   return row;
@@ -201,7 +208,7 @@ export function normalizeTaxonomies(rawTax = {}) {
 
   if (Array.isArray(merged.events)) {
     merged.events = merged.events.map((ev) => {
-      const id = String(ev?.id || '').trim();
+      const id = normalizeEventLabel(String(ev?.id || '').trim());
       const lower = id.toLowerCase();
       const def = defaultById.get(lower);
       let catalogStyle = ev?.catalogStyle;
@@ -213,10 +220,11 @@ export function normalizeTaxonomies(rawTax = {}) {
       }
       const rawThumb = ev?.thumbnail || def?.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
       const thumbnail = rawThumb.startsWith('./assets/') ? `/${rawThumb.slice(2)}` : rawThumb;
+      const rawLabel = String(ev?.label || id.toUpperCase()).replace(/\(\s*south\s*asian\s*\)/gi, '(INDIAN)');
       return {
         ...ev,
         id,
-        label: String(ev?.label || id.toUpperCase()),
+        label: rawLabel,
         catalogStyle,
         thumbnail,
         gradient: ev?.gradient || def?.gradient || 'linear-gradient(135deg, #323643 0%, #68738d 52%, #171921 100%)',
@@ -268,8 +276,9 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
   const byComposite = new Map();
   normalizedRows.forEach((s) => {
     const next = { ...s };
-    if (next.contentType === 'music' && next.key === 'event' && /^event$/i.test(next.label)) {
-      next.label = 'Suggested Event';
+    if (next.contentType === 'music' && next.key === 'event') {
+      if (/^event$/i.test(next.label)) next.label = 'Suggested Event';
+      next.options = Array.from(new Set(next.options.map(normalizeEventLabel).filter(Boolean)));
     }
     if (next.contentType === 'music' && next.key === 'era') {
       const hasLegacyEraOptions =
@@ -278,6 +287,30 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
       if (/^year$/i.test(next.label) || hasLegacyEraOptions) {
         next.label = 'Era';
         next.options = [...ERA_BUCKETS];
+      }
+    }
+    if (next.contentType === 'music' && next.key === 'vocalType') {
+      if (/^vocal\s*\/?\s*instrumental$/i.test(next.label)) {
+        next.label = 'Lyrics / Instrumental';
+      }
+      const hasLegacyVocalOpts =
+        !next.options.length ||
+        next.options.some((opt) => /^(?:vocals|pure instrumental|acapella|unplugged \/ lo-fi|mashup \/ remix)$/i.test(opt));
+      if (hasLegacyVocalOpts) {
+        next.options = [...LYRICS_INSTRUMENTAL_OPTIONS];
+      }
+    }
+    if (next.contentType === 'music' && next.key === 'custom_vocal_gender') {
+      if (/^vocal(?:\s*gender)?$/i.test(next.label)) {
+        next.label = 'Vocals';
+      }
+      const existingLower = new Set(next.options.map((o) => o.toLowerCase()));
+      if (!existingLower.has('n/a') || next.options.length < 4) {
+        const merged = [...VOCAL_GENDER_OPTIONS];
+        next.options.forEach((o) => {
+          if (!merged.some((m) => m.toLowerCase() === o.toLowerCase())) merged.push(o);
+        });
+        next.options = merged;
       }
     }
     byComposite.set(`${next.contentType}:${next.key}`, next);
@@ -673,19 +706,36 @@ export async function uploadThumbnailDataUrl(dataUrl, prefix = 'cover') {
   try {
     const res = await fetch(dataUrl);
     const blob = await res.blob();
-    const ext = blob.type.includes('webp') ? 'webp' : blob.type.includes('png') ? 'png' : 'jpg';
-    const path = `${prefix}/${genUuid()}.${ext}`;
-    const { error } = await supabase.storage
-      .from('thumbnails')
-      .upload(path, blob, { contentType: blob.type || `image/${ext}`, upsert: true, cacheControl: '31536000' });
-    if (error) {
-      throw new Error(error.message || 'Thumbnail upload failed.');
+    const mime = String(blob.type || '').toLowerCase();
+    const ext = mime.includes('svg')
+      ? 'svg'
+      : mime.includes('icon') || mime.includes('ico')
+      ? 'ico'
+      : mime.includes('webp')
+      ? 'webp'
+      : mime.includes('png')
+      ? 'png'
+      : 'jpg';
+    const contentType =
+      blob.type || (ext === 'svg' ? 'image/svg+xml' : ext === 'ico' ? 'image/x-icon' : `image/${ext}`);
+    const path = `${prefix}/${Date.now()}-${genUuid()}.${ext}`;
+    const opts = { contentType, upsert: true, cacheControl: '31536000' };
+
+    let activeBucket = 'site-assets';
+    let { error } = await supabase.storage.from(activeBucket).upload(path, blob, opts);
+    if (error && /row-level security|bucket not found|not authorized/i.test(error.message || '')) {
+      activeBucket = 'thumbnails';
+      const fallbackRes = await supabase.storage.from(activeBucket).upload(path, blob, opts);
+      error = fallbackRes.error;
     }
-    const { data } = supabase.storage.from('thumbnails').getPublicUrl(path);
+    if (error) {
+      throw new Error(error.message || 'Asset upload failed.');
+    }
+    const { data } = supabase.storage.from(activeBucket).getPublicUrl(path);
     return data?.publicUrl || '';
   } catch (err) {
     console.warn('[WedHub image upload]', err);
-    return { error: err?.message || 'Could not upload thumbnail to storage.' };
+    return { error: err?.message || 'Could not upload image to storage.' };
   }
 }
 

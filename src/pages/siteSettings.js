@@ -7,6 +7,9 @@ import { optimizeImageForUpload } from '../utils/imageCompress.js';
 let draftLogoUrl = '';
 let draftDarkLogoUrl = '';
 let draftFaviconUrl = '';
+let draftLogoError = '';
+let draftDarkLogoError = '';
+let draftFaviconError = '';
 let activeAdminTab = 'settings'; // settings | users | feedback | coupons
 let usersSearchQuery = '';
 let loadedForUserId = '';
@@ -81,14 +84,14 @@ function renderGeneralTab() {
       <form id="site-settings-form">
         <div class="grid-2" style="gap:12px;">
           <div class="field-group">
-            <label class="field-label">Light Mode Logo</label>
+            <label class="field-label">Light Mode Logo (Max 100 KB · SVG, PNG, WebP)</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
               <div style="padding:10px 14px;border-radius:9px;background:#f4f6fa;border:1px solid var(--line-soft);">
                 <img src="${escapeHtml(activeLogo)}" alt="Light mode logo" style="height:26px;width:auto;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
                 Upload Light Logo
-                <input type="file" id="cfg-logo-upload" accept="image/*" style="display:none;" />
+                <input type="file" id="cfg-logo-upload" accept="image/svg+xml,image/png,image/webp,image/jpeg,.svg" style="display:none;" />
               </label>
               ${
                 cfg.customLogoUrl || draftLogoUrl
@@ -96,17 +99,18 @@ function renderGeneralTab() {
                   : ''
               }
             </div>
+            ${draftLogoError ? `<div id="cfg-logo-error" role="alert" style="font-size:11.5px;color:var(--danger);margin-top:6px;">${escapeHtml(draftLogoError)}</div>` : ''}
           </div>
 
           <div class="field-group">
-            <label class="field-label">Dark Mode Logo (Optional)</label>
+            <label class="field-label">Dark Mode Logo (Optional · Max 100 KB)</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
               <div style="padding:10px 14px;border-radius:9px;background:#0f1115;border:1px solid #2a2f3a;">
                 <img src="${escapeHtml(activeDarkLogo)}" alt="Dark mode logo" class="${!hasCustomDarkLogo ? 'brand-mark-img--auto-invert' : ''}" style="height:26px;width:auto;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
                 Upload Dark Logo
-                <input type="file" id="cfg-dark-logo-upload" accept="image/*" style="display:none;" />
+                <input type="file" id="cfg-dark-logo-upload" accept="image/svg+xml,image/png,image/webp,image/jpeg,.svg" style="display:none;" />
               </label>
               ${
                 hasCustomDarkLogo
@@ -114,19 +118,20 @@ function renderGeneralTab() {
                   : `<span style="font-size:11px;color:var(--ink-soft);">Auto-inverted until a dark logo is uploaded</span>`
               }
             </div>
+            ${draftDarkLogoError ? `<div id="cfg-dark-logo-error" role="alert" style="font-size:11.5px;color:var(--danger);margin-top:6px;">${escapeHtml(draftDarkLogoError)}</div>` : ''}
           </div>
         </div>
 
         <div class="grid-2" style="gap:12px;">
           <div class="field-group">
-            <label class="field-label">Browser Tab Favicon</label>
+            <label class="field-label">Browser Tab Favicon (Max 100 KB · PNG, SVG, ICO, WebP)</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
               <div style="padding:10px;border-radius:9px;background:var(--surface-strong);border:1px solid var(--line-soft);">
                 <img src="${escapeHtml(activeFavicon)}" alt="Favicon preview" style="height:24px;width:24px;object-fit:contain;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
                 Upload Favicon
-                <input type="file" id="cfg-favicon-upload" accept="image/*" style="display:none;" />
+                <input type="file" id="cfg-favicon-upload" accept="image/png,image/svg+xml,image/webp,image/x-icon,.svg,.ico" style="display:none;" />
               </label>
               ${
                 cfg.faviconUrl || draftFaviconUrl
@@ -134,6 +139,7 @@ function renderGeneralTab() {
                   : ''
               }
             </div>
+            ${draftFaviconError ? `<div id="cfg-favicon-error" role="alert" style="font-size:11.5px;color:var(--danger);margin-top:6px;">${escapeHtml(draftFaviconError)}</div>` : ''}
           </div>
           <div class="field-group">
             <label class="field-label">Site Font</label>
@@ -251,7 +257,7 @@ function renderUsersTab() {
                   <td style="font-variant-numeric:tabular-nums;white-space:nowrap;">${escapeHtml(String(u.created_at || '').slice(0, 10))}</td>
                   <td>
                     <span class="mini-tag">${escapeHtml(u.role === 'studio_admin' ? 'Studio Manager' : u.role)}</span>
-                    <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(u.plan)} · ${escapeHtml(u.wedding_focus === 'south_asian' ? 'South Asian' : 'Western')}</div>
+                    <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(u.plan)} · ${escapeHtml(u.wedding_focus === 'south_asian' ? 'Indian' : 'Western')}</div>
                     ${
                       !isDeleted && u.pending_manual_refund
                         ? `<div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -499,63 +505,82 @@ export function bindSiteSettingsEvents() {
   document.getElementById('cfg-logo-upload')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    draftLogoError = '';
     try {
       draftLogoUrl = await optimizeImageForUpload(file, {
         maxDim: 600,
-        quality: 0.88,
-        maxBytes: 300 * 1024,
-        preserveAlpha: true
+        quality: 0.85,
+        maxBytes: 100 * 1024,
+        preserveAlpha: true,
+        allowSvg: true
       });
       store.notify();
     } catch (err) {
-      store.toast(err?.message || 'Could not load logo image.');
+      draftLogoError = err?.message || 'Logo image exceeds 100 KB or is invalid.';
+      store.toast(draftLogoError);
+      e.target.value = '';
+      store.notify();
     }
   });
 
   document.getElementById('cfg-logo-reset')?.addEventListener('click', () => {
     draftLogoUrl = '';
+    draftLogoError = '';
     store.updateSiteConfig({ customLogoUrl: '' });
   });
 
   document.getElementById('cfg-dark-logo-upload')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    draftDarkLogoError = '';
     try {
       draftDarkLogoUrl = await optimizeImageForUpload(file, {
         maxDim: 600,
-        quality: 0.88,
-        maxBytes: 300 * 1024,
-        preserveAlpha: true
+        quality: 0.85,
+        maxBytes: 100 * 1024,
+        preserveAlpha: true,
+        allowSvg: true
       });
       store.notify();
     } catch (err) {
-      store.toast(err?.message || 'Could not load dark logo image.');
+      draftDarkLogoError = err?.message || 'Dark logo image exceeds 100 KB or is invalid.';
+      store.toast(draftDarkLogoError);
+      e.target.value = '';
+      store.notify();
     }
   });
 
   document.getElementById('cfg-dark-logo-reset')?.addEventListener('click', () => {
     draftDarkLogoUrl = '';
+    draftDarkLogoError = '';
     store.updateSiteConfig({ darkLogoUrl: '' });
   });
 
   document.getElementById('cfg-favicon-upload')?.addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    draftFaviconError = '';
     try {
       draftFaviconUrl = await optimizeImageForUpload(file, {
         maxDim: 256,
-        quality: 0.9,
-        maxBytes: 150 * 1024,
-        preserveAlpha: true
+        quality: 0.85,
+        maxBytes: 100 * 1024,
+        preserveAlpha: true,
+        allowSvg: true,
+        allowIco: true
       });
       store.notify();
     } catch (err) {
-      store.toast(err?.message || 'Could not load favicon image.');
+      draftFaviconError = err?.message || 'Favicon exceeds 100 KB or is invalid.';
+      store.toast(draftFaviconError);
+      e.target.value = '';
+      store.notify();
     }
   });
 
   document.getElementById('cfg-favicon-reset')?.addEventListener('click', () => {
     draftFaviconUrl = '';
+    draftFaviconError = '';
     store.updateSiteConfig({ faviconUrl: '' });
   });
 

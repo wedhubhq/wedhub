@@ -103,10 +103,10 @@ export function renderOnboardingPage() {
               </button>
               <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" aria-pressed="${draft.weddingFocus === 'south_asian' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                  <div style="font-weight:700;font-size:13.5px;">South Asian Weddings</div>
+                  <div style="font-weight:700;font-size:13.5px;">Indian Weddings</div>
                   ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
                 </div>
-                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian, Nepali, Sri Lankan &amp; multi-day celebrations</div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian ceremonies, sangeet, haldi &amp; multi-day celebrations</div>
               </button>
             </div>
           </div>

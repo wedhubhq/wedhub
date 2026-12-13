@@ -1,5 +1,5 @@
 import { supabase } from '../services/supabaseClient.js';
-import { normalizeEraValue, splitMultiValue, yearToEraBucket } from './searchMatcher.js';
+import { normalizeCatalogStyleInput, normalizeEraValue, normalizeEventLabel, normalizeVocalTypeValue, splitMultiValue, yearToEraBucket } from './searchMatcher.js';
 
 export function detectPlatform(url = '') {
   const lower = url.toLowerCase();
@@ -497,7 +497,8 @@ export function parseCsvTracks(csvText = '') {
   const iFeel = idx(['feel', 'feels', 'mood', 'feel / mood']);
   const iGenre = idx(['genre', 'genres']);
   const iPace = idx(['pace', 'tempo', 'pace / tempo']);
-  const iVocal = idx(['vocal', 'vocal type', 'vocal / instrumental', 'vocals']);
+  const iVocal = idx(['lyrics / instrumental', 'vocal / instrumental', 'vocal type', 'vocal']);
+  const iVocalsGender = idx(['vocals', 'vocal gender', 'custom_vocal_gender']);
   const iEra = idx(['era', 'year']);
   const iStyle = idx(['type of wedding', 'wedding focus', 'catalog style', 'style']);
   const iNotes = idx(['notes', 'note', 'cue note']);
@@ -517,21 +518,18 @@ export function parseCsvTracks(csvText = '') {
       const url = normalizeMediaUrl(rawUrl);
       const source = (iSource >= 0 && cols[iSource]) || (url ? detectPlatform(url) : '');
       const duration = (iLen >= 0 && cols[iLen]) || '';
-      const parsedEvents = iEvent >= 0 && cols[iEvent] ? splitMultiValue(cols[iEvent]) : [];
+      const parsedEvents = iEvent >= 0 && cols[iEvent] ? splitMultiValue(cols[iEvent]).map(normalizeEventLabel) : [];
       const parsedFeels = iFeel >= 0 && cols[iFeel] ? splitMultiValue(cols[iFeel]) : [];
       const parsedGenres = iGenre >= 0 && cols[iGenre] ? splitMultiValue(cols[iGenre]) : [];
       const parsedInstruments = iInstrument >= 0 && cols[iInstrument] ? splitMultiValue(cols[iInstrument]) : [];
-      const rawStyle = iStyle >= 0 ? String(cols[iStyle] || '').trim().toLowerCase() : '';
-      const catalogStyle =
-        rawStyle === 'western' || rawStyle === 'south_asian' || rawStyle === 'both'
-          ? rawStyle
-          : rawStyle.includes('south')
-          ? 'south_asian'
-          : rawStyle.includes('west')
-          ? 'western'
-          : rawStyle.includes('both')
-          ? 'both'
-          : '';
+      const rawVocal = iVocal >= 0 && cols[iVocal] ? normalizeVocalTypeValue(cols[iVocal]) : '';
+      const rawVocalsGender = iVocalsGender >= 0 && cols[iVocalsGender] ? String(cols[iVocalsGender]).trim() : '';
+      const resolvedVocalsGender = rawVocal === 'Instrumental' ? 'N/A' : rawVocalsGender;
+      const customFilters = {
+        ...(parsedInstruments.length ? { custom_instrument: parsedInstruments } : {}),
+        ...(resolvedVocalsGender ? { custom_vocal_gender: resolvedVocalsGender } : {})
+      };
+      const catalogStyle = iStyle >= 0 ? normalizeCatalogStyleInput(cols[iStyle]) : '';
       return {
         title: (iTitle >= 0 && cols[iTitle]) || '',
         artist: (iArtist >= 0 && cols[iArtist]) || '',
@@ -550,7 +548,7 @@ export function parseCsvTracks(csvText = '') {
         genres: parsedGenres,
         genre: parsedGenres.join(', '),
         pace: (iPace >= 0 && cols[iPace]) || '',
-        vocalType: (iVocal >= 0 && cols[iVocal]) || '',
+        vocalType: rawVocal,
         era: normalizeEraValue((iEra >= 0 && cols[iEra]) || ''),
         catalogStyle,
         notes: (iNotes >= 0 && cols[iNotes]) || '',
@@ -558,7 +556,7 @@ export function parseCsvTracks(csvText = '') {
           iTags >= 0 && cols[iTags]
             ? cols[iTags].split(/[,;|]/).map((s) => s.trim()).filter(Boolean)
             : [],
-        customFilters: parsedInstruments.length ? { custom_instrument: parsedInstruments } : {},
+        customFilters,
         csvInstruments: parsedInstruments
       };
     })

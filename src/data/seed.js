@@ -10,6 +10,42 @@ export const SEO_LANDING_TITLE = 'WedHub: Music discovery platform for wedding f
 export const SEO_LANDING_DESCRIPTION =
   'Discover curated wedding music across Spotify, SoundCloud and YouTube. Build studio playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
 
+export const GENRE_OPTIONS = [
+  'Bollywood',
+  'Indie',
+  'Acoustic / Unplugged',
+  'Cinematic / Score',
+  'Pop',
+  'Classical / Sufi',
+  'Punjabi / Bhangra',
+  'Folk / Traditional',
+  'Jazz / Vintage',
+  'Lo-Fi / Chill',
+  'R&B / Soul',
+  'Electronic / House',
+  'Ambient / Minimal',
+  'Rock / Alternative',
+  'Qawwali / Devotional'
+];
+
+export const FEEL_OPTIONS = [
+  'Romantic',
+  'Emotional',
+  'Soulful / Intimate',
+  'Uplifting',
+  'Happy / Joyful',
+  'Energetic / Party',
+  'Cinematic / Epic',
+  'Dreamy / Ethereal',
+  'Nostalgic',
+  'Playful / Fun',
+  'Dramatic / Intense'
+];
+
+export const LYRICS_INSTRUMENTAL_OPTIONS = ['With Lyrics', 'Instrumental'];
+
+export const VOCAL_GENDER_OPTIONS = ['Male', 'Female', 'Duet', 'N/A'];
+
 export const SFX_CATEGORIES = [
   'Transitions & Whooshes',
   'Risers & Impacts',
@@ -253,28 +289,30 @@ export const DEFAULT_TAXONOMIES = {
       subtitle: 'Cinematic risers & narrative hooks'
     }
   ],
-  feels: ['Emotional', 'Happy', 'Upbeat', 'Romantic', 'Cinematic', 'Folk', 'Soulful'],
+  feels: [...FEEL_OPTIONS],
   languages: ['Hindi', 'English', 'Punjabi', 'Marathi', 'Instrumental', 'Tamil'],
   sources: ['Spotify', 'SoundCloud', 'YouTube'],
-  genres: ['Bollywood', 'Indie / Acoustic', 'Electronic / EDM', 'Orchestral / Ambient', 'Folk / Traditional', 'Pop / Soul'],
+  genres: [...GENRE_OPTIONS],
   cultures: ['Universal', 'Hindu', 'Sikh / Punjabi', 'Maharashtrian', 'South Indian', 'Sufi / Nikah', 'Western / Christian'],
   videoTypes: ['Teaser / Trailer', 'Highlight Film', 'Same-Day Edit', 'Reel / Vertical', 'Full Documentary'],
   paces: ['Slow / Ballad', 'Mid-Tempo', 'Fast / High-Energy', 'Build-Up / Drop'],
   eras: ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'],
-  vocalTypes: ['Vocals', 'Pure Instrumental', 'Unplugged / Lo-Fi', 'Mashup / Remix'],
+  vocalTypes: [...LYRICS_INSTRUMENTAL_OPTIONS],
+  vocalGenders: [...VOCAL_GENDER_OPTIONS],
   lengthBuckets: ['Under 3:00', '3:00 - 3:45', '3:45 - 4:15', '4:15+']
 };
 
 export const DEFAULT_FILTER_SECTIONS = [
   { key: 'event', label: 'Suggested Event', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 1, options: DEFAULT_TAXONOMIES.events.map((e) => e.id) },
-  { key: 'feel', label: 'Feel / Mood', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 2, options: [...DEFAULT_TAXONOMIES.feels] },
-  { key: 'genre', label: 'Genre', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 3, options: [...DEFAULT_TAXONOMIES.genres] },
+  { key: 'feel', label: 'Feel / Mood', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 2, options: [...FEEL_OPTIONS] },
+  { key: 'genre', label: 'Genre', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 3, options: [...GENRE_OPTIONS] },
   { key: 'language', label: 'Language', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 4, options: [...DEFAULT_TAXONOMIES.languages] },
   { key: 'pace', label: 'Pace / Tempo', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 5, options: [...DEFAULT_TAXONOMIES.paces] },
   { key: 'era', label: 'Era', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 6, options: [...DEFAULT_TAXONOMIES.eras] },
-  { key: 'vocalType', label: 'Vocal / Instrumental', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 7, options: [...DEFAULT_TAXONOMIES.vocalTypes] },
-  { key: 'lengthBucket', label: 'Track Length', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 8, options: [...DEFAULT_TAXONOMIES.lengthBuckets] },
-  { key: 'source', label: 'Platform', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 9, options: [...DEFAULT_TAXONOMIES.sources] },
+  { key: 'vocalType', label: 'Lyrics / Instrumental', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 7, options: [...LYRICS_INSTRUMENTAL_OPTIONS] },
+  { key: 'custom_vocal_gender', label: 'Vocals', contentType: 'music', isVisible: true, isBuiltin: false, sortOrder: 8, options: [...VOCAL_GENDER_OPTIONS] },
+  { key: 'lengthBucket', label: 'Track Length', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 9, options: [...DEFAULT_TAXONOMIES.lengthBuckets] },
+  { key: 'source', label: 'Platform', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 10, options: [...DEFAULT_TAXONOMIES.sources] },
   { key: 'sfxCategory', label: 'SFX Category', contentType: 'sfx', isVisible: true, isBuiltin: true, sortOrder: 1, options: [...SFX_CATEGORIES] },
   { key: 'source', label: 'Platform', contentType: 'sfx', isVisible: true, isBuiltin: true, sortOrder: 2, options: [...DEFAULT_TAXONOMIES.sources] }
 ];

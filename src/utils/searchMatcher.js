@@ -1,5 +1,42 @@
 export const ERA_BUCKETS = ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'];
 
+const EVENT_LABEL_MAP = {
+  'ceremony (south asian)': 'Ceremony (Indian)',
+  'wedding (south asian)': 'Wedding (Indian)',
+  'reception (south asian)': 'Reception (Indian)'
+};
+
+export function normalizeEventLabel(raw = '') {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  const mapped = EVENT_LABEL_MAP[clean.toLowerCase()];
+  if (mapped) return mapped;
+  return clean.replace(/\(\s*south\s*asian\s*\)/gi, '(Indian)');
+}
+
+export function normalizeVocalTypeValue(raw = '') {
+  const clean = String(raw || '').trim();
+  if (!clean) return '';
+  const lower = clean.toLowerCase();
+  if (lower === 'with lyrics' || lower === 'vocals' || lower === 'lyrics' || lower === 'vocal') {
+    return 'With Lyrics';
+  }
+  if (lower === 'instrumental' || lower === 'pure instrumental') {
+    return 'Instrumental';
+  }
+  return clean;
+}
+
+export function normalizeCatalogStyleInput(raw = '') {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return '';
+  if (clean === 'western' || clean === 'south_asian' || clean === 'both') return clean;
+  if (clean.includes('both') || (clean.includes('indian') && clean.includes('western'))) return 'both';
+  if (clean.includes('south') || clean.includes('indian')) return 'south_asian';
+  if (clean.includes('west')) return 'western';
+  return '';
+}
+
 export function splitMultiValue(val) {
   if (Array.isArray(val)) {
     return Array.from(new Set(val.map((v) => String(v ?? '').trim()).filter(Boolean)));
@@ -113,8 +150,8 @@ export function parseSearchQuery(rawQuery = '') {
 function focusSearchTerms(catalogStyle = 'both') {
   const style = String(catalogStyle || '').toLowerCase();
   if (style === 'western') return 'western';
-  if (style === 'south_asian') return 'south asian indian';
-  return 'both western south asian';
+  if (style === 'south_asian') return 'indian south asian';
+  return 'both western indian south asian';
 }
 
 function flattenCustomFilterValues(customFilters) {

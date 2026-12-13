@@ -52,6 +52,10 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
   let sending = false;
   let authError = initialError || '';
   let typedEmail = initialEmail || '';
+  let showEmailOtp = Boolean(
+    initialEmail ||
+      (authError && !/google\s+sign-in|google_oauth|unavailable/i.test(authError))
+  );
   if (inviteToken) {
     store.setPendingInviteToken(inviteToken);
   }
@@ -98,10 +102,13 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
 
       <div style="display:flex;align-items:center;gap:10px;margin:4px 0 14px;opacity:0.45;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;">
         <span style="flex:1;height:1px;background:rgba(255,255,255,0.35);"></span>
-        <span>or email code</span>
+        <span>or</span>
         <span style="flex:1;height:1px;background:rgba(255,255,255,0.35);"></span>
       </div>
 
+      ${
+        showEmailOtp || otpSent
+          ? `
       <form id="signin-form">
         <div class="field-group">
           <label class="field-label">Email Address</label>
@@ -129,10 +136,21 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
         <button type="submit" class="btn-pill-dark" id="auth-submit-btn" style="width:100%;margin-top:6px;background:rgba(255,255,255,0.14);color:#ffffff;border-color:rgba(255,255,255,0.35);" ${sending ? 'disabled' : ''}>
           ${sending ? 'Please wait...' : otpSent ? 'Verify & Continue' : 'Send Login Code'}
         </button>
-      </form>
+      </form>`
+          : `
+      <button type="button" id="show-email-otp-btn" class="btn-pill-outline btn-sm" style="width:100%;height:40px;color:rgba(255,255,255,0.88);border-color:rgba(255,255,255,0.24);background:rgba(255,255,255,0.06);" ${sending ? 'disabled' : ''}>
+        Sign in with Email OTP
+      </button>`
+      }
       `,
       { blurLanding: true, dark: true }
     );
+
+    document.getElementById('show-email-otp-btn')?.addEventListener('click', () => {
+      showEmailOtp = true;
+      renderInner();
+      document.getElementById('auth-email')?.focus();
+    });
 
     document.getElementById('google-oauth-btn')?.addEventListener('click', () => {
       if (sending) return;
@@ -313,7 +331,8 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
             </div>
             <div class="field-group">
               <label class="field-label">${effectiveRole === 'individual_editor' ? 'Brand / Freelance Name' : 'Studio / Brand'}</label>
-              <input class="field-input" id="acc-agency" value="${escapeHtml(draftAgency)}" placeholder="${effectiveRole === 'individual_editor' ? 'Freelance Filmmaker' : 'Wedding Studio'}" />
+              <input class="field-input" id="acc-agency" value="${escapeHtml(draftAgency)}" placeholder="${effectiveRole === 'individual_editor' ? 'Freelance Filmmaker' : 'Wedding Studio'}" ${effectiveRole === 'studio_editor' ? 'disabled readonly' : ''} />
+              ${effectiveRole === 'studio_editor' ? '<div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">Managed by Studio Owner</div>' : ''}
             </div>
           </div>
           <div class="field-group">
@@ -440,10 +459,11 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
 
     document.getElementById('account-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
+      const canEditAgency = store.getEffectiveRole() !== 'studio_editor';
       store.updateAccount({
         name: draftName.trim(),
         phone: draftPhone.trim(),
-        agency: draftAgency.trim(),
+        ...(canEditAgency ? { agency: draftAgency.trim() } : {}),
         avatar: draftAvatar
       });
       closeModal();
@@ -592,7 +612,7 @@ export function openStudioUpgradeSetupModal(code) {
           <label class="field-label">Primary Wedding Focus</label>
           <select class="field-select" id="su-wedding-focus">
             <option value="western" ${weddingFocus === 'western' ? 'selected' : ''}>Western Weddings</option>
-            <option value="south_asian" ${weddingFocus === 'south_asian' ? 'selected' : ''}>South Asian Weddings</option>
+            <option value="south_asian" ${weddingFocus === 'south_asian' ? 'selected' : ''}>Indian Weddings</option>
           </select>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
@@ -1132,7 +1152,7 @@ export function openAddToPlaylistModal(trackId) {
                   ${prebuilt
                     .map((pl) => {
                       const added = pl.trackIds.includes(track.id);
-                      const focusLbl = pl.catalogStyle === 'south_asian' ? 'South Asian' : pl.catalogStyle === 'western' ? 'Western' : 'Both';
+                      const focusLbl = pl.catalogStyle === 'south_asian' ? 'Indian' : pl.catalogStyle === 'western' ? 'Western' : 'Both';
                       return `
                         <button type="button" class="card-surface add-pl-pick" data-kind="prebuilt" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.title)}" style="padding:11px 14px;display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;">
                           <div>
@@ -1163,7 +1183,7 @@ export function openAddToPlaylistModal(trackId) {
                 <select class="field-select" id="quick-pre-style" style="width:auto;" title="Focus for Handcrafted playlist">
                   <option value="both">Both</option>
                   <option value="western">Western</option>
-                  <option value="south_asian">South Asian</option>
+                  <option value="south_asian">Indian</option>
                 </select>`
               : ''
           }
@@ -1435,7 +1455,7 @@ export function openAddCoupleModal(clientId, { existingCouple = null, onSuccess 
             <label class="field-label">Music Style</label>
             <select class="field-select" id="acp-style">
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
-              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
             </select>
           </div>
           <div class="field-group">
@@ -1598,7 +1618,7 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
             <label class="field-label">Wedding Music Style</label>
             <select class="field-select" id="ccl-style">
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
-              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
             </select>
           </div>
           <div class="field-group">
@@ -1733,7 +1753,7 @@ export function openEditCouplePortalModal(portalOrOpts) {
             <label class="field-label">Music Style</label>
             <select class="field-select" id="ecp-style" ${!portal ? 'disabled' : ''}>
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
-              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>South Asian</option>
+              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
             </select>
           </div>
           <div class="field-group">
@@ -2000,7 +2020,7 @@ export function openPrebuiltPlaylistModal(playlistId) {
       `
       <div style="display:flex;align-items:center;gap:16px;margin-bottom:18px;padding-right:28px;">
         <div style="width:76px;height:76px;border-radius:14px;background:${current.gradient};overflow:hidden;flex-shrink:0;">
-          ${current.thumbnail ? `<img src="${escapeHtml(current.thumbnail)}" alt="" style="width:100%;height:100%;object-fit:cover;" />` : ''}
+          ${current.thumbnail ? `<img src="${escapeHtml(current.thumbnail)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;" />` : ''}
         </div>
         <div>
           <span class="mini-tag">${escapeHtml(current.tag)}</span>
