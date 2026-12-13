@@ -10,10 +10,38 @@ function matchesFocus(itemStyle, userFocus) {
   return style === (userFocus === 'south_asian' ? 'south_asian' : 'western');
 }
 
+function formatPlaylistTitleCase(raw = '') {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  if (str !== str.toUpperCase()) return str;
+  return str.toLowerCase().replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
+export function renderHandcraftedTileHtml(pl, { locked = false } = {}) {
+  const trackCount = Array.isArray(pl?.trackIds) ? pl.trackIds.length : 0;
+  return `
+    <button
+      type="button"
+      class="square-tile square-tile--compact square-tile--playlist prebuilt-card prebuilt-open-btn ${locked ? 'is-locked' : ''}"
+      data-prebuilt-id="${escapeHtml(pl.id)}"
+      style="background:${pl.gradient || 'linear-gradient(135deg, #2d4c54 0%, #6396a3 55%, #18292e 100%)'};"
+    >
+      ${pl.thumbnail ? `<img src="${escapeHtml(pl.thumbnail)}" alt="${escapeHtml(pl.title)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
+      <div class="square-tile-overlay square-tile-overlay--playlist"></div>
+      <img src="/assets/logo-black-trimmed.png" alt="" aria-hidden="true" class="playlist-tile-brand-mark" />
+      ${locked ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
+      <div class="square-tile-meta square-tile-meta--playlist">
+        <div class="playlist-tile-title">${escapeHtml(formatPlaylistTitleCase(pl.title))}</div>
+        <div class="playlist-tile-sub">HANDCRAFTED BY WEDHUB · ${trackCount} ${trackCount === 1 ? 'TRACK' : 'TRACKS'}</div>
+      </div>
+    </button>
+  `;
+}
+
 export function renderHomePage() {
   const { tracks, prebuiltPlaylists, searchQuery, showAllPrebuilt, showAllEvents, taxonomies, siteConfig, user } = store.state;
   const limits = store.getLimits();
-  const limitCount = Number(siteConfig.homeInitialCount) || 4;
+  const limitCount = Math.max(6, Number(siteConfig.homeInitialCount) || 6);
   const focus = user?.weddingFocus || 'western';
 
   const focusPrebuilt = (prebuiltPlaylists || []).filter((pl) => matchesFocus(pl.catalogStyle, focus));
@@ -51,18 +79,10 @@ export function renderHomePage() {
             : `
           <div class="tile-grid-compact">
             ${visiblePrebuilt
-              .map(
-                (pl) => `
-              <button class="square-tile square-tile--compact prebuilt-card" data-prebuilt-id="${pl.id}" style="background:${pl.gradient};">
-                ${pl.thumbnail ? `<img src="${escapeHtml(pl.thumbnail)}" alt="${escapeHtml(pl.title)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
-                <div class="square-tile-overlay"></div>
-                ${!limits.prebuiltPlaylists && !store.isCurator() ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
-                <div class="square-tile-meta">
-                  <div class="square-tile-title">${escapeHtml(pl.title)}</div>
-                  <div class="square-tile-sub">${pl.trackIds.length} tracks</div>
-                </div>
-              </button>
-            `
+              .map((pl) =>
+                renderHandcraftedTileHtml(pl, {
+                  locked: !limits.prebuiltPlaylists && !store.isCurator()
+                })
               )
               .join('')}
           </div>`

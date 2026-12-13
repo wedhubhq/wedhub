@@ -3,6 +3,7 @@ import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import { matchesTrackSearch, parseSearchQuery } from '../utils/searchMatcher.js';
+import { renderHandcraftedTileHtml } from './home.js';
 
 let playlistSearchQuery = '';
 let renamingPlaylist = false;
@@ -185,7 +186,35 @@ export function renderPlaylistsPage() {
       ? allEntries.filter((r) => r.kind === 'shared')
       : allEntries.filter((r) => r.kind === 'prebuilt');
 
-  const filteredRows = rowsForTab.filter((r) => matchesSearch(r.title, r.sub, r.trackIds, tracks, q));
+  const prebuiltEntries = rowsForTab.filter((r) => r.kind === 'prebuilt');
+  const customEntries = rowsForTab.filter((r) => r.kind !== 'prebuilt');
+  const filteredCustomRows = customEntries.filter((r) => matchesSearch(r.title, r.sub, r.trackIds, tracks, q));
+  const filteredPrebuiltRows = prebuiltEntries.filter((r) => matchesSearch(r.title, r.sub, r.trackIds, tracks, q));
+  const filteredRows = [...filteredCustomRows, ...filteredPrebuiltRows];
+
+  const renderCustomRowCard = (row) => {
+    const canManageRow = store.canManageSharedPlaylist(row.pl);
+    return `
+      <div class="card-surface" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div style="min-width:0;flex:1;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:14.5px;">${escapeHtml(row.title)}</strong>
+            ${showOriginBadge ? `<span class="mini-tag">${row.badge}</span>` : ''}
+            <span style="font-size:11.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums;">${row.trackIds.length} tracks</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(row.sub)}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+          ${
+            canManageRow
+              ? `<button type="button" class="btn-pill-outline btn-sm delete-row-pl-btn" data-pl-id="${row.id}" style="color:var(--danger);">Delete</button>`
+              : ''
+          }
+          <button type="button" class="btn-pill-dark btn-sm open-pl-btn" data-pl-id="${row.id}">Open →</button>
+        </div>
+      </div>
+    `;
+  };
 
   return `
     <div>
@@ -264,37 +293,38 @@ export function renderPlaylistsPage() {
         </div>`
           : filteredRows.length === 0
           ? `<div class="card-surface" style="font-size:13.5px;color:var(--ink-soft);">${playlistSearchQuery ? `No playlists match "${escapeHtml(playlistSearchQuery)}".` : 'No playlists here yet.'}</div>`
-          : `
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          ${filteredRows
-            .map((row) => {
-              const isPre = row.kind === 'prebuilt';
-              const isLockedPre = isPre && row.locked;
-              const canManageRow = !isPre && store.canManageSharedPlaylist(row.pl);
-              return `
-                <div class="card-surface ${isLockedPre ? 'prebuilt-open-btn is-locked-card' : ''}" ${isLockedPre ? `data-prebuilt-id="${row.id}" style="cursor:pointer;opacity:0.78;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"` : `style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;"`}>
-                  <div style="min-width:0;flex:1;">
-                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                      <strong style="font-size:14.5px;">${escapeHtml(row.title)}</strong>
-                      ${showOriginBadge ? `<span class="mini-tag">${row.badge}</span>` : ''}
-                      ${isLockedPre ? `<span class="mini-tag">${icons.lock} Pro</span>` : ''}
-                      ${isPre && isCurator ? `<span class="mini-tag">${escapeHtml(row.focusLabel || 'Both')}</span>` : ''}
-                      <span style="font-size:11.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums;">${row.trackIds.length} tracks</span>
-                    </div>
-                    <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(row.sub)}</div>
-                  </div>
-                  <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
-                    ${
-                      canManageRow
-                        ? `<button type="button" class="btn-pill-outline btn-sm delete-row-pl-btn" data-pl-id="${row.id}" style="color:var(--danger);">Delete</button>`
-                        : ''
-                    }
-                    <button type="button" class="${isLockedPre ? 'btn-pill-outline' : 'btn-pill-dark'} btn-sm ${isPre ? 'prebuilt-open-btn' : 'open-pl-btn'}" ${isPre ? `data-prebuilt-id="${row.id}"` : `data-pl-id="${row.id}"`}>${isLockedPre ? `${icons.lock} Unlock` : 'Open →'}</button>
-                  </div>
-                </div>
-              `;
-            })
+          : activeTab === 'prebuilt'
+          ? `
+        <div class="tile-grid-compact">
+          ${filteredPrebuiltRows
+            .map((row) => renderHandcraftedTileHtml(row.pl, { locked: row.locked }))
             .join('')}
+        </div>`
+          : `
+        <div style="display:flex;flex-direction:column;gap:18px;">
+          ${
+            filteredCustomRows.length > 0
+              ? `<div style="display:flex;flex-direction:column;gap:8px;">
+                  ${filteredCustomRows.map(renderCustomRowCard).join('')}
+                </div>`
+              : ''
+          }
+          ${
+            filteredPrebuiltRows.length > 0
+              ? `<div>
+                  ${
+                    filteredCustomRows.length > 0
+                      ? `<div class="section-header" style="margin-bottom:10px;"><h3 class="section-title" style="font-size:14px;">Handcrafted Playlists</h3></div>`
+                      : ''
+                  }
+                  <div class="tile-grid-compact">
+                    ${filteredPrebuiltRows
+                      .map((row) => renderHandcraftedTileHtml(row.pl, { locked: row.locked }))
+                      .join('')}
+                  </div>
+                </div>`
+              : ''
+          }
         </div>`
       }
     </div>
