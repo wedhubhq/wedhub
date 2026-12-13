@@ -1,6 +1,6 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { splitMultiValue } from '../utils/searchMatcher.js';
+import { normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
 
 function extractCompactMetaValue(val) {
   return splitMultiValue(val)[0] || '';
@@ -11,16 +11,25 @@ export function getTrackMetadataPills(track) {
   if (track.contentType === 'sfx') {
     return ['SFX', extractCompactMetaValue(track.sfxCategory)].filter(Boolean).slice(0, 4);
   }
-  const feelSource = track.feels?.length ? track.feels : track.moods || track.mood;
-  const genreSource = track.genres?.length ? track.genres : track.genre;
-  return [
-    extractCompactMetaValue(track.events?.length ? track.events : track.event),
-    extractCompactMetaValue(track.language),
-    extractCompactMetaValue(feelSource),
-    extractCompactMetaValue(genreSource)
-  ]
-    .filter(Boolean)
-    .slice(0, 4);
+  const rawLang = extractCompactMetaValue(track.language);
+  const isInstrumentalLang = /^instrumental$/i.test(rawLang);
+  const normVocalType = normalizeVocalTypeValue(track.vocalType || '');
+  const isInstrumental = normVocalType === 'Instrumental' || isInstrumentalLang;
+  const languagePill = rawLang && !isInstrumentalLang ? rawLang : '';
+
+  const rawVocals = extractCompactMetaValue(track.customFilters?.custom_vocal_gender);
+  const cleanVocals = rawVocals && !/^n\/?a$/i.test(rawVocals) ? rawVocals : '';
+  let vocalsPill = '';
+  if (isInstrumental) {
+    vocalsPill = 'Instrumental';
+  } else if (cleanVocals) {
+    vocalsPill = /^duet$/i.test(cleanVocals) ? 'Duet' : `${cleanVocals} Vocals`;
+  } else if (normVocalType === 'With Lyrics') {
+    vocalsPill = 'Lyrics';
+  }
+
+  const tempoPill = extractCompactMetaValue(track.pace);
+  return [languagePill, vocalsPill, tempoPill].filter(Boolean);
 }
 
 export function renderTrackSublineHtml(track) {

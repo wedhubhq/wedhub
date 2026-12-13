@@ -1482,9 +1482,9 @@ a {
   text-transform: uppercase;
   padding: 1px 7px;
   border-radius: var(--radius-pill);
-  background: var(--surface-pill);
-  border: 1px solid var(--line-soft);
-  color: var(--ink-soft);
+  background: #f1f3f5;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  color: #555555;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3102,7 +3102,12 @@ select:not([multiple])::-ms-expand {
   color: #ffffff;
 }
 
-:root[data-theme='dark'] .track-event-pill,
+:root[data-theme='dark'] .track-event-pill {
+  background: #222325;
+  color: #b0b3b8;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 :root[data-theme='dark'] .mini-tag,
 :root[data-theme='dark'] .mini-tag--sfx,
 :root[data-theme='dark'] .np-chip,
