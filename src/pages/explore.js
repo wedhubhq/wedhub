@@ -37,8 +37,9 @@ export function seededRank(seed, trackId) {
   return h >>> 0;
 }
 
-function matchesFocusPriority(track, focus) {
-  const style = track.catalogStyle || 'both';
+function matchesFocusFilter(track, focus) {
+  if (focus === 'both') return true;
+  const style = track?.catalogStyle || 'both';
   if (style === 'both') return true;
   return style === (focus === 'south_asian' ? 'south_asian' : 'western');
 }
@@ -89,12 +90,29 @@ const BUILTIN_FILTER_MATCHERS = {
   lengthBucket: (t, val) => t.lengthBucket === val
 };
 
-export function buildExploreFilterOptions(tracks, taxonomies = {}, filterSections = null, contentType = 'music') {
-  const sections = Array.isArray(filterSections) && filterSections.length
+export function buildExploreFilterOptions(
+  tracks,
+  taxonomies = {},
+  filterSections = null,
+  contentType = 'music',
+  { catalogFocus = 'both' } = {}
+) {
+  const rawSections = Array.isArray(filterSections) && filterSections.length
     ? normalizeFilterSections(filterSections, taxonomies).filter(
         (s) => s.contentType === contentType && s.isVisible !== false
       )
     : store.getFilterSections(contentType, { visibleOnly: true });
+
+  const sections = rawSections.filter((s) => s.key !== 'catalogStyle' && s.key !== 'weddingFocus');
+  const allTaxEvents = Array.isArray(taxonomies?.events) ? taxonomies.events : [];
+  const matchingTaxEvents = allTaxEvents.filter((ev) => {
+    if (catalogFocus === 'both') return true;
+    const style = ev?.catalogStyle || 'both';
+    return style === 'both' || style === (catalogFocus === 'south_asian' ? 'south_asian' : 'western');
+  });
+  const allowedEventLower = new Set(
+    matchingTaxEvents.map((e) => normalizeEventLabel(e?.id || '').toLowerCase()).filter(Boolean)
+  );
 
   const byKey = {};
   sections.forEach((sec) => {
@@ -104,8 +122,27 @@ export function buildExploreFilterOptions(tracks, taxonomies = {}, filterSection
         ? rawOpts.filter((o) => !/^n\/?a$/i.test(String(o || '')))
         : rawOpts;
     if (sec.key === 'event' && contentType === 'music') {
-      const eventIds = (taxonomies?.events || []).map((e) => e.id).filter(Boolean);
-      byKey[sec.key] = sec.id !== null ? cleanOpts : eventIds.length ? eventIds : cleanOpts;
+      const taxNames = matchingTaxEvents.map((e) => normalizeEventLabel(e.id)).filter(Boolean);
+      const sourceNames = sec.id !== null && cleanOpts.length ? cleanOpts.map(normalizeEventLabel) : taxNames;
+      const seenEv = new Set();
+      const deduped = [];
+      sourceNames.forEach((name) => {
+        const lower = name.toLowerCase();
+        if (!name || seenEv.has(lower)) return;
+        if (catalogFocus !== 'both' && allowedEventLower.size > 0 && !allowedEventLower.has(lower)) return;
+        seenEv.add(lower);
+        deduped.push(name);
+      });
+      if (!deduped.length && taxNames.length) {
+        taxNames.forEach((name) => {
+          const lower = name.toLowerCase();
+          if (name && !seenEv.has(lower)) {
+            seenEv.add(lower);
+            deduped.push(name);
+          }
+        });
+      }
+      byKey[sec.key] = deduped;
     } else {
       byKey[sec.key] = cleanOpts;
     }
@@ -192,29 +229,28 @@ export function renderExplorePage() {
   const isSfxView = contentType === 'sfx';
   const activeCount = store.countActiveFilters(filters, contentType);
   const q = searchQuery.trim().toLowerCase();
-  const focus = user?.weddingFocus || 'western';
+  const focus = store.getDiscoveryFocus();
+  const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
   const sessionSeed = getExploreSessionSeed();
 
-  const typeTracks = (tracks || []).filter((t) =>
+  const allOfContentType = (tracks || []).filter((t) =>
     isSfxView ? t.contentType === 'sfx' : (t.contentType || 'music') !== 'sfx'
   );
+  const typeTracks = isSfxView
+    ? allOfContentType
+    : allOfContentType.filter((t) => matchesFocusFilter(t, focus));
 
-  const filterOpts = buildExploreFilterOptions(typeTracks, taxonomies, filterSections, contentType);
+  const filterOpts = buildExploreFilterOptions(typeTracks, taxonomies, filterSections, contentType, {
+    catalogFocus: isSfxView ? 'both' : focus
+  });
   const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
   const filtered = filterExploreTracks(typeTracks, filters, q, likedTrackIds, {
     titleArtistOnly: isFreeSearchOnly,
     visibleFilterKeys
   });
 
-  // Sequence matching Wedding Focus (+ both) first for Music, randomized per session within each bucket
-  const sequenced = filtered.slice().sort((a, b) => {
-    if (!isSfxView) {
-      const aFocus = matchesFocusPriority(a, focus) ? 0 : 1;
-      const bFocus = matchesFocusPriority(b, focus) ? 0 : 1;
-      if (aFocus !== bFocus) return aFocus - bFocus;
-    }
-    return seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id);
-  });
+  // Deterministic per-session seeded order within the active focus slice
+  const sequenced = filtered.slice().sort((a, b) => seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id));
 
   const remaining = Math.max(0, sequenced.length - exploreVisibleLimit);
 
@@ -282,7 +318,9 @@ export function renderExplorePage() {
             ? `
           <div class="card-surface" style="text-align:center;padding:34px;">
             <div style="font-weight:700;font-size:15px;margin-bottom:6px;">${
-              isCurator
+              allOfContentType.length > 0 && !isSfxView && focus !== 'both'
+                ? `No ${escapeHtml(focusLabel)} tracks available yet`
+                : isCurator
                 ? isSfxView
                   ? 'No SFX tracks yet'
                   : 'No tracks in the catalogue yet'
@@ -290,15 +328,22 @@ export function renderExplorePage() {
                 ? 'No SFX tracks available yet.'
                 : 'No music tracks available yet.'
             }</div>
-            <div style="font-size:13px;color:var(--ink-soft);">
+            <div style="font-size:13px;color:var(--ink-soft);margin-bottom:12px;">
               ${
-                isCurator
+                allOfContentType.length > 0 && !isSfxView && focus !== 'both'
+                  ? `Switch your discovery focus to All to browse all ${allOfContentType.length} tracks.`
+                  : isCurator
                   ? `Head to Curator Console to add ${isSfxView ? 'SFX' : 'tracks'}.`
                   : isSfxView
                   ? 'Check back soon for new sound effects.'
                   : 'Check back soon for new wedding music.'
               }
             </div>
+            ${
+              allOfContentType.length > 0 && !isSfxView && focus !== 'both'
+                ? `<button type="button" class="btn-pill-dark btn-sm" id="explore-search-all-fallback">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
+                : ''
+            }
           </div>`
             : sequenced.length
             ? `${sequenced.slice(0, exploreVisibleLimit).map((t) => renderTrackRow(t)).join('')}
@@ -322,7 +367,12 @@ export function renderExplorePage() {
               }
             </div>
             <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-              <button class="btn-pill-dark btn-sm" id="empty-clear-filters">Reset Filters</button>
+              ${
+                !isSfxView && focus !== 'both'
+                  ? `<button type="button" class="btn-pill-dark btn-sm" id="explore-search-all-fallback">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
+                  : ''
+              }
+              <button class="${!isSfxView && focus !== 'both' ? 'btn-pill-outline' : 'btn-pill-dark'} btn-sm" id="empty-clear-filters">Reset Filters</button>
               ${isFreeSearchOnly && q ? `<button class="btn-pill-outline btn-sm" id="empty-upgrade-search">Upgrade to Pro</button>` : ''}
             </div>
           </div>`
@@ -373,6 +423,10 @@ export function bindExploreEvents() {
   document.getElementById('empty-clear-filters')?.addEventListener('click', () => {
     store.setSearchQuery('');
     store.clearFilters();
+  });
+  document.getElementById('explore-search-all-fallback')?.addEventListener('click', () => {
+    resetExplorePagination();
+    store.setDiscoveryFocus('both');
   });
   document.getElementById('upgrade-filter-btn')?.addEventListener('click', () => {
     openAccountModal('billing');

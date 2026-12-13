@@ -15,7 +15,12 @@ import {
   SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
-import { normalizeEraValue, normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
+import {
+  normalizeEraValue,
+  normalizeEventLabel,
+  normalizeVocalTypeValue,
+  splitMultiValue
+} from '../utils/searchMatcher.js';
 import { isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
   BUILTIN_TAX_KEY_MAP,
@@ -106,6 +111,65 @@ function randomShortSuffix() {
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
 const COUPLE_PIN_SESSION_KEY = 'wedhub_couple_pin_session';
+const DISCOVERY_FOCUS_STORAGE_KEY = 'wedhub_discovery_focus';
+
+function isValidDiscoveryFocus(val) {
+  return val === 'western' || val === 'south_asian' || val === 'both';
+}
+
+function loadSavedDiscoveryFocus(userId = '') {
+  if (typeof localStorage === 'undefined') return '';
+  try {
+    if (userId) {
+      const userRaw = localStorage.getItem(`${DISCOVERY_FOCUS_STORAGE_KEY}:${userId}`);
+      if (isValidDiscoveryFocus(userRaw)) return userRaw;
+    }
+    const raw = localStorage.getItem(DISCOVERY_FOCUS_STORAGE_KEY);
+    if (!raw) return '';
+    if (isValidDiscoveryFocus(raw)) return raw;
+    const parsed = JSON.parse(raw);
+    if (parsed && isValidDiscoveryFocus(parsed.focus)) {
+      if (!userId || !parsed.userId || parsed.userId === userId) return parsed.focus;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+function saveDiscoveryFocusLocal(focus, userId = '') {
+  if (typeof localStorage === 'undefined' || !isValidDiscoveryFocus(focus)) return;
+  try {
+    const payload = { focus, userId: userId || '', ts: Date.now() };
+    localStorage.setItem(DISCOVERY_FOCUS_STORAGE_KEY, JSON.stringify(payload));
+    if (userId) {
+      localStorage.setItem(`${DISCOVERY_FOCUS_STORAGE_KEY}:${userId}`, focus);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function getPendingDiscoveryFocus(userId = '') {
+  if (typeof localStorage === 'undefined' || !userId) return '';
+  try {
+    const raw = localStorage.getItem(DISCOVERY_FOCUS_STORAGE_KEY);
+    if (!raw || raw[0] !== '{') return '';
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      parsed.userId === userId &&
+      isValidDiscoveryFocus(parsed.focus) &&
+      typeof parsed.ts === 'number' &&
+      Date.now() - parsed.ts < 15000
+    ) {
+      return parsed.focus;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
 
 async function readEdgeError(error, data, fallback = 'Edge function error.') {
   if (data?.error) return data.error;
@@ -184,6 +248,7 @@ function defaultState() {
       agency: '',
       role: 'individual_editor',
       plan: 'individual_free',
+      weddingFocus: loadSavedDiscoveryFocus() || 'both',
       avatar: {
         type: 'character',
         value: 'char-director'
@@ -826,13 +891,17 @@ class WedHubStore {
           this.globalFilterSections = bundle.config.filterSections;
         }
         const nextTax = bundle.config?.taxonomies || this.state.taxonomies;
+        const pendingFocus = getPendingDiscoveryFocus(session.user.id);
+        const resolvedFocus = pendingFocus || (isValidDiscoveryFocus(bundle.profile.weddingFocus) ? bundle.profile.weddingFocus : 'both');
+        const hydratedProfile = { ...bundle.profile, weddingFocus: resolvedFocus };
+        saveDiscoveryFocusLocal(resolvedFocus, session.user.id);
         this.state = {
           ...this.state,
           isAuthenticated: true,
           needsOnboarding: effectiveNeedsOnboarding,
           pendingStudioInvite: bundle.pendingStudioInvite || null,
           currentRoute: targetRoute,
-          user: bundle.profile,
+          user: hydratedProfile,
           siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
           taxonomies: nextTax,
           filterSections:
@@ -1147,6 +1216,52 @@ class WedHubStore {
     this.notify();
   }
 
+  getDiscoveryFocus() {
+    const raw = this.state?.user?.weddingFocus;
+    return isValidDiscoveryFocus(raw) ? raw : 'both';
+  }
+
+  async setDiscoveryFocus(focus) {
+    const cleanFocus = isValidDiscoveryFocus(focus) ? focus : 'both';
+    const currentFocus = this.getDiscoveryFocus();
+    if (currentFocus === cleanFocus) return;
+    saveDiscoveryFocusLocal(cleanFocus, this.userId);
+    this.state.user = { ...this.state.user, weddingFocus: cleanFocus };
+    if (this.state.filters?.event) {
+      const targetEvLower = String(this.state.filters.event).toLowerCase();
+      const matchingEv = (this.state.taxonomies?.events || []).some((e) => {
+        if (String(e.id || '').toLowerCase() !== targetEvLower) return false;
+        if (cleanFocus === 'both') return true;
+        const st = e.catalogStyle || 'both';
+        return st === cleanFocus || st === 'both';
+      });
+      if (!matchingEv) {
+        this.state.filters = { ...this.state.filters, event: '' };
+      }
+    }
+    this.notify();
+    if (this.userId) {
+      try {
+        await supabase
+          .from('profiles')
+          .update({ wedding_focus: cleanFocus, updated_at: new Date().toISOString() })
+          .eq('id', this.userId);
+        const canUpdateWs =
+          this.state.user.role === 'studio_admin' ||
+          this.state.user.role === 'individual_editor' ||
+          this.isWedHubAdmin();
+        if (this.workspaceId && canUpdateWs) {
+          await supabase
+            .from('workspaces')
+            .update({ wedding_focus: cleanFocus })
+            .eq('id', this.workspaceId);
+        }
+      } catch (err) {
+        console.warn('[WedHub setDiscoveryFocus]', err);
+      }
+    }
+  }
+
   getFilterSections(contentType = 'music', { visibleOnly = false } = {}) {
     const cleanType = contentType === 'sfx' ? 'sfx' : 'music';
     const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
@@ -1223,7 +1338,8 @@ class WedHubStore {
       this.notify();
       return { ok: true };
     }
-    const cleanFocus = weddingFocus === 'south_asian' ? 'south_asian' : 'western';
+    const cleanFocus = isValidDiscoveryFocus(weddingFocus) ? weddingFocus : 'both';
+    saveDiscoveryFocusLocal(cleanFocus, this.userId);
     const allowedPlan = isInvited
       ? this.state.user.plan
       : plan === 'studio_trial'
@@ -3271,7 +3387,16 @@ class WedHubStore {
   }
 
   _syncMusicEventFilterSection() {
-    const eventNames = (this.state.taxonomies.events || []).map((e) => e.id).filter(Boolean);
+    const seen = new Set();
+    const eventNames = [];
+    (this.state.taxonomies.events || []).forEach((e) => {
+      const clean = normalizeEventLabel(e?.id || '');
+      const lower = clean.toLowerCase();
+      if (clean && !seen.has(lower)) {
+        seen.add(lower);
+        eventNames.push(clean);
+      }
+    });
     const sections = normalizeFilterSections(this.state.filterSections || [], this.state.taxonomies);
     let updatedSec = null;
     this.state.filterSections = sections.map((sec) => {
@@ -3685,16 +3810,40 @@ class WedHubStore {
     }
   }
 
+  _findEventCollision(cleanId, targetStyle, exclude = null) {
+    const cleanLower = String(cleanId || '').trim().toLowerCase();
+    const styleLabel = (s) => (s === 'south_asian' ? 'Indian' : s === 'western' ? 'Western' : 'Both');
+    const exIdLower = exclude ? String(exclude.id || '').trim().toLowerCase() : '';
+    const exStyle = exclude?.catalogStyle || '';
+
+    for (const ev of this.state.taxonomies.events || []) {
+      const evIdLower = String(ev.id || '').trim().toLowerCase();
+      const evStyle = ev.catalogStyle || 'both';
+      if (exclude && evIdLower === exIdLower && evStyle === exStyle) continue;
+      if (evIdLower !== cleanLower) continue;
+      if (evStyle === targetStyle) {
+        return `"${cleanId}" already exists under ${styleLabel(targetStyle)} focus.`;
+      }
+      if (targetStyle === 'both') {
+        return `"${cleanId}" already exists under ${styleLabel(evStyle)} — edit or remove it before setting focus to Both.`;
+      }
+      if (evStyle === 'both') {
+        return `"${cleanId}" already exists under Both focus — edit that event instead of adding a duplicate.`;
+      }
+    }
+    return '';
+  }
+
   async addEventCard({ id, subtitle, thumbnail, catalogStyle = 'both' }) {
     if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
-    const cleanId = String(id || '').trim();
+    const cleanId = normalizeEventLabel(id);
     if (!cleanId) return { error: 'Event name required.' };
-    const exists = this.state.taxonomies.events.some((e) => e.id.toLowerCase() === cleanId.toLowerCase());
-    if (exists) {
-      this.toast('That event already exists.');
-      return { error: 'That event already exists.' };
-    }
     const cleanStyle = ['western', 'south_asian', 'both'].includes(catalogStyle) ? catalogStyle : 'both';
+    const conflictErr = this._findEventCollision(cleanId, cleanStyle);
+    if (conflictErr) {
+      this.toast(conflictErr);
+      return { error: conflictErr };
+    }
     let finalThumb = String(thumbnail || '').trim() || '/assets/thumbnails/ev-teaser.jpg';
     if (finalThumb.startsWith('data:')) {
       if (this.userId) {
@@ -3727,22 +3876,72 @@ class WedHubStore {
     return { ok: true };
   }
 
-  async updateEventCard(oldId, { id, subtitle, thumbnail, catalogStyle }) {
+  async updateEventCard(oldTarget, { id, subtitle, thumbnail, catalogStyle }) {
     if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
-    const cleanId = String(id || '').trim();
+    const cleanId = normalizeEventLabel(id);
     if (!cleanId) return { error: 'Event name required.' };
-    const existing = this.state.taxonomies.events.find((e) => e.id === oldId);
+    const oldId = typeof oldTarget === 'object' && oldTarget ? String(oldTarget.id || '') : String(oldTarget || '');
+    const oldStyle = typeof oldTarget === 'object' && oldTarget && oldTarget.catalogStyle ? oldTarget.catalogStyle : '';
+    const existingList = this.state.taxonomies.events.filter(
+      (e) => e.id === oldId && (!oldStyle || (e.catalogStyle || 'both') === oldStyle)
+    );
+    const existing = existingList[0];
     if (!existing) return { error: 'Event not found.' };
-    const duplicateName =
-      cleanId.toLowerCase() !== oldId.toLowerCase() &&
-      this.state.taxonomies.events.some((e) => e.id.toLowerCase() === cleanId.toLowerCase());
-    if (duplicateName) {
-      this.toast('Another event with that name already exists.');
-      return { error: 'Duplicate event name.' };
+    if (!oldStyle && existingList.length > 1) {
+      for (const item of existingList) {
+        const collision = this._findEventCollision(cleanId, item.catalogStyle || 'both', {
+          id: item.id,
+          catalogStyle: item.catalogStyle || 'both'
+        });
+        if (collision) {
+          this.toast(collision);
+          return { error: collision };
+        }
+      }
+      this.state.taxonomies.events = this.state.taxonomies.events.map((e) =>
+        e.id === oldId
+          ? {
+              ...e,
+              id: cleanId,
+              label: cleanId.toUpperCase()
+            }
+          : e
+      );
+      const affectedTracks = [];
+      if (cleanId !== existing.id) {
+        this.state.tracks = this.state.tracks.map((t) => {
+          if (!Array.isArray(t.events) || !t.events.includes(existing.id)) return t;
+          const nextEvents = Array.from(new Set(t.events.map((ev) => (ev === existing.id ? cleanId : ev))));
+          const updated = { ...t, events: nextEvents };
+          affectedTracks.push(updated);
+          return updated;
+        });
+      }
+      const updatedEventSec = this._syncMusicEventFilterSection();
+      this.notify();
+      this.toast(`Updated event "${cleanId}".`);
+      await this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
+      if (updatedEventSec) {
+        this.persist(() => upsertFilterSectionDb(updatedEventSec));
+      }
+      if (affectedTracks.length && this.userId) {
+        for (const tr of affectedTracks) {
+          await supabase.from('tracks').update({ events: tr.events }).eq('id', tr.id);
+        }
+      }
+      return { ok: true };
     }
     const cleanStyle = ['western', 'south_asian', 'both'].includes(catalogStyle)
       ? catalogStyle
       : existing.catalogStyle || 'both';
+    const conflictErr = this._findEventCollision(cleanId, cleanStyle, {
+      id: existing.id,
+      catalogStyle: existing.catalogStyle || 'both'
+    });
+    if (conflictErr) {
+      this.toast(conflictErr);
+      return { error: conflictErr };
+    }
     let finalThumb = String(thumbnail || '').trim() || existing.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
     if (finalThumb.startsWith('data:')) {
       if (this.userId) {
@@ -3755,8 +3954,10 @@ class WedHubStore {
       }
     }
 
-    this.state.taxonomies.events = this.state.taxonomies.events.map((e) =>
-      e.id === oldId
+    const existingStyle = existing.catalogStyle || 'both';
+    this.state.taxonomies.events = this.state.taxonomies.events.map((e) => {
+      const matchesTarget = e.id === existing.id && (e.catalogStyle || 'both') === existingStyle;
+      return matchesTarget
         ? {
             ...e,
             id: cleanId,
@@ -3765,14 +3966,17 @@ class WedHubStore {
             thumbnail: finalThumb,
             catalogStyle: cleanStyle
           }
-        : e
-    );
+        : e;
+    });
 
     const affectedTracks = [];
-    if (cleanId !== oldId) {
+    const stillHasOldName = this.state.taxonomies.events.some(
+      (e) => e.id.toLowerCase() === existing.id.toLowerCase()
+    );
+    if (cleanId !== existing.id && !stillHasOldName) {
       this.state.tracks = this.state.tracks.map((t) => {
-        if (!Array.isArray(t.events) || !t.events.includes(oldId)) return t;
-        const nextEvents = Array.from(new Set(t.events.map((ev) => (ev === oldId ? cleanId : ev))));
+        if (!Array.isArray(t.events) || !t.events.includes(existing.id)) return t;
+        const nextEvents = Array.from(new Set(t.events.map((ev) => (ev === existing.id ? cleanId : ev))));
         const updated = { ...t, events: nextEvents };
         affectedTracks.push(updated);
         return updated;
@@ -3794,9 +3998,18 @@ class WedHubStore {
     return { ok: true };
   }
 
-  removeEventCard(id) {
+  removeEventCard(idOrTarget, styleParam = '') {
     if (!this.isWedHubAdmin()) return;
-    this.state.taxonomies.events = this.state.taxonomies.events.filter((e) => e.id !== id);
+    const id = typeof idOrTarget === 'object' && idOrTarget ? String(idOrTarget.id || '') : String(idOrTarget || '');
+    const style =
+      typeof idOrTarget === 'object' && idOrTarget && idOrTarget.catalogStyle
+        ? idOrTarget.catalogStyle
+        : String(styleParam || '');
+    this.state.taxonomies.events = this.state.taxonomies.events.filter((e) => {
+      if (e.id !== id) return true;
+      if (style && (e.catalogStyle || 'both') !== style) return true;
+      return false;
+    });
     const updatedEventSec = this._syncMusicEventFilterSection();
     this.notify();
     this.toast(`Removed event "${id}".`);
@@ -3821,11 +4034,17 @@ class WedHubStore {
     }
   }
 
-  reorderEventCardById(dragId, targetId) {
+  reorderEventCardById(dragTarget, targetTarget) {
     if (!this.isWedHubAdmin()) return;
+    const matchEv = (e, ref) => {
+      if (typeof ref === 'object' && ref) {
+        return e.id === ref.id && (!ref.catalogStyle || (e.catalogStyle || 'both') === ref.catalogStyle);
+      }
+      return e.id === ref;
+    };
     const list = [...(this.state.taxonomies.events || [])];
-    const fromIndex = list.findIndex((e) => e.id === dragId);
-    const toIndex = list.findIndex((e) => e.id === targetId);
+    const fromIndex = list.findIndex((e) => matchEv(e, dragTarget));
+    const toIndex = list.findIndex((e) => matchEv(e, targetTarget));
     if (fromIndex === -1 || toIndex === -1 || fromIndex === toIndex) return;
     const [moved] = list.splice(fromIndex, 1);
     list.splice(toIndex, 0, moved);

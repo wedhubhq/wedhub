@@ -574,6 +574,64 @@ a {
   position: relative;
 }
 
+/* Top-bar 3-way Discovery Focus Switch */
+.master-focus-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: #f1f3f5;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  flex-shrink: 0;
+}
+
+.master-focus-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  padding: 5px 11px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #666666;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.master-focus-btn:hover {
+  color: #111111;
+}
+
+.master-focus-btn.is-active {
+  background: #ffffff;
+  color: #111111;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+
+.master-focus-mobile-wrap {
+  display: none;
+  flex-shrink: 0;
+}
+
+.master-focus-mobile {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  padding: 0 24px 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  background-color: #f1f3f5;
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 11px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #111111;
+  cursor: pointer;
+}
+
 .plan-status-pill {
   display: inline-flex;
   align-items: center;
@@ -2186,6 +2244,14 @@ select:not([multiple])::-ms-expand {
     grid-row: 1;
     grid-column: 2;
     justify-self: end;
+    gap: 8px;
+  }
+  .master-focus-switch {
+    display: none;
+  }
+  .master-focus-mobile-wrap {
+    display: inline-flex;
+    align-items: center;
   }
   .topbar:not(.couple-portal-topbar) .search-pill-wrap {
     grid-row: 2;
@@ -2744,6 +2810,32 @@ select:not([multiple])::-ms-expand {
 :root[data-theme='dark'] .topbar {
   background: #131314;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme='dark'] .master-focus-switch {
+  background: #1c1d1e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .master-focus-btn {
+  color: #8e9196;
+}
+
+:root[data-theme='dark'] .master-focus-btn:hover {
+  color: #d8d9db;
+}
+
+:root[data-theme='dark'] .master-focus-btn.is-active {
+  background: #2c2d30;
+  color: #f2f2f2;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] .master-focus-mobile {
+  background-color: #1c1d1e;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #f2f2f2;
 }
 
 :root[data-theme='dark'] .sidebar {

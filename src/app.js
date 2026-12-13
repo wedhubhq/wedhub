@@ -134,13 +134,30 @@ function maybePromptPendingInvite() {
 }
 
 function renderTopbarSlot() {
-  const { searchQuery, user } = store.state;
+  const { searchQuery, user, currentRoute } = store.state;
   const isPaid = user.plan !== 'individual_free';
   const limits = store.getLimits();
   const searchPlaceholder =
     limits.searchTitleArtistOnly && !store.isCurator()
       ? 'search song title or artist...'
       : 'search songs, music, events and more.';
+  const showMasterFocus = ['home', 'explore', 'playlists'].includes(currentRoute);
+  const activeFocus = store.getDiscoveryFocus();
+  const masterFocusHtml = showMasterFocus
+    ? `
+      <div class="master-focus-switch" role="group" aria-label="Wedding catalog focus">
+        <button type="button" class="master-focus-btn ${activeFocus === 'south_asian' ? 'is-active' : ''}" data-master-focus="south_asian" aria-pressed="${activeFocus === 'south_asian'}">Indian</button>
+        <button type="button" class="master-focus-btn ${activeFocus === 'western' ? 'is-active' : ''}" data-master-focus="western" aria-pressed="${activeFocus === 'western'}">Western</button>
+        <button type="button" class="master-focus-btn ${activeFocus === 'both' ? 'is-active' : ''}" data-master-focus="both" aria-pressed="${activeFocus === 'both'}">All</button>
+      </div>
+      <div class="master-focus-mobile-wrap">
+        <select class="master-focus-mobile" id="master-focus-mobile-select" aria-label="Wedding catalog focus">
+          <option value="south_asian" ${activeFocus === 'south_asian' ? 'selected' : ''}>Indian</option>
+          <option value="western" ${activeFocus === 'western' ? 'selected' : ''}>Western</option>
+          <option value="both" ${activeFocus === 'both' ? 'selected' : ''}>All</option>
+        </select>
+      </div>`
+    : '';
 
   return `
     <div class="topbar-left">
@@ -163,6 +180,7 @@ function renderTopbarSlot() {
     </div>
 
     <div class="topbar-right">
+      ${masterFocusHtml}
       ${renderThemeToggleBtn()}
       <button class="avatar-btn" id="avatar-menu-btn" title="${escapeHtml(user.name)}">
         ${renderUserAvatar(user, 36)}
@@ -348,6 +366,16 @@ function bindTopbarEvents() {
 
   document.getElementById('clear-global-search')?.addEventListener('click', () => {
     store.setSearchQuery('');
+  });
+
+  document.querySelectorAll('[data-master-focus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.setDiscoveryFocus(btn.dataset.masterFocus);
+    });
+  });
+
+  document.getElementById('master-focus-mobile-select')?.addEventListener('change', (e) => {
+    store.setDiscoveryFocus(e.target.value);
   });
 
   document.getElementById('avatar-menu-btn')?.addEventListener('click', (e) => {

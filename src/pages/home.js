@@ -2,9 +2,10 @@ import { openAccountModal, openPrebuiltPlaylistModal } from '../components/modal
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { matchesTrackSearch, parseSearchQuery } from '../utils/searchMatcher.js';
+import { matchesTrackSearch, normalizeEventLabel, parseSearchQuery } from '../utils/searchMatcher.js';
 
 function matchesFocus(itemStyle, userFocus) {
+  if (userFocus === 'both') return true;
   const style = itemStyle || 'both';
   if (style === 'both') return true;
   return style === (userFocus === 'south_asian' ? 'south_asian' : 'western');
@@ -39,14 +40,23 @@ export function renderHandcraftedTileHtml(pl, { locked = false } = {}) {
 }
 
 export function renderHomePage() {
-  const { tracks, prebuiltPlaylists, searchQuery, showAllPrebuilt, showAllEvents, taxonomies, siteConfig, user } = store.state;
+  const { tracks, prebuiltPlaylists, searchQuery, showAllPrebuilt, showAllEvents, taxonomies, siteConfig } = store.state;
   const limits = store.getLimits();
   const limitCount = Math.max(6, Number(siteConfig.homeInitialCount) || 6);
-  const focus = user?.weddingFocus || 'western';
+  const focus = store.getDiscoveryFocus();
+  const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
 
   const focusPrebuilt = (prebuiltPlaylists || []).filter((pl) => matchesFocus(pl.catalogStyle, focus));
-  const focusEvents = (taxonomies.events || []).filter((ev) => matchesFocus(ev.catalogStyle, focus));
-  const focusTracks = (tracks || []).filter((t) => matchesFocus(t.catalogStyle, focus));
+  const seenEventNames = new Set();
+  const focusEvents = (taxonomies.events || []).filter((ev) => {
+    if (!matchesFocus(ev.catalogStyle, focus)) return false;
+    const cleanName = normalizeEventLabel(ev?.id || '');
+    const lower = cleanName.toLowerCase();
+    if (!cleanName || seenEventNames.has(lower)) return false;
+    seenEventNames.add(lower);
+    return true;
+  });
+  const focusTracks = (tracks || []).filter((t) => t.contentType === 'sfx' || matchesFocus(t.catalogStyle, focus));
 
   const visiblePrebuilt = showAllPrebuilt ? focusPrebuilt : focusPrebuilt.slice(0, limitCount);
   const visibleEvents = showAllEvents ? focusEvents : focusEvents.slice(0, limitCount);
@@ -100,16 +110,18 @@ export function renderHomePage() {
         </div>
         <div class="tile-grid-compact">
           ${visibleEvents
-            .map(
-              (ev) => `
-            <button class="square-tile square-tile--compact event-card ${eventCardsLocked ? 'is-locked' : ''}" data-event="${escapeHtml(ev.id)}" style="background:${ev.gradient};">
-              ${ev.thumbnail ? `<img src="${escapeHtml(ev.thumbnail)}" alt="${escapeHtml(ev.label)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
+            .map((ev) => {
+              const cleanEvName = normalizeEventLabel(ev.id);
+              const cleanEvLabel = cleanEvName ? cleanEvName.toUpperCase() : escapeHtml(ev.label);
+              return `
+            <button class="square-tile square-tile--compact event-card ${eventCardsLocked ? 'is-locked' : ''}" data-event="${escapeHtml(cleanEvName || ev.id)}" style="background:${ev.gradient};">
+              ${ev.thumbnail ? `<img src="${escapeHtml(ev.thumbnail)}" alt="${escapeHtml(cleanEvLabel)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
               <div class="square-tile-overlay"></div>
               ${eventCardsLocked ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
-              <div class="square-tile-center">${escapeHtml(ev.label)}</div>
+              <div class="square-tile-center">${escapeHtml(cleanEvLabel)}</div>
             </button>
-          `
-            )
+          `;
+            })
             .join('')}
         </div>
       </section>
@@ -121,13 +133,33 @@ export function renderHomePage() {
         </div>
         ${
           focusTracks.length === 0
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">${store.isCurator() ? 'Catalogue is empty. Add tracks in Curator Console.' : 'No tracks available yet.'}</div>`
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                <span>${
+                  tracks.length > 0 && focus !== 'both'
+                    ? `No ${escapeHtml(focusLabel)} tracks available yet.`
+                    : store.isCurator()
+                    ? 'Catalogue is empty. Add tracks in Curator Console.'
+                    : 'No tracks available yet.'
+                }</span>
+                ${
+                  tracks.length > 0 && focus !== 'both'
+                    ? `<button type="button" class="btn-pill-dark btn-sm home-search-all-btn">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
+                    : ''
+                }
+              </div>`
             : `
           <div class="track-list">
             ${
               recentTracks.length
                 ? recentTracks.map((t) => renderTrackRow(t)).join('')
-                : `<div class="card-surface">No tracks match "${escapeHtml(searchQuery)}".</div>`
+                : `<div class="card-surface" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <span>No tracks match "${escapeHtml(searchQuery)}".</span>
+                    ${
+                      focus !== 'both'
+                        ? `<button type="button" class="btn-pill-dark btn-sm home-search-all-btn">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
+                        : ''
+                    }
+                  </div>`
             }
           </div>`
         }
@@ -149,6 +181,12 @@ export function bindHomeEvents() {
     store.navigate('explore');
   });
 
+  document.querySelectorAll('.home-search-all-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.setDiscoveryFocus('both');
+    });
+  });
+
   document.querySelectorAll('.event-card').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!store.getLimits().homeEventCards && !store.isCurator()) {
@@ -156,8 +194,9 @@ export function bindHomeEvents() {
         openAccountModal('billing');
         return;
       }
+      store.setExploreContentType('music');
       store.clearFilters();
-      store.setFilter('event', btn.dataset.event);
+      store.setFilter('event', normalizeEventLabel(btn.dataset.event));
       store.navigate('explore');
     });
   });

@@ -20,6 +20,7 @@ function matchesSearch(itemTitle = '', itemSub = '', trackIds = [], tracks = [],
 }
 
 function matchesFocus(itemStyle, userFocus) {
+  if (userFocus === 'both') return true;
   const style = itemStyle || 'both';
   if (style === 'both') return true;
   return style === (userFocus === 'south_asian' ? 'south_asian' : 'western');
@@ -37,16 +38,15 @@ export function renderPlaylistsPage() {
   const isCurator = store.isCurator();
   const isManager = store.state.user.role === 'studio_admin' || isCurator;
   const activeTab = ['all', 'personal', 'shared', 'prebuilt'].includes(playlistTab) ? playlistTab : 'all';
-  const focus = user?.weddingFocus || 'western';
+  const focus = store.getDiscoveryFocus();
+  const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
 
   const sortAsc = (arr) =>
     arr.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 
   const personal = sortAsc(playlists.filter((p) => p.type === 'personal'));
   const shared = sortAsc(playlists.filter((p) => p.type === 'shared'));
-  const prebuilt = sortAsc(
-    isCurator ? prebuiltPlaylists : prebuiltPlaylists.filter((p) => matchesFocus(plStyle(p), focus))
-  );
+  const prebuilt = sortAsc(prebuiltPlaylists.filter((p) => matchesFocus(plStyle(p), focus)));
   function plStyle(p) {
     return p.catalogStyle || 'both';
   }
@@ -292,7 +292,14 @@ export function renderPlaylistsPage() {
           <button class="btn-pill-dark pl-upgrade-btn">View Studio Plan</button>
         </div>`
           : filteredRows.length === 0
-          ? `<div class="card-surface" style="font-size:13.5px;color:var(--ink-soft);">${playlistSearchQuery ? `No playlists match "${escapeHtml(playlistSearchQuery)}".` : 'No playlists here yet.'}</div>`
+          ? `<div class="card-surface" style="font-size:13.5px;color:var(--ink-soft);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+              <span>${playlistSearchQuery ? `No playlists match "${escapeHtml(playlistSearchQuery)}".` : 'No playlists here yet.'}</span>
+              ${
+                (activeTab === 'prebuilt' || activeTab === 'all') && focus !== 'both'
+                  ? `<button type="button" class="btn-pill-dark btn-sm" id="pl-search-all-fallback">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
+                  : ''
+              }
+            </div>`
           : activeTab === 'prebuilt'
           ? `
         <div class="tile-grid-compact">
@@ -332,6 +339,10 @@ export function renderPlaylistsPage() {
 }
 
 export function bindPlaylistsEvents() {
+  document.getElementById('pl-search-all-fallback')?.addEventListener('click', () => {
+    store.setDiscoveryFocus('both');
+  });
+
   document.querySelectorAll('[data-pl-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       renamingPlaylist = false;

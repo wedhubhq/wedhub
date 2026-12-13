@@ -213,30 +213,41 @@ export function normalizeTaxonomies(rawTax = {}) {
   const westernHints = new Set(['first look', 'vows', 'rehearsal dinner', 'ceremony aisle', 'grand exit']);
 
   if (Array.isArray(merged.events)) {
-    merged.events = merged.events.map((ev) => {
-      const id = normalizeEventLabel(String(ev?.id || '').trim());
+    const seenComposite = new Set();
+    const cleaned = [];
+    merged.events.forEach((ev) => {
+      const rawId = String(ev?.id || '').trim();
+      const hadSouthAsianBracket = /\(\s*(?:south\s*asian|indian)\s*\)/i.test(rawId);
+      const hadWesternBracket = /\(\s*western\s*\)/i.test(rawId);
+      const id = normalizeEventLabel(rawId);
+      if (!id) return;
       const lower = id.toLowerCase();
       const def = defaultById.get(lower);
       let catalogStyle = ev?.catalogStyle;
-      if (!['western', 'south_asian', 'both'].includes(catalogStyle)) {
+      if (hadSouthAsianBracket) catalogStyle = 'south_asian';
+      else if (hadWesternBracket) catalogStyle = 'western';
+      else if (!['western', 'south_asian', 'both'].includes(catalogStyle)) {
         if (def?.catalogStyle) catalogStyle = def.catalogStyle;
         else if (southAsianHints.has(lower)) catalogStyle = 'south_asian';
         else if (westernHints.has(lower)) catalogStyle = 'western';
         else catalogStyle = 'both';
       }
+      const compositeKey = `${lower}::${catalogStyle}`;
+      if (seenComposite.has(compositeKey)) return;
+      seenComposite.add(compositeKey);
       const rawThumb = ev?.thumbnail || def?.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
       const thumbnail = rawThumb.startsWith('./assets/') ? `/${rawThumb.slice(2)}` : rawThumb;
-      const rawLabel = String(ev?.label || id.toUpperCase()).replace(/\(\s*south\s*asian\s*\)/gi, '(INDIAN)');
-      return {
+      cleaned.push({
         ...ev,
         id,
-        label: rawLabel,
+        label: id.toUpperCase(),
         catalogStyle,
         thumbnail,
         gradient: ev?.gradient || def?.gradient || 'linear-gradient(135deg, #323643 0%, #68738d 52%, #171921 100%)',
         subtitle: String(ev?.subtitle || '')
-      };
+      });
     });
+    merged.events = cleaned;
   }
   return merged;
 }
@@ -327,7 +338,7 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
       if (def.key === 'era') {
         opts = [...ERA_BUCKETS];
       } else if (taxKey === 'events' && Array.isArray(taxonomies?.events)) {
-        opts = taxonomies.events.map((e) => e.id).filter(Boolean);
+        opts = Array.from(new Set(taxonomies.events.map((e) => normalizeEventLabel(e.id)).filter(Boolean)));
       } else if (taxKey && Array.isArray(taxonomies?.[taxKey])) {
         opts = taxonomies[taxKey].map((v) => String(v ?? '').trim()).filter(Boolean);
       } else if (def.key === 'sfxCategory') {
@@ -696,7 +707,11 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       role: derivedRole,
       plan: effectivePlan,
       workspaceKind: wsRes.data?.kind || (isIndividualWorkspace ? 'individual' : 'studio'),
-      weddingFocus: profile.wedding_focus || wsRes.data?.wedding_focus || 'western',
+      weddingFocus: ['western', 'south_asian', 'both'].includes(profile.wedding_focus)
+        ? profile.wedding_focus
+        : ['western', 'south_asian', 'both'].includes(wsRes.data?.wedding_focus)
+        ? wsRes.data.wedding_focus
+        : 'both',
       termsAcceptedAt: profile.terms_accepted_at || null,
       pendingManualRefund: Boolean(profile.pending_manual_refund),
       couponCodeUsed: profile.coupon_code_used || '',

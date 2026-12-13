@@ -93,7 +93,14 @@ export function renderOnboardingPage() {
 
           <div class="field-group" style="margin-bottom:20px;">
             <label class="field-label">Primary Wedding Focus</label>
-            <div class="grid-2" style="gap:12px;">
+            <div class="grid-3" style="gap:12px;align-items:stretch;">
+              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" aria-pressed="${draft.weddingFocus === 'south_asian' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                  <div style="font-weight:700;font-size:13.5px;">Indian Weddings</div>
+                  ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
+                </div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian ceremonies, sangeet, haldi &amp; multi-day celebrations</div>
+              </button>
               <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'western' ? 'is-selected' : ''}" data-focus="western" aria-pressed="${draft.weddingFocus === 'western' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <div style="font-weight:700;font-size:13.5px;">Western Weddings</div>
@@ -101,12 +108,12 @@ export function renderOnboardingPage() {
                 </div>
                 <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">US, UK, Europe, Australia, NZ &amp; Christian ceremonies</div>
               </button>
-              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" aria-pressed="${draft.weddingFocus === 'south_asian' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
+              <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'both' ? 'is-selected' : ''}" data-focus="both" aria-pressed="${draft.weddingFocus === 'both' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                  <div style="font-weight:700;font-size:13.5px;">Indian Weddings</div>
-                  ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
+                  <div style="font-weight:700;font-size:13.5px;">Both (All)</div>
+                  ${draft.weddingFocus === 'both' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
                 </div>
-                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian ceremonies, sangeet, haldi &amp; multi-day celebrations</div>
+                <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Show both Indian &amp; Western catalogs side by side</div>
               </button>
             </div>
           </div>
@@ -265,7 +272,8 @@ export function bindOnboardingEvents() {
 
   document.querySelectorAll('.ob-focus-card').forEach((btn) => {
     btn.addEventListener('click', () => {
-      draft.weddingFocus = btn.dataset.focus === 'south_asian' ? 'south_asian' : 'western';
+      const nextFocus = btn.dataset.focus;
+      draft.weddingFocus = ['western', 'south_asian', 'both'].includes(nextFocus) ? nextFocus : 'both';
       store.notify();
     });
   });

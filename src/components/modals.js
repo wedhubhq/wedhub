@@ -592,7 +592,7 @@ export function openLegalDocumentModal(section = 'terms') {
 
 export function openStudioUpgradeSetupModal(code) {
   let studioName = store.state.user.agency && !store.state.user.agency.endsWith('Workspace') ? store.state.user.agency : '';
-  let weddingFocus = store.state.user.weddingFocus || 'western';
+  let weddingFocus = store.state.user.weddingFocus || 'both';
   let errorMsg = '';
   let submitting = false;
 
@@ -613,6 +613,7 @@ export function openStudioUpgradeSetupModal(code) {
           <select class="field-select" id="su-wedding-focus">
             <option value="western" ${weddingFocus === 'western' ? 'selected' : ''}>Western Weddings</option>
             <option value="south_asian" ${weddingFocus === 'south_asian' ? 'selected' : ''}>Indian Weddings</option>
+            <option value="both" ${weddingFocus === 'both' ? 'selected' : ''}>Both (Indian &amp; Western)</option>
           </select>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
@@ -809,7 +810,13 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
 
   const render = () => {
     const clients = store.state.clients;
-    const events = store.state.taxonomies.events;
+    const seenEventNames = new Set();
+    const events = (store.state.taxonomies.events || []).filter((ev) => {
+      const lower = String(ev?.id || '').trim().toLowerCase();
+      if (!lower || seenEventNames.has(lower)) return false;
+      seenEventNames.add(lower);
+      return true;
+    });
     const limits = store.getLimits();
     const canTrackClients = limits.clientTracking || store.isCurator();
     if (!clients.some((c) => c.id === selectedClientId)) {
@@ -1456,6 +1463,7 @@ export function openAddCoupleModal(clientId, { existingCouple = null, onSuccess 
             <select class="field-select" id="acp-style">
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
               <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
+              <option value="both" ${catalogStyle === 'both' ? 'selected' : ''}>Both</option>
             </select>
           </div>
           <div class="field-group">
@@ -1619,6 +1627,7 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
             <select class="field-select" id="ccl-style">
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
               <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
+              <option value="both" ${catalogStyle === 'both' ? 'selected' : ''}>Both</option>
             </select>
           </div>
           <div class="field-group">
@@ -1754,6 +1763,7 @@ export function openEditCouplePortalModal(portalOrOpts) {
             <select class="field-select" id="ecp-style" ${!portal ? 'disabled' : ''}>
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
               <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
+              <option value="both" ${catalogStyle === 'both' ? 'selected' : ''}>Both</option>
             </select>
           </div>
           <div class="field-group">

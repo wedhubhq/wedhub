@@ -834,7 +834,8 @@ export function renderCoupleViewPage() {
     styleBaseTracks.length ? styleBaseTracks : portalMusicTracks,
     taxonomies,
     filterSections,
-    'music'
+    'music',
+    { catalogFocus: portalStyle }
   );
   const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
   const filteredCatalog = filterExploreTracks(styleBaseTracks, coupleFilters, q, [], { visibleFilterKeys })
@@ -965,7 +966,9 @@ export function renderCoupleViewPage() {
                   </div>
                   <div class="grid-2" style="gap:8px;margin-top:8px;">
                     <select class="field-select" id="cl-event">
-                      ${(taxonomies.events || []).map((ev) => `<option value="${escapeHtml(ev.id)}" ${coupleCustomDraft.event === ev.id ? 'selected' : ''}>${escapeHtml(ev.id)}</option>`).join('')}
+                      ${Array.from(new Set((taxonomies.events || []).map((ev) => String(ev?.id || '').trim()).filter(Boolean)))
+                        .map((evName) => `<option value="${escapeHtml(evName)}" ${coupleCustomDraft.event === evName ? 'selected' : ''}>${escapeHtml(evName)}</option>`)
+                        .join('')}
                     </select>
                     <input class="field-input" id="cl-note" value="${escapeHtml(coupleCustomDraft.note || '')}" placeholder="Where should we use it?" />
                   </div>

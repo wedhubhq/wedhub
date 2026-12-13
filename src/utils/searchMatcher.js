@@ -1,17 +1,10 @@
 export const ERA_BUCKETS = ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'];
 
-const EVENT_LABEL_MAP = {
-  'ceremony (south asian)': 'Ceremony (Indian)',
-  'wedding (south asian)': 'Wedding (Indian)',
-  'reception (south asian)': 'Reception (Indian)'
-};
-
 export function normalizeEventLabel(raw = '') {
-  const clean = String(raw || '').trim();
-  if (!clean) return '';
-  const mapped = EVENT_LABEL_MAP[clean.toLowerCase()];
-  if (mapped) return mapped;
-  return clean.replace(/\(\s*south\s*asian\s*\)/gi, '(Indian)');
+  return String(raw || '')
+    .trim()
+    .replace(/\s*\(\s*(?:south\s*asian|indian|western)\s*\)/gi, '')
+    .trim();
 }
 
 export function normalizeVocalTypeValue(raw = '') {

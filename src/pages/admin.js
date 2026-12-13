@@ -14,14 +14,30 @@ import {
 import {
   matchesTrackSearch,
   normalizeEraValue,
+  normalizeEventLabel,
   normalizeVocalTypeValue,
   splitMultiValue
 } from '../utils/searchMatcher.js';
 
+function getUniqueEventOptions(tax) {
+  const seen = new Set();
+  const out = [];
+  (tax?.events || []).forEach((e) => {
+    const clean = normalizeEventLabel(e?.id || '');
+    const lower = clean.toLowerCase();
+    if (clean && !seen.has(lower)) {
+      seen.add(lower);
+      out.push(clean);
+    }
+  });
+  return out;
+}
+
 let editingTrackId = null;
 let editingPrebuiltId = null;
 let prebuiltDraftThumb = '';
-let editingEventId = null;
+let editingEventKey = null; // { id, catalogStyle }
+let eventFormError = '';
 let eventDraftThumb = '';
 let eventFocusTab = 'all'; // all | western | south_asian | both
 let filterManagerTab = 'music'; // music | sfx
@@ -825,7 +841,7 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
       multi: true,
       domId: 'bf-event',
       selected: bulkFillDraft.events || [],
-      fallbackOpts: (tax.events || []).map((e) => e.id)
+      fallbackOpts: getUniqueEventOptions(tax)
     },
     feel: {
       multi: true,
@@ -868,7 +884,7 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
       if (!cfg) return;
       const opts =
         sec.key === 'event'
-          ? (tax.events || []).map((e) => e.id)
+          ? getUniqueEventOptions(tax)
           : Array.isArray(sec.options)
           ? sec.options
           : cfg.fallbackOpts;
@@ -1030,7 +1046,7 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                 multi: true,
                 wrapperClass: 'b-event-multi',
                 selectedValues: itemEvents,
-                fallbackOpts: (tax.events || []).map((e) => e.id)
+                fallbackOpts: getUniqueEventOptions(tax)
               },
               feel: {
                 multi: true,
@@ -1075,7 +1091,7 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                 if (!cfg) return;
                 const opts =
                   sec.key === 'event'
-                    ? (tax.events || []).map((e) => e.id)
+                    ? getUniqueEventOptions(tax)
                     : Array.isArray(sec.options)
                     ? sec.options
                     : cfg.fallbackOpts;
@@ -1521,7 +1537,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
       multi: true,
       domId: 'cur-event',
       selectedValues: draftEvents,
-      fallbackOpts: (tax.events || []).map((e) => e.id)
+      fallbackOpts: getUniqueEventOptions(tax)
     },
     feel: {
       multi: true,
@@ -1565,7 +1581,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
       const cfg = builtinFieldMeta[sec.key];
       if (!cfg) return;
       const opts = sec.key === 'event'
-        ? (tax.events || []).map((e) => e.id)
+        ? getUniqueEventOptions(tax)
         : Array.isArray(sec.options)
         ? sec.options
         : cfg.fallbackOpts;
@@ -1913,9 +1929,13 @@ function renderTaxonomiesTab(tax) {
     eventFocusTab === 'all'
       ? allEvents
       : allEvents.filter((ev) => (ev.catalogStyle || 'both') === eventFocusTab);
-  const editEv = editingEventId ? allEvents.find((ev) => ev.id === editingEventId) : null;
+  const editEv = editingEventKey
+    ? allEvents.find(
+        (ev) => ev.id === editingEventKey.id && (ev.catalogStyle || 'both') === editingEventKey.catalogStyle
+      )
+    : null;
   const focusBadgeText = (style) =>
-    style === 'south_asian' ? 'Indian' : style === 'western' ? 'Western' : 'Both';
+    style === 'south_asian' ? 'INDIAN' : style === 'western' ? 'WESTERN' : 'BOTH';
 
   const eventsCardHtml =
     cleanType === 'music'
@@ -1940,8 +1960,12 @@ function renderTaxonomiesTab(tax) {
               : filteredEvents
                   .map((ev, visIdx) => {
                     const evStyle = ev.catalogStyle || 'both';
+                    const isEditingThis =
+                      editingEventKey &&
+                      editingEventKey.id === ev.id &&
+                      editingEventKey.catalogStyle === evStyle;
                     return `
-            <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:var(--surface-subtle);border:1px solid ${editingEventId === ev.id ? 'var(--ink)' : 'var(--line-soft)'};">
+            <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" data-dnd-event-style="${escapeHtml(evStyle)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:var(--surface-subtle);border:1px solid ${isEditingThis ? 'var(--ink)' : 'var(--line-soft)'};">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
                 <span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
                 <img src="${escapeHtml(ev.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" alt="" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;" />
@@ -1954,8 +1978,8 @@ function renderTaxonomiesTab(tax) {
                 </div>
               </div>
               <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
-                <button type="button" class="btn-pill-outline btn-sm edit-event-btn" data-event-id="${escapeHtml(ev.id)}">${icons.edit} Edit</button>
-                <button type="button" class="btn-pill-outline btn-sm remove-event-btn" data-event-id="${escapeHtml(ev.id)}" style="color:var(--danger);">✕</button>
+                <button type="button" class="btn-pill-outline btn-sm edit-event-btn" data-event-id="${escapeHtml(ev.id)}" data-event-style="${escapeHtml(evStyle)}">${icons.edit} Edit</button>
+                <button type="button" class="btn-pill-outline btn-sm remove-event-btn" data-event-id="${escapeHtml(ev.id)}" data-event-style="${escapeHtml(evStyle)}" style="color:var(--danger);">✕</button>
               </div>
             </div>
           `;
@@ -1965,9 +1989,10 @@ function renderTaxonomiesTab(tax) {
         </div>
         <form id="add-event-form" style="border-top:1px solid var(--line-soft);padding-top:12px;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <span style="font-size:12.5px;font-weight:700;">${editEv ? `Edit Event: ${escapeHtml(editEv.id)}` : 'Add Wedding Event Card'}</span>
+            <span style="font-size:12.5px;font-weight:700;">${editEv ? `Edit Event: ${escapeHtml(editEv.id)} (${escapeHtml(focusBadgeText(editEv.catalogStyle || 'both'))})` : 'Add Wedding Event Card'}</span>
             ${editEv ? `<button type="button" class="btn-pill-outline btn-sm" id="cancel-edit-event">Cancel Edit</button>` : ''}
           </div>
+          ${eventFormError ? `<div class="alert-banner alert-banner--danger" id="event-form-error" style="margin-bottom:10px;padding:8px 12px;font-size:12.5px;">${escapeHtml(eventFormError)}</div>` : ''}
           <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
             <input class="field-input" id="new-ev-name" value="${escapeHtml(editEv?.id || '')}" placeholder="Event name (e.g. Roka)" style="flex:1;min-width:140px;" required />
             <input class="field-input" id="new-ev-sub" value="${escapeHtml(editEv?.subtitle || '')}" placeholder="Short subtitle" style="flex:1.2;min-width:150px;" />
@@ -2018,7 +2043,7 @@ function renderTaxonomiesTab(tax) {
           .map((sec, secIdx) => {
             const composite = `${sec.contentType}:${sec.key}`;
             const isRenaming = editingSectionKey === composite;
-            const items = sec.key === 'event' && sec.contentType === 'music' ? allEvents.map((e) => e.id) : sec.options || [];
+            const items = sec.key === 'event' && sec.contentType === 'music' ? getUniqueEventOptions(tax) : sec.options || [];
             const isFirst = secIdx === 0;
             const isLast = secIdx === sections.length - 1;
             return `
@@ -3450,14 +3475,19 @@ export function bindAdminEvents() {
 
   document.querySelectorAll('.edit-event-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      editingEventId = btn.dataset.eventId || null;
+      editingEventKey = {
+        id: btn.dataset.eventId || '',
+        catalogStyle: btn.dataset.eventStyle || 'both'
+      };
+      eventFormError = '';
       eventDraftThumb = '';
       store.notify();
     });
   });
 
   document.getElementById('cancel-edit-event')?.addEventListener('click', () => {
-    editingEventId = null;
+    editingEventKey = null;
+    eventFormError = '';
     eventDraftThumb = '';
     store.notify();
   });
@@ -3483,20 +3513,24 @@ export function bindAdminEvents() {
 
   document.getElementById('add-event-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    eventFormError = '';
     const name = document.getElementById('new-ev-name').value;
     const subtitle = document.getElementById('new-ev-sub').value;
     const catalogStyle = document.getElementById('new-ev-focus')?.value || 'both';
     const thumbnail = document.getElementById('new-ev-thumb').value.trim();
 
-    if (editingEventId) {
-      const res = await store.updateEventCard(editingEventId, {
+    if (editingEventKey) {
+      const res = await store.updateEventCard(editingEventKey, {
         id: name,
         subtitle,
         thumbnail,
         catalogStyle
       });
-      if (!res?.error) {
-        editingEventId = null;
+      if (res?.error) {
+        eventFormError = res.error;
+        store.notify();
+      } else {
+        editingEventKey = null;
         eventDraftThumb = '';
       }
       return;
@@ -3508,7 +3542,10 @@ export function bindAdminEvents() {
       thumbnail,
       catalogStyle
     });
-    if (!res?.error) {
+    if (res?.error) {
+      eventFormError = res.error;
+      store.notify();
+    } else {
       eventDraftThumb = '';
       e.target.reset();
     }
@@ -3516,26 +3553,36 @@ export function bindAdminEvents() {
 
   document.querySelectorAll('.remove-event-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (editingEventId === btn.dataset.eventId) {
-        editingEventId = null;
+      const targetId = btn.dataset.eventId || '';
+      const targetStyle = btn.dataset.eventStyle || 'both';
+      if (
+        editingEventKey &&
+        editingEventKey.id === targetId &&
+        editingEventKey.catalogStyle === targetStyle
+      ) {
+        editingEventKey = null;
+        eventFormError = '';
         eventDraftThumb = '';
       }
-      store.removeEventCard(btn.dataset.eventId);
+      store.removeEventCard({ id: targetId, catalogStyle: targetStyle });
     });
   });
 
-  let draggedEventId = '';
+  let draggedEventRef = null;
   document.querySelectorAll('.dnd-event-row').forEach((row) => {
     row.addEventListener('dragstart', (e) => {
-      draggedEventId = row.dataset.dndEventId || '';
+      draggedEventRef = {
+        id: row.dataset.dndEventId || '',
+        catalogStyle: row.dataset.dndEventStyle || 'both'
+      };
       row.classList.add('is-dragging');
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', draggedEventId);
+        e.dataTransfer.setData('text/plain', JSON.stringify(draggedEventRef));
       }
     });
     row.addEventListener('dragover', (e) => {
-      if (!draggedEventId) return;
+      if (!draggedEventRef?.id) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
       row.classList.add('is-drag-over');
@@ -3544,15 +3591,29 @@ export function bindAdminEvents() {
     row.addEventListener('drop', (e) => {
       e.preventDefault();
       row.classList.remove('is-drag-over');
-      const srcId = draggedEventId || e.dataTransfer?.getData('text/plain') || '';
-      const targetId = row.dataset.dndEventId || '';
-      draggedEventId = '';
-      if (srcId && targetId && srcId !== targetId) {
-        store.reorderEventCardById(srcId, targetId);
+      let srcRef = draggedEventRef;
+      if (!srcRef?.id) {
+        try {
+          srcRef = JSON.parse(e.dataTransfer?.getData('text/plain') || 'null');
+        } catch {
+          srcRef = null;
+        }
+      }
+      const targetRef = {
+        id: row.dataset.dndEventId || '',
+        catalogStyle: row.dataset.dndEventStyle || 'both'
+      };
+      draggedEventRef = null;
+      if (
+        srcRef?.id &&
+        targetRef.id &&
+        (srcRef.id !== targetRef.id || srcRef.catalogStyle !== targetRef.catalogStyle)
+      ) {
+        store.reorderEventCardById(srcRef, targetRef);
       }
     });
     row.addEventListener('dragend', () => {
-      draggedEventId = '';
+      draggedEventRef = null;
       document.querySelectorAll('.dnd-event-row').forEach((r) => r.classList.remove('is-dragging', 'is-drag-over'));
     });
   });
