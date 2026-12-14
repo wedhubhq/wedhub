@@ -38,6 +38,7 @@ import {
   dbToUsage,
   deleteBetaCouponRpc,
   deleteFilterSectionDb,
+  ensureFreshSession,
   fetchBetaCouponStatsRpc,
   fetchCouplePortalCatalogRpc,
   fetchGlobalConfig,
@@ -45,6 +46,7 @@ import {
   fetchUserBundle,
   genUuid,
   getTrackHistoryRpc,
+  isAuthExpiredError,
   isUuid,
   mutatePublicCoupleRpc,
   normalizeFilterSections,
@@ -227,6 +229,9 @@ function defaultState() {
     exploreFiltersOpen: false,
     exploreContentType: 'music',
     adminTab: 'tracks', // tracks | prebuilt | taxonomies | team
+    sessionExpiredError: '',
+    curatorConsoleLoading: false,
+    curatorConsoleError: '',
     searchQuery: '',
     coupleSearchQuery: '',
     filters: emptyFilters(),
@@ -292,6 +297,7 @@ class WedHubStore {
     this._authBound = false;
     this._hydratingPromise = null;
     this._hasStartedPlayback = false;
+    this._curatorSyncGeneration = 0;
     this._realtimeChannel = null;
     this._publicSyncChannel = null;
     this._publicSyncSlug = '';
@@ -362,21 +368,54 @@ class WedHubStore {
     }
   }
 
-  persist(fn, onError = null) {
-    if (!this.userId) return;
-    Promise.resolve()
-      .then(() => fn(supabase))
-      .then((res) => {
-        if (res?.error) {
-          console.warn('[WedHub Supabase sync]', res.error.message);
-          this.toast(res.error.message || 'Could not save change.');
+  clearSessionExpiredError() {
+    if (!this.state.sessionExpiredError && !this.state.curatorConsoleError) return;
+    this.state.sessionExpiredError = '';
+    this.state.curatorConsoleError = '';
+    this.notify();
+  }
+
+  markSessionExpired(message = 'Session expired — please sign in again.') {
+    this.state.curatorConsoleLoading = false;
+    this.state.sessionExpiredError = message;
+    this.notify();
+  }
+
+  async persist(fn, onError = null) {
+    if (!this.userId) return { error: 'Not signed in.' };
+    try {
+      let res = await fn(supabase);
+      if (res?.error && isAuthExpiredError(res.error)) {
+        const refreshed = await ensureFreshSession({ forceRefresh: true });
+        if (refreshed.ok) {
+          this.session = refreshed.session;
+          res = await fn(supabase);
+        } else {
+          const msg = 'Session expired — please sign in again.';
+          this.markSessionExpired(msg);
+          this.toast(msg);
           if (typeof onError === 'function') onError(res.error);
+          return { error: msg, authExpired: true };
         }
-      })
-      .catch((err) => {
-        console.warn('[WedHub Supabase sync]', err);
-        if (typeof onError === 'function') onError(err);
-      });
+      }
+      if (res?.error) {
+        console.warn('[WedHub Supabase sync]', res.error.message);
+        if (isAuthExpiredError(res.error)) {
+          this.markSessionExpired('Session expired — please sign in again.');
+        }
+        this.toast(res.error.message || 'Could not save change.');
+        if (typeof onError === 'function') onError(res.error);
+        return { error: res.error.message || 'Could not save change.' };
+      }
+      return res || { ok: true };
+    } catch (err) {
+      console.warn('[WedHub Supabase sync]', err);
+      if (isAuthExpiredError(err)) {
+        this.markSessionExpired('Session expired — please sign in again.');
+      }
+      if (typeof onError === 'function') onError(err);
+      return { error: err?.message || 'Could not save change.' };
+    }
   }
 
   cleanupRealtimeSubscriptions({ keepPublicPortal = false } = {}) {
@@ -448,13 +487,18 @@ class WedHubStore {
     try {
       const tasks = [];
       let changed = false;
+      let authErrFound = false;
+      const trackAuthErr = (err) => {
+        if (isAuthExpiredError(err)) authErrFound = true;
+      };
       if (flags.tracks) {
         tasks.push(
           supabase
             .from('tracks')
             .select('*')
             .order('created_at', { ascending: false })
-            .then(({ data }) => {
+            .then(({ data, error }) => {
+              if (error) trackAuthErr(error);
               if (Array.isArray(data)) {
                 this.state.tracks = data.map(dbToTrack);
                 changed = true;
@@ -468,7 +512,8 @@ class WedHubStore {
             .from('prebuilt_playlists')
             .select('*')
             .order('created_at', { ascending: false })
-            .then(({ data }) => {
+            .then(({ data, error }) => {
+              if (error) trackAuthErr(error);
               if (Array.isArray(data)) {
                 this.state.prebuiltPlaylists = data.map((r, i) => dbToPrebuilt(r, i));
                 changed = true;
@@ -498,6 +543,9 @@ class WedHubStore {
             supabase.from('couples').select('*').eq('workspace_id', this.workspaceId).order('created_at', { ascending: true }),
             supabase.from('usage_history').select('*').eq('workspace_id', this.workspaceId).order('created_at', { ascending: false })
           ]).then(([clientsRes, couplesRes, usageRes]) => {
+            if (clientsRes?.error) trackAuthErr(clientsRes.error);
+            if (couplesRes?.error) trackAuthErr(couplesRes.error);
+            if (usageRes?.error) trackAuthErr(usageRes.error);
             if (Array.isArray(clientsRes?.data)) {
               this.state.clients = dbToClientsList(
                 clientsRes.data,
@@ -515,7 +563,8 @@ class WedHubStore {
       }
       if (flags.portals && this.workspaceId) {
         tasks.push(
-          supabase.rpc('get_workspace_couple_portals').then(({ data }) => {
+          supabase.rpc('get_workspace_couple_portals').then(({ data, error }) => {
+            if (error) trackAuthErr(error);
             if (Array.isArray(data)) {
               this.state.couplePortals = data.map((p) => dbToPortal(p, this.state.clients));
               changed = true;
@@ -524,11 +573,26 @@ class WedHubStore {
         );
       }
       await Promise.all(tasks);
+      if (authErrFound) {
+        const refreshed = await ensureFreshSession({ forceRefresh: true });
+        if (refreshed.ok) {
+          this.session = refreshed.session;
+          if (this.state.sessionExpiredError) {
+            this.state.sessionExpiredError = '';
+            changed = true;
+          }
+        } else {
+          this.markSessionExpired('Session expired — please sign in again.');
+          return;
+        }
+      }
       if (changed) {
         this.notify({ backgroundSync: this.state.currentRoute === 'admin' });
       }
-    } catch {
-      // Ignore transient realtime sync errors
+    } catch (err) {
+      if (isAuthExpiredError(err)) {
+        this.markSessionExpired('Session expired — please sign in again.');
+      }
     }
   }
 
@@ -646,9 +710,16 @@ class WedHubStore {
         if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.user?.id) {
           if (this.userId && session.user.id === this.userId) {
             this.session = session;
+            if (this.state.sessionExpiredError || this.state.curatorConsoleError) {
+              this.state.sessionExpiredError = '';
+              this.state.curatorConsoleError = '';
+              this.notify();
+            }
             return;
           }
           if (session.user.id !== this.userId) {
+            this.state.sessionExpiredError = '';
+            this.state.curatorConsoleError = '';
             await this.hydrateFromSupabase(session);
           }
         } else if (event === 'SIGNED_OUT') {
@@ -961,6 +1032,9 @@ class WedHubStore {
         unlockedCoupleSlugs: [],
         couplePortalLoading: false,
         couplePortalNotFoundSlug: '',
+        sessionExpiredError: '',
+        curatorConsoleLoading: false,
+        curatorConsoleError: '',
         tracks: parsed.isAuthenticated && Array.isArray(parsed.tracks) ? parsed.tracks : [],
         siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
         taxonomies: mergedTax,
@@ -986,6 +1060,9 @@ class WedHubStore {
         unlockedCoupleSlugs: [],
         couplePortalLoading: false,
         couplePortalNotFoundSlug: '',
+        sessionExpiredError: '',
+        curatorConsoleLoading: false,
+        curatorConsoleError: '',
         nowPlayingPreviewTrack: null,
         ...(isPreviewActive
           ? {
@@ -1115,11 +1192,114 @@ class WedHubStore {
       window.history.replaceState({}, '', '/');
     }
     this.notify();
+    if (route === 'admin') {
+      this.refreshCuratorConsoleData({ silent: true, tab: this.state.adminTab });
+    }
   }
 
   setAdminTab(tab) {
     this.state.adminTab = tab;
+    this.state.curatorConsoleError = '';
+    this._curatorSyncGeneration += 1;
     this.notify();
+    this.refreshCuratorConsoleData({ silent: true, tab });
+  }
+
+  async refreshCuratorConsoleData({ silent = true, tab = this.state.adminTab } = {}) {
+    if (!isSupabaseConfigured || !this.userId || !this.isCurator()) return { ok: true };
+    const gen = ++this._curatorSyncGeneration;
+    this.state.curatorConsoleError = '';
+    if (!silent) {
+      this.state.curatorConsoleLoading = true;
+      this.notify({ backgroundSync: this.state.currentRoute === 'admin' });
+    }
+    try {
+      const sessionCheck = await ensureFreshSession();
+      if (gen !== this._curatorSyncGeneration) return { cancelled: true };
+      if (!sessionCheck.ok) {
+        this.state.sessionExpiredError = 'Session expired — please sign in again.';
+        return { error: this.state.sessionExpiredError, authExpired: true };
+      }
+      this.session = sessionCheck.session;
+
+      const runQueries = async () =>
+        Promise.all([
+          fetchGlobalConfig(),
+          supabase.from('tracks').select('*').order('created_at', { ascending: false }),
+          supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false }),
+          supabase.from('curator_team').select('*').order('created_at', { ascending: true })
+        ]);
+
+      let [cfg, tracksRes, preRes, teamRes] = await runQueries();
+      if (gen !== this._curatorSyncGeneration) return { cancelled: true };
+
+      const anyAuthErr = [tracksRes?.error, preRes?.error, teamRes?.error].find(isAuthExpiredError);
+      if (anyAuthErr) {
+        const retried = await ensureFreshSession({ forceRefresh: true });
+        if (gen !== this._curatorSyncGeneration) return { cancelled: true };
+        if (!retried.ok) {
+          this.state.sessionExpiredError = 'Session expired — please sign in again.';
+          return { error: this.state.sessionExpiredError, authExpired: true };
+        }
+        this.session = retried.session;
+        [cfg, tracksRes, preRes, teamRes] = await runQueries();
+        if (gen !== this._curatorSyncGeneration) return { cancelled: true };
+      }
+
+      const hardErr = [tracksRes?.error, preRes?.error, teamRes?.error].find(Boolean);
+      if (hardErr) {
+        if (isAuthExpiredError(hardErr)) {
+          this.state.sessionExpiredError = 'Session expired — please sign in again.';
+          return { error: this.state.sessionExpiredError, authExpired: true };
+        }
+        if (!silent) {
+          this.state.curatorConsoleError = hardErr.message || 'Could not refresh Curator Console data.';
+        }
+        return { error: hardErr.message || 'Refresh failed.' };
+      }
+
+      if (cfg) {
+        this.globalSiteConfig = cfg.siteConfig;
+        this.globalTaxonomies = cfg.taxonomies;
+        this.globalFilterSections = cfg.filterSections;
+        this.state.siteConfig = cfg.siteConfig;
+        this.state.taxonomies = cfg.taxonomies;
+        this.state.filterSections = cfg.filterSections;
+      }
+      if (Array.isArray(tracksRes?.data)) {
+        this.state.tracks = tracksRes.data.map(dbToTrack);
+      }
+      if (Array.isArray(preRes?.data)) {
+        this.state.prebuiltPlaylists = preRes.data.map((r, i) => dbToPrebuilt(r, i));
+      }
+      if (Array.isArray(teamRes?.data)) {
+        this.state.curatorTeam = teamRes.data.map((m) => ({
+          id: m.id,
+          name: m.name,
+          email: m.email,
+          role: m.role,
+          status: m.status || 'Active'
+        }));
+      }
+      this.state.sessionExpiredError = '';
+      this.state.curatorConsoleError = '';
+      return { ok: true, tab };
+    } catch (err) {
+      if (gen !== this._curatorSyncGeneration) return { cancelled: true };
+      if (isAuthExpiredError(err)) {
+        this.state.sessionExpiredError = 'Session expired — please sign in again.';
+        return { error: this.state.sessionExpiredError, authExpired: true };
+      }
+      if (!silent) {
+        this.state.curatorConsoleError = err?.message || 'Network timeout while refreshing Curator Console.';
+      }
+      return { error: err?.message || 'Refresh failed.' };
+    } finally {
+      if (gen === this._curatorSyncGeneration) {
+        this.state.curatorConsoleLoading = false;
+        this.notify({ backgroundSync: this.state.currentRoute === 'admin' });
+      }
+    }
   }
 
   toggleSidebar() {
@@ -3086,13 +3266,16 @@ class WedHubStore {
     }
 
     let uid = this.userId;
-    if (isSupabaseConfigured && !uid) {
-      try {
-        const { data } = await supabase.auth.getSession();
-        uid = data?.session?.user?.id || null;
-      } catch {
-        uid = null;
+    if (isSupabaseConfigured) {
+      const sessionCheck = await ensureFreshSession();
+      if (!sessionCheck.ok) {
+        const msg = 'Session expired — please sign in again.';
+        this.markSessionExpired(msg);
+        this.toast(msg);
+        return { error: msg, authExpired: true };
       }
+      this.session = sessionCheck.session;
+      uid = uid || sessionCheck.session?.user?.id || null;
       if (!uid) {
         return { error: 'Your login session is still loading or expired. Please refresh and try again.' };
       }
@@ -3157,10 +3340,24 @@ class WedHubStore {
     this.notify();
 
     if (isSupabaseConfigured) {
-      const { error } = await supabase.from('tracks').insert(trackToDb(track, uid));
+      const dbRow = trackToDb(track, uid);
+      let { error } = await supabase.from('tracks').insert(dbRow);
+      if (error && isAuthExpiredError(error)) {
+        const retried = await ensureFreshSession({ forceRefresh: true });
+        if (retried.ok) {
+          this.session = retried.session;
+          ({ error } = await supabase.from('tracks').insert(dbRow));
+        }
+      }
       if (error) {
         console.warn('[WedHub curateNewTrack]', error);
         this.state.tracks = prevTracks;
+        if (isAuthExpiredError(error)) {
+          const msg = 'Session expired — please sign in again.';
+          this.markSessionExpired(msg);
+          this.toast(msg);
+          return { error: msg, authExpired: true };
+        }
         this.notify();
         const errMsg = error.message || 'Could not save track to database.';
         this.toast(errMsg);
@@ -3205,10 +3402,33 @@ class WedHubStore {
     });
     this.notify({ playerChanged: this.state.nowPlayingTrackId === trackId });
     if (updatedTrack && isSupabaseConfigured && this.userId) {
-      const { error } = await supabase.from('tracks').update(trackToDb(updatedTrack)).eq('id', trackId);
+      const sessionCheck = await ensureFreshSession();
+      if (!sessionCheck.ok) {
+        this.state.tracks = prevTracks;
+        const msg = 'Session expired — please sign in again.';
+        this.markSessionExpired(msg);
+        this.toast(msg);
+        return { error: msg, authExpired: true };
+      }
+      this.session = sessionCheck.session;
+      const dbPatch = trackToDb(updatedTrack);
+      let { error } = await supabase.from('tracks').update(dbPatch).eq('id', trackId);
+      if (error && isAuthExpiredError(error)) {
+        const retried = await ensureFreshSession({ forceRefresh: true });
+        if (retried.ok) {
+          this.session = retried.session;
+          ({ error } = await supabase.from('tracks').update(dbPatch).eq('id', trackId));
+        }
+      }
       if (error) {
         console.warn('[WedHub updateTrack]', error);
         this.state.tracks = prevTracks;
+        if (isAuthExpiredError(error)) {
+          const msg = 'Session expired — please sign in again.';
+          this.markSessionExpired(msg);
+          this.toast(msg);
+          return { error: msg, authExpired: true };
+        }
         this.notify({ playerChanged: this.state.nowPlayingTrackId === trackId });
         const errMsg = error.message || 'Could not update track in database.';
         this.toast(errMsg);

@@ -877,20 +877,79 @@ export async function checkStaffLoginRouteRpc(email) {
   return data || { is_staff: false };
 }
 
+export function isAuthExpiredError(err) {
+  if (!err) return false;
+  const status = Number(err.status || err.statusCode || 0);
+  if (status === 401 || status === 403) return true;
+  const code = String(err.code || '').toUpperCase();
+  if (code === 'PGRST301' || code === 'PGRST302' || code === 'PGRST303') return true;
+  const msg = String(err.message || err.error || err || '').toLowerCase();
+  return (
+    msg.includes('jwt expired') ||
+    msg.includes('invalid jwt') ||
+    msg.includes('token is expired') ||
+    msg.includes('session_not_found') ||
+    msg.includes('refresh_token_not_found') ||
+    msg.includes('auth session missing') ||
+    msg.includes('not authenticated') ||
+    msg.includes('session expired')
+  );
+}
+
+export async function ensureFreshSession({ forceRefresh = false } = {}) {
+  if (!isSupabaseConfigured) return { ok: false, session: null };
+  try {
+    if (!forceRefresh) {
+      const { data, error } = await supabase.auth.getSession();
+      const session = data?.session || null;
+      if (!error && session?.access_token) {
+        const expiresAtMs = Number(session.expires_at || 0) * 1000;
+        if (!expiresAtMs || expiresAtMs - Date.now() > 60000) {
+          return { ok: true, session };
+        }
+      }
+    }
+    const { data: refreshed, error: refreshErr } = await supabase.auth.refreshSession();
+    if (!refreshErr && refreshed?.session?.access_token) {
+      return { ok: true, session: refreshed.session };
+    }
+    return { ok: false, session: null, error: refreshErr || null };
+  } catch (err) {
+    return { ok: false, session: null, error: err };
+  }
+}
+
 async function ensureFreshAdminSession() {
-  if (!isSupabaseConfigured) return false;
-  const { data } = await supabase.auth.getSession();
-  if (data?.session?.access_token) return true;
-  const { data: refreshed } = await supabase.auth.refreshSession();
-  return Boolean(refreshed?.session?.access_token);
+  const res = await ensureFreshSession();
+  return res.ok;
+}
+
+async function runAdminRpcWithSessionRetry(rpcName, args) {
+  const sessionCheck = await ensureFreshSession();
+  if (!sessionCheck.ok) {
+    return { error: 'Session expired — please sign in again.', authExpired: true };
+  }
+  let res = await supabase.rpc(rpcName, args);
+  if (res?.error && isAuthExpiredError(res.error)) {
+    const retried = await ensureFreshSession({ forceRefresh: true });
+    if (!retried.ok) {
+      return { error: 'Session expired — please sign in again.', authExpired: true };
+    }
+    res = await supabase.rpc(rpcName, args);
+  }
+  if (res?.error) {
+    if (isAuthExpiredError(res.error)) {
+      return { error: 'Session expired — please sign in again.', authExpired: true };
+    }
+    return { error: res.error.message || 'Request failed.' };
+  }
+  return { data: res?.data };
 }
 
 export async function fetchBetaCouponStatsRpc() {
-  const hasSession = await ensureFreshAdminSession();
-  if (!hasSession) return { error: 'Admin session expired. Please refresh and sign in again.' };
-  const { data, error } = await supabase.rpc('get_beta_coupon_stats');
-  if (error) return { error: error.message };
-  return data || { individualClaimed: 0, studioClaimed: 0, coupons: [] };
+  const res = await runAdminRpcWithSessionRetry('get_beta_coupon_stats');
+  if (res.error) return { error: res.error, authExpired: Boolean(res.authExpired) };
+  return res.data || { individualClaimed: 0, studioClaimed: 0, coupons: [] };
 }
 
 export async function upsertBetaCouponRpc({ code, planUnlocked, maxUses, label, active = true }) {
@@ -943,19 +1002,15 @@ export async function submitFeedbackRpc({ userId, comment, pageUrl }) {
 }
 
 export async function adminListUsersRpc() {
-  const hasSession = await ensureFreshAdminSession();
-  if (!hasSession) return { error: 'Admin session expired. Please refresh and sign in again.' };
-  const { data, error } = await supabase.rpc('admin_list_users');
-  if (error) return { error: error.message };
-  return { users: Array.isArray(data) ? data : [] };
+  const res = await runAdminRpcWithSessionRetry('admin_list_users');
+  if (res.error) return { error: res.error, authExpired: Boolean(res.authExpired) };
+  return { users: Array.isArray(res.data) ? res.data : [] };
 }
 
 export async function adminListFeedbackRpc() {
-  const hasSession = await ensureFreshAdminSession();
-  if (!hasSession) return { error: 'Admin session expired. Please refresh and sign in again.' };
-  const { data, error } = await supabase.rpc('admin_list_feedback');
-  if (error) return { error: error.message };
-  return { items: Array.isArray(data) ? data : [] };
+  const res = await runAdminRpcWithSessionRetry('admin_list_feedback');
+  if (res.error) return { error: res.error, authExpired: Boolean(res.authExpired) };
+  return { items: Array.isArray(res.data) ? res.data : [] };
 }
 
 export async function adminRevokeCouponRedemptionRpc(redemptionId) {

@@ -34,14 +34,20 @@ async function loadBetaStats(force = false) {
   if (betaStats.loaded && !force) return;
   betaStats.loading = true;
   betaStats.error = '';
-  const res = await store.fetchBetaCouponStats();
-  betaStats.loading = false;
-  betaStats.loaded = true;
-  if (res?.error) betaStats.error = res.error;
-  else {
-    betaStats.coupons = Array.isArray(res?.coupons) ? res.coupons : [];
+  try {
+    const res = await store.fetchBetaCouponStats();
+    if (res?.error) betaStats.error = res.error;
+    else {
+      betaStats.coupons = Array.isArray(res?.coupons) ? res.coupons : [];
+    }
+    betaStats.loaded = true;
+  } catch (err) {
+    betaStats.error = err?.message || 'Could not load beta coupon stats.';
+    betaStats.loaded = true;
+  } finally {
+    betaStats.loading = false;
+    if (store.state.currentRoute === 'site-settings') store.notify();
   }
-  if (store.state.currentRoute === 'site-settings') store.notify();
 }
 
 async function loadAdminUsers(force = false) {
@@ -50,12 +56,18 @@ async function loadAdminUsers(force = false) {
   if (adminUsersState.loaded && !force) return;
   adminUsersState.loading = true;
   adminUsersState.error = '';
-  const res = await store.fetchAdminUsers();
-  adminUsersState.loading = false;
-  adminUsersState.loaded = true;
-  if (res?.error) adminUsersState.error = res.error;
-  else adminUsersState.rows = Array.isArray(res?.users) ? res.users : [];
-  if (store.state.currentRoute === 'site-settings') store.notify();
+  try {
+    const res = await store.fetchAdminUsers();
+    if (res?.error) adminUsersState.error = res.error;
+    else adminUsersState.rows = Array.isArray(res?.users) ? res.users : [];
+    adminUsersState.loaded = true;
+  } catch (err) {
+    adminUsersState.error = err?.message || 'Could not load users.';
+    adminUsersState.loaded = true;
+  } finally {
+    adminUsersState.loading = false;
+    if (store.state.currentRoute === 'site-settings') store.notify();
+  }
 }
 
 async function loadAdminFeedback(force = false) {
@@ -64,12 +76,18 @@ async function loadAdminFeedback(force = false) {
   if (adminFeedbackState.loaded && !force) return;
   adminFeedbackState.loading = true;
   adminFeedbackState.error = '';
-  const res = await store.fetchAdminFeedback();
-  adminFeedbackState.loading = false;
-  adminFeedbackState.loaded = true;
-  if (res?.error) adminFeedbackState.error = res.error;
-  else adminFeedbackState.rows = Array.isArray(res?.items) ? res.items : [];
-  if (store.state.currentRoute === 'site-settings') store.notify();
+  try {
+    const res = await store.fetchAdminFeedback();
+    if (res?.error) adminFeedbackState.error = res.error;
+    else adminFeedbackState.rows = Array.isArray(res?.items) ? res.items : [];
+    adminFeedbackState.loaded = true;
+  } catch (err) {
+    adminFeedbackState.error = err?.message || 'Could not load feedback.';
+    adminFeedbackState.loaded = true;
+  } finally {
+    adminFeedbackState.loading = false;
+    if (store.state.currentRoute === 'site-settings') store.notify();
+  }
 }
 
 function renderGeneralTab() {

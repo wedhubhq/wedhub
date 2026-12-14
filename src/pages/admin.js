@@ -1,4 +1,4 @@
-import { openPrebuiltPlaylistModal } from '../components/modals.js';
+import { openPrebuiltPlaylistModal, openSignInModal } from '../components/modals.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
@@ -68,6 +68,7 @@ const refetchingBatchUids = new Set();
 let singleInvalidKeys = new Set();
 let singlePublishError = '';
 let bulkFillOpen = false;
+let adminTracksVisibleLimit = 100;
 
 function createEmptyBulkFillDraft() {
   return {
@@ -403,6 +404,12 @@ function validateTrackForPublish(payload, isSfx) {
 }
 
 function bindAdminTrackRowButtons() {
+  document.querySelectorAll('[data-action="play-admin-track"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.togglePlayPauseTrack(btn.dataset.trackId);
+    });
+  });
+
   document.querySelectorAll('.edit-track-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       flushCuratorDraftsNow();
@@ -426,6 +433,11 @@ function bindAdminTrackRowButtons() {
       }
       store.removeTrack(btn.dataset.trackId);
     });
+  });
+
+  document.getElementById('admin-load-more-tracks-btn')?.addEventListener('click', () => {
+    adminTracksVisibleLimit += 100;
+    refreshAdminTracksInPlace();
   });
 }
 
@@ -517,10 +529,32 @@ export function syncDraftPreviewButtons() {
     singleBtn.title = isSinglePlaying ? 'Pause preview' : 'Preview track in Now Playing';
     singleBtn.setAttribute('aria-pressed', isSinglePlaying ? 'true' : 'false');
   }
+
+  document.querySelectorAll('.admin-track-row[data-track-id]').forEach((row) => {
+    const isRow = row.dataset.trackId === nowPlayingTrackId;
+    const isActivelyPlaying = isRow && !nowPlayingPaused;
+    row.classList.toggle('is-playing', isRow);
+    const playBtn = row.querySelector('[data-action="play-admin-track"]');
+    if (playBtn) {
+      playBtn.classList.toggle('is-playing', isActivelyPlaying);
+      playBtn.innerHTML = `${isActivelyPlaying ? icons.pause : icons.play} <span>${isActivelyPlaying ? 'Pause' : 'Play'}</span>`;
+      playBtn.title = isActivelyPlaying ? 'Pause' : 'Play in Now Playing';
+      playBtn.setAttribute('aria-pressed', isActivelyPlaying ? 'true' : 'false');
+    }
+  });
 }
 
 export function renderAdminPage() {
-  const { tracks, prebuiltPlaylists, taxonomies, curatorTeam, adminTab } = store.state;
+  const {
+    tracks,
+    prebuiltPlaylists,
+    taxonomies,
+    curatorTeam,
+    adminTab,
+    sessionExpiredError,
+    curatorConsoleError,
+    curatorConsoleLoading
+  } = store.state;
   if (!store.isCurator()) {
     return `
       <div class="card-surface" style="text-align:center;padding:38px;">
@@ -547,11 +581,15 @@ export function renderAdminPage() {
   tabs.push({ id: 'team', label: `Team (${curatorTeam.length})` });
 
   const activeTab = tabs.some((t) => t.id === adminTab) ? adminTab : 'tracks';
+  const bannerMsg = sessionExpiredError || curatorConsoleError || '';
 
   return `
     <div>
       <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;">
-        <h2 class="section-title" style="font-size:18px;">Curator Console</h2>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h2 class="section-title" style="font-size:18px;">Curator Console</h2>
+          ${curatorConsoleLoading ? '<span class="mini-tag" style="opacity:0.8;">Syncing...</span>' : ''}
+        </div>
         <div class="segmented-tabs">
           ${tabs
             .map(
@@ -560,6 +598,22 @@ export function renderAdminPage() {
             .join('')}
         </div>
       </div>
+
+      ${
+        bannerMsg
+          ? `<div class="admin-session-banner" role="alert" style="margin-bottom:14px;padding:10px 14px;border-radius:12px;border:1px solid rgba(220,38,38,0.35);background:rgba(220,38,38,0.08);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <span style="font-size:12.5px;font-weight:600;">${escapeHtml(bannerMsg)}</span>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="btn-pill-outline btn-sm" id="admin-banner-retry-btn">Retry Sync</button>
+                ${
+                  sessionExpiredError
+                    ? '<button type="button" class="btn-pill-dark btn-sm" id="admin-banner-signin-btn">Sign In Again</button>'
+                    : ''
+                }
+              </div>
+            </div>`
+          : ''
+      }
 
       ${
         activeTab === 'tracks'
@@ -1186,18 +1240,6 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : firstGenreTag ? `<span class="mini-tag">${escapeHtml(firstGenreTag)}</span>` : ''}
                     <span class="mini-tag album-preview-status" style="display:${isPreviewActive ? 'inline-flex' : 'none'};">${isPreviewPlaying ? 'Playing' : 'Paused'}</span>
                   </div>
-                  <div class="album-card-header-actions">
-                    <button type="button" class="btn-pill-outline btn-sm album-card-remove-btn" data-action="remove-batch-track" data-idx="${idx}" title="Remove track from list">
-                      × Remove
-                    </button>
-                    ${
-                      isCsv
-                        ? `<button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
-                      ${isPublishingThis ? 'Publishing...' : 'Publish'}
-                    </button>`
-                        : ''
-                    }
-                  </div>
                 </div>
                 ${
                   cardError
@@ -1282,16 +1324,14 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                   </div>
                 </div>`
                 }
-                ${
-                  !isCsv
-                    ? `
                 <div class="album-card-footer">
+                  <button type="button" class="btn-pill-outline btn-sm album-card-remove-btn" data-action="remove-batch-track" data-idx="${idx}" title="Remove track from list">
+                    × Remove
+                  </button>
                   <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
                     ${isPublishingThis ? 'Publishing...' : 'Publish'}
                   </button>
-                </div>`
-                    : ''
-                }
+                </div>
               </div>
             `;
           })
@@ -1335,7 +1375,7 @@ function renderAdminTrackRowsHtml(tracks) {
   if (filtered.length === 0) {
     return `<div style="font-size:13px;color:var(--ink-soft);padding:10px 0;">No tracks match "${escapeHtml(adminTrackQuery)}".</div>`;
   }
-  const visible = filtered.slice(0, 100);
+  const visible = filtered.slice(0, adminTracksVisibleLimit);
   return `
     <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
       ${visible
@@ -1345,8 +1385,10 @@ function renderAdminTrackRowsHtml(tracks) {
             const subParts = isSfxRow
               ? [t.artist, t.sfxCategory || 'SFX'].filter(Boolean)
               : [t.artist, (t.events || []).join(', '), t.genre || ''].filter(Boolean);
+            const isRowTrack = store.state.nowPlayingTrackId === t.id;
+            const isRowPlaying = isRowTrack && !store.state.nowPlayingPaused;
             return `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
+        <div class="admin-track-row ${isRowTrack ? 'is-playing' : ''}" data-track-id="${t.id}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
           <div style="min-width:0;">
             <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span>${escapeHtml(t.title)}</span>
@@ -1356,7 +1398,10 @@ function renderAdminTrackRowsHtml(tracks) {
             </div>
             <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(subParts.join(' · '))}</div>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;">
+          <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn-pill-outline btn-sm admin-track-play-btn ${isRowPlaying ? 'is-playing' : ''}" data-action="play-admin-track" data-track-id="${t.id}" aria-pressed="${isRowPlaying ? 'true' : 'false'}" title="${isRowPlaying ? 'Pause' : 'Play in Now Playing'}">
+              ${isRowPlaying ? icons.pause : icons.play} <span>${isRowPlaying ? 'Pause' : 'Play'}</span>
+            </button>
             <button type="button" class="btn-pill-outline btn-sm edit-track-btn" data-track-id="${t.id}">${icons.edit} Edit</button>
             <button type="button" class="btn-pill-outline btn-sm remove-track-btn" data-track-id="${t.id}" style="color:var(--danger);">Remove</button>
           </div>
@@ -1367,7 +1412,10 @@ function renderAdminTrackRowsHtml(tracks) {
         .join('')}
       ${
         filtered.length > visible.length
-          ? `<div style="font-size:12px;color:var(--ink-soft);text-align:center;padding:6px 0;">Showing top ${visible.length} of ${filtered.length} matching tracks — narrow your search to find specific songs faster.</div>`
+          ? `<div style="display:flex;justify-content:center;align-items:center;gap:10px;padding:8px 0;flex-wrap:wrap;">
+              <span style="font-size:12px;color:var(--ink-soft);">Showing ${visible.length} of ${filtered.length} tracks</span>
+              <button type="button" class="btn-pill-outline btn-sm" id="admin-load-more-tracks-btn">Show More (${Math.min(100, filtered.length - visible.length)})</button>
+            </div>`
           : ''
       }
     </div>
@@ -2169,16 +2217,6 @@ function renderTaxonomiesTab(tax) {
                   <input class="field-input" name="val" placeholder="Add option to ${escapeHtml(sec.label.toLowerCase())}..." style="padding:7px 11px;font-size:12.5px;" required />
                   <button type="submit" class="btn-pill-dark btn-sm">Add</button>
                 </form>
-                ${
-                  !isCsv
-                    ? `
-                <div class="album-card-footer">
-                  <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
-                    ${isPublishingThis ? 'Publishing...' : 'Publish'}
-                  </button>
-                </div>`
-                    : ''
-                }
               </div>
             `;
           })
@@ -2573,9 +2611,25 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
     store.togglePreviewTrack(previewTrack);
   });
 
-  document.getElementById('fetch-link-btn')?.addEventListener('click', async () => {
+  document.getElementById('fetch-link-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (btn?.disabled) return;
     const url = document.getElementById('fetch-link-input')?.value.trim();
-    await fetchAndApplySingleTrackMeta(url);
+    const prevText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Fetching...';
+    }
+    try {
+      await fetchAndApplySingleTrackMeta(url);
+    } catch (err) {
+      store.toast(err?.message || 'Could not fetch track details.');
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    }
   });
 
   document.getElementById('curate-track-form')?.addEventListener('submit', async (e) => {
@@ -2853,6 +2907,14 @@ export function bindQuickAddEvents({ url = '', title = '' } = {}) {
 }
 
 export function bindAdminEvents() {
+  document.getElementById('admin-banner-retry-btn')?.addEventListener('click', () => {
+    store.refreshCuratorConsoleData({ silent: false });
+  });
+
+  document.getElementById('admin-banner-signin-btn')?.addEventListener('click', () => {
+    openSignInModal({ initialError: store.state.sessionExpiredError || '' });
+  });
+
   document.querySelectorAll('[data-admin-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       flushCuratorDraftsNow();
@@ -3416,24 +3478,40 @@ export function bindAdminEvents() {
     reader.readAsText(file);
   });
 
-  document.getElementById('fetch-batch-btn')?.addEventListener('click', async () => {
+  document.getElementById('fetch-batch-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (btn?.disabled) return;
     const raw = document.getElementById('batch-input')?.value.trim() || '';
     batchInputText = raw;
     if (!raw) {
       store.toast('Paste an album URL or song links first.');
       return;
     }
-    store.toast('Fetching tracks...');
-    const res = await fetchBatchFromInput(raw);
-    batchTitle = res.collectionTitle;
-    batchItems = ensureBatchUids(res.items);
-    if (batchItems.length === 0) {
-      store.toast(res.error || 'Could not extract tracks from that URL automatically. Try pasting individual links (one per line) or uploading a CSV.');
-    } else {
-      store.toast(`Loaded ${batchItems.length} track(s) for review.`);
+    const prevText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Fetching...';
     }
-    writeStoredAdminDrafts();
-    store.notify();
+    store.toast('Fetching tracks...');
+    try {
+      const res = await fetchBatchFromInput(raw);
+      batchTitle = res.collectionTitle;
+      batchItems = ensureBatchUids(res.items);
+      if (batchItems.length === 0) {
+        store.toast(res.error || 'Could not extract tracks from that URL automatically. Try pasting individual links (one per line) or uploading a CSV.');
+      } else {
+        store.toast(`Loaded ${batchItems.length} track(s) for review.`);
+      }
+      writeStoredAdminDrafts();
+      store.notify();
+    } catch (err) {
+      store.toast(err?.message || 'Could not fetch batch links.');
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
+    }
   });
 
   document.getElementById('clear-batch-btn')?.addEventListener('click', () => {
@@ -3456,64 +3534,87 @@ export function bindAdminEvents() {
     store.notify();
   });
 
-  document.getElementById('fetch-all-batch-btn')?.addEventListener('click', async () => {
+  document.getElementById('fetch-all-batch-btn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (btn?.disabled) return;
     syncBatchRowsFromDom();
-    const targetList = importMode === 'csv' ? csvItems : batchItems;
+    const activeMode = importMode;
+    const targetList = activeMode === 'csv' ? csvItems : batchItems;
     const fetchable = targetList.filter((item) => item.url);
     if (fetchable.length === 0) {
       store.toast('Add at least one track URL in the table first.');
       return;
     }
+    const prevText = btn ? btn.textContent : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Fetching...';
+    }
     store.toast(`Fetching metadata for ${fetchable.length} track(s)...`);
     let fetched = 0;
-    const prefetchedYt = await fetchYouTubeBatchMetadata(fetchable.map((item) => item.url));
+    try {
+      const prefetchedYt = await fetchYouTubeBatchMetadata(fetchable.map((item) => item.url));
 
-    for (let i = 0; i < targetList.length; i++) {
-      const item = targetList[i];
-      if (!item.url) continue;
-      const meta = await fetchTrackMetadata(item.url, prefetchedYt);
-      if (meta.title || meta.artist || meta.duration || meta.era || meta.hiddenTags?.length) fetched++;
+      for (let i = 0; i < targetList.length; i++) {
+        if (importMode !== activeMode) break;
+        const item = targetList[i];
+        if (!item.url) continue;
+        let meta = {};
+        try {
+          meta = await fetchTrackMetadata(item.url, prefetchedYt);
+        } catch {
+          meta = {};
+        }
+        if (meta.title || meta.artist || meta.duration || meta.era || meta.hiddenTags?.length) fetched++;
 
-      const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
-      const existingMatchesPrevAuto =
-        Array.isArray(item.hiddenTags) &&
-        item.hiddenTags.length > 0 &&
-        Array.isArray(item._autoHiddenTags) &&
-        item._autoHiddenTags.length > 0 &&
-        JSON.stringify(item.hiddenTags) === JSON.stringify(item._autoHiddenTags);
-      const preserveManualHidden =
-        item._hiddenTagsTouched ||
-        (Array.isArray(item.hiddenTags) && item.hiddenTags.length > 0 && !existingMatchesPrevAuto);
+        const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
+        const existingMatchesPrevAuto =
+          Array.isArray(item.hiddenTags) &&
+          item.hiddenTags.length > 0 &&
+          Array.isArray(item._autoHiddenTags) &&
+          item._autoHiddenTags.length > 0 &&
+          JSON.stringify(item.hiddenTags) === JSON.stringify(item._autoHiddenTags);
+        const preserveManualHidden =
+          item._hiddenTagsTouched ||
+          (Array.isArray(item.hiddenTags) && item.hiddenTags.length > 0 && !existingMatchesPrevAuto);
 
-      const fetchedEra = normalizeEraValue(meta.era || '');
-      const existingEraMatchesPrevAuto = Boolean(item.era && item._autoEra && item.era === item._autoEra);
-      const preserveManualEra =
-        item._eraTouched || Boolean(item.era && !existingEraMatchesPrevAuto);
+        const fetchedEra = normalizeEraValue(meta.era || '');
+        const existingEraMatchesPrevAuto = Boolean(item.era && item._autoEra && item.era === item._autoEra);
+        const preserveManualEra =
+          item._eraTouched || Boolean(item.era && !existingEraMatchesPrevAuto);
 
-      targetList[i] = {
-        ...item,
-        publishError: '',
-        invalidKeys: [],
-        title: meta.title || item.title,
-        artist: meta.artist || item.artist,
-        duration: meta.duration ?? item.duration ?? '',
-        source: item.source || meta.source || '',
-        url: meta.url || item.url,
-        era: preserveManualEra ? item.era : fetchedEra || '',
-        _autoEra: fetchedEra || item._autoEra || '',
-        _eraTouched: preserveManualEra,
-        hiddenTags: preserveManualHidden ? item.hiddenTags : fetchedHidden,
-        _autoHiddenTags: fetchedHidden.length ? fetchedHidden : item._autoHiddenTags || [],
-        _hiddenTagsTouched: preserveManualHidden,
-        spotifyUrl: item.spotifyUrl || (meta.source === 'Spotify' ? meta.url || item.url : ''),
-        soundcloudUrl: item.soundcloudUrl || (meta.source === 'SoundCloud' ? meta.url || item.url : ''),
-        youtubeUrl: item.youtubeUrl || (meta.source === 'YouTube' ? meta.url || item.url : '')
-      };
+        targetList[i] = {
+          ...item,
+          publishError: '',
+          invalidKeys: [],
+          title: meta.title || item.title,
+          artist: meta.artist || item.artist,
+          duration: meta.duration ?? item.duration ?? '',
+          source: item.source || meta.source || '',
+          url: meta.url || item.url,
+          era: preserveManualEra ? item.era : fetchedEra || '',
+          _autoEra: fetchedEra || item._autoEra || '',
+          _eraTouched: preserveManualEra,
+          hiddenTags: preserveManualHidden ? item.hiddenTags : fetchedHidden,
+          _autoHiddenTags: fetchedHidden.length ? fetchedHidden : item._autoHiddenTags || [],
+          _hiddenTagsTouched: preserveManualHidden,
+          spotifyUrl: item.spotifyUrl || (meta.source === 'Spotify' ? meta.url || item.url : ''),
+          soundcloudUrl: item.soundcloudUrl || (meta.source === 'SoundCloud' ? meta.url || item.url : ''),
+          youtubeUrl: item.youtubeUrl || (meta.source === 'YouTube' ? meta.url || item.url : '')
+        };
+      }
+
+      if (activeMode !== 'csv') writeStoredAdminDrafts();
+      store.toast(`Fetched metadata for ${fetched} of ${fetchable.length} track(s).`);
+      store.notify();
+    } catch (err) {
+      store.toast(err?.message || 'Could not fetch metadata for batch.');
+    } finally {
+      if (btn && btn.isConnected) {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
     }
-
-    if (importMode !== 'csv') writeStoredAdminDrafts();
-    store.toast(`Fetched metadata for ${fetched} of ${fetchable.length} track(s).`);
-    store.notify();
   });
 
   document.getElementById('publish-batch-btn')?.addEventListener('click', async () => {
@@ -3615,6 +3716,7 @@ export function bindAdminEvents() {
 
   document.getElementById('admin-track-search')?.addEventListener('input', (e) => {
     adminTrackQuery = e.target.value;
+    adminTracksVisibleLimit = 100;
     refreshAdminTracksInPlace();
     const clearBtn = document.getElementById('clear-admin-track-search');
     if (!adminTrackQuery && clearBtn) clearBtn.remove();
@@ -3628,6 +3730,7 @@ export function bindAdminEvents() {
         btn.textContent = '✕';
         btn.addEventListener('click', () => {
           adminTrackQuery = '';
+          adminTracksVisibleLimit = 100;
           const inp = document.getElementById('admin-track-search');
           if (inp) {
             inp.value = '';
@@ -3643,6 +3746,7 @@ export function bindAdminEvents() {
 
   document.getElementById('clear-admin-track-search')?.addEventListener('click', (e) => {
     adminTrackQuery = '';
+    adminTracksVisibleLimit = 100;
     const inp = document.getElementById('admin-track-search');
     if (inp) {
       inp.value = '';

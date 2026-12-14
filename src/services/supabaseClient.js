@@ -21,6 +21,33 @@ export const SUPABASE_URL = normalizeSupabaseUrl(runtimeEnv.SUPABASE_URL);
 export const SUPABASE_PUBLISHABLE_KEY = String(runtimeEnv.SUPABASE_PUBLISHABLE_KEY || '').trim().replace(/^['"]|['"]$/g, '');
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
 
+const SUPABASE_FETCH_TIMEOUT_MS = 18000;
+
+function fetchWithNoStoreAndTimeout(input, init) {
+  const nextInit = init ? { ...init, cache: 'no-store' } : { cache: 'no-store' };
+  if (typeof AbortController === 'undefined') {
+    return fetch(input, nextInit);
+  }
+  const controller = new AbortController();
+  const extSignal = nextInit.signal;
+  if (extSignal) {
+    if (extSignal.aborted) {
+      controller.abort(extSignal.reason);
+    } else {
+      extSignal.addEventListener('abort', () => controller.abort(extSignal.reason), { once: true });
+    }
+  }
+  nextInit.signal = controller.signal;
+  const timer = setTimeout(() => {
+    try {
+      controller.abort(new DOMException('Supabase request timed out.', 'TimeoutError'));
+    } catch {
+      controller.abort();
+    }
+  }, SUPABASE_FETCH_TIMEOUT_MS);
+  return fetch(input, nextInit).finally(() => clearTimeout(timer));
+}
+
 export const supabase = isSupabaseConfigured
   ? createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
       auth: {
@@ -29,13 +56,14 @@ export const supabase = isSupabaseConfigured
         detectSessionInUrl: true
       },
       global: {
-        fetch: (input, init) => fetch(input, init ? { ...init, cache: 'no-store' } : { cache: 'no-store' })
+        fetch: fetchWithNoStoreAndTimeout
       }
     })
   : {
       auth: {
         onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
         getSession: async () => ({ data: { session: null }, error: null }),
+        refreshSession: async () => ({ data: { session: null }, error: null }),
         signInWithOtp: async () => ({ error: new Error('Supabase environment variables are not configured.') }),
         verifyOtp: async () => ({ error: new Error('Supabase environment variables are not configured.') }),
         signOut: async () => ({ error: null })

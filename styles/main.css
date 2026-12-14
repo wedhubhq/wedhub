@@ -3415,10 +3415,37 @@ select:not([multiple])::-ms-expand {
 
 :root[data-theme='dark'] .album-batch-row.is-playing .album-preview-play-btn,
 :root[data-theme='dark'] .album-preview-status,
-:root[data-theme='dark'] #preview-single-btn.is-playing {
+:root[data-theme='dark'] #preview-single-btn.is-playing,
+:root[data-theme='dark'] .admin-track-play-btn.is-playing {
   background: #323336;
   color: #ffffff;
   border-color: rgba(255, 255, 255, 0.18);
+}
+
+.admin-track-play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.admin-track-row.is-playing {
+  border-color: var(--ink) !important;
+}
+
+.admin-track-play-btn.is-playing {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
+
+:root[data-theme='dark'] .admin-track-row.is-playing {
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+:root[data-theme='dark'] .admin-session-banner {
+  background: rgba(239, 68, 68, 0.14) !important;
+  border-color: rgba(248, 113, 113, 0.35) !important;
+  color: #fecaca;
 }
 
 :root[data-theme='dark'] .ob-choice-card,
