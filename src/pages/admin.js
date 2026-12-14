@@ -8,6 +8,8 @@ import {
   fetchBatchFromInput,
   fetchTrackMetadata,
   fetchYouTubeBatchMetadata,
+  getYouTubeId,
+  normalizeMediaUrl,
   parseCsvTracks,
   SAMPLE_CSV_TEMPLATE
 } from '../utils/metadataFetcher.js';
@@ -62,6 +64,7 @@ const ADMIN_DRAFT_STORAGE_KEY = 'wedhub_curator_import_drafts_v1';
 let draftSaveTimer = null;
 let draftsHydrated = false;
 let publishingBatchUid = '';
+const refetchingBatchUids = new Set();
 let singleInvalidKeys = new Set();
 let singlePublishError = '';
 let bulkFillOpen = false;
@@ -1157,7 +1160,13 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
             const isPreviewActive = store.state.nowPlayingTrackId === previewId;
             const isPreviewPlaying = isPreviewActive && !store.state.nowPlayingPaused;
             const isPublishingThis = publishingBatchUid === uidKey;
+            const isRefetchingThis = !isCsv && refetchingBatchUids.has(uidKey);
             const firstGenreTag = itemGenres[0] || '';
+            const ytId = getYouTubeId(item.youtubeUrl || item.url || '');
+            const thumbSrc = !isCsv
+              ? item.thumbnail || (ytId ? `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg` : '')
+              : '';
+            const cardError = item.refetchError || item.publishError || '';
 
             return `
               <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(uidKey)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
@@ -1167,6 +1176,11 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     <button type="button" class="play-circle-btn album-preview-play-btn" data-action="preview-batch-track" data-idx="${idx}" title="${isPreviewPlaying ? 'Pause preview' : 'Preview in Now Playing'}" aria-pressed="${isPreviewPlaying ? 'true' : 'false'}">
                       ${isPreviewPlaying ? icons.pause : icons.play}
                     </button>
+                    ${
+                      thumbSrc
+                        ? `<img src="${escapeHtml(thumbSrc)}" alt="" class="album-card-thumb" loading="lazy" decoding="async" />`
+                        : ''
+                    }
                     <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
                     ${item.source ? `<span class="mini-tag">${escapeHtml(item.source)}</span>` : ''}
                     ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : firstGenreTag ? `<span class="mini-tag">${escapeHtml(firstGenreTag)}</span>` : ''}
@@ -1176,14 +1190,18 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     <button type="button" class="btn-pill-outline btn-sm album-card-remove-btn" data-action="remove-batch-track" data-idx="${idx}" title="Remove track from list">
                       × Remove
                     </button>
-                    <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
+                    ${
+                      isCsv
+                        ? `<button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
                       ${isPublishingThis ? 'Publishing...' : 'Publish'}
-                    </button>
+                    </button>`
+                        : ''
+                    }
                   </div>
                 </div>
                 ${
-                  item.publishError
-                    ? `<div class="album-card-error" role="alert">${escapeHtml(item.publishError)}</div>`
+                  cardError
+                    ? `<div class="album-card-error" role="alert">${escapeHtml(cardError)}</div>`
                     : ''
                 }
 
@@ -1202,10 +1220,24 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                   ${topFields.join('')}
                 </div>
 
+                ${
+                  !isCsv
+                    ? `
+                <div class="field-group" style="margin-top:8px;">
+                  <label class="field-label">Primary URL</label>
+                  <div class="album-url-refetch-row">
+                    <input class="field-input b-url ${invalidSet.has('url') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="url" type="url" value="${escapeHtml(item.url || '')}" placeholder="https://..." />
+                    <button type="button" class="btn-pill-outline btn-sm album-refetch-btn" data-action="refetch-batch-track" data-idx="${idx}" ${isRefetchingThis ? 'disabled' : ''}>
+                      ${isRefetchingThis ? 'Fetching...' : 'Re-fetch'}
+                    </button>
+                  </div>
+                </div>`
+                    : `
                 <div class="field-group" style="margin-top:8px;">
                   <label class="field-label">Primary URL</label>
                   <input class="field-input b-url ${invalidSet.has('url') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="url" type="url" value="${escapeHtml(item.url || '')}" placeholder="https://..." />
-                </div>
+                </div>`
+                }
 
                 <div class="grid-3">
                   <div class="field-group">
@@ -1249,6 +1281,16 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     <input class="field-input b-hidden-tags" data-idx="${idx}" ${item._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
                   </div>
                 </div>`
+                }
+                ${
+                  !isCsv
+                    ? `
+                <div class="album-card-footer">
+                  <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
+                    ${isPublishingThis ? 'Publishing...' : 'Publish'}
+                  </button>
+                </div>`
+                    : ''
                 }
               </div>
             `;
@@ -2127,6 +2169,16 @@ function renderTaxonomiesTab(tax) {
                   <input class="field-input" name="val" placeholder="Add option to ${escapeHtml(sec.label.toLowerCase())}..." style="padding:7px 11px;font-size:12.5px;" required />
                   <button type="submit" class="btn-pill-dark btn-sm">Add</button>
                 </form>
+                ${
+                  !isCsv
+                    ? `
+                <div class="album-card-footer">
+                  <button type="button" class="btn-pill-dark btn-sm album-card-publish-btn" data-action="publish-single-batch-track" data-idx="${idx}" ${isPublishingThis ? 'disabled' : ''}>
+                    ${isPublishingThis ? 'Publishing...' : 'Publish'}
+                  </button>
+                </div>`
+                    : ''
+                }
               </div>
             `;
           })
@@ -2958,9 +3010,19 @@ export function bindAdminEvents() {
             targetList[idx].invalidKeys = targetList[idx].invalidKeys.filter((k) => k !== fieldKey);
           }
         }
-        if (targetList[idx].publishError && (!targetList[idx].invalidKeys || targetList[idx].invalidKeys.length === 0)) {
+        if ((targetList[idx].publishError || targetList[idx].refetchError) && (!targetList[idx].invalidKeys || targetList[idx].invalidKeys.length === 0)) {
           targetList[idx].publishError = '';
+          targetList[idx].refetchError = '';
           row.querySelector('.album-card-error')?.remove();
+        }
+      }
+      if (!isCsv && e.target?.classList?.contains('b-youtube') && targetList[idx]) {
+        const nextYtVal = e.target.value.trim();
+        const urlInput = row.querySelector('.b-url');
+        const curUrlVal = urlInput?.value.trim() || '';
+        const prevYt = targetList[idx].youtubeUrl || '';
+        if (urlInput && (!curUrlVal || curUrlVal === prevYt || Boolean(getYouTubeId(curUrlVal)))) {
+          urlInput.value = nextYtVal;
         }
       }
       if (e.target?.classList?.contains('batch-check') && targetList[idx]) {
@@ -2973,6 +3035,183 @@ export function bindAdminEvents() {
     };
     row.addEventListener('input', onRowEdit);
     row.addEventListener('change', onRowEdit);
+    row.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && importMode !== 'csv' && (e.target?.classList?.contains('b-url') || e.target?.classList?.contains('b-youtube'))) {
+        e.preventDefault();
+        refetchSingleBatchTrack(idx, e.target.value);
+      }
+    });
+  });
+
+  async function refetchSingleBatchTrack(idx, explicitRawUrl = null) {
+    if (importMode === 'csv') return;
+    syncBatchRowsFromDom();
+    const item = batchItems[idx];
+    if (!item) return;
+    const uid = item._draftUid || `csv_${idx}`;
+    if (refetchingBatchUids.has(uid)) return;
+
+    const prevPrimaryUrl = String(item.url || '').trim();
+    const prevYtUrl = String(item.youtubeUrl || '').trim();
+    const rawCandidate =
+      explicitRawUrl !== null && explicitRawUrl !== undefined
+        ? String(explicitRawUrl).trim()
+        : prevPrimaryUrl || prevYtUrl;
+    const cleanTargetUrl = normalizeMediaUrl(rawCandidate);
+
+    let isValidHttpUrl = Boolean(cleanTargetUrl);
+    if (isValidHttpUrl) {
+      try {
+        const u = new URL(cleanTargetUrl);
+        isValidHttpUrl = u.protocol === 'http:' || u.protocol === 'https:';
+      } catch {
+        isValidHttpUrl = false;
+      }
+    }
+    if (!isValidHttpUrl) {
+      batchItems[idx] = {
+        ...item,
+        refetchError: 'Enter a valid YouTube, Spotify, or SoundCloud link before re-fetching.',
+        invalidKeys: Array.from(new Set([...(item.invalidKeys || []), 'url']))
+      };
+      writeStoredAdminDrafts();
+      store.notify();
+      return;
+    }
+
+    refetchingBatchUids.add(uid);
+    batchItems[idx] = {
+      ...item,
+      refetchError: '',
+      publishError: '',
+      invalidKeys: (item.invalidKeys || []).filter((k) => k !== 'url')
+    };
+    store.notify();
+
+    let meta = null;
+    try {
+      meta = await fetchTrackMetadata(cleanTargetUrl, {});
+    } finally {
+      refetchingBatchUids.delete(uid);
+    }
+
+    const curIdx = batchItems.findIndex((it) => (it._draftUid || '') === uid || it === item);
+    if (curIdx < 0) {
+      store.notify();
+      return;
+    }
+    const current = batchItems[curIdx];
+
+    if (!meta || meta.error || (!meta.title && !meta.artist)) {
+      batchItems[curIdx] = {
+        ...current,
+        url: cleanTargetUrl,
+        ...(getYouTubeId(cleanTargetUrl) ? { youtubeUrl: cleanTargetUrl } : {}),
+        refetchError: meta?.error || 'Could not fetch track details from that URL. Check the link and try again.',
+        invalidKeys: Array.from(new Set([...(current.invalidKeys || []), 'url']))
+      };
+      writeStoredAdminDrafts();
+      store.notify();
+      return;
+    }
+
+    const finalUrl = normalizeMediaUrl(meta.url || cleanTargetUrl) || cleanTargetUrl;
+    const fetchedYtId = getYouTubeId(finalUrl);
+    const nextThumb =
+      meta.thumbnail ||
+      (fetchedYtId ? `https://i.ytimg.com/vi/${fetchedYtId}/mqdefault.jpg` : current.thumbnail || '');
+
+    const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
+    const prevAutoHiddenMatch =
+      Array.isArray(current.hiddenTags) &&
+      current.hiddenTags.length > 0 &&
+      Array.isArray(current._autoHiddenTags) &&
+      current._autoHiddenTags.length > 0 &&
+      JSON.stringify(current.hiddenTags) === JSON.stringify(current._autoHiddenTags);
+    const preserveManualHidden =
+      current._hiddenTagsTouched ||
+      (Array.isArray(current.hiddenTags) && current.hiddenTags.length > 0 && !prevAutoHiddenMatch);
+
+    const fetchedEra = normalizeEraValue(meta.era || '');
+    const prevAutoEraMatch = Boolean(current.era && current._autoEra && current.era === current._autoEra);
+    const preserveManualEra = current._eraTouched || Boolean(current.era && !prevAutoEraMatch);
+
+    let nextYoutubeUrl = current.youtubeUrl || '';
+    let nextSpotifyUrl = current.spotifyUrl || '';
+    let nextSoundcloudUrl = current.soundcloudUrl || '';
+    if (meta.source === 'YouTube' || fetchedYtId) {
+      nextYoutubeUrl = finalUrl;
+    } else if (meta.source === 'Spotify') {
+      nextSpotifyUrl = finalUrl;
+    } else if (meta.source === 'SoundCloud') {
+      nextSoundcloudUrl = finalUrl;
+    }
+
+    const updatedCard = {
+      ...current,
+      title: meta.title || current.title,
+      artist: meta.artist !== null && meta.artist !== undefined && meta.artist !== '' ? meta.artist : current.artist,
+      duration: meta.duration || current.duration || '',
+      lengthBucket: meta.lengthBucket || current.lengthBucket,
+      thumbnail: nextThumb,
+      source: meta.source || current.source || '',
+      url: finalUrl,
+      youtubeUrl: nextYoutubeUrl,
+      spotifyUrl: nextSpotifyUrl,
+      soundcloudUrl: nextSoundcloudUrl,
+      era: preserveManualEra ? current.era : fetchedEra || '',
+      _autoEra: fetchedEra || current._autoEra || '',
+      _eraTouched: preserveManualEra,
+      hiddenTags: preserveManualHidden ? current.hiddenTags : fetchedHidden,
+      _autoHiddenTags: fetchedHidden.length ? fetchedHidden : current._autoHiddenTags || [],
+      _hiddenTagsTouched: preserveManualHidden,
+      refetchError: '',
+      publishError: '',
+      invalidKeys: []
+    };
+    batchItems[curIdx] = updatedCard;
+
+    // Keep top batch textarea synced cleanly on matching line without re-fetching all cards
+    if (batchInputText) {
+      const replaceCandidates = new Set(
+        [prevPrimaryUrl, prevYtUrl].map((u) => normalizeMediaUrl(u)).filter(Boolean)
+      );
+      if (replaceCandidates.size > 0) {
+        let replacedOne = false;
+        const nextLines = batchInputText.split('\n').map((line) => {
+          const normLine = normalizeMediaUrl(line);
+          if (!replacedOne && normLine && replaceCandidates.has(normLine)) {
+            replacedOne = true;
+            return finalUrl;
+          }
+          return line;
+        });
+        if (replacedOne) {
+          batchInputText = nextLines.join('\n');
+          const batchInputEl = document.getElementById('batch-input');
+          if (batchInputEl) batchInputEl.value = batchInputText;
+        }
+      }
+    }
+
+    const previewId = `__preview_batch_${uid}`;
+    if (store.state.nowPlayingTrackId === previewId) {
+      const nextPreview = buildDraftPreviewTrack(updatedCard, previewId, batchContentType === 'sfx');
+      if (nextPreview) store.openPreviewTrack(nextPreview);
+    }
+
+    writeStoredAdminDrafts();
+    store.toast('Updated track details from link.');
+    store.notify();
+  }
+
+  document.querySelectorAll('[data-action="refetch-batch-track"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.idx);
+      const row = btn.closest('.album-batch-row');
+      const primaryVal = row?.querySelector('.b-url')?.value.trim() || '';
+      refetchSingleBatchTrack(idx, primaryVal);
+    });
   });
 
   document.querySelectorAll('[data-action="preview-batch-track"]').forEach((btn) => {
