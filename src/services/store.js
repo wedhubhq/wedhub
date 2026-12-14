@@ -18,6 +18,7 @@ import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
 import {
   normalizeEraValue,
   normalizeEventLabel,
+  normalizeLanguages,
   normalizeVocalTypeValue,
   splitMultiValue
 } from '../utils/searchMatcher.js';
@@ -201,7 +202,7 @@ export function emptyFilters() {
   return {
     event: '',
     feel: '',
-    language: '',
+    language: [],
     source: '',
     era: '',
     genre: '',
@@ -1275,17 +1276,21 @@ class WedHubStore {
   countActiveFilters(filters = this.state.filters, contentType = this.state.exploreContentType) {
     const visibleKeys = this.getVisibleFilterKeySet(contentType);
     return Object.entries(filters || {}).filter(
-      ([k, val]) => Boolean(val) && (k === 'likedOnly' || visibleKeys.has(k))
+      ([k, val]) =>
+        (Array.isArray(val) ? val.length > 0 : Boolean(val)) &&
+        (k === 'likedOnly' || visibleKeys.has(k))
     ).length;
   }
 
   setFilter(key, value) {
     const limits = this.getLimits();
-    if (value && !limits.filtersAccess && !this.isCurator()) {
+    const cleanVal = key === 'language' ? normalizeLanguages(value) : value;
+    const hasSelection = Array.isArray(cleanVal) ? cleanVal.length > 0 : Boolean(cleanVal);
+    if (hasSelection && !limits.filtersAccess && !this.isCurator()) {
       this.toast('Explore filters require Individual (Pro) or Studio. Upgrade to filter songs!');
       return false;
     }
-    const next = { ...this.state.filters, [key]: value };
+    const next = { ...this.state.filters, [key]: cleanVal };
     if (limits.maxFilters !== Infinity && this.countActiveFilters(next) > limits.maxFilters) {
       this.toast('Upgrade to Individual (Pro) or Studio to combine filters.');
       return false;
@@ -3127,7 +3132,7 @@ class WedHubStore {
       soundcloudUrl: normalizedObj.soundcloudUrl,
       events: isSfx ? [] : cleanEvents,
       feels: isSfx ? [] : cleanFeels,
-      language: isSfx ? '' : trackData.language || '',
+      language: isSfx ? [] : normalizeLanguages(trackData.languages?.length ? trackData.languages : trackData.language),
       addedAt: today,
       trending: Boolean(trackData.trending),
       bpm: 98,
@@ -3181,6 +3186,11 @@ class WedHubStore {
         const nextGenres = splitMultiValue(patch.genres !== undefined ? patch.genres : patch.genre);
         merged.genres = nextGenres;
         merged.genre = nextGenres.join(', ');
+      }
+      if (merged.contentType === 'sfx') {
+        merged.language = [];
+      } else {
+        merged.language = normalizeLanguages(merged.languages?.length ? merged.languages : merged.language);
       }
       if (merged.contentType !== 'sfx') {
         merged.vocalType = normalizeVocalTypeValue(merged.vocalType || '');
@@ -3437,11 +3447,10 @@ class WedHubStore {
     // Rename value on existing tracks when editing an option label
     const affectedTracks = [];
     if (oldVal && newVal && oldVal !== newVal) {
-      const arrayPropMap = { feel: 'feels', videoType: 'videoTypes' };
+      const arrayPropMap = { feel: 'feels', language: 'language', videoType: 'videoTypes' };
       const scalarPropMap = {
         genre: 'genre',
         culture: 'culture',
-        language: 'language',
         pace: 'pace',
         era: 'era',
         vocalType: 'vocalType',

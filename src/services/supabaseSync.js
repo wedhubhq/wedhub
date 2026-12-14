@@ -1,5 +1,12 @@
 import { DEFAULT_FILTER_SECTIONS, DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES, FEEL_OPTIONS, GENRE_OPTIONS, LYRICS_INSTRUMENTAL_OPTIONS, SFX_CATEGORIES, VOCAL_GENDER_OPTIONS } from '../data/seed.js';
-import { ERA_BUCKETS, normalizeEraValue, normalizeEventLabel, normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
+import {
+  ERA_BUCKETS,
+  normalizeEraValue,
+  normalizeEventLabel,
+  normalizeLanguages,
+  normalizeVocalTypeValue,
+  splitMultiValue
+} from '../utils/searchMatcher.js';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
 export function genUuid() {
@@ -20,6 +27,7 @@ export function isUuid(val) {
 export function dbToTrack(row) {
   const genres = splitMultiValue(row.genre);
   const events = Array.isArray(row.events) ? row.events.map(normalizeEventLabel).filter(Boolean) : [];
+  const languages = normalizeLanguages(row.languages?.length ? row.languages : row.language);
   const rawVocalType = normalizeVocalTypeValue(row.vocal_type || '');
   const cleanCustomFilters =
     row.custom_filters && typeof row.custom_filters === 'object' ? { ...row.custom_filters } : {};
@@ -37,7 +45,7 @@ export function dbToTrack(row) {
     spotifyUrl: row.spotify_url || '',
     soundcloudUrl: row.soundcloud_url || '',
     youtubeUrl: row.youtube_url || '',
-    language: row.language || '',
+    language: languages,
     genre: genres.join(', '),
     genres,
     culture: row.culture || '',
@@ -62,6 +70,7 @@ export function trackToDb(track, userId = null) {
   const cleanEvents = splitMultiValue(track.events?.length ? track.events : track.event).map(normalizeEventLabel);
   const cleanFeels = splitMultiValue(track.feels?.length ? track.feels : track.feel);
   const cleanGenres = splitMultiValue(track.genres?.length ? track.genres : track.genre);
+  const cleanLanguages = isSfx ? [] : normalizeLanguages(track.languages?.length ? track.languages : track.language);
   const cleanVocalType = isSfx ? '' : normalizeVocalTypeValue(track.vocalType || '');
   const cleanCustomFilters =
     track.customFilters && typeof track.customFilters === 'object' ? { ...track.customFilters } : {};
@@ -79,7 +88,7 @@ export function trackToDb(track, userId = null) {
     spotify_url: track.spotifyUrl || '',
     soundcloud_url: track.soundcloudUrl || '',
     youtube_url: track.youtubeUrl || '',
-    language: isSfx ? '' : track.language || '',
+    language: cleanLanguages,
     genre: isSfx ? '' : cleanGenres.join(', '),
     culture: track.culture || '',
     pace: isSfx ? '' : track.pace || '',

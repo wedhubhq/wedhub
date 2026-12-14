@@ -1,5 +1,13 @@
 import { supabase } from '../services/supabaseClient.js';
-import { normalizeCatalogStyleInput, normalizeEraValue, normalizeEventLabel, normalizeVocalTypeValue, splitMultiValue, yearToEraBucket } from './searchMatcher.js';
+import {
+  normalizeCatalogStyleInput,
+  normalizeEraValue,
+  normalizeEventLabel,
+  normalizeLanguages,
+  normalizeVocalTypeValue,
+  splitMultiValue,
+  yearToEraBucket
+} from './searchMatcher.js';
 
 export function detectPlatform(url = '') {
   const lower = url.toLowerCase();
@@ -541,7 +549,7 @@ export function parseCsvTracks(csvText = '') {
         spotifyUrl: iSp >= 0 ? normalizeMediaUrl(cols[iSp]) : source === 'Spotify' ? url : '',
         youtubeUrl: iYt >= 0 ? normalizeMediaUrl(cols[iYt]) : source === 'YouTube' ? url : '',
         soundcloudUrl: iSc >= 0 ? normalizeMediaUrl(cols[iSc]) : source === 'SoundCloud' ? url : '',
-        language: (iLang >= 0 && cols[iLang]) || '',
+        language: normalizeLanguages(iLang >= 0 && cols[iLang] ? cols[iLang] : []),
         events: parsedEvents,
         event: parsedEvents[0] || '',
         feels: parsedFeels,

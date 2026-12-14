@@ -15,6 +15,7 @@ import {
   matchesTrackSearch,
   normalizeEraValue,
   normalizeEventLabel,
+  normalizeLanguages,
   normalizeVocalTypeValue,
   splitMultiValue
 } from '../utils/searchMatcher.js';
@@ -68,7 +69,7 @@ let bulkFillOpen = false;
 function createEmptyBulkFillDraft() {
   return {
     source: '',
-    language: '',
+    language: [],
     catalogStyle: '',
     events: [],
     feels: [],
@@ -85,7 +86,7 @@ function createEmptyBulkFillDraft() {
 
 let bulkFillDraft = createEmptyBulkFillDraft();
 
-const MULTI_SELECT_BUILTIN_KEYS = new Set(['event', 'feel', 'genre']);
+const MULTI_SELECT_BUILTIN_KEYS = new Set(['language', 'event', 'feel', 'genre']);
 
 function isInstrumentSection(sec) {
   if (!sec || sec.isBuiltin) return false;
@@ -118,7 +119,7 @@ function isNonEmptySingleDraft(draft) {
     (draft.title || '').trim() ||
     (draft.artist || '').trim() ||
     (draft.source || '').trim() ||
-    (draft.language || '').trim() ||
+    normalizeLanguages(draft.language).length > 0 ||
     (draft.pace || '').trim() ||
     (draft.vocalType || '').trim() ||
     (draft.era || '').trim() ||
@@ -265,7 +266,7 @@ function buildBatchTrackPayload(item, isSfxBatch) {
         title: (item.title || '').trim(),
         artist: (item.artist || '').trim(),
         source: item.source || '',
-        language: '',
+        language: [],
         duration: (item.duration || '').trim() || '0:12',
         url: (item.url || '').trim(),
         spotifyUrl: item.spotifyUrl || '',
@@ -292,7 +293,7 @@ function buildBatchTrackPayload(item, isSfxBatch) {
         title: (item.title || '').trim(),
         artist: (item.artist || '').trim(),
         source: item.source || '',
-        language: item.language || '',
+        language: normalizeLanguages(item.language),
         duration: (item.duration || '').trim() || '3:30',
         url: (item.url || '').trim(),
         spotifyUrl: item.spotifyUrl || '',
@@ -350,7 +351,13 @@ function validateTrackForPublish(payload, isSfx) {
   } else {
     const requiredMusicCheckers = [
       { key: 'source', fallbackLabel: 'Platform', ok: () => Boolean(String(payload.source || '').trim()) },
-      { key: 'language', fallbackLabel: 'Language', ok: () => Boolean(String(payload.language || '').trim()) },
+      {
+        key: 'language',
+        fallbackLabel: 'Language',
+        ok: () =>
+          normalizeVocalTypeValue(payload.vocalType || '') === 'Instrumental' ||
+          normalizeLanguages(payload.language).length > 0
+      },
       { key: 'event', fallbackLabel: 'Suggested Event', ok: () => splitMultiValue(payload.events).length > 0 },
       { key: 'feel', fallbackLabel: 'Feel / Mood', ok: () => splitMultiValue(payload.feels).length > 0 },
       { key: 'genre', fallbackLabel: 'Genre', ok: () => splitMultiValue(payload.genres?.length ? payload.genres : payload.genre).length > 0 },
@@ -468,7 +475,7 @@ function buildDraftPreviewTrack(raw = {}, previewId) {
     artist: String(raw.artist || '').trim() || (isSfx ? 'SFX Draft' : 'Draft Preview'),
     source,
     duration: String(raw.duration || '').trim(),
-    language: isSfx ? '' : String(raw.language || '').trim(),
+    language: isSfx ? [] : normalizeLanguages(raw.language),
     genre: isSfx ? '' : String(raw.genre || '').trim(),
     pace: isSfx ? '' : String(raw.pace || '').trim(),
     notes: String(raw.notes || '').trim(),
@@ -818,14 +825,16 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
     `);
   }
   if (!isSfxBatch && langSec) {
-    fieldsHtml.push(`
-      <div class="field-group">
-        <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
-        <select class="field-select" id="bf-language">
-          ${renderSelectOptionsHtml(langOpts, (l) => bulkFillDraft.language === l, 'Not selected (Leave as-is)')}
-        </select>
-      </div>
-    `);
+    fieldsHtml.push(
+      renderChecklistDropdownHtml({
+        label: langSec.label || 'Language',
+        options: langOpts,
+        selectedValues: normalizeLanguages(bulkFillDraft.language),
+        emptyLabel: 'Not selected (Leave as-is)',
+        domId: 'bf-language',
+        fieldKey: 'language'
+      })
+    );
   }
 
   const builtinBulkMeta = {
@@ -1012,14 +1021,18 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
               `);
             }
             if (!isSfxBatch && langSec) {
-              topFields.push(`
-                <div class="field-group">
-                  <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
-                  <select class="field-select b-language ${invalidSet.has('language') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="language">
-                    ${renderSelectOptionsHtml(langOpts, (l) => item.language === l, 'Not selected')}
-                  </select>
-                </div>
-              `);
+              topFields.push(
+                renderChecklistDropdownHtml({
+                  label: langSec.label || 'Language',
+                  options: langOpts,
+                  selectedValues: normalizeLanguages(item.language),
+                  emptyLabel: 'Not selected',
+                  fieldKey: 'language',
+                  rowIdx: idx,
+                  wrapperClass: 'b-language-multi',
+                  invalid: invalidSet.has('language')
+                })
+              );
             }
             topFields.push(`
               <div class="field-group">
@@ -1342,7 +1355,7 @@ function syncBulkFillFromDom() {
   const hasEl = (id) => Boolean(panel.querySelector(`#${id}`));
   bulkFillDraft = {
     source: hasEl('bf-source') ? val('bf-source') : bulkFillDraft.source,
-    language: hasEl('bf-language') ? val('bf-language') : bulkFillDraft.language,
+    language: hasEl('bf-language') ? readSingleChecklistValues('bf-language') : normalizeLanguages(bulkFillDraft.language),
     catalogStyle: hasEl('bf-style') ? val('bf-style') : bulkFillDraft.catalogStyle,
     events: hasEl('bf-event') ? readSingleChecklistValues('bf-event') : bulkFillDraft.events,
     feels: hasEl('bf-feel') ? readSingleChecklistValues('bf-feel') : bulkFillDraft.feels,
@@ -1368,11 +1381,11 @@ function applyBulkFillToItems(items, isSfxBatch, targetAll) {
 
   const hasAnyScalar = Boolean(
     bf.source ||
-      (!isSfxBatch && (bf.language || bf.pace || bf.era || bf.vocalType || bf.catalogStyle)) ||
+      (!isSfxBatch && (bf.pace || bf.era || bf.vocalType || bf.catalogStyle)) ||
       (isSfxBatch && bf.sfxCategory) ||
       bfCustomKeys.length > 0 ||
       bfHiddenTags.length > 0 ||
-      (!isSfxBatch && (bf.events.length > 0 || bf.feels.length > 0 || bf.genres.length > 0))
+      (!isSfxBatch && (bf.language.length > 0 || bf.events.length > 0 || bf.feels.length > 0 || bf.genres.length > 0))
   );
 
   if (!hasAnyScalar) {
@@ -1402,8 +1415,9 @@ function applyBulkFillToItems(items, isSfxBatch, targetAll) {
         filledKeys.add('sfxCategory');
       }
     } else {
-      if (bf.language) {
-        next.language = bf.language;
+      if (bf.language.length) {
+        const merged = mergeUnique(next.language, bf.language);
+        next.language = merged;
         filledKeys.add('language');
       }
       if (bf.pace) {
@@ -1503,14 +1517,17 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
   }
   if (!isSfxSingle && langSec) {
     const opts = Array.isArray(langSec.options) ? langSec.options : tax.languages || [];
-    topFields.push(`
-      <div class="field-group">
-        <label class="field-label">${escapeHtml(langSec.label || 'Language')}</label>
-        <select class="field-select ${invalidSet.has('language') ? 'field-invalid' : ''}" id="cur-lang" data-field-key="language">
-          ${renderSelectOptionsHtml(opts, (l) => draft.language === l, 'Not selected')}
-        </select>
-      </div>
-    `);
+    topFields.push(
+      renderChecklistDropdownHtml({
+        label: langSec.label || 'Language',
+        options: opts,
+        selectedValues: normalizeLanguages(draft.language),
+        emptyLabel: 'Not selected',
+        domId: 'cur-lang',
+        fieldKey: 'language',
+        invalid: invalidSet.has('language')
+      })
+    );
   }
   topFields.push(`
     <div class="field-group">
@@ -2209,12 +2226,14 @@ function syncBatchRowsFromDom() {
       const el = row.querySelector(sel);
       return el ? el.value : fallbackVal;
     };
+    const langVals = readRowChecklistValues(row, 'language');
     const eventVals = readRowChecklistValues(row, 'event');
     const feelVals = readRowChecklistValues(row, 'feel');
     const genreVals = readRowChecklistValues(row, 'genre');
     const eraEl = row.querySelector('.b-era');
     const hiddenEl = row.querySelector('.b-hidden-tags');
 
+    const nextLanguages = langVals !== null ? langVals : normalizeLanguages(prev.language);
     const nextEvents = eventVals !== null ? eventVals : splitMultiValue(prev.events?.length ? prev.events : prev.event);
     const nextFeels = feelVals !== null ? feelVals : splitMultiValue(prev.feels?.length ? prev.feels : prev.feel);
     const nextGenres = genreVals !== null ? genreVals : splitMultiValue(prev.genres?.length ? prev.genres : prev.genre);
@@ -2231,7 +2250,7 @@ function syncBatchRowsFromDom() {
       artist: row.querySelector('.b-artist')?.value.trim() || '',
       duration: row.querySelector('.b-duration')?.value.trim() || '',
       source: elOrPrev('.b-source', prev.source || ''),
-      language: elOrPrev('.b-language', prev.language || ''),
+      language: nextLanguages,
       url: row.querySelector('.b-url')?.value.trim() || '',
       spotifyUrl: row.querySelector('.b-spotify')?.value.trim() || '',
       soundcloudUrl: row.querySelector('.b-soundcloud')?.value.trim() || '',
@@ -2291,7 +2310,7 @@ function snapshotSingleForm() {
     title: val('cur-title'),
     artist: val('cur-artist'),
     source: hasEl('cur-source') ? val('cur-source') : fallback.source || '',
-    language: hasEl('cur-lang') ? val('cur-lang') : fallback.language || '',
+    language: hasEl('cur-lang') ? readSingleChecklistValues('cur-lang') : normalizeLanguages(fallback.language),
     duration: val('cur-duration'),
     url: val('cur-url'),
     spotifyUrl: val('cur-spotify'),
@@ -2424,6 +2443,8 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
       syncVocalsControlState(e.target.value, vocalsEl);
       if (normalizeVocalTypeValue(e.target.value) === 'Instrumental') {
         singleInvalidKeys.delete('custom_vocal_gender');
+        singleInvalidKeys.delete('language');
+        document.querySelector('#cur-lang .multi-checklist-trigger')?.classList.remove('field-invalid');
         if (singleInvalidKeys.size === 0 && singlePublishError) {
           singlePublishError = '';
           document.getElementById('curate-form-error')?.remove();
@@ -2520,6 +2541,9 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
       return el ? el.value : fallbackVal;
     };
     const customFilters = collectCustomFiltersFromForm(baseData.customFilters);
+    const selectedLanguages = document.getElementById('cur-lang')
+      ? readSingleChecklistValues('cur-lang')
+      : normalizeLanguages(baseData.language);
     const selectedEvents = document.getElementById('cur-event')
       ? readSingleChecklistValues('cur-event')
       : splitMultiValue(baseData.events);
@@ -2537,7 +2561,7 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
           title: valOrFallback('cur-title', '').trim(),
           artist: valOrFallback('cur-artist', '').trim(),
           source: valOrFallback('cur-source', baseData.source || ''),
-          language: '',
+          language: [],
           duration: valOrFallback('cur-duration', '').trim() || '0:12',
           url: valOrFallback('cur-url', '').trim(),
           spotifyUrl: valOrFallback('cur-spotify', '').trim(),
@@ -2566,7 +2590,7 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
           title: valOrFallback('cur-title', '').trim(),
           artist: valOrFallback('cur-artist', '').trim(),
           source: valOrFallback('cur-source', baseData.source || ''),
-          language: valOrFallback('cur-lang', baseData.language || ''),
+          language: selectedLanguages,
           duration: valOrFallback('cur-duration', '').trim() || '3:30',
           url: valOrFallback('cur-url', '').trim(),
           spotifyUrl: valOrFallback('cur-spotify', '').trim(),
@@ -2918,8 +2942,11 @@ export function bindAdminEvents() {
           const cf = { ...(targetList[idx].customFilters || {}) };
           delete cf.custom_vocal_gender;
           targetList[idx].customFilters = cf;
+          row.querySelector('.b-language-multi .multi-checklist-trigger')?.classList.remove('field-invalid');
           if (Array.isArray(targetList[idx].invalidKeys)) {
-            targetList[idx].invalidKeys = targetList[idx].invalidKeys.filter((k) => k !== 'custom_vocal_gender');
+            targetList[idx].invalidKeys = targetList[idx].invalidKeys.filter(
+              (k) => k !== 'custom_vocal_gender' && k !== 'language'
+            );
           }
         }
       }

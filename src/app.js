@@ -325,6 +325,15 @@ function bindGlobalTrackActions() {
       store.openNowPlaying(btn.dataset.trackId, 'auto');
     });
   });
+
+  document.querySelectorAll('#page-slot [data-lang-tooltip]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (el.dataset.langTooltip) {
+        store.toast(`Languages: ${el.dataset.langTooltip}`);
+      }
+    });
+  });
 }
 
 function bindTopbarEvents() {

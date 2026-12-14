@@ -3,9 +3,19 @@ import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
-import { matchesTrackSearch, normalizeEraValue, normalizeEventLabel, normalizeVocalTypeValue, parseSearchQuery, splitMultiValue } from '../utils/searchMatcher.js';
+import {
+  matchesTrackSearch,
+  normalizeEraValue,
+  normalizeEventLabel,
+  normalizeLanguages,
+  normalizeVocalTypeValue,
+  parseSearchQuery,
+  splitMultiValue
+} from '../utils/searchMatcher.js';
 
 let exploreVisibleLimit = 20;
+let exploreLangMenuOpen = false;
+let outsideFilterLangClickBound = false;
 
 function createRandomExploreSeed() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -81,7 +91,12 @@ const BUILTIN_FILTER_MATCHERS = {
   sfxCategory: (t, val) => t.sfxCategory === val,
   event: (t, val) => matchesMultiFilterValue(t.events?.length ? t.events : t.event, val, null, normalizeEventLabel),
   feel: (t, val) => matchesMultiFilterValue(t.feels?.length ? t.feels : t.feel, val, LEGACY_FEEL_SYNONYMS),
-  language: (t, val) => t.language === val,
+  language: (t, val) => {
+    const selected = normalizeLanguages(val).map((v) => v.toLowerCase());
+    if (!selected.length) return true;
+    const trackLangs = normalizeLanguages(t.languages?.length ? t.languages : t.language).map((v) => v.toLowerCase());
+    return selected.some((sel) => trackLangs.includes(sel));
+  },
   source: (t, val) => t.source === val,
   era: (t, val) => normalizeEraValue(t.era || '') === val,
   genre: (t, val) => matchesMultiFilterValue(t.genres?.length ? t.genres : t.genre, val, LEGACY_GENRE_SYNONYMS),
@@ -150,6 +165,20 @@ export function buildExploreFilterOptions(
   return { sections, byKey };
 }
 
+export function getLanguageMatchScore(track, selectedLanguages) {
+  const selected = normalizeLanguages(selectedLanguages).map((v) => v.toLowerCase());
+  if (selected.length < 2) return 0;
+  const selectedSet = new Set(selected);
+  const trackLangs = normalizeLanguages(track?.languages?.length ? track.languages : track?.language).map((v) =>
+    v.toLowerCase()
+  );
+  let hits = 0;
+  trackLangs.forEach((l) => {
+    if (selectedSet.has(l)) hits += 1;
+  });
+  return hits;
+}
+
 export function filterExploreTracks(
   tracks,
   filters,
@@ -160,7 +189,8 @@ export function filterExploreTracks(
   const parsedQ = q ? parseSearchQuery(q) : null;
   return tracks.filter((t) => {
     for (const [key, val] of Object.entries(filters || {})) {
-      if (!val || key === 'likedOnly') continue;
+      const hasVal = Array.isArray(val) ? val.length > 0 : Boolean(val);
+      if (!hasVal || key === 'likedOnly') continue;
       if (visibleFilterKeys && !visibleFilterKeys.has(key)) continue;
       const matcher = BUILTIN_FILTER_MATCHERS[key];
       if (matcher) {
@@ -177,10 +207,16 @@ export function filterExploreTracks(
   });
 }
 
+function formatLangTriggerSummary(selectedArr) {
+  if (!selectedArr.length) return 'All';
+  if (selectedArr.length <= 2) return selectedArr.join(', ');
+  return `${selectedArr[0]}, ${selectedArr[1]} +${selectedArr.length - 2}`;
+}
+
 export function renderExploreFilterGridHtml(
   filters,
   filterConfig,
-  { idPrefix = 'flt', includeLiked = true, disabled = false } = {}
+  { idPrefix = 'flt', includeLiked = true, disabled = false, langMenuOpen = false } = {}
 ) {
   const sections = filterConfig?.sections || [];
   const byKey = filterConfig?.byKey || {};
@@ -191,6 +227,59 @@ export function renderExploreFilterGridHtml(
         .map((sec) => {
           const vals = byKey[sec.key] || sec.options || [];
           const currentVal = filters?.[sec.key] || '';
+          if (sec.key === 'language') {
+            const selectedArr = normalizeLanguages(currentVal);
+            const selectedLower = new Set(selectedArr.map((v) => v.toLowerCase()));
+            const mergedLangOpts = [...vals];
+            selectedArr.forEach((v) => {
+              if (!mergedLangOpts.some((o) => o.toLowerCase() === v.toLowerCase())) {
+                mergedLangOpts.push(v);
+              }
+            });
+            return `
+              <div>
+                <label class="filter-label">${escapeHtml(sec.label)}</label>
+                <div
+                  class="multi-checklist-dropdown filter-lang-dropdown ${langMenuOpen && !disabled ? 'is-open' : ''}"
+                  id="${idPrefix}-language-dropdown"
+                  data-filter-lang-dropdown="1"
+                >
+                  <button
+                    type="button"
+                    class="filter-select filter-lang-trigger multi-checklist-trigger ${selectedArr.length ? 'has-selection' : ''}"
+                    aria-expanded="${langMenuOpen && !disabled ? 'true' : 'false'}"
+                    title="${escapeHtml(selectedArr.join(', ') || 'All')}"
+                    ${disabled ? 'disabled' : ''}
+                  >
+                    <span class="multi-checklist-trigger-text">${escapeHtml(formatLangTriggerSummary(selectedArr))}</span>
+                  </button>
+                  <div class="multi-checklist-menu filter-lang-menu" role="group" aria-label="${escapeHtml(sec.label)} options">
+                    <div class="multi-checklist-grid">
+                      ${mergedLangOpts
+                        .map((val) => {
+                          const checked = selectedLower.has(val.toLowerCase());
+                          return `
+                            <label class="multi-checklist-item ${checked ? 'is-checked' : ''}">
+                              <input type="checkbox" class="filter-lang-checkbox" value="${escapeHtml(val)}" ${checked ? 'checked' : ''} ${disabled ? 'disabled' : ''} />
+                              <span>${escapeHtml(val)}</span>
+                            </label>
+                          `;
+                        })
+                        .join('')}
+                    </div>
+                    <div class="multi-checklist-footer">
+                      <span class="multi-checklist-count">${selectedArr.length ? `${selectedArr.length} selected` : 'All languages'}</span>
+                      ${
+                        selectedArr.length
+                          ? `<button type="button" class="multi-checklist-clear-btn filter-lang-clear-btn">Clear</button>`
+                          : `<span></span>`
+                      }
+                    </div>
+                  </div>
+                </div>
+              </div>
+            `;
+          }
           return `
             <div>
               <label class="filter-label">${escapeHtml(sec.label)}</label>
@@ -249,8 +338,14 @@ export function renderExplorePage() {
     visibleFilterKeys
   });
 
-  // Deterministic per-session seeded order within the active focus slice
-  const sequenced = filtered.slice().sort((a, b) => seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id));
+  // Multi-language OR boost (2+ selected boosts best matches first), then deterministic session shuffle
+  const selectedLangFilter = filters?.language;
+  const sequenced = filtered.slice().sort((a, b) => {
+    const scoreDiff =
+      getLanguageMatchScore(b, selectedLangFilter) - getLanguageMatchScore(a, selectedLangFilter);
+    if (scoreDiff !== 0) return scoreDiff;
+    return seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id);
+  });
 
   const remaining = Math.max(0, sequenced.length - exploreVisibleLimit);
 
@@ -297,7 +392,12 @@ export function renderExplorePage() {
             </div>`
               : ''
           }
-          ${renderExploreFilterGridHtml(filters, filterOpts, { idPrefix: 'flt', includeLiked: true, disabled: filtersLocked })}
+          ${renderExploreFilterGridHtml(filters, filterOpts, {
+            idPrefix: 'flt',
+            includeLiked: true,
+            disabled: filtersLocked,
+            langMenuOpen: exploreLangMenuOpen
+          })}
         </div>`
           : ''
       }
@@ -397,8 +497,53 @@ export function bindExploreEvents() {
   });
 
   document.getElementById('toggle-explore-filters')?.addEventListener('click', () => {
+    exploreLangMenuOpen = false;
     store.toggleExploreFilters();
   });
+
+  if (!outsideFilterLangClickBound && typeof document !== 'undefined') {
+    outsideFilterLangClickBound = true;
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('#flt-language-dropdown')) return;
+      if (exploreLangMenuOpen) {
+        exploreLangMenuOpen = false;
+        const dd = document.getElementById('flt-language-dropdown');
+        if (dd) {
+          dd.classList.remove('is-open');
+          dd.querySelector('.filter-lang-trigger')?.setAttribute('aria-expanded', 'false');
+        }
+      }
+    });
+  }
+
+  const langDd = document.getElementById('flt-language-dropdown');
+  if (langDd) {
+    langDd.querySelector('.filter-lang-trigger')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exploreLangMenuOpen = !exploreLangMenuOpen;
+      langDd.classList.toggle('is-open', exploreLangMenuOpen);
+      langDd.querySelector('.filter-lang-trigger')?.setAttribute('aria-expanded', exploreLangMenuOpen ? 'true' : 'false');
+    });
+    langDd.querySelectorAll('.filter-lang-checkbox').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const nextLangs = Array.from(langDd.querySelectorAll('.filter-lang-checkbox:checked'))
+          .map((el) => el.value.trim())
+          .filter(Boolean);
+        exploreLangMenuOpen = true;
+        const ok = store.setFilter('language', nextLangs);
+        if (!ok) {
+          chk.checked = false;
+        }
+      });
+    });
+    langDd.querySelector('.filter-lang-clear-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exploreLangMenuOpen = false;
+      store.setFilter('language', []);
+    });
+  }
 
   document.querySelectorAll('.filter-panel select[data-filter-key]').forEach((el) => {
     el.addEventListener('change', (e) => {
@@ -417,10 +562,12 @@ export function bindExploreEvents() {
   });
 
   document.getElementById('clear-all-filters')?.addEventListener('click', () => {
+    exploreLangMenuOpen = false;
     store.setSearchQuery('');
     store.clearFilters();
   });
   document.getElementById('empty-clear-filters')?.addEventListener('click', () => {
+    exploreLangMenuOpen = false;
     store.setSearchQuery('');
     store.clearFilters();
   });

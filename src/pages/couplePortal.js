@@ -20,6 +20,7 @@ import {
   buildExploreFilterOptions,
   filterExploreTracks,
   getExploreSessionSeed,
+  getLanguageMatchScore,
   renderExploreFilterGridHtml,
   seededRank
 } from './explore.js';
@@ -49,10 +50,12 @@ const activePortalStatusTab = new Map();
 let coupleCatalogVisible = 20;
 let coupleSearchText = '';
 let coupleFiltersOpen = false;
+let cvLangMenuOpen = false;
+let cvOutsideLangBound = false;
 let coupleFilters = {
   event: '',
   feel: '',
-  language: '',
+  language: [],
   source: '',
   era: '',
   genre: '',
@@ -67,13 +70,14 @@ const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'S
 export function resetCoupleInlinePlayer() {
   playingInlineId = null;
   coupleCatalogVisible = 20;
+  cvLangMenuOpen = false;
 }
 
 function emptyCoupleFilters() {
   return {
     event: '',
     feel: '',
-    language: '',
+    language: [],
     source: '',
     era: '',
     genre: '',
@@ -86,7 +90,9 @@ function emptyCoupleFilters() {
 
 function countCoupleActiveFilters() {
   const visibleKeys = store.getVisibleFilterKeySet('music');
-  return Object.entries(coupleFilters || {}).filter(([k, val]) => Boolean(val) && visibleKeys.has(k)).length;
+  return Object.entries(coupleFilters || {}).filter(
+    ([k, val]) => (Array.isArray(val) ? val.length > 0 : Boolean(val)) && visibleKeys.has(k)
+  ).length;
 }
 
 function matchesStyle(itemStyle, targetStyle) {
@@ -110,7 +116,7 @@ function renderCoupleTrackRow(track, portal) {
           <div class="track-title-line">
             <span class="track-title">${escapeHtml(track.title)}</span>
           </div>
-          ${renderTrackSublineHtml(track)}
+          ${renderTrackSublineHtml(track, { activeLanguages: coupleFilters.language })}
         </div>
       </div>
       <div class="track-row-right">
@@ -840,7 +846,12 @@ export function renderCoupleViewPage() {
   const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
   const filteredCatalog = filterExploreTracks(styleBaseTracks, coupleFilters, q, [], { visibleFilterKeys })
     .slice()
-    .sort((a, b) => seededRank(seed, a.id) - seededRank(seed, b.id));
+    .sort((a, b) => {
+      const scoreDiff =
+        getLanguageMatchScore(b, coupleFilters.language) - getLanguageMatchScore(a, coupleFilters.language);
+      if (scoreDiff !== 0) return scoreDiff;
+      return seededRank(seed, a.id) - seededRank(seed, b.id);
+    });
 
   const visibleCatalog = filteredCatalog.slice(0, coupleCatalogVisible);
   const remainingCount = Math.max(0, filteredCatalog.length - coupleCatalogVisible);
@@ -1013,7 +1024,7 @@ export function renderCoupleViewPage() {
                 coupleFiltersOpen
                   ? `
                 <div class="filter-panel">
-                  ${renderExploreFilterGridHtml(coupleFilters, filterOpts, { idPrefix: 'cv-flt', includeLiked: false })}
+                  ${renderExploreFilterGridHtml(coupleFilters, filterOpts, { idPrefix: 'cv-flt', includeLiked: false, langMenuOpen: cvLangMenuOpen })}
                 </div>`
                   : ''
               }
@@ -1250,10 +1261,65 @@ export function bindCoupleViewEvents() {
     }
   });
 
+  document.querySelectorAll('#couple-catalogue-list [data-lang-tooltip]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (el.dataset.langTooltip) {
+        store.toast(`Languages: ${el.dataset.langTooltip}`);
+      }
+    });
+  });
+
   document.getElementById('toggle-cv-filters')?.addEventListener('click', () => {
+    cvLangMenuOpen = false;
     coupleFiltersOpen = !coupleFiltersOpen;
     store.notify();
   });
+
+  if (!cvOutsideLangBound && typeof document !== 'undefined') {
+    cvOutsideLangBound = true;
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('#cv-flt-language-dropdown')) return;
+      if (cvLangMenuOpen) {
+        cvLangMenuOpen = false;
+        const dd = document.getElementById('cv-flt-language-dropdown');
+        if (dd) {
+          dd.classList.remove('is-open');
+          dd.querySelector('.filter-lang-trigger')?.setAttribute('aria-expanded', 'false');
+        }
+      }
+    });
+  }
+
+  const cvLangDd = document.getElementById('cv-flt-language-dropdown');
+  if (cvLangDd) {
+    cvLangDd.querySelector('.filter-lang-trigger')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      cvLangMenuOpen = !cvLangMenuOpen;
+      cvLangDd.classList.toggle('is-open', cvLangMenuOpen);
+      cvLangDd.querySelector('.filter-lang-trigger')?.setAttribute('aria-expanded', cvLangMenuOpen ? 'true' : 'false');
+    });
+    cvLangDd.querySelectorAll('.filter-lang-checkbox').forEach((chk) => {
+      chk.addEventListener('change', () => {
+        const nextLangs = Array.from(cvLangDd.querySelectorAll('.filter-lang-checkbox:checked'))
+          .map((el) => el.value.trim())
+          .filter(Boolean);
+        cvLangMenuOpen = true;
+        coupleFilters = { ...coupleFilters, language: nextLangs };
+        coupleCatalogVisible = 20;
+        store.notify();
+      });
+    });
+    cvLangDd.querySelector('.filter-lang-clear-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      cvLangMenuOpen = false;
+      coupleFilters = { ...coupleFilters, language: [] };
+      coupleCatalogVisible = 20;
+      store.notify();
+    });
+  }
 
   document.querySelectorAll('#couple-explore-section .filter-panel select[data-filter-key]').forEach((el) => {
     el.addEventListener('change', (e) => {
@@ -1266,12 +1332,14 @@ export function bindCoupleViewEvents() {
   });
 
   document.getElementById('cv-clear-all-filters')?.addEventListener('click', () => {
+    cvLangMenuOpen = false;
     coupleSearchText = '';
     coupleFilters = emptyCoupleFilters();
     coupleCatalogVisible = 20;
     store.notify();
   });
   document.getElementById('cv-empty-clear-filters')?.addEventListener('click', () => {
+    cvLangMenuOpen = false;
     coupleSearchText = '';
     coupleFilters = emptyCoupleFilters();
     coupleCatalogVisible = 20;

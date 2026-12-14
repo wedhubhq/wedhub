@@ -1491,6 +1491,10 @@ a {
   text-overflow: ellipsis;
 }
 
+.track-event-pill[data-lang-tooltip] {
+  cursor: pointer;
+}
+
 .dnd-item {
   cursor: grab;
   transition: border-color 0.14s ease, background 0.14s ease, opacity 0.14s ease;
@@ -2731,6 +2735,51 @@ select:not([multiple])::-ms-expand {
   border: 1px solid var(--line-soft);
   background: var(--surface-popover);
   box-shadow: var(--shadow-soft);
+}
+
+.filter-lang-dropdown {
+  position: relative;
+}
+
+.filter-lang-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 36px 8px 14px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--surface-strong);
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 14px center;
+  background-size: 12px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.filter-lang-trigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.filter-lang-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 240px;
+  max-width: min(320px, 90vw);
+  z-index: 60;
+  margin-top: 0;
+}
+
+@media (max-width: 639px) {
+  .filter-lang-menu {
+    left: 0;
+    right: 0;
+    min-width: 0;
+    max-width: 100%;
+  }
 }
 
 .multi-checklist-dropdown.is-open .multi-checklist-menu {

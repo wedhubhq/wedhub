@@ -1,44 +1,96 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
+import { normalizeLanguages, normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
 
 function extractCompactMetaValue(val) {
   return splitMultiValue(val)[0] || '';
 }
 
-export function getTrackMetadataPills(track) {
+export function formatLanguagePill(track, activeLanguageFilter = []) {
+  const rawList = normalizeLanguages(track?.languages?.length ? track.languages : track?.language);
+  const rawLangs = rawList.filter((l) => !/^instrumental$/i.test(l));
+  if (!rawLangs.length) return null;
+
+  const activeSet = new Set(normalizeLanguages(activeLanguageFilter).map((l) => l.toLowerCase()));
+  const ordered = activeSet.size
+    ? [
+        ...rawLangs.filter((l) => activeSet.has(l.toLowerCase())),
+        ...rawLangs.filter((l) => !activeSet.has(l.toLowerCase()))
+      ]
+    : rawLangs;
+
+  if (ordered.length === 1) {
+    return { text: ordered[0], title: ordered[0], fullList: '' };
+  }
+  if (ordered.length === 2) {
+    const joined = `${ordered[0]} / ${ordered[1]}`;
+    return { text: joined, title: joined, fullList: '' };
+  }
+  const extraCount = ordered.length - 2;
+  return {
+    text: `${ordered[0]} / ${ordered[1]} +${extraCount}`,
+    title: ordered.join(' / '),
+    fullList: ordered.join(', ')
+  };
+}
+
+export function getTrackMetadataPillItems(track, { activeLanguages = null } = {}) {
   if (!track) return [];
   if (track.contentType === 'sfx') {
-    return ['SFX', extractCompactMetaValue(track.sfxCategory)].filter(Boolean).slice(0, 4);
+    return ['SFX', extractCompactMetaValue(track.sfxCategory)]
+      .filter(Boolean)
+      .slice(0, 4)
+      .map((label) => ({ text: label, title: label, fullList: '' }));
   }
-  const rawLang = extractCompactMetaValue(track.language);
-  const isInstrumentalLang = /^instrumental$/i.test(rawLang);
+
+  const rawList = normalizeLanguages(track?.languages?.length ? track.languages : track?.language);
+  const hasInstrumentalLang = rawList.some((l) => /^instrumental$/i.test(l));
   const normVocalType = normalizeVocalTypeValue(track.vocalType || '');
-  const isInstrumental = normVocalType === 'Instrumental' || isInstrumentalLang;
-  const languagePill = rawLang && !isInstrumentalLang ? rawLang : '';
+  const isInstrumental = normVocalType === 'Instrumental' || hasInstrumentalLang;
+
+  const langPill = formatLanguagePill(track, activeLanguages);
 
   const rawVocals = extractCompactMetaValue(track.customFilters?.custom_vocal_gender);
   const cleanVocals = rawVocals && !/^n\/?a$/i.test(rawVocals) ? rawVocals : '';
-  let vocalsPill = '';
+  let vocalsText = '';
   if (isInstrumental) {
-    vocalsPill = 'Instrumental';
+    vocalsText = 'Instrumental';
   } else if (cleanVocals) {
-    vocalsPill = /^duet$/i.test(cleanVocals) ? 'Duet' : `${cleanVocals} Vocals`;
+    vocalsText = /^duet$/i.test(cleanVocals) ? 'Duet' : `${cleanVocals} Vocals`;
   } else if (normVocalType === 'With Lyrics') {
-    vocalsPill = 'Lyrics';
+    vocalsText = 'Lyrics';
   }
 
-  const tempoPill = extractCompactMetaValue(track.pace);
-  return [languagePill, vocalsPill, tempoPill].filter(Boolean);
+  const tempoText = extractCompactMetaValue(track.pace);
+  const items = [];
+  if (langPill) items.push(langPill);
+  if (vocalsText) items.push({ text: vocalsText, title: vocalsText, fullList: '' });
+  if (tempoText) items.push({ text: tempoText, title: tempoText, fullList: '' });
+  return items;
 }
 
-export function renderTrackSublineHtml(track) {
+export function getTrackMetadataPills(track, opts = {}) {
+  return getTrackMetadataPillItems(track, opts).map((item) => item.text);
+}
+
+export function renderTrackSublineHtml(track, { activeLanguages = null } = {}) {
   const artistName = String(track?.artist ?? '').trim();
-  const pills = getTrackMetadataPills(track);
+  const resolvedActiveLanguages =
+    activeLanguages !== null && activeLanguages !== undefined
+      ? activeLanguages
+      : store.state.currentRoute === 'explore'
+      ? store.state.filters?.language
+      : [];
+  const pills = getTrackMetadataPillItems(track, { activeLanguages: resolvedActiveLanguages });
   if (!artistName && !pills.length) return '';
   const pillsHtml = pills.length
     ? `<span class="track-meta-pills">${pills
-        .map((label) => `<span class="track-event-pill">${escapeHtml(label)}</span>`)
+        .map(
+          (p) =>
+            `<span class="track-event-pill" title="${escapeHtml(p.title)}"${
+              p.fullList ? ` data-lang-tooltip="${escapeHtml(p.fullList)}"` : ''
+            }>${escapeHtml(p.text)}</span>`
+        )
         .join('')}</span>`
     : '';
   return `<div class="track-artist">${
