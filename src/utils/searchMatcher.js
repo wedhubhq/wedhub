@@ -36,7 +36,7 @@ export function splitMultiValue(val) {
   }
   const clean = String(val ?? '').trim();
   if (!clean) return [];
-  return Array.from(new Set(clean.split(/[;,|]+/).map((v) => v.trim()).filter(Boolean)));
+  return Array.from(new Set(clean.split(/[,;|]+/).map((v) => v.trim()).filter(Boolean)));
 }
 
 export function normalizeLanguages(val) {

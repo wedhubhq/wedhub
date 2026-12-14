@@ -5,13 +5,13 @@ import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 import {
+  buildSampleCsvTemplate,
   fetchBatchFromInput,
   fetchTrackMetadata,
   fetchYouTubeBatchMetadata,
   getYouTubeId,
   normalizeMediaUrl,
-  parseCsvTracks,
-  SAMPLE_CSV_TEMPLATE
+  parseCsvTracks
 } from '../utils/metadataFetcher.js';
 import {
   matchesTrackSearch,
@@ -3371,7 +3371,9 @@ export function bindAdminEvents() {
   });
 
   document.getElementById('download-sample-csv')?.addEventListener('click', () => {
-    const blob = new Blob([SAMPLE_CSV_TEMPLATE], { type: 'text/csv;charset=utf-8;' });
+    const liveMusicSections = store.getFilterSections('music', { visibleOnly: true });
+    const csvContent = buildSampleCsvTemplate(liveMusicSections);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

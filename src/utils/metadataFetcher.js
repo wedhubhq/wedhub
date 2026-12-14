@@ -447,10 +447,155 @@ export async function fetchBatchFromInput(rawInput = '') {
   return { collectionTitle: collectionTitle || 'Collection', items };
 }
 
-export const SAMPLE_CSV_TEMPLATE =
-  'URL,Event,Feel,Notes\n' +
-  'https://www.youtube.com/watch?v=3qpxJEp4Ec4,Ceremony,Emotional,Pheras strings\n' +
-  'https://open.spotify.com/track/0T5iIrXA4p5GsubkhuBIKV,Engagement,Romantic,Ring exchange\n';
+function csvEscapeCell(val = '') {
+  const str = String(val ?? '');
+  if (!str) return '';
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function pickLiveOptions(secMap, key, preferred = [], fallback = [], { count = 1, excludeLower = [] } = {}) {
+  const sec = secMap.get(key);
+  const excludeSet = new Set(excludeLower.map((s) => s.toLowerCase()));
+  const rawPool =
+    Array.isArray(sec?.options) && sec.options.length > 0
+      ? sec.options
+      : fallback;
+  const cleanPool = rawPool
+    .map((o) => (key === 'event' ? normalizeEventLabel(o) : String(o ?? '').trim()))
+    .filter((o) => o && !excludeSet.has(o.toLowerCase()));
+  const deduped = Array.from(new Set(cleanPool));
+  if (!deduped.length) return [];
+
+  const picked = [];
+  preferred.forEach((pref) => {
+    if (picked.length >= count) return;
+    const prefLower = pref.toLowerCase();
+    const match =
+      deduped.find((o) => o.toLowerCase() === prefLower) ||
+      deduped.find((o) => o.toLowerCase().includes(prefLower));
+    if (match && !picked.includes(match)) picked.push(match);
+  });
+  for (const item of deduped) {
+    if (picked.length >= count) break;
+    if (!picked.includes(item)) picked.push(item);
+  }
+  return picked.slice(0, count);
+}
+
+export function buildSampleCsvTemplate(filterSections = []) {
+  const secMap = new Map(
+    (Array.isArray(filterSections) ? filterSections : [])
+      .filter((s) => s && s.key && s.contentType !== 'sfx')
+      .map((s) => [s.key, s])
+  );
+
+  const r1Langs = pickLiveOptions(secMap, 'language', ['Hindi', 'French'], ['Hindi', 'French', 'English'], {
+    count: 2,
+    excludeLower: ['Instrumental']
+  });
+  const r2Langs = pickLiveOptions(secMap, 'language', ['English'], ['English', 'Hindi'], {
+    count: 1,
+    excludeLower: ['Instrumental']
+  });
+
+  const r1Events = pickLiveOptions(secMap, 'event', ['Reception', 'Sangeet'], ['Reception', 'Sangeet'], { count: 2 });
+  const r2Events = pickLiveOptions(secMap, 'event', ['Wedding', 'Reception'], ['Wedding', 'Reception'], { count: 2 });
+  const r3Events = pickLiveOptions(secMap, 'event', ['Pre-Wedding', 'Afterparty'], ['Pre-Wedding', 'Afterparty'], { count: 2 });
+
+  const r1Feels = pickLiveOptions(secMap, 'feel', ['Romantic', 'Soulful / Intimate'], ['Romantic', 'Soulful / Intimate'], { count: 2 });
+  const r2Feels = pickLiveOptions(secMap, 'feel', ['Emotional', 'Dreamy / Ethereal'], ['Emotional', 'Dreamy / Ethereal'], { count: 2 });
+  const r3Feels = pickLiveOptions(secMap, 'feel', ['Uplifting', 'Cinematic / Epic'], ['Uplifting', 'Cinematic / Epic'], { count: 2 });
+
+  const r1Genres = pickLiveOptions(secMap, 'genre', ['Indie', 'Acoustic / Unplugged'], ['Indie', 'Acoustic / Unplugged'], { count: 2 });
+  const r2Genres = pickLiveOptions(secMap, 'genre', ['Pop', 'Cinematic / Score'], ['Pop', 'Cinematic / Score'], { count: 2 });
+  const r3Genres = pickLiveOptions(secMap, 'genre', ['Cinematic / Score', 'Ambient / Minimal'], ['Cinematic / Score', 'Ambient / Minimal'], { count: 2 });
+
+  const r1Insts = pickLiveOptions(secMap, 'custom_instrument', ['Acoustic Guitar', 'Piano'], ['Acoustic Guitar', 'Piano'], { count: 2 });
+  const r3Insts = pickLiveOptions(secMap, 'custom_instrument', ['Flute / Bansuri'], ['Flute / Bansuri'], { count: 1 });
+
+  const paceSlow = pickLiveOptions(secMap, 'pace', ['Slow'], ['Slow', 'Mid', 'Fast'], { count: 1 })[0] || 'Slow';
+  const paceMid = pickLiveOptions(secMap, 'pace', ['Medium', 'Mid'], ['Slow', 'Medium', 'Fast'], { count: 1 })[0] || 'Medium';
+  const paceFast = pickLiveOptions(secMap, 'pace', ['Fast'], ['Slow', 'Medium', 'Fast'], { count: 1 })[0] || 'Fast';
+
+  const eraModern = pickLiveOptions(secMap, 'era', ['Modern'], ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'], { count: 1 })[0] || 'Modern';
+  const era2010s = pickLiveOptions(secMap, 'era', ['2010s'], ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'], { count: 1 })[0] || '2010s';
+
+  const vocalMale = pickLiveOptions(secMap, 'custom_vocal_gender', ['Male'], ['Male', 'Female', 'Duet'], { count: 1, excludeLower: ['N/A'] })[0] || 'Male';
+  const vocalDuet = pickLiveOptions(secMap, 'custom_vocal_gender', ['Duet', 'Female'], ['Male', 'Female', 'Duet'], { count: 1, excludeLower: ['N/A'] })[0] || 'Duet';
+
+  const headers = [
+    'Title',
+    'YouTube URL',
+    'Artist',
+    'Wedding Focus',
+    'Language',
+    'Lyrics / Instrumental',
+    'Vocals',
+    'Tempo',
+    'Era',
+    'Suggested Event',
+    'Feel / Mood',
+    'Genre',
+    'Instrument'
+  ];
+
+  const rows = [
+    [
+      'Chaand Baaliyan (Bilingual Wedding Edit)',
+      'https://www.youtube.com/watch?v=3qpxJEp4Ec4',
+      'Aditya A',
+      'Indian',
+      r1Langs.join(', '),
+      'Lyrics',
+      vocalMale,
+      paceSlow,
+      eraModern,
+      r1Events.join(', '),
+      r1Feels.join(', '),
+      r1Genres.join(', '),
+      r1Insts.join(', ')
+    ],
+    [
+      'Perfect (First Dance Duet)',
+      'https://www.youtube.com/watch?v=2Vv-BfVoq4g',
+      'Ed Sheeran',
+      'Western',
+      r2Langs.join(', '),
+      'Lyrics',
+      vocalDuet,
+      paceMid,
+      era2010s,
+      r2Events.join(', '),
+      r2Feels.join(', '),
+      r2Genres.join(', '),
+      ''
+    ],
+    [
+      'Golden Hour Pheras Score',
+      'https://www.youtube.com/watch?v=kJQP7kiw5Fk',
+      'WedHub Strings',
+      'Both',
+      '',
+      'Instrumental',
+      '',
+      paceFast,
+      eraModern,
+      r3Events.join(', '),
+      r3Feels.join(', '),
+      r3Genres.join(', '),
+      r3Insts.join(', ')
+    ]
+  ];
+
+  return [headers, ...rows]
+    .map((cols) => cols.map(csvEscapeCell).join(','))
+    .join('\n') + '\n';
+}
+
+export const SAMPLE_CSV_TEMPLATE = buildSampleCsvTemplate();
 
 function parseCsvLine(line) {
   const out = [];
