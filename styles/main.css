@@ -75,6 +75,7 @@
   --surface-track-playing: #232426;
   --ink: #e3e3e3;
   --ink-strong: #e3e3e3;
+  --text-primary: #e3e3e3;
   --ink-soft: #9a9b9e;
   --ink-muted: #b4b5b8;
   --line: rgba(255, 255, 255, 0.14);
@@ -144,7 +145,7 @@ a {
 }
 
 .brand-mark-img--auto-invert {
-  filter: brightness(0) invert(1);
+  filter: brightness(0) invert(0.89);
 }
 
 .brand-mark-img--nav {
@@ -2836,6 +2837,11 @@ select:not([multiple])::-ms-expand {
   background-color: #1c1d1e;
   border-color: rgba(255, 255, 255, 0.08);
   color: #f2f2f2;
+}
+
+:root[data-theme='dark'] .brand-mark-img--auto-invert,
+:root[data-theme='dark'] .playlist-tile-brand-mark {
+  filter: brightness(0) invert(0.89);
 }
 
 :root[data-theme='dark'] .sidebar {
