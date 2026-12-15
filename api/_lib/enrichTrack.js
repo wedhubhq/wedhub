@@ -414,67 +414,153 @@ export function extractYouTubeTopicDetails(shortDescription = '') {
   };
 }
 
-async function fetchYouTubeWatchContext(ytId) {
-  if (!ytId) return null;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3800);
-  try {
-    const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}`, {
+function parseIsoDurationToSec(iso = '') {
+  const m = String(iso || '').match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!m) return 0;
+  return (Number(m[1] || 0) * 3600) + (Number(m[2] || 0) * 60) + Number(m[3] || 0);
+}
+
+async function fetchYouTubePlayerApiContext(ytId, clientConfig) {
+  const res = await fetchJsonWithTimeout(
+    'https://www.youtube.com/youtubei/v1/player?prettyPrint=false',
+    {
+      method: 'POST',
       headers: {
+        'Content-Type': 'application/json',
         'User-Agent':
           'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Accept-Language': 'en-US,en;q=0.9'
       },
-      signal: controller.signal
+      body: JSON.stringify({
+        videoId: ytId,
+        context: { client: clientConfig }
+      })
+    },
+    3200
+  );
+  const vd = res.ok ? res.data?.videoDetails : null;
+  if (!vd || (!vd.shortDescription && !vd.lengthSeconds && !vd.title)) return null;
+  return vd;
+}
+
+async function fetchYouTubeWatchContext(ytId) {
+  if (!ytId) return null;
+
+  // 1. Official YouTube Data API v3 when YOUTUBE_API_KEY is available
+  if (process.env.YOUTUBE_API_KEY) {
+    const apiRes = await fetchJsonWithTimeout(
+      `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encodeURIComponent(ytId)}&key=${encodeURIComponent(process.env.YOUTUBE_API_KEY)}`,
+      { headers: { Accept: 'application/json' } },
+      3000
+    );
+    const item = apiRes.ok ? apiRes.data?.items?.[0] : null;
+    if (item?.snippet) {
+      const lengthSec = parseIsoDurationToSec(item.contentDetails?.duration || '');
+      const topicDetails = extractYouTubeTopicDetails(item.snippet.description || '');
+      const pubEra = !topicDetails.era ? eraFromReleaseDate(item.snippet.publishedAt || '') : '';
+      return {
+        title: String(item.snippet.title || '').trim(),
+        author: String(item.snippet.channelTitle || '').trim(),
+        targetDurationSec: lengthSec,
+        duration: lengthSec > 0 ? formatDurationMs(lengthSec * 1000) : '',
+        ...topicDetails,
+        era: topicDetails.era || pubEra
+      };
+    }
+  }
+
+  // 2. Fast Innertube player JSON (avoids HTML GDPR consent walls on datacenter IPs)
+  let videoDetails = await fetchYouTubePlayerApiContext(ytId, {
+    clientName: 'WEB',
+    clientVersion: '2.20240726.00.00',
+    hl: 'en',
+    gl: 'US'
+  });
+  if (!videoDetails?.shortDescription) {
+    const embedDetails = await fetchYouTubePlayerApiContext(ytId, {
+      clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+      clientVersion: '2.0',
+      hl: 'en',
+      gl: 'US'
     });
-    if (!res.ok) return null;
-    const html = await res.text();
-    const marker = 'var ytInitialPlayerResponse = ';
-    const idx = html.indexOf(marker);
-    let videoDetails = null;
-    if (idx >= 0) {
-      const jsonStr = extractBalancedJsonObject(html, idx + marker.length);
-      if (jsonStr) {
-        try {
-          const parsed = JSON.parse(jsonStr);
-          videoDetails = parsed?.videoDetails || null;
-        } catch {
-          videoDetails = null;
+    if (embedDetails) {
+      videoDetails = {
+        ...(videoDetails || {}),
+        ...embedDetails,
+        shortDescription: embedDetails.shortDescription || videoDetails?.shortDescription || '',
+        lengthSeconds: embedDetails.lengthSeconds || videoDetails?.lengthSeconds || '',
+        title: embedDetails.title || videoDetails?.title || ''
+      };
+    }
+  }
+
+  // 3. Last-resort watch HTML scrape with CONSENT bypass cookie
+  if (!videoDetails?.shortDescription) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    try {
+      const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}&bpctr=9999999999&has_verified=1`, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9',
+          Cookie: 'CONSENT=YES+cb; SOCS=CAI'
+        },
+        signal: controller.signal
+      });
+      if (res.ok) {
+        const html = await res.text();
+        const marker = 'var ytInitialPlayerResponse = ';
+        const idx = html.indexOf(marker);
+        if (idx >= 0) {
+          const jsonStr = extractBalancedJsonObject(html, idx + marker.length);
+          if (jsonStr) {
+            try {
+              const parsed = JSON.parse(jsonStr);
+              if (parsed?.videoDetails) videoDetails = parsed.videoDetails;
+            } catch {
+              // ignore JSON parse failure
+            }
+          }
+        }
+        if (!videoDetails?.shortDescription) {
+          const descMatch = html.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
+          const lenMatch = html.match(/"lengthSeconds":"(\d+)"/);
+          const titleMatch = html.match(/"title":"((?:\\.|[^"\\])*)"/);
+          const unescapeJson = (s) => {
+            try {
+              return JSON.parse(`"${s}"`);
+            } catch {
+              return '';
+            }
+          };
+          if (descMatch || lenMatch) {
+            videoDetails = {
+              ...(videoDetails || {}),
+              shortDescription: descMatch ? unescapeJson(descMatch[1]) : videoDetails?.shortDescription || '',
+              lengthSeconds: lenMatch ? lenMatch[1] : videoDetails?.lengthSeconds || '',
+              title: titleMatch ? unescapeJson(titleMatch[1]) : videoDetails?.title || ''
+            };
+          }
         }
       }
+    } catch {
+      // non-fatal
+    } finally {
+      clearTimeout(timer);
     }
-    if (!videoDetails) {
-      const descMatch = html.match(/"shortDescription":"((?:\\.|[^"\\])*)"/);
-      const lenMatch = html.match(/"lengthSeconds":"(\d+)"/);
-      const titleMatch = html.match(/"title":"((?:\\.|[^"\\])*)"/);
-      const unescapeJson = (s) => {
-        try {
-          return JSON.parse(`"${s}"`);
-        } catch {
-          return '';
-        }
-      };
-      videoDetails = {
-        shortDescription: descMatch ? unescapeJson(descMatch[1]) : '',
-        lengthSeconds: lenMatch ? lenMatch[1] : '',
-        title: titleMatch ? unescapeJson(titleMatch[1]) : ''
-      };
-    }
-
-    const lengthSec = Number(videoDetails?.lengthSeconds || 0);
-    const topicDetails = extractYouTubeTopicDetails(videoDetails?.shortDescription || '');
-    return {
-      title: String(videoDetails?.title || '').trim(),
-      author: String(videoDetails?.author || '').trim(),
-      targetDurationSec: Number.isFinite(lengthSec) && lengthSec > 0 ? lengthSec : 0,
-      duration: Number.isFinite(lengthSec) && lengthSec > 0 ? formatDurationMs(lengthSec * 1000) : '',
-      ...topicDetails
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
   }
+
+  if (!videoDetails) return null;
+  const lengthSec = Number(videoDetails?.lengthSeconds || 0);
+  const topicDetails = extractYouTubeTopicDetails(videoDetails?.shortDescription || '');
+  return {
+    title: String(videoDetails?.title || '').trim(),
+    author: String(videoDetails?.author || '').trim(),
+    targetDurationSec: Number.isFinite(lengthSec) && lengthSec > 0 ? lengthSec : 0,
+    duration: Number.isFinite(lengthSec) && lengthSec > 0 ? formatDurationMs(lengthSec * 1000) : '',
+    ...topicDetails
+  };
 }
 
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
@@ -800,7 +886,7 @@ async function resolveSpotifyTrackUrl({ title = '', artist = '', targetDurationS
     }
   }
 
-  // 2. Keyless fallback: site:open.spotify.com/track search + open.spotify.com/oembed verification
+  // 2. Keyless fallback: parallel site:open.spotify.com/track searches + open.spotify.com/oembed verification
   const q = cleanArtist
     ? `site:open.spotify.com/track "${cleanTitle}" "${cleanArtist}"`
     : `site:open.spotify.com/track "${cleanTitle}"`;
@@ -814,12 +900,17 @@ async function resolveSpotifyTrackUrl({ title = '', artist = '', targetDurationS
     `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`,
     `https://www.bing.com/search?q=${encodeURIComponent(q)}`
   ];
-  for (const sUrl of searchUrls) {
-    const res = await fetchJsonWithTimeout(sUrl, { headers: searchHeaders }, 3500);
-    const body = res.rawText || '';
+  const responses = await Promise.all(
+    searchUrls.map((sUrl) => fetchJsonWithTimeout(sUrl, { headers: searchHeaders }, 2500))
+  );
+  const seenCandidates = new Set();
+  for (const res of responses) {
+    const body = res?.rawText || '';
     if (!body) continue;
     const candidates = extractSpotifyTrackCandidatesFromHtml(body);
     for (const cand of candidates) {
+      if (seenCandidates.has(cand)) continue;
+      seenCandidates.add(cand);
       const verified = await verifySpotifyTrackOembed(cand, cleanTitle);
       if (verified) return verified;
     }
@@ -1454,7 +1545,13 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   }
 
   // Layer 1b: Query throttled & cached iTunes Search API (top 5 scored with duration proximity)
-  const targetDurationSec = ytWatch?.targetDurationSec || 0;
+  const parseMmSsToSec = (str = '') => {
+    const parts = String(str || '').trim().split(':').map(Number);
+    if (parts.length === 2 && parts.every(Number.isFinite)) return parts[0] * 60 + parts[1];
+    if (parts.length === 3 && parts.every(Number.isFinite)) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return 0;
+  };
+  const targetDurationSec = ytWatch?.targetDurationSec || parseMmSsToSec(input.duration) || 0;
   const itunes = title ? await searchItunesSong(title, artist, { targetDurationSec }) : null;
 
   const finalTitle = itunes?.trackName && title.length > 50 ? itunes.trackName : title;
@@ -1463,20 +1560,14 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       ? itunes.artistName
       : artist || itunes?.artistName || '';
 
-  // Layer 1c: Resolve missing YouTube & Spotify links (official Spotify API -> keyless search + oEmbed verify)
-  const links = await resolveMissingPlatformLinks({
-    url: rawUrl,
-    youtubeUrl: input.youtubeUrl || oembed?.youtubeUrl || '',
-    spotifyUrl: input.spotifyUrl || oembed?.spotifyUrl || '',
-    title: finalTitle,
-    artist: finalArtist,
-    targetDurationSec,
-    descriptionSpotifyUrl: ytWatch?.spotifyUrl || ''
-  });
-
   const duration = String(itunes?.duration || ytWatch?.duration || input.duration || '').trim();
   const era = itunes?.era || ytWatch?.era || '';
   const releaseDate = itunes?.releaseDate || ytWatch?.releaseDate || '';
+  const seedYoutubeUrl =
+    input.youtubeUrl ||
+    oembed?.youtubeUrl ||
+    (rawYtId ? `https://www.youtube.com/watch?v=${rawYtId}` : '');
+  const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || '';
 
   const layer1 = {
     title: finalTitle,
@@ -1488,14 +1579,28 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     era,
     descriptionContext: ytWatch?.descriptionContext || '',
     previewUrl: itunes?.previewUrl || '',
-    youtubeUrl: links.youtubeUrl || '',
-    spotifyUrl: links.spotifyUrl || ''
+    youtubeUrl: seedYoutubeUrl,
+    spotifyUrl: seedSpotifyUrl
   };
 
-  // Layer 2: Gemini Audio + Metadata analysis (with 429 fallback + no-key Layer 1 fallback)
+  // Run Layer 1c (platform link resolution) and Layer 2 (Gemini analysis) concurrently
   const allowed = mergeAllowedOptions(allowedOptions || input.allowedOptions || {});
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
-  const layer2 = await runLayer2GeminiAnalysis({ layer1, allowed, apiKey });
+  const [links, layer2] = await Promise.all([
+    resolveMissingPlatformLinks({
+      url: rawUrl,
+      youtubeUrl: seedYoutubeUrl,
+      spotifyUrl: seedSpotifyUrl,
+      title: finalTitle,
+      artist: finalArtist,
+      targetDurationSec,
+      descriptionSpotifyUrl: ytWatch?.spotifyUrl || ''
+    }),
+    runLayer2GeminiAnalysis({ layer1, allowed, apiKey })
+  ]);
+
+  layer1.youtubeUrl = links.youtubeUrl || seedYoutubeUrl || '';
+  layer1.spotifyUrl = links.spotifyUrl || seedSpotifyUrl || '';
 
   // Layer 3: Strict Curator Console dropdown mapping
   const track = mapEnrichmentToCuratorValues({
