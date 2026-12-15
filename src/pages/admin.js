@@ -71,6 +71,7 @@ let bulkFillOpen = false;
 let adminTracksVisibleLimit = 100;
 let isBatchEnrichRunning = false;
 let batchEnrichProgress = null; // { mode, done, total }
+let isSingleEnrichRunning = false;
 let suppressSingleTouched = false;
 
 function getTouchedSet(obj) {
@@ -2088,7 +2089,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
                 ? `<button type="button" class="btn-pill-outline btn-sm" id="clear-single-draft-btn">Clear</button>`
                 : ''
             }
-            <button type="button" class="btn-pill-dark btn-sm" id="fetch-link-btn">Fetch Details</button>
+            <button type="button" class="btn-pill-dark btn-sm" id="fetch-link-btn" ${isSingleEnrichRunning ? 'disabled' : ''}>${isSingleEnrichRunning ? 'Fetching...' : 'Fetch Details'}</button>
           </div>
 
           <form id="curate-track-form" novalidate>
@@ -2859,6 +2860,7 @@ function syncSingleTrackDomControlsFromDraft(draft = {}) {
 }
 
 async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = false } = {}) {
+  if (isSingleEnrichRunning) return;
   const rawUrl = String(url || '').trim();
   const cleanUrl = normalizeMediaUrl(rawUrl) || rawUrl;
   const base = snapshotSingleForm();
@@ -2873,86 +2875,96 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
   }
 
   const tax = store.state.taxonomies || {};
-  if (base.contentType === 'sfx') {
-    if (!quiet) store.toast('Fetching SFX details...');
-    const meta = await fetchTrackMetadata(cleanUrl);
-    if (meta.error) {
-      if (!quiet) store.toast(meta.error);
+  isSingleEnrichRunning = true;
+  const fetchBtn = document.getElementById('fetch-link-btn');
+  if (fetchBtn) {
+    fetchBtn.disabled = true;
+    fetchBtn.textContent = 'Fetching...';
+  }
+
+  try {
+    if (base.contentType === 'sfx') {
+      if (!quiet) store.toast('Fetching SFX details...');
+      const meta = await fetchTrackMetadata(cleanUrl);
+      if (meta.error) {
+        if (!quiet) store.toast(meta.error);
+        return;
+      }
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
+      singleDraft = {
+        ...base,
+        fetchInputUrl: cleanUrl,
+        source: base.source || meta.source || '',
+        url: meta.url || cleanUrl,
+        title: meta.title || base.title || fallbackTitle || '',
+        artist: meta.artist ?? base.artist,
+        duration: meta.duration ?? base.duration,
+        spotifyUrl: meta.source === 'Spotify' ? meta.url || cleanUrl : base.spotifyUrl,
+        soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || cleanUrl : base.soundcloudUrl,
+        youtubeUrl: meta.source === 'YouTube' ? meta.url || cleanUrl : base.youtubeUrl
+      };
+      if (!quiet) {
+        store.toast(meta.title ? `Fetched "${meta.title}".` : `Detected ${meta.source} link.`);
+      }
+      if (!editingTrackId && store.state.currentRoute === 'admin') writeStoredAdminDrafts();
+      store.notify();
       return;
     }
+
+    if (!quiet) store.toast('Enriching track metadata...');
+    const seedPayload = {
+      url: cleanUrl,
+      youtubeUrl: base.youtubeUrl || '',
+      spotifyUrl: base.spotifyUrl || '',
+      soundcloudUrl: base.soundcloudUrl || '',
+      title: base.title || fallbackTitle || '',
+      artist: base.artist || '',
+      duration: base.duration || ''
+    };
+
+    // For SoundCloud URLs without a title yet, grab oEmbed title/artist first so iTunes/Gemini has clean inputs
+    if (cleanUrl && /soundcloud\.com/i.test(cleanUrl) && !seedPayload.title) {
+      try {
+        const scMeta = await fetchTrackMetadata(cleanUrl);
+        if (scMeta?.title) seedPayload.title = scMeta.title;
+        if (scMeta?.artist && !seedPayload.artist) seedPayload.artist = scMeta.artist;
+        if (scMeta?.duration && !seedPayload.duration) seedPayload.duration = scMeta.duration;
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    const enrichRes = await requestTrackEnrichment(seedPayload, tax);
+    if (!enrichRes?.ok || !enrichRes.track) {
+      if (!quiet) store.toast(enrichRes?.error || 'Could not enrich track details.');
+      return;
+    }
+
     singleInvalidKeys = new Set();
     singlePublishError = '';
-    singleDraft = {
-      ...base,
-      fetchInputUrl: cleanUrl,
-      source: base.source || meta.source || '',
-      url: meta.url || cleanUrl,
-      title: meta.title || base.title || fallbackTitle || '',
-      artist: meta.artist ?? base.artist,
-      duration: meta.duration ?? base.duration,
-      spotifyUrl: meta.source === 'Spotify' ? meta.url || cleanUrl : base.spotifyUrl,
-      soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || cleanUrl : base.soundcloudUrl,
-      youtubeUrl: meta.source === 'YouTube' ? meta.url || cleanUrl : base.youtubeUrl
-    };
-    if (!quiet) {
-      store.toast(meta.title ? `Fetched "${meta.title}".` : `Detected ${meta.source} link.`);
-    }
-    if (!editingTrackId && store.state.currentRoute === 'admin') writeStoredAdminDrafts();
-    store.notify();
-    return;
-  }
-
-  if (!quiet) store.toast('Enriching track metadata...');
-  const seedPayload = {
-    url: cleanUrl,
-    youtubeUrl: base.youtubeUrl || '',
-    spotifyUrl: base.spotifyUrl || '',
-    soundcloudUrl: base.soundcloudUrl || '',
-    title: base.title || fallbackTitle || '',
-    artist: base.artist || '',
-    duration: base.duration || ''
-  };
-
-  // For SoundCloud URLs without a title yet, grab oEmbed title/artist first so iTunes/Gemini has clean inputs
-  if (cleanUrl && /soundcloud\.com/i.test(cleanUrl) && !seedPayload.title) {
-    try {
-      const scMeta = await fetchTrackMetadata(cleanUrl);
-      if (scMeta?.title) seedPayload.title = scMeta.title;
-      if (scMeta?.artist && !seedPayload.artist) seedPayload.artist = scMeta.artist;
-      if (scMeta?.duration && !seedPayload.duration) seedPayload.duration = scMeta.duration;
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  const enrichRes = await requestTrackEnrichment(seedPayload, tax);
-  if (!enrichRes?.ok || !enrichRes.track) {
-    if (!quiet) store.toast(enrichRes?.error || 'Could not enrich track details.');
-    return;
-  }
-
-  singleInvalidKeys = new Set();
-  singlePublishError = '';
-  singleDraft = applyEnrichmentToDraft(
-    { ...base, fetchInputUrl: cleanUrl || base.fetchInputUrl || '' },
-    enrichRes,
-    { forceOverwrite: false, fallbackUrl: cleanUrl, fallbackTitle, tax }
-  );
-
-  if (!quiet) {
-    const t = singleDraft;
-    const warnNote = t.sadWarning ? ' (Sad lyrics warning flagged)' : '';
-    store.toast(
-      t.title
-        ? `Fetched "${t.title}"${t.duration ? ` (${t.duration})` : ''}${warnNote}.`
-        : `Enriched track details${warnNote}.`
+    singleDraft = applyEnrichmentToDraft(
+      { ...base, fetchInputUrl: cleanUrl || base.fetchInputUrl || '' },
+      enrichRes,
+      { forceOverwrite: false, fallbackUrl: cleanUrl, fallbackTitle, tax }
     );
+
+    if (!editingTrackId && store.state.currentRoute === 'admin') {
+      writeStoredAdminDrafts();
+    }
+    store.notify();
+    syncSingleTrackDomControlsFromDraft(singleDraft);
+    if (!quiet) {
+      store.toast('Track metadata enriched');
+    }
+  } finally {
+    isSingleEnrichRunning = false;
+    const liveBtn = document.getElementById('fetch-link-btn');
+    if (liveBtn) {
+      liveBtn.disabled = false;
+      liveBtn.textContent = 'Fetch Details';
+    }
   }
-  if (!editingTrackId && store.state.currentRoute === 'admin') {
-    writeStoredAdminDrafts();
-  }
-  store.notify();
-  syncSingleTrackDomControlsFromDraft(singleDraft);
 }
 
 function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } = {}) {
