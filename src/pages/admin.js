@@ -77,6 +77,121 @@ let enrichTier = 'free'; // 'free' | 'paid'
 let isDiscoveryRunning = false;
 let isDismissingAllDiscovery = false;
 let activeDiscoveryActionId = '';
+let discoveryPreviewAudio = null;
+let activeDiscoveryPreviewId = '';
+let discoveryPreviewPaused = true;
+let discoveryAudioGuardSubscribed = false;
+
+function syncDiscoveryPreviewButtons() {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('.discovery-card[data-discovery-id]').forEach((card) => {
+    const id = card.dataset.discoveryId || '';
+    const isPlayingCard = Boolean(id && id === activeDiscoveryPreviewId && !discoveryPreviewPaused);
+    card.classList.toggle('is-playing', Boolean(id && id === activeDiscoveryPreviewId && !discoveryPreviewPaused));
+    const btn = card.querySelector('[data-action="preview-discovery"]');
+    if (btn && !btn.disabled) {
+      btn.classList.toggle('is-playing', isPlayingCard);
+      btn.innerHTML = `${isPlayingCard ? icons.pause : icons.play}<span>${isPlayingCard ? 'Pause' : 'Play'}</span>`;
+      btn.title = isPlayingCard ? 'Pause audio preview' : 'Play 30s audio preview';
+      btn.setAttribute('aria-pressed', isPlayingCard ? 'true' : 'false');
+    }
+  });
+}
+
+function stopDiscoveryAudioPreview({ updateDom = true } = {}) {
+  if (discoveryPreviewAudio) {
+    try {
+      discoveryPreviewAudio.pause();
+      discoveryPreviewAudio.removeAttribute('src');
+      discoveryPreviewAudio.load();
+    } catch {
+      // Ignore cleanup failures
+    }
+  }
+  activeDiscoveryPreviewId = '';
+  discoveryPreviewPaused = true;
+  if (updateDom) syncDiscoveryPreviewButtons();
+}
+
+function ensureDiscoveryAudioCleanupGuard() {
+  if (discoveryAudioGuardSubscribed) return;
+  discoveryAudioGuardSubscribed = true;
+  store.subscribe(() => {
+    if (!activeDiscoveryPreviewId) return;
+    if (store.state.currentRoute !== 'admin' || (!store.state.nowPlayingPaused && store.state.nowPlayingTrackId)) {
+      stopDiscoveryAudioPreview();
+    }
+  });
+}
+
+function toggleDiscoveryAudioPreview(item) {
+  if (!item || !item.id) return;
+  const streamUrl = String(item.preview_url || '').trim();
+  if (!streamUrl) return;
+
+  ensureDiscoveryAudioCleanupGuard();
+
+  // Pause main Now Playing bar so two tracks never overlap
+  if (!store.state.nowPlayingPaused && store.state.nowPlayingTrackId) {
+    store.setNowPlayingPaused(true);
+  }
+
+  if (discoveryPreviewAudio && activeDiscoveryPreviewId === item.id) {
+    if (discoveryPreviewAudio.paused) {
+      discoveryPreviewPaused = false;
+      syncDiscoveryPreviewButtons();
+      discoveryPreviewAudio.play().catch((err) => {
+        discoveryPreviewPaused = true;
+        syncDiscoveryPreviewButtons();
+        store.toast(err?.message ? `Could not play preview: ${err.message}` : 'Could not play audio preview.');
+      });
+    } else {
+      discoveryPreviewAudio.pause();
+      discoveryPreviewPaused = true;
+      syncDiscoveryPreviewButtons();
+    }
+    return;
+  }
+
+  stopDiscoveryAudioPreview({ updateDom: false });
+  if (!discoveryPreviewAudio && typeof Audio !== 'undefined') {
+    discoveryPreviewAudio = new Audio();
+    discoveryPreviewAudio.preload = 'none';
+    discoveryPreviewAudio.addEventListener('play', () => {
+      discoveryPreviewPaused = false;
+      syncDiscoveryPreviewButtons();
+    });
+    discoveryPreviewAudio.addEventListener('pause', () => {
+      discoveryPreviewPaused = true;
+      syncDiscoveryPreviewButtons();
+    });
+    discoveryPreviewAudio.addEventListener('ended', () => {
+      activeDiscoveryPreviewId = '';
+      discoveryPreviewPaused = true;
+      syncDiscoveryPreviewButtons();
+    });
+    discoveryPreviewAudio.addEventListener('error', () => {
+      const failedId = activeDiscoveryPreviewId;
+      activeDiscoveryPreviewId = '';
+      discoveryPreviewPaused = true;
+      syncDiscoveryPreviewButtons();
+      if (failedId) store.toast('Audio preview stream expired or unavailable for this track.');
+    });
+  }
+  if (!discoveryPreviewAudio) return;
+
+  activeDiscoveryPreviewId = item.id;
+  discoveryPreviewPaused = false;
+  syncDiscoveryPreviewButtons();
+  discoveryPreviewAudio.src = streamUrl;
+  discoveryPreviewAudio.currentTime = 0;
+  discoveryPreviewAudio.play().catch((err) => {
+    activeDiscoveryPreviewId = '';
+    discoveryPreviewPaused = true;
+    syncDiscoveryPreviewButtons();
+    store.toast(err?.message ? `Could not play preview: ${err.message}` : 'Could not play audio preview.');
+  });
+}
 
 function formatEnrichToastText(enrichRes = {}, fallbackPrefix = 'Enriched') {
   const tierLabel = enrichRes?.tierUsed === 'paid' ? 'Paid' : 'Free';
@@ -208,28 +323,22 @@ function applyEnrichmentToDraft(
   const nextSpotifyUrl = keepIfTouched('spotifyUrl', baseDraft.spotifyUrl || '', t.spotifyUrl || baseDraft.spotifyUrl || '');
   const nextSoundcloudUrl = baseDraft.soundcloudUrl || '';
 
-  const candidatePrimaryUrl =
-    baseDraft.url ||
-    fallbackUrl ||
-    nextSpotifyUrl ||
-    nextYoutubeUrl ||
-    nextSoundcloudUrl ||
-    '';
-  const nextUrl = keepIfTouched('url', baseDraft.url || '', candidatePrimaryUrl);
-  const inferredSource =
-    baseDraft.source ||
-    (nextUrl.includes('spotify.com')
-      ? 'Spotify'
-      : nextUrl.includes('soundcloud.com')
-      ? 'SoundCloud'
-      : nextUrl.includes('youtube.com') || nextUrl.includes('youtu.be')
-      ? 'YouTube'
-      : nextSpotifyUrl
-      ? 'Spotify'
-      : nextYoutubeUrl
-      ? 'YouTube'
-      : '');
-  const nextSource = keepIfTouched('source', baseDraft.source || '', inferredSource);
+  // YouTube is ALWAYS preferred as primary URL; never store a Spotify link as url/platform
+  const stripSpotify = (u = '') => (/open\.spotify\.com/i.test(String(u || '')) ? '' : String(u || '').trim());
+  const baseNonSpotifyUrl = stripSpotify(baseDraft.url || '');
+  const fallbackNonSpotifyUrl = stripSpotify(fallbackUrl || '');
+  const isSoundcloudPrimary = /soundcloud\.com/i.test(baseNonSpotifyUrl || fallbackNonSpotifyUrl);
+  const candidatePrimaryUrl = isSoundcloudPrimary
+    ? baseNonSpotifyUrl || fallbackNonSpotifyUrl
+    : t.primaryUrl || nextYoutubeUrl || baseNonSpotifyUrl || fallbackNonSpotifyUrl || nextSoundcloudUrl || '';
+  const nextUrl = /open\.spotify\.com/i.test(String(baseDraft.url || ''))
+    ? candidatePrimaryUrl
+    : keepIfTouched('url', baseNonSpotifyUrl, candidatePrimaryUrl);
+  const inferredSource = /soundcloud\.com/i.test(nextUrl) ? 'SoundCloud' : 'YouTube';
+  const nextSource =
+    baseDraft.source && !/^spotify$/i.test(baseDraft.source)
+      ? keepIfTouched('source', baseDraft.source, inferredSource)
+      : inferredSource;
 
   const nextVocalType = keepIfTouched(
     'vocalType',
@@ -934,6 +1043,7 @@ export function syncDraftPreviewButtons() {
       playBtn.setAttribute('aria-pressed', isActivelyPlaying ? 'true' : 'false');
     }
   });
+  syncDiscoveryPreviewButtons();
 }
 
 export function renderAdminPage() {
@@ -947,6 +1057,9 @@ export function renderAdminPage() {
     curatorConsoleError,
     curatorConsoleLoading
   } = store.state;
+  if ((adminTab !== 'tracks' || importMode !== 'discovery') && activeDiscoveryPreviewId) {
+    stopDiscoveryAudioPreview({ updateDom: false });
+  }
   if (!store.isCurator()) {
     return `
       <div class="card-surface" style="text-align:center;padding:38px;">
@@ -2260,22 +2373,23 @@ function buildDraftFromDiscoveryItem(item, tax = {}) {
   if (Array.isArray(item.instrument) && item.instrument.length) {
     customFilters[instrumentKey] = [...item.instrument];
   }
-  const primaryUrl = item.primary_url || item.spotify_url || item.youtube_url || '';
+  const ytUrl = item.youtube_url || (getYouTubeId(item.primary_url || '') ? item.primary_url : '') || '';
+  const primaryUrl = ytUrl || (!/spotify\.com/i.test(item.primary_url || '') ? item.primary_url : '') || '';
   return {
     contentType: 'music',
-    fetchInputUrl: primaryUrl,
-    _lastFetchedUrl: primaryUrl,
+    fetchInputUrl: primaryUrl || item.spotify_url || '',
+    _lastFetchedUrl: primaryUrl || item.spotify_url || '',
     _discoveryQueueId: item.id,
     title: item.title || '',
     artist: item.artist || '',
-    source: item.platform || (primaryUrl.includes('spotify.com') ? 'Spotify' : 'YouTube'),
+    source: 'YouTube',
     language: normalizeLanguages(item.language || []),
     duration: item.length || '',
     lengthBucket: '',
     url: primaryUrl,
     spotifyUrl: item.spotify_url || '',
     soundcloudUrl: '',
-    youtubeUrl: item.youtube_url || '',
+    youtubeUrl: ytUrl,
     sfxCategory: '',
     events: Array.isArray(item.suggested_event) ? [...item.suggested_event] : [],
     feels: Array.isArray(item.feel_mood) ? [...item.feel_mood] : [],
@@ -2298,7 +2412,7 @@ function buildDraftFromDiscoveryItem(item, tax = {}) {
     confidence: item.confidence || 'spot_check',
     tierUsed: item.tier_used || 'paid',
     estimatedCostInr: Number(item.estimated_cost_inr || 0),
-    previewUrl: ''
+    previewUrl: item.preview_url || ''
   };
 }
 
@@ -2315,7 +2429,7 @@ function renderDailyDiscoveryTab(tax) {
             ${
               queue.length
                 ? `${queue.length} pending AI-vetted track${queue.length === 1 ? '' : 's'} ready for review${totalCost > 0 ? ` · ~₹${totalCost.toFixed(2)} enrichment cost` : ''}.`
-                : 'Positive, deduplicated wedding & indie tracks from the past 7 days, updated daily at 02:00 UTC (7:30 AM IST).'
+                : 'Fresh, positive, deduplicated wedding & indie tracks, updated daily at 02:00 UTC (7:30 AM IST).'
             }
           </div>
         </div>
@@ -2350,8 +2464,10 @@ function renderDailyDiscoveryTab(tax) {
                   const confLabel = conf === 'verified' ? 'Verified' : 'Spot-check';
                   const costVal = Number(item.estimated_cost_inr || 0);
                   const isBusy = activeDiscoveryActionId === item.id;
+                  const hasPreviewStream = Boolean(String(item.preview_url || '').trim());
+                  const isPreviewPlaying = Boolean(item.id === activeDiscoveryPreviewId && !discoveryPreviewPaused);
                   return `
-                    <article class="discovery-card" data-discovery-id="${escapeHtml(item.id)}">
+                    <article class="discovery-card ${isPreviewPlaying ? 'is-playing' : ''}" data-discovery-id="${escapeHtml(item.id)}">
                       <div class="discovery-card-top">
                         <div style="min-width:0;flex:1;">
                           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -2366,6 +2482,9 @@ function renderDailyDiscoveryTab(tax) {
                           ${item.discovery_reason ? `<div class="discovery-reason-line">${escapeHtml(item.discovery_reason)}</div>` : ''}
                         </div>
                         <div class="discovery-card-actions">
+                          <button type="button" class="btn-pill-outline btn-sm discovery-preview-btn ${isPreviewPlaying ? 'is-playing' : ''}" data-action="preview-discovery" data-discovery-id="${escapeHtml(item.id)}" ${hasPreviewStream ? '' : 'disabled'} title="${hasPreviewStream ? (isPreviewPlaying ? 'Pause audio preview' : 'Play 30s audio preview') : 'No audio preview stream available'}" aria-pressed="${isPreviewPlaying ? 'true' : 'false'}" style="display:inline-flex;align-items:center;gap:5px;">
+                            ${isPreviewPlaying ? icons.pause : icons.play}<span>${isPreviewPlaying ? 'Pause' : 'Play'}</span>
+                          </button>
                           ${
                             item.spotify_url
                               ? `<a class="btn-pill-outline btn-sm discovery-link-btn" href="${escapeHtml(item.spotify_url)}" target="_blank" rel="noopener noreferrer" title="Open on Spotify" style="display:inline-flex;align-items:center;gap:5px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.62.62 0 0 1-.86.2c-2.36-1.44-5.33-1.77-8.83-.97a.63.63 0 1 1-.28-1.22c3.82-.87 7.1-.5 9.76 1.13a.62.62 0 0 1 .21.86Zm1.22-2.72a.78.78 0 0 1-1.07.26c-2.7-1.66-6.82-2.14-10.01-1.17a.78.78 0 1 1-.46-1.5c3.64-1.1 8.17-.57 11.28 1.34a.78.78 0 0 1 .26 1.07Zm.1-2.83c-3.24-1.92-8.58-2.1-11.67-1.16a.94.94 0 1 1-.55-1.8c3.55-1.08 9.45-.87 13.18 1.34a.94.94 0 0 1-.96 1.62Z"/></svg><span>Spotify</span></a>`
@@ -3767,6 +3886,9 @@ export function bindAdminEvents() {
       if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_')) {
         store.closeNowPlaying();
       }
+      if (importMode !== 'discovery' && activeDiscoveryPreviewId) {
+        stopDiscoveryAudioPreview({ updateDom: false });
+      }
       if (importMode === 'discovery') {
         store.fetchDiscoveryQueue().catch(() => {});
       }
@@ -3776,6 +3898,7 @@ export function bindAdminEvents() {
 
   document.getElementById('dismiss-all-discovery-btn')?.addEventListener('click', async () => {
     if (isDismissingAllDiscovery || isDiscoveryRunning) return;
+    stopDiscoveryAudioPreview({ updateDom: false });
     isDismissingAllDiscovery = true;
     store.notify();
     try {
@@ -3789,6 +3912,15 @@ export function bindAdminEvents() {
       isDismissingAllDiscovery = false;
       store.notify();
     }
+  });
+
+  document.querySelectorAll('[data-action="preview-discovery"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.discoveryId;
+      const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
+      if (!item) return;
+      toggleDiscoveryAudioPreview(item);
+    });
   });
 
   document.getElementById('run-discovery-now-btn')?.addEventListener('click', async () => {
@@ -3819,6 +3951,7 @@ export function bindAdminEvents() {
       const id = btn.dataset.discoveryId;
       const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
       if (!item) return;
+      stopDiscoveryAudioPreview({ updateDom: false });
       editingTrackId = null;
       singleDraft = buildDraftFromDiscoveryItem(item, store.state.taxonomies || {});
       singleInvalidKeys = new Set();
@@ -3834,6 +3967,9 @@ export function bindAdminEvents() {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.discoveryId;
       if (!id || activeDiscoveryActionId) return;
+      if (activeDiscoveryPreviewId === id) {
+        stopDiscoveryAudioPreview({ updateDom: false });
+      }
       const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
       activeDiscoveryActionId = id;
       store.notify();

@@ -1333,6 +1333,30 @@ export async function lookupSpotifyTrackDirect({
     return m ? `https://open.spotify.com/track/${m[1]}` : '';
   };
 
+function parseReleaseDateParts(rawDate = '') {
+  const s = String(rawDate || '').trim();
+  const mDay = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (mDay) return { year: Number(mDay[1]), month: Number(mDay[2]), day: Number(mDay[3]), precision: 3, raw: s };
+  const mMon = s.match(/^(\d{4})-(\d{2})$/);
+  if (mMon) return { year: Number(mMon[1]), month: Number(mMon[2]), day: null, precision: 2, raw: s };
+  const mYr = s.match(/^(\d{4})$/);
+  if (mYr) return { year: Number(mYr[1]), month: null, day: null, precision: 1, raw: s };
+  return null;
+}
+
+function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
+  const a = parseReleaseDateParts(aRaw);
+  const b = parseReleaseDateParts(bRaw);
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  if (a.year !== b.year) return a.year - b.year;
+  if (a.month !== null && b.month !== null && a.month !== b.month) return a.month - b.month;
+  if (a.day !== null && b.day !== null && a.day !== b.day) return a.day - b.day;
+  // Same year/month: keep the higher-precision date first so day-level exactness isn't lost
+  return b.precision - a.precision;
+}
+
   const mapSpotifyItem = (item) => {
     const artistsRaw = Array.isArray(item?.artists)
       ? item.artists.map((a) => String(a?.name || '').trim()).filter(Boolean)
@@ -1351,7 +1375,10 @@ export async function lookupSpotifyTrackDirect({
       album: String(item?.album?.name || '').trim(),
       releaseDate,
       releaseDatePrecision: String(item?.album?.release_date_precision || '').trim(),
+      earliestReleaseDate: releaseDate,
+      earliestReleaseDatePrecision: String(item?.album?.release_date_precision || '').trim(),
       era: eraFromReleaseDate(releaseDate),
+      previewUrl: String(item?.preview_url || '').trim(),
       durationMs: durMs,
       duration: formatDurationMs(durMs)
     };
@@ -1421,6 +1448,7 @@ export async function lookupSpotifyTrackDirect({
 
   let bestItem = null;
   let bestScore = -1;
+  const scoredMatches = [];
   for (const item of candidateItems) {
     const fakeHit = {
       trackName: cleanSpotifyTrackTitle(item?.name || ''),
@@ -1433,13 +1461,41 @@ export async function lookupSpotifyTrackDirect({
         ? scoreItunesCandidate(fakeHit, cleanTitle, cleanArtist.replace(/\s*\|\s*/g, ' '), targetDurationSec)
         : scorePrimary;
     const score = Math.max(scorePrimary, scoreFull);
+    if (score >= 24 && item?.external_urls?.spotify) {
+      scoredMatches.push({ item, score });
+    }
     if (score > bestScore && item?.external_urls?.spotify) {
       bestScore = score;
       bestItem = item;
     }
   }
 
-  return bestItem && bestScore >= 24 ? mapSpotifyItem(bestItem) : null;
+  if (!bestItem || bestScore < 24) return null;
+
+  const mappedBest = mapSpotifyItem(bestItem);
+  const minEarliestScore = Math.max(40, bestScore - 15);
+  const comparable = scoredMatches
+    .filter((entry) => entry.score >= minEarliestScore)
+    .map((entry) => ({
+      releaseDate: String(entry.item?.album?.release_date || '').trim(),
+      releaseDatePrecision: String(entry.item?.album?.release_date_precision || '').trim(),
+      previewUrl: String(entry.item?.preview_url || '').trim()
+    }))
+    .filter((entry) => entry.releaseDate);
+
+  if (comparable.length > 1) {
+    comparable.sort((x, y) => compareReleaseDatesEarliestFirst(x.releaseDate, y.releaseDate));
+    if (comparable[0]?.releaseDate) {
+      mappedBest.earliestReleaseDate = comparable[0].releaseDate;
+      mappedBest.earliestReleaseDatePrecision = comparable[0].releaseDatePrecision;
+      mappedBest.era = eraFromReleaseDate(comparable[0].releaseDate) || mappedBest.era;
+    }
+  }
+  if (!mappedBest.previewUrl) {
+    const withPrev = scoredMatches.find((entry) => entry.score >= minEarliestScore && entry.item?.preview_url);
+    if (withPrev) mappedBest.previewUrl = String(withPrev.item.preview_url).trim();
+  }
+  return mappedBest;
 }
 
 async function resolveSpotifyTrackUrl({
@@ -2282,6 +2338,8 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
     duration: layer1.duration || '',
     lengthBucket: computeLengthBucketFromDuration(layer1.duration || ''),
     era,
+    platform: 'YouTube',
+    primaryUrl: layer1.youtubeUrl || '',
     previewUrl: layer1.previewUrl || '',
     youtubeUrl: layer1.youtubeUrl || '',
     spotifyUrl: layer1.spotifyUrl || '',

@@ -16,8 +16,10 @@ import {
 export const maxDuration = 300;
 
 const TARGET_QUEUE_COUNT = 10;
-const MAX_CANDIDATES_TO_PROCESS = 24;
+const SECOND_PASS_THRESHOLD = 8;
+const MAX_CANDIDATES_TO_PROCESS = 28;
 const ENRICH_CONCURRENCY = 4;
+const FRESH_WINDOW_DAYS = 24; // ~3 weeks recent release window + slight indexing margin
 
 const LONGING_OR_SAD_REGEX = /\b(?:heartbreak|breakup|broken\s*heart|longing|missing\s+you|miss\s+you|lost\s+love|unrequited|sorrow|melanchol(?:y|ic)|grief|betrayal|separation|tears|lonely|loneliness|farewell\s+to\s+love|pain\s+of\s+love|sad\s+song|bewafa|judai|dard|tanhai|alvida|yaad\s+aati)\b/i;
 
@@ -26,19 +28,18 @@ export function isSadOrLongingCandidate(cand = {}) {
   return Boolean(txt && LONGING_OR_SAD_REGEX.test(txt));
 }
 
-export function isWithinSevenDayWindow(releaseDate = '', precision = '', now = new Date()) {
+export function isWithinFreshnessWindow(releaseDate = '', precision = '', now = new Date()) {
   const raw = String(releaseDate || '').trim();
   const prec = String(precision || '').trim().toLowerCase();
   if (!raw) return false;
 
-  const todayUtc = now.toISOString().slice(0, 10);
-  const sevenDaysAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
-  // Allow +1 UTC day so releases already live in IST/APAC (+5:30/+9) aren't rejected as future
-  const maxAllowedDay = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
+  const minAllowedDay = new Date(now.getTime() - FRESH_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
+  // Allow +2 UTC days so brand-new timezone drops / staggered midnight releases aren't rejected as future
+  const maxAllowedDay = new Date(now.getTime() + 2 * 86_400_000).toISOString().slice(0, 10);
 
   if (prec === 'day' || /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
-    return raw >= sevenDaysAgo && raw <= maxAllowedDay;
+    return raw >= minAllowedDay && raw <= maxAllowedDay;
   }
 
   const curYear = now.getUTCFullYear();
@@ -59,6 +60,8 @@ export function isWithinSevenDayWindow(releaseDate = '', precision = '', now = n
 
   return false;
 }
+
+export const isWithinSevenDayWindow = isWithinFreshnessWindow;
 
 const DISCOVERY_LANES = [
   {
@@ -271,22 +274,36 @@ function parseCandidateArray(rawText = '') {
   return [];
 }
 
-async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingTitlesSample = [], now = new Date() }) {
+async function proposeFreshDiscoveryCandidates({
+  apiKey,
+  rotatedLanes,
+  existingTitlesSample = [],
+  now = new Date(),
+  countHint = 28,
+  passNote = ''
+}) {
   const leadLane = rotatedLanes[0];
   const windowEnd = now.toISOString().slice(0, 10);
-  const windowStart = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const windowStart = new Date(now.getTime() - 21 * 86_400_000).toISOString().slice(0, 10);
+  const sevenDayStart = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const curYear = now.getUTCFullYear();
   const prompt = [
-    `You are a music curator discovering ONLY brand-new wedding-appropriate songs released within the PAST 7 DAYS (${windowStart} to ${windowEnd}).`,
+    `You are a music curator discovering fresh wedding-appropriate songs released in the PAST 1–3 WEEKS (prioritizing ${sevenDayStart}..${windowEnd}, and extending cleanly across ${windowStart}..${windowEnd} / late ${curYear}).`,
     `Today's date: ${windowEnd}. Lead spotlight lane: ${leadLane.label} (${leadLane.focus}).`,
-    'Search the web specifically for brand-new singles, film songs, and indie releases dropped in the past 7 days across these 4 lanes (propose 20 candidates total: ~6–8 from lead lane, ~4 from each other lane):',
+    `Use Google Search grounding to find brand-new singles, soundtrack songs, and independent releases across these 4 lanes (propose ${countHint} candidates total, balancing ~8–10 from lead lane and ~5–6 from each other lane):`,
     ...rotatedLanes.map((l, idx) => `${idx + 1}. ${l.label}: ${l.focus}`),
+    passNote ? `\nSECOND-PASS FOCUS: ${passNote}` : '',
     '',
-    'STRICT FRESHNESS & MOOD RULES:',
-    `- Release date MUST be within ${windowStart} to ${windowEnd} (or very recent December ${now.getUTCFullYear()} singles/albums). Do NOT suggest older tracks from prior months or prior years.`,
+    'OFFICIAL RELEASE DATE VERIFICATION (GOOGLE SEARCH GROUNDING):',
+    `- Verify each track's ORIGINAL official release date via Google Search on Apple Music, Genius, MusicBrainz, Spotify, or official artist/label announcements (${windowStart} to ${windowEnd}, late ${curYear}).`,
+    `- NEVER rely on YouTube video/lyric upload dates, compilations, deluxe reissues, cover versions, lo-fi/slowed versions, or old catalog classics re-uploaded recently.`,
+    '- Return the verified official `releaseDate` (YYYY-MM-DD when available, else YYYY-MM) for every track.',
+    '',
+    'STRICT MOOD & CONTENT RULES:',
     '- ONLY suggest positive, joyful, warm romantic, celebratory, or uplifting couple/family/occasion songs.',
     '- STRICTLY REJECT any song centered on longing, missing someone, pining, heartbreak, breakup, unrequited love, sorrow, or bittersweet separation (no "missing you", "lost love", or melancholic longing tracks).',
     existingTitlesSample.length
-      ? `- Exclude these already-known tracks: ${existingTitlesSample.slice(0, 45).join(', ')}`
+      ? `- Exclude these already-known or already-tried tracks: ${existingTitlesSample.slice(0, 80).join(', ')}`
       : '',
     '',
     'Return ONLY JSON matching the schema.'
@@ -305,6 +322,7 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
             title: { type: 'STRING' },
             artist: { type: 'STRING' },
             lane: { type: 'STRING' },
+            releaseDate: { type: 'STRING' },
             discoveryReason: { type: 'STRING' }
           },
           required: ['title', 'artist', 'lane', 'discoveryReason']
@@ -489,7 +507,8 @@ async function handleDiscoveryRun(request) {
     apiKey: paidApiKey,
     rotatedLanes,
     existingTitlesSample,
-    now
+    now,
+    countHint: 28
   });
   if (!proposal.ok || !proposal.candidates.length) {
     return jsonResponse(
@@ -508,25 +527,32 @@ async function handleDiscoveryRun(request) {
     groundingCalls: proposal.groundingCalls
   });
 
-  // Pre-filter proposed candidates for duplicates before spending enrichment calls
-  const uniqueProposals = [];
-  for (const item of proposal.candidates) {
-    const cleanPair = cleanRawTrackTitleAndArtist(item?.title || '', item?.artist || '');
-    const t = cleanPair.title || String(item?.title || '').trim();
-    const a = cleanPair.artist || String(item?.artist || '').trim();
-    if (!t || !a) continue;
-    const key = normTitleArtistKey(t, a);
-    if (key && seenTitleArtist.has(key)) continue;
-    if (key) seenTitleArtist.add(key);
-    uniqueProposals.push({
-      title: t,
-      artist: a,
-      primaryArtist: cleanPair.primaryArtist || a.split(' | ')[0].trim(),
-      lane: String(item?.lane || rotatedLanes[0].label).trim(),
-      discoveryReason: String(item?.discoveryReason || '').trim()
-    });
-    if (uniqueProposals.length >= MAX_CANDIDATES_TO_PROCESS) break;
-  }
+  const deduplicateProposalBatch = (candidatesList = []) => {
+    const out = [];
+    for (const item of candidatesList) {
+      const cleanPair = cleanRawTrackTitleAndArtist(item?.title || '', item?.artist || '');
+      const t = cleanPair.title || String(item?.title || '').trim();
+      const a = cleanPair.artist || String(item?.artist || '').trim();
+      if (!t || !a) continue;
+      if (!existingTitlesSample.includes(t)) existingTitlesSample.push(t);
+      const key = normTitleArtistKey(t, a);
+      if (key && seenTitleArtist.has(key)) continue;
+      if (key) seenTitleArtist.add(key);
+      out.push({
+        title: t,
+        artist: a,
+        primaryArtist: cleanPair.primaryArtist || a.split(' | ')[0].trim(),
+        lane: String(item?.lane || rotatedLanes[0].label).trim(),
+        releaseDate: String(item?.releaseDate || '').trim(),
+        discoveryReason: String(item?.discoveryReason || '').trim()
+      });
+      if (out.length >= MAX_CANDIDATES_TO_PROCESS) break;
+    }
+    return out;
+  };
+
+  let proposedTotalCount = proposal.candidates.length;
+  const uniqueProposals = deduplicateProposalBatch(proposal.candidates);
 
   const insertedRows = [];
   let pendingInsertSlots = 0;
@@ -545,24 +571,45 @@ async function handleDiscoveryRun(request) {
         return;
       }
 
+      // If Gemini reported a structured older releaseDate, drop before calling Spotify/enrich
+      const candReportedDate = String(cand.releaseDate || '').trim();
+      if (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) && !isWithinFreshnessWindow(candReportedDate, '', now)) {
+        skippedStaleCount += 1;
+        return;
+      }
+
       const spMatch = await lookupSpotifyTrackDirect({
         title: cand.title,
         artist: cand.artist,
         primaryArtist: cand.primaryArtist
       }).catch(() => null);
 
-      // Strict ~7-day freshness filter BEFORE spending enrichment credits
-      if (!spMatch || !isWithinSevenDayWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now)) {
+      // Verify release freshness BEFORE spending enrichment credits:
+      // - If Spotify matched, check BOTH primary releaseDate and earliestReleaseDate across matches (rejecting reissues/compilations of older tracks).
+      // - If Spotify didn't index the drop yet (spMatch === null), allow only if Google Search verified a recent releaseDate within the window.
+      if (spMatch) {
+        const primaryOk = isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now);
+        const earliestOk = spMatch.earliestReleaseDate
+          ? isWithinFreshnessWindow(spMatch.earliestReleaseDate, spMatch.earliestReleaseDatePrecision, now)
+          : primaryOk;
+        if (!primaryOk || !earliestOk) {
+          skippedStaleCount += 1;
+          return;
+        }
+      } else if (!isWithinFreshnessWindow(candReportedDate, '', now)) {
         skippedStaleCount += 1;
         return;
       }
 
-      const ytResolved = await searchYouTubeVideoUrl(spMatch.trackName || cand.title, spMatch.primaryArtist || cand.primaryArtist).catch(() => '');
+      const ytResolved = await searchYouTubeVideoUrl(
+        spMatch?.trackName || cand.title,
+        spMatch?.primaryArtist || cand.primaryArtist
+      ).catch(() => '');
 
-      const spId = spMatch.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
+      const spId = spMatch?.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
       const ytId = ytResolved ? extractYouTubeId(ytResolved) : '';
-      const resolvedTitle = spMatch.trackName || cand.title;
-      const resolvedArtist = spMatch.formattedArtist || formatArtistsPipe(cand.artist);
+      const resolvedTitle = spMatch?.trackName || cand.title;
+      const resolvedArtist = spMatch?.formattedArtist || formatArtistsPipe(cand.artist);
       const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
 
       if ((spId && seenSpotifyIds.has(spId)) || (ytId && seenYoutubeIds.has(ytId))) {
@@ -573,15 +620,21 @@ async function handleDiscoveryRun(request) {
       if (ytId) seenYoutubeIds.add(ytId);
       if (resolvedKey) seenTitleArtist.add(resolvedKey);
 
+      const resolvedReleaseDate =
+        (spMatch?.earliestReleaseDate && /^\d{4}-\d{2}-\d{2}$/.test(spMatch.earliestReleaseDate)
+          ? spMatch.earliestReleaseDate
+          : spMatch?.releaseDate || spMatch?.earliestReleaseDate || '') ||
+        (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) ? candReportedDate : '');
+
       const enrichRes = await enrichTrackMetadata(
         {
-          url: spMatch?.spotifyUrl || ytResolved || '',
-          spotifyUrl: spMatch?.spotifyUrl || '',
+          url: ytResolved || spMatch?.spotifyUrl || '',
           youtubeUrl: ytResolved || '',
+          spotifyUrl: spMatch?.spotifyUrl || '',
           title: resolvedTitle,
           artist: resolvedArtist,
           duration: spMatch?.duration || '',
-          era: spMatch?.era || ''
+          era: spMatch?.era || (resolvedReleaseDate ? 'Modern' : '')
         },
         {
           allowedOptions,
@@ -608,8 +661,10 @@ async function handleDiscoveryRun(request) {
         return;
       }
 
-      const primaryUrl = t.spotifyUrl || t.youtubeUrl || spMatch?.spotifyUrl || ytResolved || '';
-      if (!primaryUrl) {
+      // YouTube is ALWAYS platform/primary_url; Spotify stays secondary metadata only
+      const resolvedYoutubeUrl = t.youtubeUrl || ytResolved || '';
+      const resolvedSpotifyUrl = t.spotifyUrl || spMatch?.spotifyUrl || '';
+      if (!resolvedYoutubeUrl) {
         failedCount += 1;
         return;
       }
@@ -622,18 +677,19 @@ async function handleDiscoveryRun(request) {
         status: 'pending',
         title: t.title,
         artist: formatArtistsPipe(t.artist || resolvedArtist),
-        platform: primaryUrl.includes('spotify.com') ? 'Spotify' : 'YouTube',
+        platform: 'YouTube',
         language: Array.isArray(t.language) ? t.language : [],
         length: t.duration || '',
-        primary_url: primaryUrl,
-        youtube_url: t.youtubeUrl || ytResolved || '',
-        spotify_url: t.spotifyUrl || spMatch?.spotifyUrl || '',
+        primary_url: resolvedYoutubeUrl,
+        youtube_url: resolvedYoutubeUrl,
+        spotify_url: resolvedSpotifyUrl,
+        preview_url: t.previewUrl || enrichRes?.previewUrl || spMatch?.previewUrl || '',
         suggested_event: Array.isArray(t.events) ? t.events : [],
         feel_mood: Array.isArray(t.feels) ? t.feels : [],
         genre: Array.isArray(t.genres) ? t.genres : [],
         pace_tempo: t.pace || '',
         era: t.era || '',
-        release_date: spMatch.releaseDate || '',
+        release_date: resolvedReleaseDate,
         vocals: t.vocals || '',
         lyrics_instrumental: t.vocalType || '',
         instrument: Array.isArray(t.instruments) ? t.instruments : [],
@@ -685,6 +741,34 @@ async function handleDiscoveryRun(request) {
     await Promise.allSettled(wave.map((cand) => processAndInsertCandidate(cand)));
   }
 
+  // Second pass if Pass 1 left fewer than 8 queued tracks after filtering/deduplication
+  let ranSecondPass = false;
+  if (insertedRows.length < SECOND_PASS_THRESHOLD && Date.now() - startedAt < 110_000) {
+    ranSecondPass = true;
+    const secondPass = await proposeFreshDiscoveryCandidates({
+      apiKey: paidApiKey,
+      rotatedLanes,
+      existingTitlesSample,
+      now,
+      countHint: 22,
+      passNote: `First pass yielded only ${insertedRows.length} track(s). Find additional verified late-${now.getUTCFullYear()} singles & indie/soundtrack releases from the past 1–3 weeks across regional Hindi indie, Marathi, English indie, and Tamil/Telugu/Malayalam.`
+    });
+    if (secondPass.ok && Array.isArray(secondPass.candidates) && secondPass.candidates.length) {
+      proposedTotalCount += secondPass.candidates.length;
+      totalCostInr += estimateGeminiCostInr({
+        tierUsed: 'paid',
+        inputTokens: secondPass.inputTokens,
+        outputTokens: secondPass.outputTokens,
+        groundingCalls: secondPass.groundingCalls
+      });
+      const secondBatch = deduplicateProposalBatch(secondPass.candidates);
+      for (let start = 0; start < secondBatch.length && insertedRows.length < TARGET_QUEUE_COUNT; start += ENRICH_CONCURRENCY) {
+        const wave = secondBatch.slice(start, start + ENRICH_CONCURRENCY);
+        await Promise.allSettled(wave.map((cand) => processAndInsertCandidate(cand)));
+      }
+    }
+  }
+
   const elapsedMs = Date.now() - startedAt;
   if (insertedRows.length === 0 && firstInsertError) {
     return jsonResponse(
@@ -705,7 +789,8 @@ async function handleDiscoveryRun(request) {
     elapsedMs,
     elapsedSec: Math.round((elapsedMs / 1000) * 100) / 100,
     rotatedLanes: rotatedLanes.map((l) => l.label),
-    proposedCount: proposal.candidates.length,
+    proposedCount: proposedTotalCount,
+    ranSecondPass,
     insertedCount: insertedRows.length,
     droppedSadCount,
     skippedStaleCount,

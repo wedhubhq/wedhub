@@ -3827,6 +3827,26 @@ select:not([multiple])::-ms-expand {
   text-decoration: none;
 }
 
+.discovery-preview-btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.discovery-preview-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.discovery-preview-btn.is-playing {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+
+.discovery-card.is-playing {
+  border-color: var(--ink-soft);
+}
+
 .discovery-reason-line {
   font-size: 12px;
   color: var(--ink-soft);
@@ -3857,6 +3877,16 @@ select:not([multiple])::-ms-expand {
 :root[data-theme='dark'] .discovery-card {
   background: #1c1d1e;
   border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .discovery-card.is-playing {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme='dark'] .discovery-preview-btn.is-playing {
+  background: #2c2d30;
+  color: #f2f2f2;
+  border-color: rgba(255, 255, 255, 0.24);
 }
 
 :root[data-theme='dark'] .discovery-meta-pill,
