@@ -286,6 +286,11 @@ const isGenericChannelArtist = (name = '') => {
   );
 };
 
+const isDescriptorPipeSegment = (seg = '') =>
+  /^(?:(?:holi|wedding|haldi|mehndi|sangeet|baraat|romantic|sad|party|new|latest|hindi|punjabi|indie|official|full|lyrical|video)\s+(?:song|video|track|audio|mix)|songs?|audio|video|4k|hd|uhd|lyrics?|lyrical)$/i.test(
+    String(seg || '').trim()
+  );
+
 function extractFeaturedArtistsFromSegment(segment = '') {
   const cleanedSeg = String(segment || '')
     .replace(/\b(?:official\s+music\s+video|official\s+lyric\s+video|official\s+video|official\s+audio|full\s+song|lyric\s+video|visualizer|4k|hd)\b/gi, '')
@@ -293,7 +298,7 @@ function extractFeaturedArtistsFromSegment(segment = '') {
     .trim();
   if (!cleanedSeg) return [];
   return cleanedSeg
-    .split(/\s*(?:,|&|\bft\.|\bft\b|\bfeat\.|\bfeat\b|\bfeaturing\b|\bwith\b|\bx\b)\s*/i)
+    .split(/\s*(?:\||,|&|\s+[-–—]\s+|\bft\.|\bft\b|\bfeat\.|\bfeat\b|\bfeaturing\b|\bwith\b|\bx\b)\s*/i)
     .map((p) =>
       p
         .replace(/\b(?:official|vevo|music\s*india|t-series|records)\b/gi, '')
@@ -301,7 +306,43 @@ function extractFeaturedArtistsFromSegment(segment = '') {
         .replace(/\s+/g, ' ')
         .trim()
     )
-    .filter((p) => p && !isGenericChannelArtist(p));
+    .filter((p) => p && !isGenericChannelArtist(p) && !isDescriptorPipeSegment(p));
+}
+
+/**
+ * Normalizes any artist array or string into deduplicated pipe-delimited names ("Artist A | Artist B").
+ * Splits spaced duo hyphens ("Garvit - Priyansh"), commas, &, ft., feat., while preserving unspaced hyphenated names ("Jay-Z", "Ne-Yo").
+ */
+export function formatArtistsPipe(artistListOrString) {
+  const rawList = Array.isArray(artistListOrString)
+    ? artistListOrString
+    : [artistListOrString];
+  const seen = new Set();
+  const out = [];
+  for (const rawItem of rawList) {
+    const str = String(rawItem || '').trim();
+    if (!str) continue;
+    const parts = str
+      .split(/\s*(?:\||,|&|\s+[-–—]\s+|\bft\.|\bft\b|\bfeat\.|\bfeat\b|\bfeaturing\b)\s*/i)
+      .map((p) => p.replace(/^[.\s]+|[.\s]+$/g, '').replace(/\s+/g, ' ').trim())
+      .filter((p) => p && !isGenericChannelArtist(p));
+    for (const part of parts) {
+      const key = part.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(part);
+    }
+  }
+  return out.join(' | ');
+}
+
+export function cleanSpotifyTrackTitle(raw = '') {
+  return String(raw || '')
+    .replace(/\s*\((?:feat\.?|ft\.?|with|from\s+["“']?[^)"”']+["”']?)[^)]*\)/gi, '')
+    .replace(/\s*\[(?:feat\.?|ft\.?|with|from\s+["“']?[^\]]+)[^\]]*\]/gi, '')
+    .replace(/\s+[-–—]\s+from\s+["“'].*$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 function segmentContainsArtist(segment = '', artistName = '') {
@@ -350,7 +391,7 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
     s
       .replace(/\((?:official|full|lyrical|lyric|video|audio|music\s*video|hd|4k|uhd|visualizer|unplugged\s*video)[^)]*\)/gi, '')
       .replace(/\[(?:official|full|lyrical|lyric|video|audio|music\s*video|hd|4k|uhd|visualizer)[^\]]*\]/gi, '')
-      .replace(/\s*\|\s*(?:t-series|zee\s*music(?:\s*company)?|sony\s*music(?:\s*india)?|yrf|tips\s*official|saregama|speed\s*records|shemaroo|vevo|official\s*video|full\s*song|lyrical|video\s*song|4k|hd).*$/gi, '')
+      .replace(/\s*\|\s*(?:t-series|zee\s*music(?:\s*company)?|sony\s*music(?:\s*india)?|yrf|tips\s*official|saregama|speed\s*records|shemaroo|vevo|official\s*video|full\s*song|lyrical|video\s*song|4k|hd)$/gi, '')
       .replace(/\b(?:official\s+music\s+video|official\s+lyric\s+video|official\s+lyrical\s+video|official\s+video|official\s+audio|full\s+video\s+song|full\s+song\s+with\s+lyrics|full\s+song|video\s+song|lyrical\s+video|4k\s+video|hd\s+video)\b/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -358,20 +399,44 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
   title = stripParentheticalNoise(title);
   let collectedArtists = artist ? mergeArtistNames(artist) : [];
 
-  // Split "Title | Artist" or "Artist | Title" if channel artist matches either side
+  // Split "Title | Artist" or "Title : Artist1 | Artist2 | ..."
   if (title.includes(' | ')) {
-    const pipeParts = title.split(/\s+\|\s+/).map((p) => p.trim()).filter(Boolean);
+    const pipeParts = title.split(/\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
     if (pipeParts.length >= 2) {
       const [p0, p1] = pipeParts;
+      const tailSegments = pipeParts.slice(1);
       if (artist && segmentContainsArtist(p1, artist) && !segmentContainsArtist(p0, artist)) {
-        collectedArtists = mergeArtistNames(artist, extractFeaturedArtistsFromSegment(p1));
+        collectedArtists = mergeArtistNames(artist, ...tailSegments.map(extractFeaturedArtistsFromSegment));
         title = p0;
       } else if (artist && segmentContainsArtist(p0, artist) && !segmentContainsArtist(p1, artist)) {
         collectedArtists = mergeArtistNames(artist, extractFeaturedArtistsFromSegment(p0));
         title = p1;
-      } else if (p0.length >= 2) {
-        title = p0;
+      } else {
+        const colonInFirst = p0.match(/^([^:]{1,45}?)\s*:\s*(.+)$/);
+        if (colonInFirst) {
+          title = colonInFirst[1].trim();
+          collectedArtists = mergeArtistNames(
+            collectedArtists,
+            extractFeaturedArtistsFromSegment(colonInFirst[2]),
+            ...tailSegments.map(extractFeaturedArtistsFromSegment)
+          );
+        } else if (p0.length >= 2) {
+          title = p0;
+          if (!collectedArtists.length) {
+            collectedArtists = mergeArtistNames(...tailSegments.map(extractFeaturedArtistsFromSegment));
+          }
+        }
       }
+    }
+  }
+
+  // Handle remaining "Title : Artist" (e.g. "RANG : Garvit Soni")
+  const directColon = title.match(/^([^:]{1,45}?)\s*:\s*(.+)$/);
+  if (directColon && !/^\d{1,2}:\d{2}$/.test(title)) {
+    const rightArtists = extractFeaturedArtistsFromSegment(directColon[2]);
+    if (rightArtists.length) {
+      title = directColon[1].trim();
+      collectedArtists = mergeArtistNames(collectedArtists, rightArtists);
     }
   }
 
@@ -408,13 +473,13 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
   // Strip trailing quotes / movie / album credit after pipe or em-dash
   title = title
     .replace(/^["“”'‘’]+([^"“”'‘’]+)["“”'‘’]+$/g, '$1')
-    .replace(/\s*[|–—]\s*$/, '')
+    .replace(/\s*[|–—:]\s*$/, '')
     .replace(/\s+/g, ' ')
     .trim();
 
   const cleanList = mergeArtistNames(collectedArtists);
   const primaryArtist = cleanList[0] || '';
-  artist = cleanList.join(', ');
+  artist = formatArtistsPipe(cleanList);
   if (isGenericChannelArtist(artist)) {
     artist = '';
   }
@@ -1249,84 +1314,162 @@ async function resolveSpotifyViaGeminiSearch({ title = '', artist = '', apiKey =
   return { spotifyUrl: '', inputTokens, outputTokens, groundingCalls };
 }
 
-async function resolveSpotifyTrackUrl({
+/**
+ * Queries Spotify Web API first (by URL track ID or search) so we obtain official track.name,
+ * track.artists array, release_date, duration_ms, and external_urls.spotify before Gemini runs.
+ */
+async function lookupSpotifyTrackDirect({
   title = '',
   artist = '',
   primaryArtist = '',
   targetDurationSec = 0,
-  descriptionSpotifyUrl = '',
-  tierUsed = 'free',
-  apiKey = ''
+  spotifyUrl = ''
 }) {
-  let usage = { inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
-  const cleanTitle = String(title || '').trim();
-  const cleanArtist = String(artist || '').trim();
-  const searchArtist = String(primaryArtist || cleanArtist || '').trim();
-  if (!cleanTitle) return { spotifyUrl: '', usage };
+  const spToken = await getSpotifyAppAccessToken();
+  if (!spToken) return null;
 
   const canonicalizeSpotifyTrackUrl = (u = '') => {
     const m = String(u || '').match(/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
     return m ? `https://open.spotify.com/track/${m[1]}` : '';
   };
 
-  // Priority 1: Official Spotify Client Credentials Web API (market=IN first, global fallback)
-  const spToken = await getSpotifyAppAccessToken();
-  if (spToken) {
-    const queries = [];
-    if (searchArtist) {
-      queries.push({ q: `track:${cleanTitle} artist:${searchArtist}`, market: 'IN' });
-      queries.push({ q: `${cleanTitle} ${searchArtist}`, market: 'IN' });
-      queries.push({ q: `${cleanTitle} ${searchArtist}`, market: '' });
-    } else {
-      queries.push({ q: `track:${cleanTitle}`, market: 'IN' });
-      queries.push({ q: cleanTitle, market: '' });
-    }
-    if (cleanArtist && cleanArtist !== searchArtist) {
-      queries.push({ q: `${cleanTitle} ${cleanArtist}`, market: 'IN' });
-    }
+  const mapSpotifyItem = (item) => {
+    const artistsRaw = Array.isArray(item?.artists)
+      ? item.artists.map((a) => String(a?.name || '').trim()).filter(Boolean)
+      : [];
+    const formattedArtists = formatArtistsPipe(artistsRaw);
+    const firstArtist = formattedArtists.split(' | ')[0] || artistsRaw[0] || '';
+    const releaseDate = String(item?.album?.release_date || '').trim();
+    const durMs = Number(item?.duration_ms || 0);
+    return {
+      spotifyUrl: canonicalizeSpotifyTrackUrl(item?.external_urls?.spotify || ''),
+      rawTrackName: String(item?.name || '').trim(),
+      trackName: cleanSpotifyTrackTitle(item?.name || ''),
+      artistsRaw,
+      formattedArtist: formattedArtists,
+      primaryArtist: firstArtist,
+      album: String(item?.album?.name || '').trim(),
+      releaseDate,
+      era: eraFromReleaseDate(releaseDate),
+      durationMs: durMs,
+      duration: formatDurationMs(durMs)
+    };
+  };
 
-    let collected = [];
-    for (const entry of queries) {
-      const urlParams = new URLSearchParams({
-        q: entry.q,
-        type: 'track',
-        limit: '5'
+  // Direct track ID lookup if user pasted a Spotify track URL
+  const directMatch = String(spotifyUrl || '').match(/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
+  if (directMatch) {
+    const idRes = await fetchJsonWithTimeout(
+      `https://api.spotify.com/v1/tracks/${encodeURIComponent(directMatch[1])}`,
+      { headers: { Authorization: `Bearer ${spToken}`, Accept: 'application/json' } },
+      4000
+    );
+    if (idRes.ok && idRes.data?.name) {
+      return mapSpotifyItem(idRes.data);
+    }
+  }
+
+  const cleanTitle = String(title || '').trim();
+  const cleanArtist = String(artist || '').trim();
+  const searchArtist = String(primaryArtist || cleanArtist.split(' | ')[0] || '').trim();
+  if (!cleanTitle) return null;
+
+  const queries = [];
+  if (searchArtist) {
+    queries.push({ q: `track:${cleanTitle} artist:${searchArtist}`, market: 'IN' });
+    queries.push({ q: `${cleanTitle} ${searchArtist}`, market: 'IN' });
+    queries.push({ q: `${cleanTitle} ${searchArtist}`, market: '' });
+  } else {
+    queries.push({ q: `track:${cleanTitle}`, market: 'IN' });
+    queries.push({ q: cleanTitle, market: '' });
+  }
+  if (cleanArtist && cleanArtist !== searchArtist) {
+    queries.push({ q: `${cleanTitle} ${cleanArtist.replace(/\s*\|\s*/g, ' ')}`, market: 'IN' });
+  }
+
+  const candidateItems = [];
+  const seenIds = new Set();
+  for (const entry of queries) {
+    const urlParams = new URLSearchParams({ q: entry.q, type: 'track', limit: '5' });
+    if (entry.market) urlParams.set('market', entry.market);
+    const spRes = await fetchJsonWithTimeout(
+      `https://api.spotify.com/v1/search?${urlParams.toString()}`,
+      { headers: { Authorization: `Bearer ${spToken}`, Accept: 'application/json' } },
+      4500
+    );
+    const items = spRes.ok && Array.isArray(spRes.data?.tracks?.items) ? spRes.data.tracks.items : [];
+    for (const it of items) {
+      if (it?.id && !seenIds.has(it.id)) {
+        seenIds.add(it.id);
+        candidateItems.push(it);
+      }
+    }
+    if (items.length) {
+      // Stop once we have strong matches; otherwise try global/broad fallback
+      const hasStrong = items.some((item) => {
+        const fakeHit = {
+          trackName: cleanSpotifyTrackTitle(item?.name || ''),
+          artistName: Array.isArray(item?.artists) ? item.artists.map((a) => a?.name || '').join(' ') : '',
+          trackTimeMillis: item?.duration_ms || 0
+        };
+        return scoreItunesCandidate(fakeHit, cleanTitle, searchArtist, targetDurationSec) >= 50;
       });
-      if (entry.market) urlParams.set('market', entry.market);
-      const spRes = await fetchJsonWithTimeout(
-        `https://api.spotify.com/v1/search?${urlParams.toString()}`,
-        { headers: { Authorization: `Bearer ${spToken}`, Accept: 'application/json' } },
-        4500
-      );
-      const items = spRes.ok && Array.isArray(spRes.data?.tracks?.items) ? spRes.data.tracks.items : [];
-      if (items.length) {
-        collected = items;
-        break;
-      }
+      if (hasStrong) break;
     }
+  }
 
-    let bestUrl = '';
-    let bestScore = -1;
-    for (const item of collected) {
-      const fakeHit = {
-        trackName: item?.name || '',
-        artistName: Array.isArray(item?.artists) ? item.artists.map((a) => a?.name || '').join(' ') : '',
-        trackTimeMillis: item?.duration_ms || 0
-      };
-      const scorePrimary = scoreItunesCandidate(fakeHit, cleanTitle, searchArtist, targetDurationSec);
-      const scoreFull =
-        cleanArtist && cleanArtist !== searchArtist
-          ? scoreItunesCandidate(fakeHit, cleanTitle, cleanArtist, targetDurationSec)
-          : scorePrimary;
-      const score = Math.max(scorePrimary, scoreFull);
-      if (score > bestScore && item?.external_urls?.spotify) {
-        bestScore = score;
-        bestUrl = item.external_urls.spotify;
-      }
+  let bestItem = null;
+  let bestScore = -1;
+  for (const item of candidateItems) {
+    const fakeHit = {
+      trackName: cleanSpotifyTrackTitle(item?.name || ''),
+      artistName: Array.isArray(item?.artists) ? item.artists.map((a) => a?.name || '').join(' ') : '',
+      trackTimeMillis: item?.duration_ms || 0
+    };
+    const scorePrimary = scoreItunesCandidate(fakeHit, cleanTitle, searchArtist, targetDurationSec);
+    const scoreFull =
+      cleanArtist && cleanArtist !== searchArtist
+        ? scoreItunesCandidate(fakeHit, cleanTitle, cleanArtist.replace(/\s*\|\s*/g, ' '), targetDurationSec)
+        : scorePrimary;
+    const score = Math.max(scorePrimary, scoreFull);
+    if (score > bestScore && item?.external_urls?.spotify) {
+      bestScore = score;
+      bestItem = item;
     }
-    if (bestUrl && bestScore >= 24) {
-      return { spotifyUrl: canonicalizeSpotifyTrackUrl(bestUrl) || bestUrl, usage };
-    }
+  }
+
+  return bestItem && bestScore >= 24 ? mapSpotifyItem(bestItem) : null;
+}
+
+async function resolveSpotifyTrackUrl({
+  title = '',
+  artist = '',
+  primaryArtist = '',
+  targetDurationSec = 0,
+  descriptionSpotifyUrl = '',
+  preMatchedSpotifyUrl = '',
+  tierUsed = 'free',
+  apiKey = ''
+}) {
+  let usage = { inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
+  if (preMatchedSpotifyUrl) {
+    return { spotifyUrl: preMatchedSpotifyUrl, usage };
+  }
+
+  const cleanTitle = String(title || '').trim();
+  const cleanArtist = String(artist || '').trim();
+  const searchArtist = String(primaryArtist || cleanArtist.split(' | ')[0] || '').trim();
+  if (!cleanTitle) return { spotifyUrl: '', usage };
+
+  // Priority 1 fallback if not pre-resolved
+  const direct = await lookupSpotifyTrackDirect({
+    title: cleanTitle,
+    artist: cleanArtist,
+    primaryArtist: searchArtist,
+    targetDurationSec
+  });
+  if (direct?.spotifyUrl) {
+    return { spotifyUrl: direct.spotifyUrl, usage };
   }
 
   // Priority 2: Direct Spotify track URL inside YouTube description (verified via oEmbed)
@@ -1363,11 +1506,12 @@ async function resolveMissingPlatformLinks({
   primaryArtist = '',
   targetDurationSec = 0,
   descriptionSpotifyUrl = '',
+  preMatchedSpotifyUrl = '',
   tierUsed = 'free',
   apiKey = ''
 }) {
   let nextYt = youtubeUrl || (extractYouTubeId(url) ? `https://www.youtube.com/watch?v=${extractYouTubeId(url)}` : '');
-  let nextSp = spotifyUrl || (/open\.spotify\.com\/track\//i.test(url) ? url : '');
+  let nextSp = spotifyUrl || preMatchedSpotifyUrl || (/open\.spotify\.com\/track\//i.test(url) ? url : '');
   let spotifyUsage = { inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
 
   if (!nextSp) {
@@ -1377,6 +1521,7 @@ async function resolveMissingPlatformLinks({
       primaryArtist,
       targetDurationSec,
       descriptionSpotifyUrl,
+      preMatchedSpotifyUrl,
       tierUsed,
       apiKey
     });
@@ -1856,6 +2001,7 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     `LRCLIB Instrumental Flag: ${layer1.lyricsInstrumental ? 'true (verified instrumental)' : 'false / unknown'}`,
     `Album / Film: ${layer1.album || 'Unknown'}`,
     `iTunes Genre Hint: ${layer1.itunesGenre || 'Unknown'}`,
+    `Release Year: ${layer1.releaseDate ? String(layer1.releaseDate).slice(0, 4) : 'Unknown'}`,
     `Release Era: ${layer1.era || 'Unknown'}`,
     layer1.openingDescription ? `Opening YouTube Description:\n${layer1.openingDescription}` : 'Opening YouTube Description: None',
     `YouTube Context / Credits: ${layer1.descriptionContext || 'None'}`,
@@ -1864,10 +2010,17 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     'CRITICAL TAGGING DISCIPLINE:',
     '- Always return a JSON object matching the schema keys below (never leave language or filter arrays empty when a track can be classified).',
     '- Pay close attention to the Opening YouTube Description and Credits for explicit musical cues (e.g., "shimmering duet", "70s/80s disco-inspired beat", "pulsing bassline", synth/electronic vs acoustic ballad) so Genre, Instrument, Vocals, Pace, and Hidden Keywords reflect the actual production rather than defaulting to acoustic clichés.',
+    '- EVENT PRECISION (NO PADDING): Returning 1 or 2 `events` tags is preferred when a song fits a specific occasion. NEVER pad `events` to 3–4 items just to fill slots.',
+    '- STRICT NON-WEDDING MILESTONE ISOLATION: If the title or lyrics explicitly celebrate a non-wedding milestone (such as "Happy Birthday", newborn/baby/child lyrics like "when you crawl", first steps, or baby celebration), lock `events` strictly to matching milestone events ("Birthday", "Baby Shower") and FORBID adding ANY couple-wedding events ("Pre-Wedding", "Engagement", "Wedding", "Reception", "Sangeet", "Haldi", "Mehndi", "Baraat", "Nikah", "Afterparty", "Vidhai") or wedding-couple keywords ("first dance", "reception montage", "couple portrait", "wedding highlights").',
+    '- EXPLICIT RITUAL & LYRIC MAPPING RULES:',
+    '  * Lyrics or title referencing colors, rang, gulal, Holi, or playful daytime color celebration -> MUST include "Haldi".',
+    '  * Lyrics or title referencing mehndi or henna -> MUST include "Mehndi".',
+    '  * High-energy dhol or groom procession -> "Baraat".',
+    '  * Emotional bride farewell / leaving home -> "Vidhai".',
     '- pace: Choose "Fast" ONLY if the track clearly has a driving high-BPM dance/bhangra/EDM/club beat. Disco/synth-groove tracks with a steady pulsing bassline are usually "Mid" or "Fast". Slow acoustic, ambient, devotional, indie, or romantic melodies MUST be "Slow" (or "Mid" only if there is a steady rhythmic groove). Use Deezer BPM as a guide, recognizing half-time slow ballads.',
-    '- Mood & Events discipline: Do NOT use "Energetic / Party", "Afterparty", or "Baraat" unless upbeat dance energy is explicitly present. Slow romantic/soulful/devotional ballads belong to grounded feels ("Romantic", "Soulful / Intimate", "Emotional", "Dreamy / Ethereal", "Nostalgic") and grounded events ("Wedding", "Pre-Wedding", "Engagement", "Haldi", "Mehndi", "Nikah", "Reception", "Vidhai" as genuinely fitting).',
+    '- Mood & Events discipline: Do NOT use "Energetic / Party", "Afterparty", or "Baraat" unless upbeat dance energy is explicitly present. Slow romantic/soulful/devotional ballads belong to grounded feels ("Romantic", "Soulful / Intimate", "Emotional", "Dreamy / Ethereal", "Nostalgic").',
     '- sadWarning: Check lyrics carefully! Return true ONLY if lyrics or theme clearly express heartbreak, breakup, betrayal, separation, or mourning unsuitable for happy wedding vows/romance; otherwise false.',
-    '- hiddenKeywords: Return 4 to 6 restrained, accurate lowercase wedding-film search keywords strictly consistent with pace, feels, and events (exclude title/artist words). NEVER output "party anthem", "cocktail night", "sangeet entry", or "dance" unless upbeat dance energy is truly present.',
+    '- hiddenKeywords: Return 4 to 5 restrained, accurate lowercase search keywords STRICTLY aligned with the chosen `events` (exclude title/artist words). NEVER invent generic wedding terms ("first dance", "reception montage", "couple portrait", "wedding highlights") unless those matching events are selected. NEVER use generic deliverable words ("teaser", "trailer", "reel"). NEVER output "party anthem", "cocktail night", "sangeet entry", or "dance" unless upbeat dance energy is truly present.',
     '',
     'Strictly return ONLY a valid JSON object using ONLY these allowed options:',
     `- vocalType (Lyrics / Instrumental): ${JSON.stringify(allowed.vocalTypes)}`,
@@ -1878,11 +2031,11 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     `- instruments (choose 0-4 audible lead instruments): ${JSON.stringify(allowed.instruments)}`,
     `- genres (choose 1-3): ${JSON.stringify(allowed.genres)}`,
     `- feels (Feel / Mood, choose 1-3): ${JSON.stringify(allowed.feels)}`,
-    `- events (Suggested Event, choose 1-4): ${JSON.stringify(allowed.events)}`,
+    `- events (Suggested Event, choose 1-2 preferred, max 3): ${JSON.stringify(allowed.events)}`,
     `- catalogStyle (Type of Wedding: "south_asian" = Indian, "western" = Western, "both" = works cleanly for both): ${JSON.stringify(allowed.catalogStyles)}`,
     '- sadWarning: boolean',
     '- sadReason: short 1-sentence reason when sadWarning is true, else "".',
-    '- hiddenKeywords: array of 4-6 lowercase wedding filmmaker search terms (e.g. "wedding teaser", "romantic ballad", "bridal entry", "first dance", "couple portrait").'
+    '- hiddenKeywords: array of 4-5 lowercase occasion-matched search terms (e.g. "birthday tribute", "haldi celebration", "first dance", "bridal entry" — never use "teaser", "trailer", or "reel").'
   ]
     .filter((line) => line !== undefined)
     .join('\n');
@@ -1967,9 +2120,18 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
   const genres = mapMultiToAllowed(rawGenreInput, allowed.genres, GENRE_ALIASES, 3);
 
   let feels = mapMultiToAllowed(geminiRaw?.feels, allowed.feels, FEEL_ALIASES, 3);
-  let events = mapMultiToAllowed(geminiRaw?.events, allowed.events, EVENT_ALIASES, 4);
+  let events = mapMultiToAllowed(geminiRaw?.events, allowed.events, EVENT_ALIASES, 3);
 
-  if (pace === 'Slow') {
+  const cueText = `${safeTitle} ${layer1.lyrics || ''} ${layer1.openingDescription || ''}`.toLowerCase();
+  const hasHappyBirthday = /\bhappy\s+birthday\b/i.test(`${safeTitle} ${layer1.lyrics || ''}`);
+  const hasBabyMilestone = /\b(?:when\s+you\s+crawl|baby\s+shower|newborn|first\s+steps)\b/i.test(cueText);
+  const isMilestoneNonWedding =
+    hasHappyBirthday ||
+    hasBabyMilestone ||
+    events.includes('Birthday') ||
+    events.includes('Baby Shower');
+
+  if (pace === 'Slow' && !isMilestoneNonWedding) {
     const slowFeels = feels.filter((f) => f !== 'Energetic / Party');
     feels = slowFeels.length
       ? slowFeels
@@ -1981,14 +2143,36 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
       : mapMultiToAllowed(['Wedding', 'Pre-Wedding'], allowed.events, EVENT_ALIASES, 2);
   }
 
+  // Post-classification ritual & milestone guardrails
+  if (hasHappyBirthday || (isMilestoneNonWedding && (events.includes('Birthday') || events.includes('Baby Shower')))) {
+    const milestoneOnly = events.filter((e) => e === 'Birthday' || e === 'Baby Shower');
+    if (hasHappyBirthday && allowed.events.includes('Birthday') && !milestoneOnly.includes('Birthday')) {
+      milestoneOnly.unshift('Birthday');
+    }
+    if (hasBabyMilestone && allowed.events.includes('Baby Shower') && !milestoneOnly.includes('Baby Shower')) {
+      milestoneOnly.push('Baby Shower');
+    }
+    if (milestoneOnly.length) {
+      events = milestoneOnly;
+    }
+  } else {
+    if (/\b(?:rang|gulaal|gulal|holi)\b/i.test(cueText) && allowed.events.includes('Haldi') && !events.includes('Haldi')) {
+      events = ['Haldi', ...events].slice(0, 3);
+    }
+    if (/\b(?:mehndi|mehendi|henna)\b/i.test(cueText) && allowed.events.includes('Mehndi') && !events.includes('Mehndi')) {
+      events = ['Mehndi', ...events].slice(0, 3);
+    }
+  }
+
   const catalogStyle = geminiRaw?.catalogStyle
     ? normalizeCatalogStyle(geminiRaw.catalogStyle)
     : /bollywood|hindi|punjabi|indian|sufi|tollywood|kollywood/i.test(`${rawGenreHint} ${language.join(' ')}`)
     ? 'south_asian'
     : 'both';
 
+  const formattedArtistFinal = formatArtistsPipe(safeArtist) || safeArtist;
   const titleArtistTokens = new Set(
-    `${safeTitle} ${safeArtist}`
+    `${safeTitle} ${formattedArtistFinal}`
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .split(/\s+/)
@@ -1997,9 +2181,28 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
   const hiddenKeywords = [];
   const seenKw = new Set();
   const isSlowBallad = pace === 'Slow';
+  const onlyNonWeddingMilestones =
+    events.length > 0 && events.every((e) => e === 'Birthday' || e === 'Baby Shower');
+  const hasReceptionEvent = events.includes('Reception');
+  const hasCoupleWeddingEvent = events.some((e) =>
+    ['Pre-Wedding', 'Engagement', 'Wedding', 'Reception', 'Sangeet', 'Haldi', 'Mehndi', 'Baraat', 'Nikah', 'Vidhai'].includes(e)
+  );
+
   for (const rawKw of Array.isArray(geminiRaw?.hiddenKeywords) ? geminiRaw.hiddenKeywords : []) {
     const clean = String(rawKw || '').toLowerCase().replace(/\s+/g, ' ').trim();
     if (!clean || clean.length < 2 || clean.length > 36 || seenKw.has(clean)) continue;
+    // Never emit generic deliverable format words ("teaser", "trailer", "reel")
+    if (/\b(?:teaser|trailer|reels?)\b/i.test(clean)) continue;
+    if (
+      onlyNonWeddingMilestones &&
+      /\b(?:wedding|reception|first\s+dance|couple\s+portrait|bridal|groom|haldi|mehndi|sangeet|baraat|engagement|pre[- ]?wedding)\b/i.test(
+        clean
+      )
+    ) {
+      continue;
+    }
+    if (!hasReceptionEvent && /\b(?:reception|first\s+dance|cocktail)\b/i.test(clean)) continue;
+    if (!hasCoupleWeddingEvent && /\b(?:wedding|couple\s+portrait|bridal)\b/i.test(clean)) continue;
     if (
       isSlowBallad &&
       (/(?:party\s*anthem|cocktail\s*night|sangeet\s*entry|afterparty|baraat|club\s*banger|dance\s*floor|rave)/i.test(clean) ||
@@ -2014,13 +2217,26 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
     if (hiddenKeywords.length >= 6) break;
   }
 
+  if (onlyNonWeddingMilestones && hiddenKeywords.length < 3) {
+    const milestoneFallbacks = events.includes('Baby Shower')
+      ? ['birthday tribute', 'baby milestone', 'family celebration', 'parent love song']
+      : ['birthday celebration', 'family tribute', 'milestone film', 'parent dedication'];
+    for (const kw of milestoneFallbacks) {
+      if (!seenKw.has(kw)) {
+        seenKw.add(kw);
+        hiddenKeywords.push(kw);
+      }
+      if (hiddenKeywords.length >= 4) break;
+    }
+  }
+
   const era =
     findBestOptionMatch(layer1.era, allowed.eras) ||
     findBestOptionMatch(geminiRaw?.era, allowed.eras);
 
   return {
     title: safeTitle,
-    artist: safeArtist,
+    artist: formattedArtistFinal,
     duration: layer1.duration || '',
     lengthBucket: computeLengthBucketFromDuration(layer1.duration || ''),
     era,
@@ -2084,51 +2300,98 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   if (!title && ytWatch?.title) title = ytWatch.title;
   if (!artist && ytWatch?.artist) artist = ytWatch.artist;
 
+  const rawYoutubeTitle = oembed?.title || ytWatch?.title || title;
   const cleaned = cleanRawTrackTitleAndArtist(title, artist);
   title = cleaned.title || title;
   artist = cleaned.artist || artist;
   if (!artist && ytWatch?.artist) {
-    artist = ytWatch.artist;
+    artist = formatArtistsPipe(ytWatch.artist);
   }
-  const primarySearchArtist = cleaned.primaryArtist || artist.split(',')[0].trim() || artist;
+  const initialPrimaryArtist = cleaned.primaryArtist || artist.split(' | ')[0].trim() || artist;
 
-  // Layer 1b: Query iTunes Search API + LRCLIB (lyrics/instrumental) + Deezer (BPM/backup MP3) in parallel
   const parseMmSsToSec = (str = '') => {
     const parts = String(str || '').trim().split(':').map(Number);
     if (parts.length === 2 && parts.every(Number.isFinite)) return parts[0] * 60 + parts[1];
     if (parts.length === 3 && parts.every(Number.isFinite)) return parts[0] * 3600 + parts[1] * 60 + parts[2];
     return 0;
   };
-  const targetDurationSec = ytWatch?.targetDurationSec || parseMmSsToSec(input.duration) || 0;
+  let targetDurationSec = ytWatch?.targetDurationSec || parseMmSsToSec(input.duration) || 0;
   const unresolvedGenericTopic =
     !artist &&
     !targetDurationSec &&
     Boolean(oembed?.rawAuthorName && isGenericChannelArtist(oembed.rawAuthorName));
 
-  const [itunes, lrclib, deezer] = title && !unresolvedGenericTopic
+  // Layer 1a-Spotify: Query Spotify FIRST when credentials exist so we get exact artists array & clean track name
+  const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || '';
+  const spotifyMatch = title && !unresolvedGenericTopic
+    ? await lookupSpotifyTrackDirect({
+        title,
+        artist,
+        primaryArtist: initialPrimaryArtist,
+        targetDurationSec,
+        spotifyUrl: seedSpotifyUrl
+      }).catch(() => null)
+    : null;
+
+  if (spotifyMatch?.durationMs && !targetDurationSec) {
+    targetDurationSec = Math.round(spotifyMatch.durationMs / 1000);
+  }
+
+  // Prefer Spotify clean title when YouTube title has label/artist clutter, all-caps, or pipe/colon splits
+  const hasClutterInYtTitle = /[:|()\[\]]|\s-\s|^[A-Z0-9\s]+$/.test(rawYoutubeTitle);
+  const queryTitle =
+    spotifyMatch?.trackName && (hasClutterInYtTitle || title.length > spotifyMatch.trackName.length)
+      ? spotifyMatch.trackName
+      : spotifyMatch?.trackName || title;
+  const queryArtist = spotifyMatch?.formattedArtist || artist;
+  const primarySearchArtist =
+    spotifyMatch?.primaryArtist || initialPrimaryArtist || queryArtist.split(' | ')[0].trim() || '';
+
+  // Layer 1b: Query iTunes Search API + LRCLIB (lyrics/instrumental) + Deezer (BPM/backup MP3) in parallel
+  const [itunes, lrclib, deezer] = queryTitle && !unresolvedGenericTopic
     ? await Promise.all([
-        searchItunesSong(title, primarySearchArtist, { targetDurationSec }),
-        fetchLrclibLyrics(title, primarySearchArtist, { targetDurationSec }).catch(() => null),
-        fetchDeezerTrackMeta(title, primarySearchArtist, { targetDurationSec }).catch(() => null)
+        searchItunesSong(queryTitle, primarySearchArtist, { targetDurationSec }),
+        fetchLrclibLyrics(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null),
+        fetchDeezerTrackMeta(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null)
       ])
     : [null, null, null];
 
-  const finalTitle = itunes?.trackName && title.length > 50 ? itunes.trackName : title;
-  const finalArtist = artist
-    ? artist
-    : itunes?.artistName || deezer?.artistName || '';
+  const finalTitle =
+    spotifyMatch?.trackName ||
+    (itunes?.trackName && queryTitle.length > 50 ? itunes.trackName : queryTitle);
+  const finalArtist = formatArtistsPipe(
+    spotifyMatch?.artistsRaw?.length
+      ? spotifyMatch.artistsRaw
+      : queryArtist || itunes?.artistName || deezer?.artistName || ''
+  );
 
   const lrclibDuration = lrclib?.durationSec ? formatDurationMs(lrclib.durationSec * 1000) : '';
   const duration = String(
-    itunes?.duration || deezer?.duration || ytWatch?.duration || lrclibDuration || input.duration || ''
+    spotifyMatch?.duration ||
+      itunes?.duration ||
+      deezer?.duration ||
+      ytWatch?.duration ||
+      lrclibDuration ||
+      input.duration ||
+      ''
   ).trim();
-  const era = itunes?.era || ytWatch?.era || deezer?.era || String(input.era || '').trim() || '';
-  const releaseDate = itunes?.releaseDate || ytWatch?.releaseDate || deezer?.releaseDate || '';
+  const era =
+    spotifyMatch?.era ||
+    itunes?.era ||
+    ytWatch?.era ||
+    deezer?.era ||
+    String(input.era || '').trim() ||
+    '';
+  const releaseDate =
+    spotifyMatch?.releaseDate ||
+    itunes?.releaseDate ||
+    ytWatch?.releaseDate ||
+    deezer?.releaseDate ||
+    '';
   const seedYoutubeUrl =
     input.youtubeUrl ||
     oembed?.youtubeUrl ||
     (rawYtId ? `https://www.youtube.com/watch?v=${rawYtId}` : '');
-  const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || '';
 
   const freeKey = String(process.env.GEMINI_API_KEY || '').trim();
   const paidKey = String(process.env.GEMINI_API_KEY_PAID || '').trim();
@@ -2139,7 +2402,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   const layer1 = {
     title: finalTitle,
     artist: finalArtist,
-    album: itunes?.collectionName || deezer?.album || '',
+    album: spotifyMatch?.album || itunes?.collectionName || deezer?.album || '',
     itunesGenre: itunes?.primaryGenreName || '',
     duration,
     releaseDate,
@@ -2151,7 +2414,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     descriptionContext: ytWatch?.descriptionContext || '',
     previewUrl: itunes?.previewUrl || deezer?.previewUrl || '',
     youtubeUrl: seedYoutubeUrl,
-    spotifyUrl: seedSpotifyUrl
+    spotifyUrl: spotifyMatch?.spotifyUrl || seedSpotifyUrl
   };
 
   // Run Layer 1c (platform link resolution) and Layer 2 (Gemini analysis) concurrently
@@ -2161,6 +2424,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       url: rawUrl,
       youtubeUrl: seedYoutubeUrl,
       spotifyUrl: seedSpotifyUrl,
+      preMatchedSpotifyUrl: spotifyMatch?.spotifyUrl || '',
       title: finalTitle,
       artist: finalArtist,
       primaryArtist: primarySearchArtist,
