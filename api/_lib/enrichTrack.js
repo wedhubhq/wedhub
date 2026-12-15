@@ -449,7 +449,7 @@ async function resolveMissingPlatformLinks({ url = '', youtubeUrl = '', spotifyU
     const songlink = await fetchJsonWithTimeout(
       `https://api.song.link/v1-alpha.1/links?url=${encodeURIComponent(cleanSeed)}&userCountry=US`,
       { headers: { Accept: 'application/json' } },
-      6000
+      2800
     );
     const byPlatform = songlink.data?.linksByPlatform;
     if (byPlatform && typeof byPlatform === 'object') {
@@ -791,7 +791,7 @@ async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
         },
         body
       },
-      14_000
+      24_000
     );
     if (!res.ok) {
       return { ok: false, status: res.status, error: res.data?.error?.message || `HTTP ${res.status}` };
@@ -812,7 +812,7 @@ async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
     const res = await invokeModel(modelName);
     if (res.ok) return res;
     lastErr = { ...res, modelUsed: modelName };
-    if (res.status !== 429 && res.status !== 404 && res.status !== 503 && res.status !== 500) {
+    if (res.status !== 0 && res.status !== 429 && res.status !== 404 && res.status !== 503 && res.status !== 500) {
       return { ok: false, reason: 'gemini_error', modelUsed: modelName, error: res.error };
     }
   }
@@ -981,7 +981,11 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
  * Main 3-layer metadata enrichment entrypoint.
  */
 export async function enrichTrackMetadata(input = {}, { allowedOptions = null, bypassCache = false } = {}) {
-  const rawUrl = String(input.url || input.youtubeUrl || input.spotifyUrl || '').trim();
+  let rawUrl = String(input.url || input.youtubeUrl || input.spotifyUrl || '').trim();
+  const rawYtId = extractYouTubeId(rawUrl);
+  if (rawYtId) {
+    rawUrl = `https://www.youtube.com/watch?v=${rawYtId}`;
+  }
   let title = String(input.title || '').trim();
   let artist = String(input.artist || '').trim();
 

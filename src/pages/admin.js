@@ -71,6 +71,7 @@ let bulkFillOpen = false;
 let adminTracksVisibleLimit = 100;
 let isBatchEnrichRunning = false;
 let batchEnrichProgress = null; // { mode, done, total }
+let suppressSingleTouched = false;
 
 function getTouchedSet(obj) {
   return new Set(Array.isArray(obj?._touchedFields) ? obj._touchedFields : []);
@@ -106,10 +107,16 @@ function buildLiveAllowedOptions(tax = {}) {
 
 async function requestTrackEnrichment(input = {}, tax = null) {
   const resolvedTax = tax || store.state.taxonomies || {};
+  const rawPrimary = String(input.url || input.youtubeUrl || input.spotifyUrl || input.soundcloudUrl || '').trim();
+  const cleanPrimary = normalizeMediaUrl(rawPrimary) || rawPrimary;
+  const rawYt = String(input.youtubeUrl || '').trim();
+  const cleanYt = normalizeMediaUrl(rawYt) || (getYouTubeId(cleanPrimary) ? cleanPrimary : rawYt);
+  const rawSp = String(input.spotifyUrl || '').trim();
+  const cleanSp = normalizeMediaUrl(rawSp) || rawSp;
   const payload = {
-    url: String(input.url || input.youtubeUrl || input.spotifyUrl || input.soundcloudUrl || '').trim(),
-    youtubeUrl: String(input.youtubeUrl || '').trim(),
-    spotifyUrl: String(input.spotifyUrl || '').trim(),
+    url: cleanPrimary,
+    youtubeUrl: cleanYt,
+    spotifyUrl: cleanSp,
     title: String(input.title || '').trim(),
     artist: String(input.artist || '').trim(),
     duration: String(input.duration || '').trim(),
@@ -2768,12 +2775,101 @@ function snapshotSingleForm() {
   };
 }
 
+function syncSingleChecklistDom(dd, selectedValues = []) {
+  if (!dd) return;
+  const emptyLabel = dd.dataset.emptyLabel || 'Not selected';
+  const cleanVals = normalizeMultiArr(selectedValues);
+  const selectedLower = new Set(cleanVals.map((v) => v.toLowerCase()));
+  dd.querySelectorAll('.multi-checklist-checkbox').forEach((chk) => {
+    const checked = selectedLower.has(String(chk.value || '').trim().toLowerCase());
+    chk.checked = checked;
+    chk.closest('.multi-checklist-item')?.classList.toggle('is-checked', checked);
+  });
+  const textEl = dd.querySelector('.multi-checklist-trigger-text');
+  if (textEl) textEl.textContent = formatMultiChecklistSummary(cleanVals, emptyLabel);
+  const triggerEl = dd.querySelector('.multi-checklist-trigger');
+  if (triggerEl) {
+    triggerEl.classList.toggle('has-selection', cleanVals.length > 0);
+    triggerEl.title = cleanVals.join(', ') || emptyLabel;
+  }
+  const countEl = dd.querySelector('.multi-checklist-count');
+  if (countEl) countEl.textContent = `${cleanVals.length} selected`;
+  dd.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+function syncSingleTrackDomControlsFromDraft(draft = {}) {
+  if (typeof document === 'undefined') return;
+  const form = document.getElementById('curate-track-form');
+  if (!form) return;
+
+  suppressSingleTouched = true;
+  try {
+    const setFieldVal = (selector, val) => {
+      const el = typeof selector === 'string' && selector.startsWith('#')
+        ? document.getElementById(selector.slice(1))
+        : form.querySelector(selector);
+      if (!el) return;
+      const next = String(val ?? '');
+      if (el.value !== next) {
+        el.value = next;
+      }
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+
+    setFieldVal('#fetch-link-input', draft.fetchInputUrl || draft.url || '');
+    setFieldVal('#cur-title', draft.title || '');
+    setFieldVal('#cur-artist', draft.artist || '');
+    setFieldVal('#cur-duration', draft.duration || '');
+    setFieldVal('#cur-length-bucket', draft.lengthBucket || '');
+    setFieldVal('#cur-url', draft.url || '');
+    setFieldVal('#cur-source', draft.source || '');
+    setFieldVal('#cur-youtube', draft.youtubeUrl || '');
+    setFieldVal('#cur-spotify', draft.spotifyUrl || '');
+    setFieldVal('#cur-soundcloud', draft.soundcloudUrl || '');
+    setFieldVal('#cur-era', draft.era || '');
+    setFieldVal('#cur-vocal', draft.vocalType || '');
+    setFieldVal('#cur-pace', draft.pace || '');
+    setFieldVal('#cur-catalog-style', draft.catalogStyle || '');
+    setFieldVal(
+      '#cur-hidden-tags',
+      Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || ''
+    );
+
+    const vocalsEl = form.querySelector('select[data-custom-filter-key="custom_vocal_gender"]');
+    if (vocalsEl) {
+      const isInst = normalizeVocalTypeValue(draft.vocalType || '') === 'Instrumental';
+      vocalsEl.value = isInst ? '' : draft.customFilters?.custom_vocal_gender || '';
+      syncVocalsControlState(draft.vocalType || '', vocalsEl);
+      vocalsEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    syncSingleChecklistDom(document.getElementById('cur-lang'), normalizeLanguages(draft.language));
+    syncSingleChecklistDom(document.getElementById('cur-event'), draft.events || []);
+    syncSingleChecklistDom(document.getElementById('cur-feel'), draft.feels || []);
+    syncSingleChecklistDom(document.getElementById('cur-genre'), draft.genres || []);
+
+    form.querySelectorAll('.multi-checklist-dropdown[data-custom-filter-key]').forEach((dd) => {
+      const key = dd.dataset.customFilterKey;
+      if (!key) return;
+      syncSingleChecklistDom(dd, draft.customFilters?.[key] || []);
+    });
+  } finally {
+    suppressSingleTouched = false;
+  }
+}
+
 async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = false } = {}) {
-  const cleanUrl = String(url || '').trim();
+  const rawUrl = String(url || '').trim();
+  const cleanUrl = normalizeMediaUrl(rawUrl) || rawUrl;
   const base = snapshotSingleForm();
   if (!cleanUrl && !base.title?.trim()) {
     if (!quiet) store.toast('Paste a SoundCloud, YouTube, or Spotify link first.');
     return;
+  }
+
+  const fetchInputEl = document.getElementById('fetch-link-input');
+  if (fetchInputEl && cleanUrl && fetchInputEl.value.trim() !== cleanUrl) {
+    fetchInputEl.value = cleanUrl;
   }
 
   const tax = store.state.taxonomies || {};
@@ -2856,6 +2952,7 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     writeStoredAdminDrafts();
   }
   store.notify();
+  syncSingleTrackDomControlsFromDraft(singleDraft);
 }
 
 function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } = {}) {
@@ -2887,6 +2984,7 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
   });
 
   const recordSingleTouched = (el) => {
+    if (suppressSingleTouched) return;
     const key = el?.dataset?.fieldKey || el?.dataset?.customFilterKey;
     if (!key) return;
     if (!singleDraft) singleDraft = snapshotSingleForm();
