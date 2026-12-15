@@ -14,10 +14,10 @@ export function brandLogo(size = 'nav') {
     <span class="brand-lockup ${isHero ? 'brand-lockup--hero' : ''}">
       <img
         src="${src}"
-        alt="wedhub logo"
+        alt="wedhub music logo"
         class="brand-mark-img ${isHero ? 'brand-mark-img--hero' : 'brand-mark-img--nav'} ${autoInvertClass}"
       />
-      <span class="brand-wordmark ${isHero ? 'brand-wordmark--hero' : 'brand-wordmark--nav'}">wedhub</span>
+      <span class="brand-wordmark ${isHero ? 'brand-wordmark--hero' : 'brand-wordmark--nav'}" aria-label="wedhub music">wedhub<span class="brand-sublabel" aria-hidden="true">music</span></span>
     </span>
   `;
 }
