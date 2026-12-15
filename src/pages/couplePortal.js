@@ -14,6 +14,7 @@ import {
 } from '../components/nowPlayingPanel.js';
 import { escapeHtml, renderTrackSublineHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
+import { getAppOrigin } from '../services/supabaseClient.js';
 import { brandLogo, icons, renderThemeToggleBtn } from '../utils/icons.js';
 import { fetchTrackMetadata, getEmbedHtml } from '../utils/metadataFetcher.js';
 import {
@@ -676,9 +677,10 @@ export function bindCouplePortalManagerEvents() {
   document.querySelectorAll('.copy-portal-link-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const slug = btn.dataset.slug || '';
+      const origin = getAppOrigin();
       const url = slug.includes('/')
-        ? `${window.location.origin}/${slug}`
-        : `${window.location.origin}/#couple/${slug}`;
+        ? `${origin}/${slug}`
+        : `${origin}/#couple/${slug}`;
       navigator.clipboard?.writeText(url).catch(() => {});
       const labelSpan = btn.querySelector('span');
       const prevText = btn.dataset.defaultLabel || 'Copy Link';

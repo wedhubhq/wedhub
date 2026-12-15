@@ -1,6 +1,6 @@
 import { resetOnboardingDraft } from '../pages/onboarding.js';
 import { generateCryptoPin, store } from '../services/store.js';
-import { supabase } from '../services/supabaseClient.js';
+import { getAppOrigin, supabase } from '../services/supabaseClient.js';
 import { checkAuthProviderForOtp } from '../services/supabaseSync.js';
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
 import { icons } from '../utils/icons.js';
@@ -60,10 +60,12 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
     store.setPendingInviteToken(inviteToken);
   }
 
-  const getRedirectUrl = () =>
-    inviteToken
-      ? `${window.location.origin}/?invite=${encodeURIComponent(inviteToken)}`
-      : window.location.origin;
+  const getRedirectUrl = () => {
+    const origin = getAppOrigin();
+    return inviteToken
+      ? `${origin}/?invite=${encodeURIComponent(inviteToken)}`
+      : origin;
+  };
 
   const renderInner = () => {
     mountModal(

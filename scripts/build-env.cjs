@@ -29,10 +29,19 @@ const key = cleanKey(
     ''
 );
 
+const siteUrl =
+  cleanUrl(
+    process.env.SITE_URL ||
+      process.env.VITE_SITE_URL ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      ''
+  ) || 'https://music.wedhubhq.com';
+
 writeFileSync(
   'src/env.js',
   `window.__WEDHUB_ENV__=${JSON.stringify({
     SUPABASE_URL: url,
-    SUPABASE_PUBLISHABLE_KEY: key
+    SUPABASE_PUBLISHABLE_KEY: key,
+    SITE_URL: siteUrl
   })};\n`
 );

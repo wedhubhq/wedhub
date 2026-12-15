@@ -3,3 +3,4 @@
 .env*
 src/env.js
 supabase/.temp/
+_backups/

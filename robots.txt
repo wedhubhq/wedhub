@@ -22,4 +22,4 @@ User-agent: OAI-SearchBot
 Allow: /
 Disallow: /api/
 
-Sitemap: https://www.wedhubhq.com/sitemap.xml
+Sitemap: https://music.wedhubhq.com/sitemap.xml

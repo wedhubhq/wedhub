@@ -22,7 +22,7 @@ import {
   normalizeVocalTypeValue,
   splitMultiValue
 } from '../utils/searchMatcher.js';
-import { isSupabaseConfigured, supabase } from './supabaseClient.js';
+import { getAppOrigin, isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
   BUILTIN_TAX_KEY_MAP,
   acceptInviteTokenRpc,
@@ -2408,7 +2408,7 @@ class WedHubStore {
 
   getInviteUrl(inviteToken = '') {
     if (!inviteToken) return '';
-    return `${window.location.origin}/?invite=${encodeURIComponent(inviteToken)}`;
+    return `${getAppOrigin()}/?invite=${encodeURIComponent(inviteToken)}`;
   }
 
   async copyMemberInviteLink(email, role = 'studio_editor', staff = false, name = '') {
@@ -2425,7 +2425,7 @@ class WedHubStore {
       email: cleanEmail,
       name: name || existing?.name || '',
       role,
-      origin: window.location.origin
+      origin: getAppOrigin()
     });
     if (error || !data?.inviteUrl) {
       const msg = await readEdgeError(error, data, 'Could not generate invite link.');
@@ -2476,7 +2476,7 @@ class WedHubStore {
         email: cleanEmail,
         name: member.name,
         role: dbRole,
-        origin: window.location.origin
+        origin: getAppOrigin()
       });
       if (error || data?.error) {
         const msg = await readEdgeError(error, data, 'Could not send invite.');
@@ -2562,7 +2562,7 @@ class WedHubStore {
       email: cleanEmail,
       name: member.name,
       role: cleanRole,
-      origin: window.location.origin
+      origin: getAppOrigin()
     });
     if (error || data?.error) {
       const msg = await readEdgeError(error, data, 'Could not send curator invite.');

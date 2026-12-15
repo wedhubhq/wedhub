@@ -17,9 +17,18 @@ function normalizeSupabaseUrl(raw = '') {
   }
 }
 
+export const DEFAULT_PRODUCTION_SITE_URL = 'https://music.wedhubhq.com';
 export const SUPABASE_URL = normalizeSupabaseUrl(runtimeEnv.SUPABASE_URL);
 export const SUPABASE_PUBLISHABLE_KEY = String(runtimeEnv.SUPABASE_PUBLISHABLE_KEY || '').trim().replace(/^['"]|['"]$/g, '');
+export const SITE_URL = normalizeSupabaseUrl(runtimeEnv.SITE_URL) || DEFAULT_PRODUCTION_SITE_URL;
 export const isSupabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY);
+
+export function getAppOrigin() {
+  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
+    return window.location.origin;
+  }
+  return SITE_URL || DEFAULT_PRODUCTION_SITE_URL;
+}
 
 const SUPABASE_FETCH_TIMEOUT_MS = 18000;
 

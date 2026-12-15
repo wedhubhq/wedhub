@@ -60,7 +60,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
       signal: controller.signal,
       headers: {
         Accept: 'application/json',
-        'User-Agent': 'WedHubMetadata/1.0 (+https://www.wedhubhq.com)'
+        'User-Agent': 'WedHubMetadata/1.0 (+https://music.wedhubhq.com)'
       }
     });
     if (!res.ok) return null;
