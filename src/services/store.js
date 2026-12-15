@@ -3346,20 +3346,35 @@ class WedHubStore {
       return { error: 'Session expired — please sign in again.' };
     }
     this.session = sessionCheck.session;
-    const res = await fetch('/api/cron/daily-discovery', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${sessionCheck.session.access_token}`
-      },
-      body: JSON.stringify({ force: Boolean(force) })
-    });
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.ok) {
-      return { error: data?.error || `Daily discovery failed (${res.status}).` };
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 240_000);
+    try {
+      const res = await fetch('/api/cron/daily-discovery', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${sessionCheck.session.access_token}`
+        },
+        body: JSON.stringify({ force: Boolean(force) }),
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => null);
+      await this.fetchDiscoveryQueue().catch(() => {});
+      if (!res.ok || !data?.ok) {
+        return { error: data?.error || `Daily discovery failed (HTTP ${res.status}).` };
+      }
+      return data;
+    } catch (err) {
+      await this.fetchDiscoveryQueue().catch(() => {});
+      const isAbort = err?.name === 'AbortError' || /abort/i.test(err?.message || '');
+      return {
+        error: isAbort
+          ? 'Discovery request timed out after 240s — any tracks already saved were refreshed in your queue.'
+          : err?.message || 'Could not reach Daily Discovery service.'
+      };
+    } finally {
+      clearTimeout(timer);
     }
-    await this.fetchDiscoveryQueue();
-    return data;
   }
 
   async curateNewTrack(trackData) {

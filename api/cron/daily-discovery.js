@@ -12,9 +12,11 @@ import {
   searchYouTubeVideoUrl
 } from '../_lib/enrichTrack.js';
 
-const TARGET_QUEUE_COUNT = 8;
-const MAX_CANDIDATES_TO_PROCESS = 14;
-const ENRICH_CONCURRENCY = 3;
+export const maxDuration = 300;
+
+const TARGET_QUEUE_COUNT = 10;
+const MAX_CANDIDATES_TO_PROCESS = 18;
+const ENRICH_CONCURRENCY = 4;
 
 const DISCOVERY_LANES = [
   {
@@ -232,7 +234,7 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
   const prompt = [
     'You are a music curator discovering fresh, modern wedding-ready songs and indie gems for wedding filmmakers.',
     `Today's lead spotlight lane is: ${leadLane.label} (${leadLane.focus}).`,
-    'Propose 15 distinct, verifiable songs spread across these 4 rotated lanes (5 from today\'s lead lane, and 3-4 from each remaining lane):',
+    'Propose 18 distinct, verifiable songs spread across these 4 rotated lanes (6 from today\'s lead lane, and 4 from each remaining lane):',
     ...rotatedLanes.map((l, idx) => `${idx + 1}. ${l.label}: ${l.focus}`),
     '',
     'STRICT QUALITY & SAFETY RULES:',
@@ -252,7 +254,7 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
 
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_PRIMARY_MODEL)}:generateContent`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18_000);
+  const timer = setTimeout(() => controller.abort(), 60_000);
   try {
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -273,7 +275,7 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
     if (!res.ok) {
       return {
         ok: false,
-        error: data?.error?.message || `Gemini discovery proposal HTTP ${res.status}`,
+        error: `Gemini discovery proposal HTTP ${res.status}: ${data?.error?.message || 'Request failed'}`,
         candidates: [],
         inputTokens,
         outputTokens,
@@ -290,9 +292,12 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
       groundingCalls: 1
     };
   } catch (err) {
+    const isAbort = err?.name === 'AbortError' || /abort/i.test(err?.message || '');
     return {
       ok: false,
-      error: err?.message || 'Discovery proposal network error',
+      error: isAbort
+        ? 'Gemini discovery proposal timed out after 60s.'
+        : `Gemini discovery proposal failed: ${err?.message || 'Network error'}`,
       candidates: [],
       inputTokens: 0,
       outputTokens: 0,
@@ -304,6 +309,7 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
 }
 
 async function handleDiscoveryRun(request) {
+  const startedAt = Date.now();
   const supabaseUrl = (process.env.SUPABASE_URL || 'https://auth.wedhubhq.com').trim().replace(/\/+$/, '');
   const publishableKey = String(process.env.SUPABASE_PUBLISHABLE_KEY || '').trim();
   const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
@@ -427,150 +433,169 @@ async function handleDiscoveryRun(request) {
     if (uniqueProposals.length >= MAX_CANDIDATES_TO_PROCESS) break;
   }
 
-  const acceptedRows = [];
+  const insertedRows = [];
+  let pendingInsertSlots = 0;
   let droppedSadCount = 0;
   let skippedDuplicateCount = 0;
   let failedCount = 0;
-  let cursor = 0;
+  let firstInsertError = '';
 
-  const processNextCandidate = async () => {
-    while (cursor < uniqueProposals.length && acceptedRows.length < TARGET_QUEUE_COUNT) {
-      const idx = cursor++;
-      const cand = uniqueProposals[idx];
-      if (!cand) continue;
+  const processAndInsertCandidate = async (cand) => {
+    if (!cand || insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
+    try {
+      const [spMatch, ytResolved] = await Promise.all([
+        lookupSpotifyTrackDirect({
+          title: cand.title,
+          artist: cand.artist,
+          primaryArtist: cand.primaryArtist
+        }).catch(() => null),
+        searchYouTubeVideoUrl(cand.title, cand.primaryArtist).catch(() => '')
+      ]);
 
-      try {
-        const [spMatch, ytResolved] = await Promise.all([
-          lookupSpotifyTrackDirect({
-            title: cand.title,
-            artist: cand.artist,
-            primaryArtist: cand.primaryArtist
-          }).catch(() => null),
-          searchYouTubeVideoUrl(cand.title, cand.primaryArtist).catch(() => '')
-        ]);
+      const spId = spMatch?.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
+      const ytId = ytResolved ? extractYouTubeId(ytResolved) : '';
+      const resolvedTitle = spMatch?.trackName || cand.title;
+      const resolvedArtist = spMatch?.formattedArtist || formatArtistsPipe(cand.artist);
+      const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
 
-        const spId = spMatch?.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
-        const ytId = ytResolved ? extractYouTubeId(ytResolved) : '';
-        const resolvedTitle = spMatch?.trackName || cand.title;
-        const resolvedArtist = spMatch?.formattedArtist || formatArtistsPipe(cand.artist);
-        const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
+      if ((spId && seenSpotifyIds.has(spId)) || (ytId && seenYoutubeIds.has(ytId))) {
+        skippedDuplicateCount += 1;
+        return;
+      }
+      if (spId) seenSpotifyIds.add(spId);
+      if (ytId) seenYoutubeIds.add(ytId);
+      if (resolvedKey) seenTitleArtist.add(resolvedKey);
 
-        if ((spId && seenSpotifyIds.has(spId)) || (ytId && seenYoutubeIds.has(ytId))) {
-          skippedDuplicateCount += 1;
-          continue;
+      const enrichRes = await enrichTrackMetadata(
+        {
+          url: spMatch?.spotifyUrl || ytResolved || '',
+          spotifyUrl: spMatch?.spotifyUrl || '',
+          youtubeUrl: ytResolved || '',
+          title: resolvedTitle,
+          artist: resolvedArtist,
+          duration: spMatch?.duration || '',
+          era: spMatch?.era || ''
+        },
+        {
+          allowedOptions,
+          bypassCache: true,
+          tier: 'paid'
         }
-        if (spId) seenSpotifyIds.add(spId);
-        if (ytId) seenYoutubeIds.add(ytId);
-        if (resolvedKey) seenTitleArtist.add(resolvedKey);
+      );
 
-        const enrichRes = await enrichTrackMetadata(
-          {
-            url: spMatch?.spotifyUrl || ytResolved || '',
-            spotifyUrl: spMatch?.spotifyUrl || '',
-            youtubeUrl: ytResolved || '',
-            title: resolvedTitle,
-            artist: resolvedArtist,
-            duration: spMatch?.duration || '',
-            era: spMatch?.era || ''
-          },
-          {
-            allowedOptions,
-            bypassCache: true,
-            tier: 'paid'
-          }
-        );
+      totalCostInr += Number(enrichRes?.estimatedCostInr || 0);
 
-        totalCostInr += Number(enrichRes?.estimatedCostInr || 0);
+      // Automatically drop any sad / breakup song from entering the queue
+      if (
+        enrichRes?.sadWarning === true ||
+        enrichRes?.confidence === 'sad_lyrics' ||
+        enrichRes?.track?.sadWarning === true
+      ) {
+        droppedSadCount += 1;
+        return;
+      }
 
-        // Automatically drop any sad / breakup song from entering the queue
-        if (
-          enrichRes?.sadWarning === true ||
-          enrichRes?.confidence === 'sad_lyrics' ||
-          enrichRes?.track?.sadWarning === true
-        ) {
-          droppedSadCount += 1;
-          continue;
-        }
-
-        const t = enrichRes?.track;
-        if (!t || !t.title) {
-          failedCount += 1;
-          continue;
-        }
-
-        const primaryUrl = t.spotifyUrl || t.youtubeUrl || spMatch?.spotifyUrl || ytResolved || '';
-        if (!primaryUrl) {
-          failedCount += 1;
-          continue;
-        }
-
-        if (acceptedRows.length >= TARGET_QUEUE_COUNT) break;
-
-        acceptedRows.push({
-          batch_date: todayUtc,
-          status: 'pending',
-          title: t.title,
-          artist: formatArtistsPipe(t.artist || resolvedArtist),
-          platform: primaryUrl.includes('spotify.com') ? 'Spotify' : 'YouTube',
-          language: Array.isArray(t.language) ? t.language : [],
-          length: t.duration || '',
-          primary_url: primaryUrl,
-          youtube_url: t.youtubeUrl || ytResolved || '',
-          spotify_url: t.spotifyUrl || spMatch?.spotifyUrl || '',
-          suggested_event: Array.isArray(t.events) ? t.events : [],
-          feel_mood: Array.isArray(t.feels) ? t.feels : [],
-          genre: Array.isArray(t.genres) ? t.genres : [],
-          pace_tempo: t.pace || '',
-          era: t.era || '',
-          vocals: t.vocals || '',
-          lyrics_instrumental: t.vocalType || '',
-          instrument: Array.isArray(t.instruments) ? t.instruments : [],
-          type_of_wedding: t.catalogStyle || 'both',
-          hidden_keywords: Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [],
-          confidence: enrichRes.confidence || 'spot_check',
-          tier_used: enrichRes.tierUsed || 'paid',
-          estimated_cost_inr: Number(enrichRes.estimatedCostInr || 0),
-          discovery_reason: cand.discoveryReason,
-          discovery_lane: cand.lane
-        });
-      } catch {
+      const t = enrichRes?.track;
+      if (!t || !t.title) {
         failedCount += 1;
+        return;
+      }
+
+      const primaryUrl = t.spotifyUrl || t.youtubeUrl || spMatch?.spotifyUrl || ytResolved || '';
+      if (!primaryUrl) {
+        failedCount += 1;
+        return;
+      }
+
+      if (insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
+      pendingInsertSlots += 1;
+
+      const row = {
+        batch_date: todayUtc,
+        status: 'pending',
+        title: t.title,
+        artist: formatArtistsPipe(t.artist || resolvedArtist),
+        platform: primaryUrl.includes('spotify.com') ? 'Spotify' : 'YouTube',
+        language: Array.isArray(t.language) ? t.language : [],
+        length: t.duration || '',
+        primary_url: primaryUrl,
+        youtube_url: t.youtubeUrl || ytResolved || '',
+        spotify_url: t.spotifyUrl || spMatch?.spotifyUrl || '',
+        suggested_event: Array.isArray(t.events) ? t.events : [],
+        feel_mood: Array.isArray(t.feels) ? t.feels : [],
+        genre: Array.isArray(t.genres) ? t.genres : [],
+        pace_tempo: t.pace || '',
+        era: t.era || '',
+        vocals: t.vocals || '',
+        lyrics_instrumental: t.vocalType || '',
+        instrument: Array.isArray(t.instruments) ? t.instruments : [],
+        type_of_wedding: t.catalogStyle || 'both',
+        hidden_keywords: Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [],
+        confidence: enrichRes.confidence || 'spot_check',
+        tier_used: enrichRes.tierUsed || 'paid',
+        estimated_cost_inr: Number(enrichRes.estimatedCostInr || 0),
+        discovery_reason: cand.discoveryReason,
+        discovery_lane: cand.lane
+      };
+
+      // Insert immediately as each track completes so partial progress is never lost
+      let insertRes;
+      try {
+        insertRes = await supabaseRest(supabaseUrl, serviceKey, 'discovery_queue', {
+          method: 'POST',
+          body: row,
+          prefer: 'resolution=ignore-duplicates,return=representation'
+        });
+      } finally {
+        pendingInsertSlots = Math.max(0, pendingInsertSlots - 1);
+      }
+
+      if (!insertRes.ok) {
+        failedCount += 1;
+        if (!firstInsertError) {
+          firstInsertError = insertRes.data?.message || insertRes.rawText || `Insert HTTP ${insertRes.status}`;
+        }
+        return;
+      }
+
+      const savedRow = Array.isArray(insertRes.data) ? insertRes.data[0] : null;
+      if (savedRow && insertedRows.length < TARGET_QUEUE_COUNT) {
+        insertedRows.push(savedRow);
+      } else if (!savedRow) {
+        skippedDuplicateCount += 1;
+      }
+    } catch (err) {
+      failedCount += 1;
+      if (!firstInsertError) {
+        firstInsertError = err?.message || 'Track enrichment error';
       }
     }
   };
 
-  await Promise.all(
-    Array.from({ length: ENRICH_CONCURRENCY }, () => processNextCandidate())
-  );
+  for (let start = 0; start < uniqueProposals.length && insertedRows.length < TARGET_QUEUE_COUNT; start += ENRICH_CONCURRENCY) {
+    const wave = uniqueProposals.slice(start, start + ENRICH_CONCURRENCY);
+    await Promise.allSettled(wave.map((cand) => processAndInsertCandidate(cand)));
+  }
 
-  let insertedRows = [];
-  if (acceptedRows.length > 0) {
-    const insertRes = await supabaseRest(
-      supabaseUrl,
-      serviceKey,
-      'discovery_queue',
+  const elapsedMs = Date.now() - startedAt;
+  if (insertedRows.length === 0 && firstInsertError) {
+    return jsonResponse(
       {
-        method: 'POST',
-        body: acceptedRows,
-        prefer: 'resolution=ignore-duplicates,return=representation'
-      }
+        ok: false,
+        error: `Daily Discovery enrichment/insert failed: ${firstInsertError}`,
+        elapsedMs,
+        elapsedSec: Math.round((elapsedMs / 1000) * 100) / 100
+      },
+      500
     );
-    if (!insertRes.ok) {
-      return jsonResponse(
-        {
-          ok: false,
-          error: insertRes.data?.message || insertRes.rawText || 'Failed to save discovery_queue rows.'
-        },
-        500
-      );
-    }
-    insertedRows = Array.isArray(insertRes.data) ? insertRes.data : acceptedRows;
   }
 
   return jsonResponse({
     ok: true,
     skipped: false,
     batchDate: todayUtc,
+    elapsedMs,
+    elapsedSec: Math.round((elapsedMs / 1000) * 100) / 100,
     rotatedLanes: rotatedLanes.map((l) => l.label),
     proposedCount: proposal.candidates.length,
     insertedCount: insertedRows.length,

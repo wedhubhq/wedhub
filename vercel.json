@@ -1,6 +1,11 @@
 {
   "buildCommand": "node scripts/build-env.cjs",
   "outputDirectory": ".",
+  "functions": {
+    "api/cron/daily-discovery.js": {
+      "maxDuration": 300
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/daily-discovery",

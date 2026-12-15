@@ -2329,7 +2329,7 @@ function renderDailyDiscoveryTab(tax) {
         queue.length === 0
           ? `<div class="discovery-empty-state">
               <div style="font-weight:600;font-size:13.5px;">No pending discovery tracks right now</div>
-              <div style="font-size:12px;color:var(--ink-soft);margin-top:4px;">Click "Run Discovery Now" to generate a fresh batch of up to 8 positive tracks across rotated lanes.</div>
+              <div style="font-size:12px;color:var(--ink-soft);margin-top:4px;">Click "Run Discovery Now" to generate a fresh batch of up to 10 positive tracks across rotated lanes.</div>
             </div>`
           : `<div class="discovery-card-list">
               ${queue
