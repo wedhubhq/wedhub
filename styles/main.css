@@ -3767,6 +3767,106 @@ select:not([multiple])::-ms-expand {
   border-color: rgba(251, 191, 36, 0.38);
 }
 
+.discovery-queue-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.discovery-queue-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-soft);
+}
+
+.discovery-empty-state {
+  padding: 28px 18px;
+  text-align: center;
+  border-radius: 12px;
+  border: 1px dashed var(--line-soft);
+}
+
+.discovery-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.discovery-card {
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.discovery-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.discovery-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.discovery-link-btn {
+  text-decoration: none;
+}
+
+.discovery-reason-line {
+  font-size: 12px;
+  color: var(--ink-soft);
+  margin-top: 5px;
+  line-height: 1.4;
+}
+
+.discovery-meta-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.discovery-meta-pill,
+.discovery-lane-chip,
+.discovery-cost-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line-soft);
+  color: var(--ink-soft);
+}
+
+:root[data-theme='dark'] .discovery-card {
+  background: #1c1d1e;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .discovery-meta-pill,
+:root[data-theme='dark'] .discovery-lane-chip,
+:root[data-theme='dark'] .discovery-cost-chip {
+  background: #242526;
+  border-color: rgba(255, 255, 255, 0.08);
+  color: #b0b3b8;
+}
+
 :root[data-theme='dark'] .sad-warning-banner {
   background: rgba(245, 158, 11, 0.14);
   border-color: rgba(251, 191, 36, 0.36);

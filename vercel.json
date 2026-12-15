@@ -1,6 +1,12 @@
 {
   "buildCommand": "node scripts/build-env.cjs",
   "outputDirectory": ".",
+  "crons": [
+    {
+      "path": "/api/cron/daily-discovery",
+      "schedule": "0 2 * * *"
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

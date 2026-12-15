@@ -274,6 +274,7 @@ function defaultState() {
     clients: [...SEED_CLIENTS],
     team: [...SEED_TEAM],
     curatorTeam: [...SEED_CURATOR_TEAM],
+    discoveryQueue: [],
     usageHistory: [...SEED_USAGE_HISTORY],
     couplePortals: [...SEED_COUPLE_PORTALS]
   };
@@ -997,6 +998,10 @@ class WedHubStore {
 
         this.setupRealtimeSubscriptions();
 
+        if (isStaffProfile) {
+          this.fetchDiscoveryQueue().catch(() => {});
+        }
+
         if (this.isWedHubAdmin() && !bundle.config) {
           this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
         }
@@ -1250,13 +1255,19 @@ class WedHubStore {
           fetchGlobalConfig(),
           supabase.from('tracks').select('*').order('created_at', { ascending: false }),
           supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false }),
-          supabase.from('curator_team').select('*').order('created_at', { ascending: true })
+          supabase.from('curator_team').select('*').order('created_at', { ascending: true }),
+          supabase
+            .from('discovery_queue')
+            .select('*')
+            .eq('status', 'pending')
+            .order('batch_date', { ascending: false })
+            .order('created_at', { ascending: false })
         ]);
 
-      let [cfg, tracksRes, preRes, teamRes] = await runQueries();
+      let [cfg, tracksRes, preRes, teamRes, discoveryRes] = await runQueries();
       if (gen !== this._curatorSyncGeneration) return { cancelled: true };
 
-      const anyAuthErr = [tracksRes?.error, preRes?.error, teamRes?.error].find(isAuthExpiredError);
+      const anyAuthErr = [tracksRes?.error, preRes?.error, teamRes?.error, discoveryRes?.error].find(isAuthExpiredError);
       if (anyAuthErr) {
         const retried = await ensureFreshSession({ forceRefresh: true });
         if (gen !== this._curatorSyncGeneration) return { cancelled: true };
@@ -1265,7 +1276,7 @@ class WedHubStore {
           return { error: this.state.sessionExpiredError, authExpired: true };
         }
         this.session = retried.session;
-        [cfg, tracksRes, preRes, teamRes] = await runQueries();
+        [cfg, tracksRes, preRes, teamRes, discoveryRes] = await runQueries();
         if (gen !== this._curatorSyncGeneration) return { cancelled: true };
       }
 
@@ -1303,6 +1314,9 @@ class WedHubStore {
           role: m.role,
           status: m.status || 'Active'
         }));
+      }
+      if (!discoveryRes?.error && Array.isArray(discoveryRes?.data)) {
+        this.state.discoveryQueue = discoveryRes.data;
       }
       this.state.sessionExpiredError = '';
       this.state.curatorConsoleError = '';
@@ -3263,6 +3277,89 @@ class WedHubStore {
       }
     }
     return null;
+  }
+
+  async fetchDiscoveryQueue() {
+    if (!isSupabaseConfigured || !this.userId || !this.isCurator()) return { items: [] };
+    const sessionCheck = await ensureFreshSession();
+    if (!sessionCheck.ok) return { error: 'Session expired.' };
+    this.session = sessionCheck.session;
+    const { data, error } = await supabase
+      .from('discovery_queue')
+      .select('*')
+      .eq('status', 'pending')
+      .order('batch_date', { ascending: false })
+      .order('created_at', { ascending: false });
+    if (error) return { error: error.message || 'Failed to load Daily Discovery queue.' };
+    this.state.discoveryQueue = Array.isArray(data) ? data : [];
+    this.notify({ backgroundSync: true });
+    return { items: this.state.discoveryQueue };
+  }
+
+  async dismissDiscoveryItem(id) {
+    if (!id || !isSupabaseConfigured || !this.isCurator()) return { error: 'Unauthorized.' };
+    const prev = this.state.discoveryQueue || [];
+    this.state.discoveryQueue = prev.filter((it) => it.id !== id);
+    this.notify();
+    const { error } = await supabase
+      .from('discovery_queue')
+      .update({
+        status: 'dismissed',
+        reviewed_by: this.userId || null,
+        reviewed_at: new Date().toISOString()
+      })
+      .eq('id', id);
+    if (error) {
+      this.state.discoveryQueue = prev;
+      this.notify();
+      return { error: error.message || 'Could not dismiss discovery track.' };
+    }
+    return { ok: true };
+  }
+
+  async approveDiscoveryItem(id, publishedTrackId = null) {
+    if (!id || !isSupabaseConfigured || !this.isCurator()) return { ok: true };
+    const prev = this.state.discoveryQueue || [];
+    this.state.discoveryQueue = prev.filter((it) => it.id !== id);
+    this.notify();
+    const patch = {
+      status: 'approved',
+      reviewed_by: this.userId || null,
+      reviewed_at: new Date().toISOString()
+    };
+    if (publishedTrackId) patch.published_track_id = publishedTrackId;
+    const { error } = await supabase
+      .from('discovery_queue')
+      .update(patch)
+      .eq('id', id);
+    if (error) {
+      console.warn('[WedHub approveDiscoveryItem]', error);
+      return { error: error.message || 'Could not update discovery item status.' };
+    }
+    return { ok: true };
+  }
+
+  async runDailyDiscoveryNow({ force = true } = {}) {
+    if (!this.isCurator()) return { error: 'Curator access required.' };
+    const sessionCheck = await ensureFreshSession({ forceRefresh: false });
+    if (!sessionCheck.ok || !sessionCheck.session?.access_token) {
+      return { error: 'Session expired — please sign in again.' };
+    }
+    this.session = sessionCheck.session;
+    const res = await fetch('/api/cron/daily-discovery', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${sessionCheck.session.access_token}`
+      },
+      body: JSON.stringify({ force: Boolean(force) })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.ok) {
+      return { error: data?.error || `Daily discovery failed (${res.status}).` };
+    }
+    await this.fetchDiscoveryQueue();
+    return data;
   }
 
   async curateNewTrack(trackData) {

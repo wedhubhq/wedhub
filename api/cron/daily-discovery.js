@@ -1,0 +1,591 @@
+import crypto from 'node:crypto';
+import {
+  ALLOWED_CURATOR_OPTIONS,
+  GEMINI_PRIMARY_MODEL,
+  cleanRawTrackTitleAndArtist,
+  enrichTrackMetadata,
+  estimateGeminiCostInr,
+  extractJsonObjectFromText,
+  extractYouTubeId,
+  formatArtistsPipe,
+  lookupSpotifyTrackDirect,
+  searchYouTubeVideoUrl
+} from '../_lib/enrichTrack.js';
+
+const TARGET_QUEUE_COUNT = 8;
+const MAX_CANDIDATES_TO_PROCESS = 14;
+const ENRICH_CONCURRENCY = 3;
+
+const DISCOVERY_LANES = [
+  {
+    id: 'hindi_indie_romantic',
+    label: 'Hindi Indie / Romantic',
+    focus: 'modern Hindi indie acoustic, soulful heartfelt romantic songs, and fresh non-cliché Hindi wedding film gems'
+  },
+  {
+    id: 'marathi',
+    label: 'Marathi',
+    focus: 'modern Marathi romantic songs, contemporary Marathi indie tracks, and uplifting Marathi Haldi/Sangeet celebrations'
+  },
+  {
+    id: 'english_indie',
+    label: 'English Indie',
+    focus: 'warm English indie-folk, acoustic pop, dreamy modern love songs, and joyful indie celebration tracks'
+  },
+  {
+    id: 'south_indian',
+    label: 'South Indian (Tamil / Telugu / Malayalam)',
+    focus: 'modern Tamil, Telugu, and Malayalam melodic love songs, joyful celebrations, and soulful indie/film gems'
+  }
+];
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    }
+  });
+}
+
+function safeTimingEqual(a = '', b = '') {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (!bufA.length || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getRotatedLanes(dateObj = new Date()) {
+  const startOfYear = Date.UTC(dateObj.getUTCFullYear(), 0, 1);
+  const dayOfYear = Math.floor((dateObj.getTime() - startOfYear) / 86_400_000);
+  const shift = dayOfYear % DISCOVERY_LANES.length;
+  return [...DISCOVERY_LANES.slice(shift), ...DISCOVERY_LANES.slice(0, shift)];
+}
+
+function extractSpotifyTrackId(raw = '') {
+  const m = String(raw || '').match(/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
+  return m ? m[1] : '';
+}
+
+function normStr(val = '') {
+  return String(val || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normTitleArtistKey(title = '', artist = '') {
+  const t = normStr(title);
+  const firstArtist = String(artist || '').split(/\s*\|\s*|,/)[0] || '';
+  const a = normStr(firstArtist);
+  return t && a ? `${t}::${a}` : '';
+}
+
+async function supabaseRest(supabaseUrl, serviceKey, path, { method = 'GET', body = null, prefer = '' } = {}) {
+  const headers = {
+    apikey: serviceKey,
+    Authorization: `Bearer ${serviceKey}`,
+    Accept: 'application/json'
+  };
+  if (body !== null) headers['Content-Type'] = 'application/json';
+  if (prefer) headers.Prefer = prefer;
+
+  const res = await fetch(`${supabaseUrl}/rest/v1/${path}`, {
+    method,
+    headers,
+    body: body !== null ? JSON.stringify(body) : undefined
+  });
+  const text = await res.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+  return { ok: res.ok, status: res.status, data, rawText: text };
+}
+
+async function authenticateRequest(request, supabaseUrl, publishableKey, serviceKey) {
+  const authHeader = request.headers.get('authorization') || request.headers.get('Authorization') || '';
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = bearerMatch ? bearerMatch[1].trim() : '';
+  if (!token) return { ok: false, mode: null };
+
+  const cronSecret = String(process.env.CRON_SECRET || '').trim();
+  if (cronSecret && safeTimingEqual(token, cronSecret)) {
+    return { ok: true, mode: 'cron', userId: null };
+  }
+
+  // Otherwise validate authenticated Supabase JWT belonging to an admin or curator
+  if (!supabaseUrl || !publishableKey || !serviceKey) {
+    return { ok: false, mode: null };
+  }
+  const userRes = await fetch(`${supabaseUrl}/auth/v1/user`, {
+    headers: {
+      apikey: publishableKey,
+      Authorization: `Bearer ${token}`
+    }
+  }).catch(() => null);
+  if (!userRes || !userRes.ok) return { ok: false, mode: null };
+  const user = await userRes.json().catch(() => null);
+  if (!user?.id) return { ok: false, mode: null };
+
+  const profRes = await supabaseRest(
+    supabaseUrl,
+    serviceKey,
+    `profiles?id=eq.${encodeURIComponent(user.id)}&select=role&limit=1`
+  );
+  const role = profRes.ok && Array.isArray(profRes.data) ? profRes.data[0]?.role : '';
+  if (role === 'wedhub_admin' || role === 'wedhub_team') {
+    return { ok: true, mode: 'curator', userId: user.id };
+  }
+
+  if (user.email) {
+    const adminRes = await supabaseRest(
+      supabaseUrl,
+      serviceKey,
+      `platform_admins?email=eq.${encodeURIComponent(user.email.toLowerCase())}&select=role&limit=1`
+    );
+    const paRole = adminRes.ok && Array.isArray(adminRes.data) ? adminRes.data[0]?.role : '';
+    if (paRole === 'wedhub_admin') {
+      return { ok: true, mode: 'curator', userId: user.id };
+    }
+  }
+
+  return { ok: false, mode: null };
+}
+
+async function buildLiveAllowedOptionsFromDb(supabaseUrl, serviceKey) {
+  const [secRes, cfgRes] = await Promise.all([
+    supabaseRest(
+      supabaseUrl,
+      serviceKey,
+      'filter_sections?content_type=eq.music&is_visible=eq.true&select=key,options'
+    ),
+    supabaseRest(supabaseUrl, serviceKey, 'app_config?select=taxonomies&limit=1')
+  ]);
+
+  const byKey = new Map();
+  if (secRes.ok && Array.isArray(secRes.data)) {
+    for (const row of secRes.data) {
+      if (row?.key && Array.isArray(row.options) && row.options.length) {
+        byKey.set(row.key, row.options.map((v) => String(v ?? '').trim()).filter(Boolean));
+      }
+    }
+  }
+
+  const taxEvents = [];
+  const rawEvents = cfgRes.ok && Array.isArray(cfgRes.data) ? cfgRes.data[0]?.taxonomies?.events : null;
+  if (Array.isArray(rawEvents)) {
+    const seen = new Set();
+    for (const ev of rawEvents) {
+      const clean = String(ev?.id || '')
+        .replace(/\s*\((?:south\s*asian|indian|western)\)\s*$/i, '')
+        .trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.add(clean.toLowerCase());
+        taxEvents.push(clean);
+      }
+    }
+  }
+
+  return {
+    language: byKey.get('language') || ALLOWED_CURATOR_OPTIONS.language,
+    events: taxEvents.length ? taxEvents : byKey.get('event') || ALLOWED_CURATOR_OPTIONS.events,
+    feels: byKey.get('feel') || ALLOWED_CURATOR_OPTIONS.feels,
+    genres: byKey.get('genre') || ALLOWED_CURATOR_OPTIONS.genres,
+    paces: byKey.get('pace') || ALLOWED_CURATOR_OPTIONS.paces,
+    eras: byKey.get('era') || ALLOWED_CURATOR_OPTIONS.eras,
+    vocalTypes: byKey.get('vocalType') || ALLOWED_CURATOR_OPTIONS.vocalTypes,
+    vocalGenders: (byKey.get('custom_vocal_gender') || ALLOWED_CURATOR_OPTIONS.vocalGenders).filter(
+      (v) => !/^n\/?a$/i.test(v)
+    ),
+    instruments: byKey.get('custom_instrument') || ALLOWED_CURATOR_OPTIONS.instruments
+  };
+}
+
+function parseCandidateArray(rawText = '') {
+  const txt = String(rawText || '').trim();
+  if (!txt) return [];
+  const parsedObj = extractJsonObjectFromText(txt);
+  if (Array.isArray(parsedObj)) return parsedObj;
+  if (parsedObj && Array.isArray(parsedObj.candidates)) return parsedObj.candidates;
+  if (parsedObj && Array.isArray(parsedObj.tracks)) return parsedObj.tracks;
+
+  const startArr = txt.indexOf('[');
+  const endArr = txt.lastIndexOf(']');
+  if (startArr >= 0 && endArr > startArr) {
+    try {
+      const arr = JSON.parse(txt.slice(startArr, endArr + 1));
+      if (Array.isArray(arr)) return arr;
+    } catch {
+      // ignore
+    }
+  }
+  return [];
+}
+
+async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingTitlesSample = [] }) {
+  const leadLane = rotatedLanes[0];
+  const prompt = [
+    'You are a music curator discovering fresh, modern wedding-ready songs and indie gems for wedding filmmakers.',
+    `Today's lead spotlight lane is: ${leadLane.label} (${leadLane.focus}).`,
+    'Propose 15 distinct, verifiable songs spread across these 4 rotated lanes (5 from today\'s lead lane, and 3-4 from each remaining lane):',
+    ...rotatedLanes.map((l, idx) => `${idx + 1}. ${l.label}: ${l.focus}`),
+    '',
+    'STRICT QUALITY & SAFETY RULES:',
+    '- Every song MUST be genuinely uplifting, romantic, warm, joyous, playful, or celebratory—suitable for wedding films, couple portraits, Haldi, Mehndi, Sangeet, or wedding celebrations.',
+    '- EXCLUDE all heartbreak, breakup, betrayal, sad farewell-breakup, or depressing songs.',
+    '- Focus on modern indie gems, under-the-radar heartfelt releases, and non-cliché modern romantic songs from ~2015–2025 (avoid overplayed obvious hits like "Kesariya", "Kudmayi", "Din Shagna Da", "Perfect", "A Thousand Years").',
+    '- Do NOT invent tracks; use web search to verify exact song titles and primary artist names.',
+    existingTitlesSample.length
+      ? `- Do NOT suggest any of these already-known catalog/queue tracks: ${existingTitlesSample.slice(0, 90).join(', ')}`
+      : '',
+    '',
+    'Return ONLY valid JSON matching this shape:',
+    '{"candidates":[{"title":"Exact Song Title","artist":"Primary Artist","lane":"Hindi Indie / Romantic | Marathi | English Indie | South Indian (Tamil / Telugu / Malayalam)","discoveryReason":"1 short sentence explaining why wedding filmmakers will love it"}]}'
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_PRIMARY_MODEL)}:generateContent`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18_000);
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0.7 }
+      }),
+      signal: controller.signal
+    });
+    const data = await res.json().catch(() => null);
+    const inputTokens = Number(data?.usageMetadata?.promptTokenCount || 0);
+    const outputTokens = Number(data?.usageMetadata?.candidatesTokenCount || 0);
+    if (!res.ok) {
+      return {
+        ok: false,
+        error: data?.error?.message || `Gemini discovery proposal HTTP ${res.status}`,
+        candidates: [],
+        inputTokens,
+        outputTokens,
+        groundingCalls: 0
+      };
+    }
+    const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('') || '';
+    const candidates = parseCandidateArray(rawText);
+    return {
+      ok: true,
+      candidates,
+      inputTokens,
+      outputTokens,
+      groundingCalls: 1
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err?.message || 'Discovery proposal network error',
+      candidates: [],
+      inputTokens: 0,
+      outputTokens: 0,
+      groundingCalls: 0
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleDiscoveryRun(request) {
+  const supabaseUrl = (process.env.SUPABASE_URL || 'https://auth.wedhubhq.com').trim().replace(/\/+$/, '');
+  const publishableKey = String(process.env.SUPABASE_PUBLISHABLE_KEY || '').trim();
+  const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  const paidApiKey = String(process.env.GEMINI_API_KEY_PAID || '').trim();
+
+  const auth = await authenticateRequest(request, supabaseUrl, publishableKey, serviceKey);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
+  }
+
+  if (!serviceKey) {
+    return jsonResponse({ ok: false, error: 'Missing SUPABASE_SERVICE_ROLE_KEY configuration.' }, 500);
+  }
+  if (!paidApiKey) {
+    return jsonResponse({ ok: false, error: 'Missing GEMINI_API_KEY_PAID configuration.' }, 500);
+  }
+
+  const reqUrl = new URL(request.url);
+  let reqBody = {};
+  if (request.method === 'POST') {
+    reqBody = await request.json().catch(() => ({})) || {};
+  }
+  const force =
+    auth.mode === 'curator' &&
+    (reqUrl.searchParams.get('force') === 'true' || reqBody?.force === true);
+
+  const now = new Date();
+  const todayUtc = now.toISOString().slice(0, 10);
+
+  // Idempotency guard against duplicate automatic Vercel cron deliveries
+  if (!force) {
+    const existingToday = await supabaseRest(
+      supabaseUrl,
+      serviceKey,
+      `discovery_queue?batch_date=eq.${encodeURIComponent(todayUtc)}&status=eq.pending&select=id&limit=1`
+    );
+    if (existingToday.ok && Array.isArray(existingToday.data) && existingToday.data.length > 0) {
+      return jsonResponse({
+        ok: true,
+        skipped: true,
+        reason: 'already_ran_today',
+        batchDate: todayUtc
+      });
+    }
+  }
+
+  // Load deduplication corpus & live taxonomies concurrently
+  const [tracksRes, queueRes, allowedOptions] = await Promise.all([
+    supabaseRest(supabaseUrl, serviceKey, 'tracks?select=title,artist,spotify_url,youtube_url,url'),
+    supabaseRest(supabaseUrl, serviceKey, 'discovery_queue?select=title,artist,spotify_url,youtube_url,primary_url,status'),
+    buildLiveAllowedOptionsFromDb(supabaseUrl, serviceKey)
+  ]);
+
+  const seenSpotifyIds = new Set();
+  const seenYoutubeIds = new Set();
+  const seenTitleArtist = new Set();
+  const existingTitlesSample = [];
+
+  const registerSeen = (row = {}, urlField = 'url') => {
+    const t = String(row.title || '').trim();
+    const a = String(row.artist || '').trim();
+    if (t) existingTitlesSample.push(t);
+    const key = normTitleArtistKey(t, a);
+    if (key) seenTitleArtist.add(key);
+
+    for (const u of [row.spotify_url, row.youtube_url, row[urlField]]) {
+      const spId = extractSpotifyTrackId(u);
+      if (spId) seenSpotifyIds.add(spId);
+      const ytId = extractYouTubeId(u);
+      if (ytId) seenYoutubeIds.add(ytId);
+    }
+  };
+
+  if (tracksRes.ok && Array.isArray(tracksRes.data)) {
+    tracksRes.data.forEach((r) => registerSeen(r, 'url'));
+  }
+  if (queueRes.ok && Array.isArray(queueRes.data)) {
+    queueRes.data.forEach((r) => registerSeen(r, 'primary_url'));
+  }
+
+  const rotatedLanes = getRotatedLanes(now);
+  const proposal = await proposeFreshDiscoveryCandidates({
+    apiKey: paidApiKey,
+    rotatedLanes,
+    existingTitlesSample
+  });
+  if (!proposal.ok || !proposal.candidates.length) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: proposal.error || 'Discovery proposal returned zero candidates.'
+      },
+      502
+    );
+  }
+
+  let totalCostInr = estimateGeminiCostInr({
+    tierUsed: 'paid',
+    inputTokens: proposal.inputTokens,
+    outputTokens: proposal.outputTokens,
+    groundingCalls: proposal.groundingCalls
+  });
+
+  // Pre-filter proposed candidates for duplicates before spending enrichment calls
+  const uniqueProposals = [];
+  for (const item of proposal.candidates) {
+    const cleanPair = cleanRawTrackTitleAndArtist(item?.title || '', item?.artist || '');
+    const t = cleanPair.title || String(item?.title || '').trim();
+    const a = cleanPair.artist || String(item?.artist || '').trim();
+    if (!t || !a) continue;
+    const key = normTitleArtistKey(t, a);
+    if (key && seenTitleArtist.has(key)) continue;
+    if (key) seenTitleArtist.add(key);
+    uniqueProposals.push({
+      title: t,
+      artist: a,
+      primaryArtist: cleanPair.primaryArtist || a.split(' | ')[0].trim(),
+      lane: String(item?.lane || rotatedLanes[0].label).trim(),
+      discoveryReason: String(item?.discoveryReason || '').trim()
+    });
+    if (uniqueProposals.length >= MAX_CANDIDATES_TO_PROCESS) break;
+  }
+
+  const acceptedRows = [];
+  let droppedSadCount = 0;
+  let skippedDuplicateCount = 0;
+  let failedCount = 0;
+  let cursor = 0;
+
+  const processNextCandidate = async () => {
+    while (cursor < uniqueProposals.length && acceptedRows.length < TARGET_QUEUE_COUNT) {
+      const idx = cursor++;
+      const cand = uniqueProposals[idx];
+      if (!cand) continue;
+
+      try {
+        const [spMatch, ytResolved] = await Promise.all([
+          lookupSpotifyTrackDirect({
+            title: cand.title,
+            artist: cand.artist,
+            primaryArtist: cand.primaryArtist
+          }).catch(() => null),
+          searchYouTubeVideoUrl(cand.title, cand.primaryArtist).catch(() => '')
+        ]);
+
+        const spId = spMatch?.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
+        const ytId = ytResolved ? extractYouTubeId(ytResolved) : '';
+        const resolvedTitle = spMatch?.trackName || cand.title;
+        const resolvedArtist = spMatch?.formattedArtist || formatArtistsPipe(cand.artist);
+        const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
+
+        if ((spId && seenSpotifyIds.has(spId)) || (ytId && seenYoutubeIds.has(ytId))) {
+          skippedDuplicateCount += 1;
+          continue;
+        }
+        if (spId) seenSpotifyIds.add(spId);
+        if (ytId) seenYoutubeIds.add(ytId);
+        if (resolvedKey) seenTitleArtist.add(resolvedKey);
+
+        const enrichRes = await enrichTrackMetadata(
+          {
+            url: spMatch?.spotifyUrl || ytResolved || '',
+            spotifyUrl: spMatch?.spotifyUrl || '',
+            youtubeUrl: ytResolved || '',
+            title: resolvedTitle,
+            artist: resolvedArtist,
+            duration: spMatch?.duration || '',
+            era: spMatch?.era || ''
+          },
+          {
+            allowedOptions,
+            bypassCache: true,
+            tier: 'paid'
+          }
+        );
+
+        totalCostInr += Number(enrichRes?.estimatedCostInr || 0);
+
+        // Automatically drop any sad / breakup song from entering the queue
+        if (
+          enrichRes?.sadWarning === true ||
+          enrichRes?.confidence === 'sad_lyrics' ||
+          enrichRes?.track?.sadWarning === true
+        ) {
+          droppedSadCount += 1;
+          continue;
+        }
+
+        const t = enrichRes?.track;
+        if (!t || !t.title) {
+          failedCount += 1;
+          continue;
+        }
+
+        const primaryUrl = t.spotifyUrl || t.youtubeUrl || spMatch?.spotifyUrl || ytResolved || '';
+        if (!primaryUrl) {
+          failedCount += 1;
+          continue;
+        }
+
+        if (acceptedRows.length >= TARGET_QUEUE_COUNT) break;
+
+        acceptedRows.push({
+          batch_date: todayUtc,
+          status: 'pending',
+          title: t.title,
+          artist: formatArtistsPipe(t.artist || resolvedArtist),
+          platform: primaryUrl.includes('spotify.com') ? 'Spotify' : 'YouTube',
+          language: Array.isArray(t.language) ? t.language : [],
+          length: t.duration || '',
+          primary_url: primaryUrl,
+          youtube_url: t.youtubeUrl || ytResolved || '',
+          spotify_url: t.spotifyUrl || spMatch?.spotifyUrl || '',
+          suggested_event: Array.isArray(t.events) ? t.events : [],
+          feel_mood: Array.isArray(t.feels) ? t.feels : [],
+          genre: Array.isArray(t.genres) ? t.genres : [],
+          pace_tempo: t.pace || '',
+          era: t.era || '',
+          vocals: t.vocals || '',
+          lyrics_instrumental: t.vocalType || '',
+          instrument: Array.isArray(t.instruments) ? t.instruments : [],
+          type_of_wedding: t.catalogStyle || 'both',
+          hidden_keywords: Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [],
+          confidence: enrichRes.confidence || 'spot_check',
+          tier_used: enrichRes.tierUsed || 'paid',
+          estimated_cost_inr: Number(enrichRes.estimatedCostInr || 0),
+          discovery_reason: cand.discoveryReason,
+          discovery_lane: cand.lane
+        });
+      } catch {
+        failedCount += 1;
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: ENRICH_CONCURRENCY }, () => processNextCandidate())
+  );
+
+  let insertedRows = [];
+  if (acceptedRows.length > 0) {
+    const insertRes = await supabaseRest(
+      supabaseUrl,
+      serviceKey,
+      'discovery_queue',
+      {
+        method: 'POST',
+        body: acceptedRows,
+        prefer: 'resolution=ignore-duplicates,return=representation'
+      }
+    );
+    if (!insertRes.ok) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: insertRes.data?.message || insertRes.rawText || 'Failed to save discovery_queue rows.'
+        },
+        500
+      );
+    }
+    insertedRows = Array.isArray(insertRes.data) ? insertRes.data : acceptedRows;
+  }
+
+  return jsonResponse({
+    ok: true,
+    skipped: false,
+    batchDate: todayUtc,
+    rotatedLanes: rotatedLanes.map((l) => l.label),
+    proposedCount: proposal.candidates.length,
+    insertedCount: insertedRows.length,
+    droppedSadCount,
+    skippedDuplicateCount,
+    failedCount,
+    totalEstimatedCostInr: Math.round(totalCostInr * 100) / 100,
+    items: insertedRows
+  });
+}
+
+export async function GET(request) {
+  return handleDiscoveryRun(request);
+}
+
+export async function POST(request) {
+  return handleDiscoveryRun(request);
+}

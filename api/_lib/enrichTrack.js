@@ -124,7 +124,7 @@ const PAID_INPUT_USD_PER_M = 0.30;
 const PAID_OUTPUT_USD_PER_M = 2.50;
 const PAID_GROUNDING_USD_PER_REQ = 0.003;
 
-function estimateGeminiCostInr({ tierUsed = 'free', inputTokens = 0, outputTokens = 0, groundingCalls = 0 }) {
+export function estimateGeminiCostInr({ tierUsed = 'free', inputTokens = 0, outputTokens = 0, groundingCalls = 0 }) {
   if (tierUsed !== 'paid') return 0;
   const inCostUsd = (Math.max(0, Number(inputTokens) || 0) / 1_000_000) * PAID_INPUT_USD_PER_M;
   const outCostUsd = (Math.max(0, Number(outputTokens) || 0) / 1_000_000) * PAID_OUTPUT_USD_PER_M;
@@ -134,7 +134,7 @@ function estimateGeminiCostInr({ tierUsed = 'free', inputTokens = 0, outputToken
   return Math.round(totalInr * 100) / 100;
 }
 
-function extractJsonObjectFromText(rawText = '') {
+export function extractJsonObjectFromText(rawText = '') {
   const txt = String(rawText || '').trim();
   if (!txt) return null;
   try {
@@ -1318,7 +1318,7 @@ async function resolveSpotifyViaGeminiSearch({ title = '', artist = '', apiKey =
  * Queries Spotify Web API first (by URL track ID or search) so we obtain official track.name,
  * track.artists array, release_date, duration_ms, and external_urls.spotify before Gemini runs.
  */
-async function lookupSpotifyTrackDirect({
+export async function lookupSpotifyTrackDirect({
   title = '',
   artist = '',
   primaryArtist = '',
@@ -1497,6 +1497,54 @@ async function resolveSpotifyTrackUrl({
   return { spotifyUrl: '', usage };
 }
 
+export async function searchYouTubeVideoUrl(title = '', artist = '') {
+  const cleanTitle = String(title || '').trim();
+  const cleanArtist = String(artist || '').split(' | ')[0].trim();
+  if (!cleanTitle) return '';
+  const ytQ = cleanArtist ? `${cleanTitle} ${cleanArtist} official` : cleanTitle;
+
+  if (process.env.YOUTUBE_API_KEY) {
+    const ytSearch = await fetchJsonWithTimeout(
+      `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q=${encodeURIComponent(ytQ)}&key=${encodeURIComponent(process.env.YOUTUBE_API_KEY)}`,
+      {},
+      4000
+    );
+    const vid = ytSearch.data?.items?.[0]?.id?.videoId;
+    if (vid) return `https://www.youtube.com/watch?v=${vid}`;
+  }
+
+  // Innertube search fallback when YOUTUBE_API_KEY isn't configured on Vercel
+  const searchRes = await fetchJsonWithTimeout(
+    'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+      },
+      body: JSON.stringify({
+        query: cleanArtist ? `${cleanTitle} ${cleanArtist}` : cleanTitle,
+        context: {
+          client: {
+            clientName: 'WEB',
+            clientVersion: '2.20240726.00.00',
+            hl: 'en',
+            gl: 'US'
+          }
+        }
+      })
+    },
+    3500
+  );
+  if (searchRes.ok && searchRes.rawText) {
+    const idMatches = [...searchRes.rawText.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)];
+    if (idMatches[0]?.[1]) {
+      return `https://www.youtube.com/watch?v=${idMatches[0][1]}`;
+    }
+  }
+  return '';
+}
+
 async function resolveMissingPlatformLinks({
   url = '',
   youtubeUrl = '',
@@ -1533,15 +1581,8 @@ async function resolveMissingPlatformLinks({
     return { youtubeUrl: nextYt, spotifyUrl: nextSp, usage: spotifyUsage };
   }
 
-  if (!nextYt && title && process.env.YOUTUBE_API_KEY) {
-    const ytQ = artist ? `${title} ${artist} official audio` : title;
-    const ytSearch = await fetchJsonWithTimeout(
-      `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=1&q=${encodeURIComponent(ytQ)}&key=${encodeURIComponent(process.env.YOUTUBE_API_KEY)}`,
-      {},
-      4500
-    );
-    const vid = ytSearch.data?.items?.[0]?.id?.videoId;
-    if (vid) nextYt = `https://www.youtube.com/watch?v=${vid}`;
+  if (!nextYt && title) {
+    nextYt = await searchYouTubeVideoUrl(title, primaryArtist || artist);
   }
 
   return { youtubeUrl: nextYt, spotifyUrl: nextSp, usage: spotifyUsage };

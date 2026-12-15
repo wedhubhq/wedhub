@@ -74,6 +74,8 @@ let batchEnrichProgress = null; // { mode, done, total }
 let isSingleEnrichRunning = false;
 let suppressSingleTouched = false;
 let enrichTier = 'free'; // 'free' | 'paid'
+let isDiscoveryRunning = false;
+let activeDiscoveryActionId = '';
 
 function formatEnrichToastText(enrichRes = {}, fallbackPrefix = 'Enriched') {
   const tierLabel = enrichRes?.tierUsed === 'paid' ? 'Paid' : 'Free';
@@ -560,7 +562,7 @@ function writeStoredAdminDrafts() {
     );
     const payload = {
       ownerId: store.userId || existing?.ownerId || '',
-      importMode: ['single', 'batch', 'csv'].includes(importMode) ? importMode : 'single',
+      importMode: ['single', 'batch', 'csv', 'discovery'].includes(importMode) ? importMode : 'single',
       singleDraft: persistedSingle,
       batch: hasBatchData
         ? {
@@ -586,7 +588,7 @@ function hydrateAdminDraftsOnce() {
   draftsHydrated = true;
   const saved = readStoredAdminDrafts();
   if (!saved) return;
-  if (['single', 'batch', 'csv'].includes(saved.importMode)) {
+  if (['single', 'batch', 'csv', 'discovery'].includes(saved.importMode)) {
     importMode = saved.importMode;
   }
   if (saved.singleDraft && !editingTrackId && !isNonEmptySingleDraft(singleDraft)) {
@@ -2246,9 +2248,151 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
           </form>`;
 }
 
+function buildDraftFromDiscoveryItem(item, tax = {}) {
+  const sections = store.getFilterSections('music', { visibleOnly: true });
+  const instrumentSec = sections.find(isInstrumentSection);
+  const instrumentKey = instrumentSec?.key || 'custom_instrument';
+  const customFilters = {};
+  if (item.vocals && normalizeVocalTypeValue(item.lyrics_instrumental) !== 'Instrumental') {
+    customFilters.custom_vocal_gender = item.vocals;
+  }
+  if (Array.isArray(item.instrument) && item.instrument.length) {
+    customFilters[instrumentKey] = [...item.instrument];
+  }
+  const primaryUrl = item.primary_url || item.spotify_url || item.youtube_url || '';
+  return {
+    contentType: 'music',
+    fetchInputUrl: primaryUrl,
+    _lastFetchedUrl: primaryUrl,
+    _discoveryQueueId: item.id,
+    title: item.title || '',
+    artist: item.artist || '',
+    source: item.platform || (primaryUrl.includes('spotify.com') ? 'Spotify' : 'YouTube'),
+    language: normalizeLanguages(item.language || []),
+    duration: item.length || '',
+    lengthBucket: '',
+    url: primaryUrl,
+    spotifyUrl: item.spotify_url || '',
+    soundcloudUrl: '',
+    youtubeUrl: item.youtube_url || '',
+    sfxCategory: '',
+    events: Array.isArray(item.suggested_event) ? [...item.suggested_event] : [],
+    feels: Array.isArray(item.feel_mood) ? [...item.feel_mood] : [],
+    genres: Array.isArray(item.genre) ? [...item.genre] : [],
+    genre: Array.isArray(item.genre) ? item.genre.join(', ') : '',
+    pace: item.pace_tempo || '',
+    vocalType: normalizeVocalTypeValue(item.lyrics_instrumental || ''),
+    era: normalizeEraValue(item.era || ''),
+    _eraTouched: false,
+    _autoEra: normalizeEraValue(item.era || ''),
+    notes: '',
+    catalogStyle: item.type_of_wedding || 'both',
+    customFilters,
+    hiddenTags: Array.isArray(item.hidden_keywords) ? [...item.hidden_keywords] : [],
+    _hiddenTagsTouched: false,
+    _autoHiddenTags: Array.isArray(item.hidden_keywords) ? [...item.hidden_keywords] : [],
+    _touchedFields: [],
+    sadWarning: false,
+    sadReason: '',
+    confidence: item.confidence || 'spot_check',
+    tierUsed: item.tier_used || 'paid',
+    estimatedCostInr: Number(item.estimated_cost_inr || 0),
+    previewUrl: ''
+  };
+}
+
+function renderDailyDiscoveryTab(tax) {
+  const queue = Array.isArray(store.state.discoveryQueue) ? store.state.discoveryQueue : [];
+  const totalCost = queue.reduce((sum, it) => sum + Number(it.estimated_cost_inr || 0), 0);
+
+  return `
+    <div class="discovery-queue-wrap">
+      <div class="discovery-queue-header">
+        <div>
+          <div style="font-weight:700;font-size:13.5px;">Daily Discovery Queue</div>
+          <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">
+            ${
+              queue.length
+                ? `${queue.length} pending AI-vetted track${queue.length === 1 ? '' : 's'} ready for review${totalCost > 0 ? ` · ~₹${totalCost.toFixed(2)} enrichment cost` : ''}.`
+                : 'Positive, deduplicated wedding & indie tracks discovered daily at 02:00 UTC (7:30 AM IST).'
+            }
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn-pill-dark btn-sm" id="run-discovery-now-btn" ${isDiscoveryRunning ? 'disabled' : ''}>
+            ${isDiscoveryRunning ? 'Discovering...' : 'Run Discovery Now'}
+          </button>
+        </div>
+      </div>
+
+      ${
+        queue.length === 0
+          ? `<div class="discovery-empty-state">
+              <div style="font-weight:600;font-size:13.5px;">No pending discovery tracks right now</div>
+              <div style="font-size:12px;color:var(--ink-soft);margin-top:4px;">Click "Run Discovery Now" to generate a fresh batch of up to 8 positive tracks across rotated lanes.</div>
+            </div>`
+          : `<div class="discovery-card-list">
+              ${queue
+                .map((item) => {
+                  const langs = Array.isArray(item.language) ? item.language.filter(Boolean).join(', ') : '';
+                  const events = Array.isArray(item.suggested_event) ? item.suggested_event.filter(Boolean).join(', ') : '';
+                  const feels = Array.isArray(item.feel_mood) ? item.feel_mood.filter(Boolean).join(', ') : '';
+                  const genres = Array.isArray(item.genre) ? item.genre.filter(Boolean).join(', ') : '';
+                  const conf = item.confidence === 'verified' ? 'verified' : 'spot_check';
+                  const confLabel = conf === 'verified' ? 'Verified' : 'Spot-check';
+                  const costVal = Number(item.estimated_cost_inr || 0);
+                  const isBusy = activeDiscoveryActionId === item.id;
+                  return `
+                    <article class="discovery-card" data-discovery-id="${escapeHtml(item.id)}">
+                      <div class="discovery-card-top">
+                        <div style="min-width:0;flex:1;">
+                          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <strong style="font-size:14px;">${escapeHtml(item.title || 'Untitled')}</strong>
+                            <span class="enrich-confidence-badge is-${conf}">${confLabel}</span>
+                            ${item.discovery_lane ? `<span class="discovery-lane-chip">${escapeHtml(item.discovery_lane)}</span>` : ''}
+                            ${costVal > 0 ? `<span class="discovery-cost-chip">~₹${costVal.toFixed(2)}</span>` : ''}
+                          </div>
+                          <div style="font-size:12.5px;color:var(--ink-soft);margin-top:3px;">
+                            ${escapeHtml(item.artist || 'Unknown artist')}${item.length ? ` · ${escapeHtml(item.length)}` : ''}${item.era ? ` · ${escapeHtml(item.era)}` : ''}
+                          </div>
+                          ${item.discovery_reason ? `<div class="discovery-reason-line">${escapeHtml(item.discovery_reason)}</div>` : ''}
+                        </div>
+                        <div class="discovery-card-actions">
+                          ${
+                            item.spotify_url
+                              ? `<a class="btn-pill-outline btn-sm discovery-link-btn" href="${escapeHtml(item.spotify_url)}" target="_blank" rel="noopener noreferrer" title="Open on Spotify" style="display:inline-flex;align-items:center;gap:5px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.58 14.42a.62.62 0 0 1-.86.2c-2.36-1.44-5.33-1.77-8.83-.97a.63.63 0 1 1-.28-1.22c3.82-.87 7.1-.5 9.76 1.13a.62.62 0 0 1 .21.86Zm1.22-2.72a.78.78 0 0 1-1.07.26c-2.7-1.66-6.82-2.14-10.01-1.17a.78.78 0 1 1-.46-1.5c3.64-1.1 8.17-.57 11.28 1.34a.78.78 0 0 1 .26 1.07Zm.1-2.83c-3.24-1.92-8.58-2.1-11.67-1.16a.94.94 0 1 1-.55-1.8c3.55-1.08 9.45-.87 13.18 1.34a.94.94 0 0 1-.96 1.62Z"/></svg><span>Spotify</span></a>`
+                              : ''
+                          }
+                          ${
+                            item.youtube_url
+                              ? `<a class="btn-pill-outline btn-sm discovery-link-btn" href="${escapeHtml(item.youtube_url)}" target="_blank" rel="noopener noreferrer" title="Open on YouTube" style="display:inline-flex;align-items:center;gap:5px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21.58 7.19a2.75 2.75 0 0 0-1.94-1.95C17.93 4.75 12 4.75 12 4.75s-5.93 0-7.64.49A2.75 2.75 0 0 0 2.42 7.2 28.8 28.8 0 0 0 2 12a28.8 28.8 0 0 0 .42 4.81 2.75 2.75 0 0 0 1.94 1.95c1.71.49 7.64.49 7.64.49s5.93 0 7.64-.49a2.75 2.75 0 0 0 1.94-1.95A28.8 28.8 0 0 0 22 12a28.8 28.8 0 0 0-.42-4.81ZM10 15.05V8.95L15.27 12 10 15.05Z"/></svg><span>YouTube</span></a>`
+                              : ''
+                          }
+                          <button type="button" class="btn-pill-dark btn-sm" data-action="review-discovery" data-discovery-id="${escapeHtml(item.id)}" ${isBusy ? 'disabled' : ''}>Review &amp; Edit</button>
+                          <button type="button" class="btn-pill-outline btn-sm" data-action="dismiss-discovery" data-discovery-id="${escapeHtml(item.id)}" ${isBusy ? 'disabled' : ''}>${isBusy ? 'Dismissing...' : 'Dismiss'}</button>
+                        </div>
+                      </div>
+                      <div class="discovery-meta-pills">
+                        ${langs ? `<span class="discovery-meta-pill"><strong>Lang:</strong> ${escapeHtml(langs)}</span>` : ''}
+                        ${events ? `<span class="discovery-meta-pill"><strong>Event:</strong> ${escapeHtml(events)}</span>` : ''}
+                        ${feels ? `<span class="discovery-meta-pill"><strong>Mood:</strong> ${escapeHtml(feels)}</span>` : ''}
+                        ${genres ? `<span class="discovery-meta-pill"><strong>Genre:</strong> ${escapeHtml(genres)}</span>` : ''}
+                        ${item.pace_tempo ? `<span class="discovery-meta-pill"><strong>Tempo:</strong> ${escapeHtml(item.pace_tempo)}</span>` : ''}
+                      </div>
+                    </article>
+                  `;
+                })
+                .join('')}
+            </div>`
+      }
+    </div>
+  `;
+}
+
 function renderTracksTab(editTrack, tracks, tax) {
   const draft = singleDraft || editTrack || {};
   const isSfxSingle = draft.contentType === 'sfx';
+  const pendingDiscoveryCount = Array.isArray(store.state.discoveryQueue) ? store.state.discoveryQueue.length : 0;
   return `
     <div style="display:flex;flex-direction:column;gap:20px;">
       <div class="card-surface">
@@ -2269,6 +2413,7 @@ function renderTracksTab(editTrack, tracks, tax) {
                 <button type="button" class="segmented-tab ${importMode === 'single' ? 'is-active' : ''}" data-imp-mode="single">Single Track</button>
                 <button type="button" class="segmented-tab ${importMode === 'batch' ? 'is-active' : ''}" data-imp-mode="batch">Album / Links</button>
                 <button type="button" class="segmented-tab ${importMode === 'csv' ? 'is-active' : ''}" data-imp-mode="csv">CSV Upload</button>
+                <button type="button" class="segmented-tab ${importMode === 'discovery' ? 'is-active' : ''}" data-imp-mode="discovery">Daily Discovery${pendingDiscoveryCount ? ` (${pendingDiscoveryCount})` : ''}</button>
               </div>
             </div>`
           }
@@ -2307,6 +2452,8 @@ function renderTracksTab(editTrack, tracks, tax) {
           </div>
           ${renderAlbumLinksBatchTable(tax)}
           `
+            : !editTrack && importMode === 'discovery'
+            ? renderDailyDiscoveryTab(tax)
             : renderSingleTrackFormHtml({ draft, tax, editTrack, isSfxSingle })
         }
       </div>
@@ -2858,6 +3005,7 @@ function snapshotSingleForm() {
     tierUsed: fallback.tierUsed || '',
     estimatedCostInr: Number(fallback.estimatedCostInr || 0),
     _lastFetchedUrl: fallback._lastFetchedUrl || '',
+    _discoveryQueueId: fallback._discoveryQueueId || '',
     lengthBucket: fallback.lengthBucket || '',
     previewUrl: fallback.previewUrl || ''
   };
@@ -2984,6 +3132,7 @@ function buildResetSingleDraft(nextFetchUrl = '', contentType = 'music') {
     signals: null,
     tierUsed: '',
     estimatedCostInr: 0,
+    _discoveryQueueId: '',
     previewUrl: ''
   };
 }
@@ -3448,6 +3597,10 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
         store.notify();
         return;
       }
+      const approvedQueueId = baseData?._discoveryQueueId || singleDraft?._discoveryQueueId || '';
+      if (approvedQueueId) {
+        await store.approveDiscoveryItem(approvedQueueId, res?.track?.id || null);
+      }
       singleDraft = null;
       singleInvalidKeys = new Set();
       singlePublishError = '';
@@ -3606,7 +3759,70 @@ export function bindAdminEvents() {
       if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_')) {
         store.closeNowPlaying();
       }
+      if (importMode === 'discovery') {
+        store.fetchDiscoveryQueue().catch(() => {});
+      }
       store.notify();
+    });
+  });
+
+  document.getElementById('run-discovery-now-btn')?.addEventListener('click', async () => {
+    if (isDiscoveryRunning) return;
+    isDiscoveryRunning = true;
+    store.notify();
+    store.toast('Running Daily Discovery (scanning & enriching positive tracks)...');
+    try {
+      const res = await store.runDailyDiscoveryNow({ force: true });
+      if (res?.error) {
+        store.toast(res.error);
+      } else {
+        const costTxt = Number(res?.totalEstimatedCostInr || 0) > 0
+          ? ` · ~₹${Number(res.totalEstimatedCostInr).toFixed(2)}`
+          : '';
+        store.toast(`Added ${res?.insertedCount || 0} track(s) to Daily Discovery${costTxt}.`);
+      }
+    } catch (err) {
+      store.toast(err?.message || 'Could not run Daily Discovery.');
+    } finally {
+      isDiscoveryRunning = false;
+      store.notify();
+    }
+  });
+
+  document.querySelectorAll('[data-action="review-discovery"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.discoveryId;
+      const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
+      if (!item) return;
+      editingTrackId = null;
+      singleDraft = buildDraftFromDiscoveryItem(item, store.state.taxonomies || {});
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
+      importMode = 'single';
+      writeStoredAdminDrafts();
+      store.notify();
+      syncSingleTrackDomControlsFromDraft(singleDraft);
+    });
+  });
+
+  document.querySelectorAll('[data-action="dismiss-discovery"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.discoveryId;
+      if (!id || activeDiscoveryActionId) return;
+      const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
+      activeDiscoveryActionId = id;
+      store.notify();
+      try {
+        const res = await store.dismissDiscoveryItem(id);
+        if (res?.error) {
+          store.toast(res.error);
+        } else {
+          store.toast(`Dismissed "${item?.title || 'track'}" from Daily Discovery.`);
+        }
+      } finally {
+        activeDiscoveryActionId = '';
+        store.notify();
+      }
     });
   });
 
