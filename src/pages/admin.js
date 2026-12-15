@@ -2859,14 +2859,84 @@ function syncSingleTrackDomControlsFromDraft(draft = {}) {
   }
 }
 
+function buildResetSingleDraft(nextFetchUrl = '', contentType = 'music') {
+  return {
+    contentType: contentType === 'sfx' ? 'sfx' : 'music',
+    fetchInputUrl: String(nextFetchUrl || '').trim(),
+    _lastFetchedUrl: '',
+    title: '',
+    artist: '',
+    source: '',
+    language: [],
+    duration: '',
+    lengthBucket: '',
+    url: '',
+    spotifyUrl: '',
+    soundcloudUrl: '',
+    youtubeUrl: '',
+    sfxCategory: '',
+    events: [],
+    feels: [],
+    genres: [],
+    genre: '',
+    pace: '',
+    vocalType: '',
+    era: '',
+    _eraTouched: false,
+    _autoEra: '',
+    notes: '',
+    catalogStyle: '',
+    customFilters: {},
+    hiddenTags: [],
+    _hiddenTagsTouched: false,
+    _autoHiddenTags: [],
+    _touchedFields: [],
+    sadWarning: false,
+    sadReason: '',
+    previewUrl: ''
+  };
+}
+
+function resetSingleFormStateForUrl(nextFetchUrl = '') {
+  const activeType =
+    singleDraft?.contentType ||
+    document.querySelector('[data-cur-type].is-active')?.dataset?.curType ||
+    'music';
+  singleDraft = buildResetSingleDraft(nextFetchUrl, activeType);
+  singleInvalidKeys = new Set();
+  singlePublishError = '';
+  document.getElementById('curate-form-error')?.remove();
+
+  const eraEl = document.getElementById('cur-era');
+  if (eraEl) delete eraEl.dataset.touched;
+  const hiddenEl = document.getElementById('cur-hidden-tags');
+  if (hiddenEl) delete hiddenEl.dataset.touched;
+
+  document
+    .querySelectorAll('#curate-track-form .field-invalid')
+    .forEach((el) => el.classList.remove('field-invalid'));
+
+  syncSingleTrackDomControlsFromDraft(singleDraft);
+  return singleDraft;
+}
+
 async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = false } = {}) {
   if (isSingleEnrichRunning) return;
   const rawUrl = String(url || '').trim();
   const cleanUrl = normalizeMediaUrl(rawUrl) || rawUrl;
-  const base = snapshotSingleForm();
+  let base = snapshotSingleForm();
   if (!cleanUrl && !base.title?.trim()) {
     if (!quiet) store.toast('Paste a SoundCloud, YouTube, or Spotify link first.');
     return;
+  }
+
+  if (!editingTrackId && cleanUrl) {
+    const prevLoadedUrl = normalizeMediaUrl(
+      singleDraft?._lastFetchedUrl || base.url || base.youtubeUrl || base.spotifyUrl || base.soundcloudUrl || ''
+    );
+    if (prevLoadedUrl && cleanUrl !== prevLoadedUrl) {
+      base = resetSingleFormStateForUrl(cleanUrl);
+    }
   }
 
   const fetchInputEl = document.getElementById('fetch-link-input');
@@ -2895,6 +2965,7 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
       singleDraft = {
         ...base,
         fetchInputUrl: cleanUrl,
+        _lastFetchedUrl: cleanUrl,
         source: base.source || meta.source || '',
         url: meta.url || cleanUrl,
         title: meta.title || base.title || fallbackTitle || '',
@@ -2944,10 +3015,11 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     singleInvalidKeys = new Set();
     singlePublishError = '';
     singleDraft = applyEnrichmentToDraft(
-      { ...base, fetchInputUrl: cleanUrl || base.fetchInputUrl || '' },
+      { ...base, fetchInputUrl: cleanUrl || base.fetchInputUrl || '', _lastFetchedUrl: cleanUrl || base._lastFetchedUrl || '' },
       enrichRes,
       { forceOverwrite: false, fallbackUrl: cleanUrl, fallbackTitle, tax }
     );
+    if (cleanUrl) singleDraft._lastFetchedUrl = cleanUrl;
 
     if (!editingTrackId && store.state.currentRoute === 'admin') {
       writeStoredAdminDrafts();
@@ -3027,11 +3099,21 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
     if (persistDraft && !editingTrackId) scheduleDraftAutosave();
   });
 
-  if (persistDraft && !editingTrackId) {
-    const onFetchInputChange = () => scheduleDraftAutosave();
+  if (!editingTrackId) {
+    const onFetchInputChange = (e) => {
+      const nextRaw = String(e?.target?.value || '').trim();
+      const nextNorm = normalizeMediaUrl(nextRaw) || nextRaw;
+      const prevNorm = normalizeMediaUrl(singleDraft?._lastFetchedUrl || singleDraft?.url || '');
+      if (prevNorm && /^https?:\/\//i.test(nextNorm) && nextNorm !== prevNorm) {
+        resetSingleFormStateForUrl(nextRaw);
+      }
+      if (persistDraft) scheduleDraftAutosave();
+    };
     document.getElementById('fetch-link-input')?.addEventListener('input', onFetchInputChange);
     document.getElementById('fetch-link-input')?.addEventListener('change', onFetchInputChange);
+  }
 
+  if (persistDraft && !editingTrackId) {
     document.getElementById('clear-single-draft-btn')?.addEventListener('click', () => {
       singleDraft = null;
       singleInvalidKeys = new Set();
