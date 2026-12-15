@@ -254,6 +254,7 @@ function defaultState() {
       agency: '',
       role: 'individual_editor',
       plan: 'individual_free',
+      planExpiresAt: null,
       weddingFocus: loadSavedDiscoveryFocus() || 'both',
       avatar: {
         type: 'character',
@@ -1123,9 +1124,23 @@ class WedHubStore {
     return buildPlans(this.state.siteConfig.freeLimits);
   }
 
+  getEffectivePlanId() {
+    const u = this.state.user || {};
+    const rawPlan = u.plan || 'individual_free';
+    if (this.isCurator()) return rawPlan;
+    if (
+      ['individual_paid', 'studio_paid', 'studio_trial'].includes(rawPlan) &&
+      u.planExpiresAt &&
+      new Date(u.planExpiresAt).getTime() <= Date.now()
+    ) {
+      return 'individual_free';
+    }
+    return rawPlan;
+  }
+
   getPlan() {
     const plans = this.getAllPlans();
-    return plans[this.state.user.plan] || plans.individual_free;
+    return plans[this.getEffectivePlanId()] || plans.individual_free;
   }
 
   getLimits() {
@@ -1133,7 +1148,7 @@ class WedHubStore {
   }
 
   isFreePlan() {
-    return this.state.user.plan === 'individual_free';
+    return this.getEffectivePlanId() === 'individual_free';
   }
 
   getEffectiveRole() {
@@ -1141,10 +1156,11 @@ class WedHubStore {
     if (u.role === 'wedhub_admin' || u.role === 'wedhub_team') {
       return u.role;
     }
+    const planId = this.getEffectivePlanId();
     if (
       u.workspaceKind === 'individual' ||
-      u.plan === 'individual_free' ||
-      u.plan === 'individual_paid'
+      planId === 'individual_free' ||
+      planId === 'individual_paid'
     ) {
       return 'individual_editor';
     }
@@ -1735,7 +1751,7 @@ class WedHubStore {
       this.toast(res.error);
       return res;
     }
-    this.toast(`Beta code ${res.code} saved.`);
+    this.toast(`Coupon ${res.code} saved.`);
     return res;
   }
 
@@ -1751,14 +1767,14 @@ class WedHubStore {
 
   async redeemCoupon(rawCode = '', studioName = '', weddingFocus = '') {
     const clean = String(rawCode || '').trim().toUpperCase();
-    if (!clean) return { error: 'Enter a promo or beta code first.' };
+    if (!clean) return { error: 'Enter a coupon code first.' };
     if (!this.userId) return { error: 'Please sign in first.' };
     const res = await redeemCouponRpc({ code: clean, studioName, weddingFocus });
     if (res?.needsStudioSetup) {
       return res;
     }
     if (res?.error || !res?.ok) {
-      return { error: res?.error || 'Invalid or inactive promo code.' };
+      return { error: res?.error || 'Invalid or inactive coupon code.' };
     }
     if (this.session) {
       await this.hydrateFromSupabase(this.session);

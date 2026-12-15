@@ -548,6 +548,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
   let pendingStudioInvite = null;
   try {
     await supabase.rpc('sync_my_pending_invites');
+    await supabase.rpc('sync_my_plan_entitlement');
     const { data: refreshedProfile } = await supabase
       .from('profiles')
       .select('*')
@@ -670,7 +671,16 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
   }));
 
   const emailLower = String(profile.email || authUser.email || '').trim().toLowerCase();
-  const effectivePlan = wsRes.data?.plan || profile.plan || 'individual_free';
+  const rawPlan = wsRes.data?.plan || profile.plan || 'individual_free';
+  const rawPlanExpiresAt = wsRes.data?.plan_expires_at ?? profile.plan_expires_at ?? null;
+  const isPlanExpired = Boolean(
+    !isCurator &&
+    ['individual_paid', 'studio_paid', 'studio_trial'].includes(rawPlan) &&
+    rawPlanExpiresAt &&
+    new Date(rawPlanExpiresAt).getTime() <= Date.now()
+  );
+  const effectivePlan = isPlanExpired ? 'individual_free' : rawPlan;
+  const effectivePlanExpiresAt = isPlanExpired ? null : rawPlanExpiresAt;
   const activeMemberRow = (studioRes.data || []).find(
     (m) => String(m.email || '').trim().toLowerCase() === emailLower
   );
@@ -715,6 +725,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       studioLogoUrl: wsRes.data?.logo_url || '',
       role: derivedRole,
       plan: effectivePlan,
+      planExpiresAt: effectivePlanExpiresAt,
       workspaceKind: wsRes.data?.kind || (isIndividualWorkspace ? 'individual' : 'studio'),
       weddingFocus: ['western', 'south_asian', 'both'].includes(profile.wedding_focus)
         ? profile.wedding_focus
@@ -727,16 +738,18 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       invoiceRefs: profile.invoice_refs || [],
       isInvited: isInvitedMember,
       avatar: profile.avatar || { type: 'character', value: 'char-director' },
-      billing: wsRes.data?.billing || {
-        status:
-          effectivePlan === 'studio_paid'
-            ? 'Studio Pro Active'
-            : effectivePlan === 'studio_trial'
-            ? 'Trial Active'
-            : effectivePlan === 'individual_paid'
-            ? 'Individual Pro Active'
-            : 'Free Plan'
-      }
+      billing: !isPlanExpired && wsRes.data?.billing
+        ? wsRes.data.billing
+        : {
+            status:
+              effectivePlan === 'studio_paid'
+                ? 'Studio Pro Active'
+                : effectivePlan === 'studio_trial'
+                ? 'Trial Active'
+                : effectivePlan === 'individual_paid'
+                ? 'Individual Pro Active'
+                : 'Free Plan'
+          }
     },
     needsOnboarding: Boolean(profile.needs_onboarding),
     tracks,
@@ -952,13 +965,25 @@ export async function fetchBetaCouponStatsRpc() {
   return res.data || { individualClaimed: 0, studioClaimed: 0, coupons: [] };
 }
 
-export async function upsertBetaCouponRpc({ code, planUnlocked, maxUses, label, active = true }) {
+export async function upsertBetaCouponRpc({
+  code,
+  planUnlocked,
+  maxUses,
+  label,
+  active = true,
+  durationDays = 30
+}) {
+  const cleanDuration =
+    durationDays === null || durationDays === undefined || durationDays === ''
+      ? null
+      : Number(durationDays);
   const { data, error } = await supabase.rpc('upsert_beta_coupon', {
     p_code: String(code || ''),
     p_plan_unlocked: planUnlocked,
     p_max_uses: Number(maxUses) || 25,
     p_label: String(label || ''),
-    p_active: Boolean(active)
+    p_active: Boolean(active),
+    p_duration_days: Number.isFinite(cleanDuration) ? cleanDuration : null
   });
   if (error) return { error: error.message };
   return data || { ok: true };
@@ -988,7 +1013,7 @@ export async function redeemCouponRpc({ code, studioName = '', weddingFocus = ''
     p_wedding_focus: weddingFocus || ''
   });
   if (error) return { error: error.message };
-  return data || { error: 'Invalid promo or beta code.' };
+  return data || { error: 'Invalid or inactive coupon code.' };
 }
 
 export async function submitFeedbackRpc({ userId, comment, pageUrl }) {

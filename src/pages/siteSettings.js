@@ -42,7 +42,7 @@ async function loadBetaStats(force = false) {
     }
     betaStats.loaded = true;
   } catch (err) {
-    betaStats.error = err?.message || 'Could not load beta coupon stats.';
+    betaStats.error = err?.message || 'Could not load coupon stats.';
     betaStats.loaded = true;
   } finally {
     betaStats.loading = false;
@@ -287,6 +287,11 @@ function renderUsersTab() {
                   </td>
                   <td>
                     <div style="font-size:11.5px;">${u.coupon_code_used ? `Code: <strong>${escapeHtml(u.coupon_code_used)}</strong>` : '<span style="color:var(--ink-muted);">No code</span>'}</div>
+                    ${
+                      u.plan_expires_at
+                        ? `<div style="font-size:10.5px;color:var(--ink-soft);margin-top:2px;font-variant-numeric:tabular-nums;">Expires ${escapeHtml(String(u.plan_expires_at).slice(0, 10))}</div>`
+                        : ''
+                    }
                     <div style="font-size:11px;color:var(--ink-soft);margin-top:3px;font-variant-numeric:tabular-nums;">
                       ${Array.isArray(u.invoice_refs) && u.invoice_refs.length ? `Invoices: ${escapeHtml(u.invoice_refs.join(', '))}` : 'No billing refs'}
                     </div>
@@ -344,13 +349,20 @@ function renderFeedbackTab() {
   `;
 }
 
+function formatCouponDurationLabel(days) {
+  if (days === null || days === undefined || days === '') return 'Lifetime';
+  const n = Number(days);
+  if (!Number.isFinite(n) || n <= 0) return 'Lifetime';
+  return `${n} ${n === 1 ? 'day' : 'days'} after redemption`;
+}
+
 function renderCouponsTab() {
   return `
     <div>
       <div class="section-header" style="margin:0 0 12px;">
         <div>
-          <h3 class="section-title" style="font-size:16px;">Beta Coupons</h3>
-          <div style="font-size:12px;color:var(--ink-soft);">Create coupon codes &amp; shareable invite links for Pro plans.</div>
+          <h3 class="section-title" style="font-size:16px;">Coupons</h3>
+          <div style="font-size:12px;color:var(--ink-soft);">Create coupon codes &amp; access durations for Pro plans.</div>
         </div>
         <button type="button" class="btn-pill-outline btn-sm" id="refresh-beta-stats-btn">${betaStats.loading ? 'Refreshing...' : 'Refresh'}</button>
       </div>
@@ -358,10 +370,10 @@ function renderCouponsTab() {
       <div class="card-surface" style="margin-bottom:16px;">
         ${betaStats.error ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(betaStats.error)}</div>` : ''}
         <form id="create-beta-coupon-form">
-          <div class="grid-3" style="gap:10px;">
+          <div class="grid-2" style="gap:10px;">
             <div class="field-group" style="margin-bottom:8px;">
-              <label class="field-label">Coupon Name</label>
-              <input class="field-input" id="cpn-code" placeholder="e.g. BETA25" style="text-transform:uppercase;" required />
+              <label class="field-label">Coupon Code</label>
+              <input class="field-input" id="cpn-code" placeholder="e.g. PRO30" style="text-transform:uppercase;" required />
             </div>
             <div class="field-group" style="margin-bottom:8px;">
               <label class="field-label">Plan</label>
@@ -370,20 +382,34 @@ function renderCouponsTab() {
                 <option value="studio_paid">Studio (Pro)</option>
               </select>
             </div>
+          </div>
+          <div class="grid-2" style="gap:10px;">
             <div class="field-group" style="margin-bottom:8px;">
               <label class="field-label">Max Redemptions</label>
               <input class="field-input" id="cpn-max-uses" type="number" min="1" max="5000" value="25" required />
             </div>
+            <div class="field-group" style="margin-bottom:8px;">
+              <label class="field-label">Access Duration (After Redemption)</label>
+              <select class="field-select" id="cpn-duration">
+                <option value="7">7 Days</option>
+                <option value="14">14 Days</option>
+                <option value="30" selected>1 Month (30 Days)</option>
+                <option value="90">3 Months (90 Days)</option>
+                <option value="180">6 Months (180 Days)</option>
+                <option value="365">1 Year (365 Days)</option>
+                <option value="">Lifetime (No Expiry)</option>
+              </select>
+            </div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;">
             <input class="field-input" id="cpn-label" placeholder="Note (optional)" style="flex:1;min-width:180px;" />
-            <button type="submit" class="btn-pill-dark btn-sm">Create Coupon Link</button>
+            <button type="submit" class="btn-pill-dark btn-sm">Create Coupon</button>
           </div>
         </form>
       </div>
 
       <div class="card-surface">
-        <div style="font-weight:700;font-size:14px;margin-bottom:10px;">Created Coupon Links</div>
+        <div style="font-weight:700;font-size:14px;margin-bottom:10px;">Created Coupons</div>
         ${
           betaStats.coupons.length === 0
             ? `<div style="font-size:13px;color:var(--ink-soft);">No coupons created yet.</div>`
@@ -391,16 +417,18 @@ function renderCouponsTab() {
                 ${betaStats.coupons
                   .map((c) => {
                     const redemptions = Array.isArray(c.redemptions) ? c.redemptions : [];
+                    const durationLabel = formatCouponDurationLabel(c.duration_days);
                     return `
                   <div style="padding:11px 13px;border-radius:9px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                       <div>
-                        <div style="font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums;">
-                          ${escapeHtml(c.code)}
+                        <div style="font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                          <span>${escapeHtml(c.code)}</span>
                           <span class="mini-tag">${c.plan_unlocked === 'studio_paid' ? 'Studio Pro' : 'Individual Pro'}</span>
+                          <span class="mini-tag">${escapeHtml(durationLabel)}</span>
                           <span class="mini-tag" style="color:${c.active ? 'var(--success)' : 'var(--ink-muted)'};">${c.active ? 'Active' : 'Paused'}</span>
                         </div>
-                        <div style="font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;margin-top:2px;">
+                        <div style="font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;margin-top:3px;">
                           ${Number(c.used_count || 0)} / ${Number(c.max_uses || 0)} redeemed${c.label ? ` · ${escapeHtml(c.label)}` : ''}
                         </div>
                       </div>
@@ -413,12 +441,12 @@ function renderCouponsTab() {
                     ${
                       redemptions.length > 0
                         ? `
-                      <div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(22,24,29,0.08);display:flex;flex-wrap:wrap;gap:6px;">
+                      <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line-soft);display:flex;flex-wrap:wrap;gap:6px;">
                         ${redemptions
                           .map(
                             (r) => `
                           <span class="mini-tag" style="display:inline-flex;align-items:center;gap:6px;text-transform:none;">
-                            ${escapeHtml(r.user_email || r.user_id)}
+                            ${escapeHtml(r.user_email || r.user_id)}${r.expires_at ? ` · exp ${escapeHtml(String(r.expires_at).slice(0, 10))}` : ''}
                             <button type="button" class="revoke-redemption-btn" data-redemption-id="${r.id}" title="Revoke access for this email" style="background:none;border:none;color:var(--danger);font-weight:800;padding:0;cursor:pointer;">✕</button>
                           </span>
                         `
@@ -641,9 +669,14 @@ export function bindSiteSettingsEvents() {
     const code = document.getElementById('cpn-code')?.value.trim() || '';
     const planUnlocked = document.getElementById('cpn-plan')?.value || 'individual_paid';
     const maxUses = Number(document.getElementById('cpn-max-uses')?.value) || 25;
+    const durationRaw = document.getElementById('cpn-duration')?.value ?? '30';
+    const durationDays = durationRaw === '' ? null : Number(durationRaw);
     const label = document.getElementById('cpn-label')?.value.trim() || '';
-    const res = await store.saveBetaCoupon({ code, planUnlocked, maxUses, label, active: true });
+    const res = await store.saveBetaCoupon({ code, planUnlocked, maxUses, label, active: true, durationDays });
     if (res?.ok) {
+      e.target.reset();
+      const durEl = document.getElementById('cpn-duration');
+      if (durEl) durEl.value = '30';
       await loadBetaStats(true);
     }
   });

@@ -379,8 +379,19 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
               <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);">Active Plan</div>
               <div style="font-size:17px;font-weight:700;margin-top:2px;">${escapeHtml(plan.name)}</div>
               <div style="font-size:12.5px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(plan.summary)}</div>
+              ${
+                !store.isFreePlan() && !store.isCurator() && user.planExpiresAt
+                  ? `<div style="font-size:12px;font-weight:600;color:var(--ink-soft);margin-top:6px;">Expires on ${escapeHtml(
+                      new Date(user.planExpiresAt).toLocaleDateString('en-US', {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric'
+                      })
+                    )}</div>`
+                  : ''
+              }
             </div>
-            <span class="mini-tag">${escapeHtml(user.billing?.status || plan.shortLabel)}</span>
+            <span class="mini-tag">${escapeHtml(store.isFreePlan() ? 'Free Plan' : user.billing?.status || plan.shortLabel)}</span>
           </div>
         </div>
 
@@ -388,11 +399,11 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
           !store.isCurator()
             ? `
           <form id="redeem-beta-code-form" class="card-surface" style="margin-bottom:14px;padding:14px;">
-            <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">Beta Invite Code</div>
-            <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">Have a beta invite code? Enter it below to unlock your Pro beta tier.</div>
+            <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">Coupon Code</div>
+            <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">Have a coupon code? Enter it below to unlock your Pro plan.</div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input class="field-input" id="beta-code-input" value="${escapeHtml(betaCodeInput)}" placeholder="Enter invite code" style="flex:1;min-width:170px;text-transform:uppercase;" autocomplete="off" required />
-              <button type="submit" class="btn-pill-dark btn-sm" ${redeemingCode ? 'disabled' : ''}>${redeemingCode ? 'Applying...' : 'Redeem Code'}</button>
+              <input class="field-input" id="beta-code-input" value="${escapeHtml(betaCodeInput)}" placeholder="Enter coupon code" style="flex:1;min-width:170px;text-transform:uppercase;" autocomplete="off" required />
+              <button type="submit" class="btn-pill-dark btn-sm" ${redeemingCode ? 'disabled' : ''}>${redeemingCode ? 'Applying...' : 'Apply Coupon'}</button>
             </div>
             ${
               betaCodeStatus
@@ -407,8 +418,9 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
           ${Object.values(plans)
             .filter((p) => !p.hiddenInBilling)
             .map((p) => {
+              const effPlanId = store.getEffectivePlanId();
               const isActive =
-                user.plan === p.id || (p.id === 'studio_paid' && user.plan === 'studio_trial');
+                effPlanId === p.id || (p.id === 'studio_paid' && effPlanId === 'studio_trial');
               return `
             <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:var(--ink);background:var(--surface-strong);' : ''}">
               <div>
@@ -522,9 +534,16 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
       }
       if (res?.ok) {
         betaCodeInput = '';
-        betaCodeStatus = { ok: true, text: 'Beta invite code applied. Your plan is now active.' };
+        const expText = res.expires_at
+          ? ` (active until ${new Date(res.expires_at).toLocaleDateString('en-US', {
+              year: 'numeric',
+              month: 'short',
+              day: 'numeric'
+            })})`
+          : '';
+        betaCodeStatus = { ok: true, text: `Coupon applied. Your plan is now active${expText}.` };
       } else {
-        betaCodeStatus = { ok: false, text: res?.error || 'Could not apply invite code.' };
+        betaCodeStatus = { ok: false, text: res?.error || 'Could not apply coupon code.' };
       }
       render();
     });
