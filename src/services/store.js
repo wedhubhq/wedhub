@@ -1037,7 +1037,13 @@ class WedHubStore {
         curatorConsoleLoading: false,
         curatorConsoleError: '',
         tracks: parsed.isAuthenticated && Array.isArray(parsed.tracks) ? parsed.tracks : [],
-        siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
+        siteConfig: (() => {
+          const merged = { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) };
+          if (merged.tagline === 'helping wedding filmmakers tell stories better') {
+            merged.tagline = DEFAULT_SITE_CONFIG.tagline;
+          }
+          return merged;
+        })(),
         taxonomies: mergedTax,
         filterSections: normalizeFilterSections(parsed.filterSections || [], mergedTax),
         filters: { ...emptyFilters(), ...(parsed.filters || {}) },

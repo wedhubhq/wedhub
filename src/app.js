@@ -7,7 +7,18 @@ import {
   openSignInModal,
   openUseTrackModal
 } from './components/modals.js';
-import { bindNowPlayingEvents, cleanupNowPlayingEmbeds, renderNowPlayingPanelHtml, syncNowPlayingPauseState } from './components/nowPlayingPanel.js';
+import {
+  rememberMobileRowInteraction,
+  resetMobileInlinePlayerState,
+  syncMobileInlineTrackPlayer
+} from './components/mobileInlinePlayer.js';
+import {
+  bindNowPlayingEvents,
+  cleanupNowPlayingEmbeds,
+  isMobileInlineViewport,
+  renderNowPlayingPanelHtml,
+  syncNowPlayingPauseState
+} from './components/nowPlayingPanel.js';
 import { escapeHtml } from './components/trackRow.js';
 import {
   bindAdminEvents,
@@ -35,12 +46,13 @@ import { bindStudioEvents, renderStudioPage } from './pages/studio.js';
 import { SEO_LANDING_DESCRIPTION, SEO_LANDING_TITLE } from './data/seed.js';
 import { store } from './services/store.js';
 import { renderUserAvatar } from './utils/avatars.js';
-import { brandLogo, icons, renderThemeToggleBtn } from './utils/icons.js';
-import { initThemeListener, toggleTheme } from './utils/theme.js';
+import { brandLogo, icons } from './utils/icons.js';
+import { getActiveTheme, initThemeListener, toggleTheme } from './utils/theme.js';
 
 let profileMenuOpen = false;
 let mobileSidebarOpen = false;
 let renderedPlayerKey = '';
+let lastMobileViewportMode = isMobileInlineViewport();
 
 function syncMobileDrawerClasses() {
   const sidebarSlot = document.getElementById('sidebar-slot');
@@ -159,6 +171,8 @@ function renderTopbarSlot() {
       </div>`
     : '';
 
+  const isDarkTheme = getActiveTheme() === 'dark';
+
   return `
     <div class="topbar-left">
       <button class="hamburger-btn" id="toggle-sidebar-btn" aria-label="Toggle navigation">${icons.menu}</button>
@@ -181,7 +195,6 @@ function renderTopbarSlot() {
 
     <div class="topbar-right">
       ${masterFocusHtml}
-      ${renderThemeToggleBtn()}
       <button class="avatar-btn" id="avatar-menu-btn" title="${escapeHtml(user.name)}">
         ${renderUserAvatar(user, 36)}
       </button>
@@ -196,6 +209,22 @@ function renderTopbarSlot() {
           </div>
           <button class="profile-dropdown-item" id="dd-account">Account Details</button>
           <button class="profile-dropdown-item" id="dd-billing">Billing Details</button>
+          <button
+            type="button"
+            class="profile-dropdown-item profile-theme-item"
+            data-theme-toggle="1"
+            id="dd-theme-toggle"
+            role="switch"
+            aria-checked="${isDarkTheme ? 'true' : 'false'}"
+          >
+            <span class="profile-theme-label">
+              ${isDarkTheme ? icons.moon : icons.sun}
+              <span>Theme: ${isDarkTheme ? 'Dark' : 'Light'}</span>
+            </span>
+            <span class="profile-theme-switch ${isDarkTheme ? 'is-dark' : 'is-light'}" aria-hidden="true">
+              <span class="profile-theme-switch-thumb"></span>
+            </span>
+          </button>
           <button class="profile-dropdown-item is-danger" id="dd-logout">Log out</button>
         </div>`
           : ''
@@ -292,6 +321,7 @@ function renderPageSlotHtml() {
 function bindGlobalTrackActions() {
   document.querySelectorAll('[data-action="play-track"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      rememberMobileRowInteraction(btn);
       store.togglePlayPauseTrack(btn.dataset.trackId);
     });
   });
@@ -322,6 +352,7 @@ function bindGlobalTrackActions() {
 
   document.querySelectorAll('[data-action="open-source-link"]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      rememberMobileRowInteraction(btn);
       store.openNowPlaying(btn.dataset.trackId, 'auto');
     });
   });
@@ -460,7 +491,7 @@ function bindPageEvents() {
   bindGlobalTrackActions();
 }
 
-function syncNowPlayingSlot(forceReload = false) {
+function syncNowPlayingSlot(forceReload = false, { skipOnMobile = true } = {}) {
   const slot = document.getElementById('now-playing-slot');
   if (!slot) return;
 
@@ -471,6 +502,17 @@ function syncNowPlayingSlot(forceReload = false) {
     nowPlayingQueuePlaylistId,
     likedTrackIds
   } = store.state;
+
+  const isPreviewTrack = Boolean(nowPlayingPreviewTrack && nowPlayingPreviewTrack.id === nowPlayingTrackId);
+  if (skipOnMobile && isMobileInlineViewport() && !isPreviewTrack) {
+    slot.innerHTML = '';
+    slot.style.display = 'none';
+    slot.classList.remove('has-queue', 'is-mobile-preview');
+    renderedPlayerKey = '';
+    return;
+  }
+
+  slot.classList.toggle('is-mobile-preview', Boolean(isPreviewTrack));
   const nextKey = nowPlayingTrackId
     ? `${nowPlayingTrackId}__${nowPlayingPlatform}__${nowPlayingQueuePlaylistId || ''}__${nowPlayingPreviewTrack?.url || ''}`
     : '';
@@ -588,9 +630,22 @@ function render(state, meta = {}) {
         }
       });
 
-      if (meta.playStateToggled && !meta.fromEmbed) {
+      if (isMobileInlineViewport()) {
+        if (npSlot) {
+          npSlot.innerHTML = '';
+          npSlot.style.display = 'none';
+        }
+        syncMobileInlineTrackPlayer({
+          couplePortal: portal,
+          forceReload: Boolean(meta.playerChanged),
+          playStateToggled: Boolean(meta.playStateToggled),
+          fromEmbed: Boolean(meta.fromEmbed)
+        });
+      } else if (meta.playStateToggled && !meta.fromEmbed) {
+        resetMobileInlinePlayerState({ clearEmbeds: false });
         syncNowPlayingPauseState(Boolean(nowPlayingPaused));
       } else if (meta.playerChanged && npSlot) {
+        resetMobileInlinePlayerState({ clearEmbeds: false });
         npSlot.innerHTML = nowPlayingTrackId ? renderNowPlayingPanelHtml({ couplePortal: portal }) : '';
         npSlot.style.display = nowPlayingTrackId ? 'block' : 'none';
         if (nowPlayingTrackId) bindNowPlayingEvents({ couplePortal: portal });
@@ -601,11 +656,14 @@ function render(state, meta = {}) {
     renderedPlayerKey = '';
     root.innerHTML = renderCoupleViewPage();
     bindCoupleViewEvents();
+    const portal = store.state.couplePortals.find((p) => p.slug === store.state.activeCoupleSlug);
+    syncMobileInlineTrackPlayer({ couplePortal: portal, forceReload: true });
     restoreActiveInputFocus(focusSnap);
     return;
   }
 
   if (quickAddState.active && currentRoute !== 'couple-view') {
+    resetMobileInlinePlayerState({ clearEmbeds: false });
     renderedPlayerKey = '';
     if (!store.authReady) {
       root.innerHTML = `
@@ -693,6 +751,7 @@ function render(state, meta = {}) {
   }
 
   if (!isAuthenticated || currentRoute === 'landing') {
+    resetMobileInlinePlayerState({ clearEmbeds: false });
     renderedPlayerKey = '';
     root.innerHTML = renderLandingPage();
     bindLandingEvents();
@@ -700,6 +759,7 @@ function render(state, meta = {}) {
   }
 
   if (needsOnboarding || currentRoute === 'onboarding') {
+    resetMobileInlinePlayerState({ clearEmbeds: false });
     renderedPlayerKey = '';
     root.innerHTML = renderOnboardingPage();
     bindOnboardingEvents();
@@ -743,12 +803,37 @@ function render(state, meta = {}) {
     return;
   }
 
+  if (
+    meta.playerMetaOnly &&
+    currentRoute !== 'admin' &&
+    !(currentRoute === 'explore' && store.state.filters?.likedOnly) &&
+    pageSlot?.innerHTML
+  ) {
+    const likedSet = new Set(store.state.likedTrackIds || []);
+    document.querySelectorAll('.track-row').forEach((row) => {
+      const tid = row.dataset.trackId;
+      const isLiked = likedSet.has(tid);
+      const likeBtn = row.querySelector('[data-action="toggle-like"]');
+      if (likeBtn) {
+        likeBtn.classList.toggle('is-liked', isLiked);
+        likeBtn.title = isLiked ? 'Unlike' : 'Like';
+        likeBtn.innerHTML = icons.heart(isLiked);
+      }
+    });
+    const inlineRes = syncMobileInlineTrackPlayer();
+    syncNowPlayingSlot(false, { skipOnMobile: Boolean(inlineRes?.handledByInline) });
+    restoreActiveInputFocus(focusSnap);
+    return;
+  }
+
   if ((!meta.playerChanged && !meta.playStateToggled) || !pageSlot.innerHTML) {
     renderTopbarOnly();
     if (pageSlot) {
       pageSlot.innerHTML = renderPageSlotHtml();
       bindPageEvents();
     }
+    const inlineRes = syncMobileInlineTrackPlayer({ forceReload: Boolean(nowPlayingTrackId) });
+    syncNowPlayingSlot(Boolean(meta.playerChanged), { skipOnMobile: Boolean(inlineRes?.handledByInline) });
   } else {
     document.querySelectorAll('.track-row').forEach((row) => {
       const isRowTrack = row.dataset.trackId === nowPlayingTrackId;
@@ -771,12 +856,16 @@ function render(state, meta = {}) {
       }
     });
     syncDraftPreviewButtons();
-  }
-
-  if (meta.playStateToggled) {
-    if (!meta.fromEmbed) syncNowPlayingPauseState(Boolean(nowPlayingPaused));
-  } else {
-    syncNowPlayingSlot(Boolean(meta.playerChanged));
+    const inlineRes = syncMobileInlineTrackPlayer({
+      forceReload: Boolean(meta.playerChanged),
+      playStateToggled: Boolean(meta.playStateToggled),
+      fromEmbed: Boolean(meta.fromEmbed)
+    });
+    if (meta.playStateToggled && !inlineRes?.handledByInline) {
+      if (!meta.fromEmbed) syncNowPlayingPauseState(Boolean(nowPlayingPaused));
+    } else {
+      syncNowPlayingSlot(Boolean(meta.playerChanged), { skipOnMobile: Boolean(inlineRes?.handledByInline) });
+    }
   }
   maybePromptPendingInvite();
   restoreActiveInputFocus(focusSnap);
@@ -846,6 +935,19 @@ window.addEventListener('resize', () => {
   if (window.innerWidth >= 1024 && mobileSidebarOpen) {
     mobileSidebarOpen = false;
     syncMobileDrawerClasses();
+  }
+  const nextMobileMode = isMobileInlineViewport();
+  if (nextMobileMode !== lastMobileViewportMode) {
+    lastMobileViewportMode = nextMobileMode;
+    renderedPlayerKey = '';
+    if (!nextMobileMode) {
+      resetMobileInlinePlayerState({ clearEmbeds: Boolean(store.state.nowPlayingTrackId) });
+    } else {
+      cleanupNowPlayingEmbeds();
+    }
+    if (store.state.nowPlayingTrackId) {
+      store.notify({ playerChanged: true });
+    }
   }
 });
 

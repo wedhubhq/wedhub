@@ -7,9 +7,11 @@ import {
   openUseTrackModal,
   openWishlistNoteModal
 } from '../components/modals.js';
+import { rememberMobileRowInteraction } from '../components/mobileInlinePlayer.js';
 import {
   bindNowPlayingEvents,
   cleanupNowPlayingEmbeds,
+  isMobileInlineViewport,
   renderNowPlayingPanelHtml
 } from '../components/nowPlayingPanel.js';
 import { escapeHtml, renderTrackSublineHtml } from '../components/trackRow.js';
@@ -1057,8 +1059,8 @@ export function renderCoupleViewPage() {
             </div>
           </main>
 
-          <aside class="now-playing-host" id="couple-now-playing-slot" style="display:${nowPlayingTrackId ? 'block' : 'none'};">
-            ${nowPlayingTrackId ? renderNowPlayingPanelHtml({ couplePortal: portal }) : ''}
+          <aside class="now-playing-host" id="couple-now-playing-slot" style="display:${nowPlayingTrackId && !isMobileInlineViewport() ? 'block' : 'none'};">
+            ${nowPlayingTrackId && !isMobileInlineViewport() ? renderNowPlayingPanelHtml({ couplePortal: portal }) : ''}
           </aside>
         </div>
       </div>
@@ -1124,20 +1126,22 @@ export function bindCoupleViewEvents() {
     });
   });
 
-  // Right-side Now Playing Panel bindings in Couple View
+  // Right-side Now Playing Panel bindings in Couple View (desktop) + inline tracking (mobile)
   document.querySelectorAll('[data-cv-play]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      rememberMobileRowInteraction(btn);
       store.togglePlayPauseTrack(btn.dataset.cvPlay);
     });
   });
 
   document.querySelectorAll('[data-cv-open]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      rememberMobileRowInteraction(btn);
       store.openNowPlaying(btn.dataset.cvOpen, 'auto');
     });
   });
 
-  if (store.state.nowPlayingTrackId) {
+  if (store.state.nowPlayingTrackId && !isMobileInlineViewport()) {
     bindNowPlayingEvents({ couplePortal: portal });
   }
 

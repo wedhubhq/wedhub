@@ -4,7 +4,11 @@ import { openAddToCoupleListModal, openAddToPlaylistModal, openUseTrackModal, op
 import { escapeHtml } from './trackRow.js';
 import { normalizeLanguages, splitMultiValue } from '../utils/searchMatcher.js';
 
-function getYouTubeId(url = '') {
+export function isMobileInlineViewport() {
+  return typeof window !== 'undefined' && window.innerWidth < 768;
+}
+
+export function getYouTubeId(url = '') {
   const match = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{6,})/);
   return match ? match[1] : null;
 }
@@ -164,7 +168,7 @@ export function syncNowPlayingPauseState(paused) {
   }
 }
 
-function resolveNowPlayingTrack(couplePortal = null) {
+export function resolveNowPlayingTrack(couplePortal = null) {
   const { nowPlayingTrackId, nowPlayingPreviewTrack, tracks } = store.state;
   if (!nowPlayingTrackId) return null;
   if (!couplePortal && nowPlayingPreviewTrack && nowPlayingPreviewTrack.id === nowPlayingTrackId) {
@@ -197,6 +201,157 @@ function resolveNowPlayingTrack(couplePortal = null) {
   return null;
 }
 
+export function resolveNowPlayingContext(track, nowPlayingPlatform = 'auto') {
+  const ytUrl =
+    track.youtubeUrl ||
+    (track.source === 'YouTube' || getYouTubeId(track.url || '') ? track.url : '');
+  const spUrl =
+    track.spotifyUrl ||
+    (track.source === 'Spotify' || getSpotifyTrackId(track.url || '') ? track.url : '');
+  const scUrl =
+    track.soundcloudUrl ||
+    (track.source === 'SoundCloud' || /soundcloud\.com/i.test(track.url || '') ? track.url : '');
+
+  const ytId = getYouTubeId(ytUrl);
+  const spId = getSpotifyTrackId(spUrl);
+  const isPreview = Boolean(track.isPreview);
+
+  let mode = nowPlayingPlatform || 'auto';
+  if (mode === 'auto') {
+    if (track.source === 'Spotify' && spId) mode = 'spotify';
+    else if (track.source === 'SoundCloud' && scUrl) mode = 'soundcloud';
+    else if (track.source === 'YouTube' && ytId) mode = 'youtube';
+    else if (spId) mode = 'spotify';
+    else if (scUrl) mode = 'soundcloud';
+    else if (ytId) mode = 'youtube';
+  }
+
+  return { ytUrl, spUrl, scUrl, ytId, spId, mode, isPreview };
+}
+
+export function renderNowPlayingMetaChipsHtml(track, { isPreview = false } = {}) {
+  return `
+    ${isPreview && track.contentType === 'sfx' ? '<span class="np-chip">SFX</span>' : ''}
+    ${isPreview && track.contentType === 'sfx' && track.sfxCategory ? `<span class="np-chip">${escapeHtml(track.sfxCategory)}</span>` : ''}
+    ${track.duration ? `<span class="np-chip">${escapeHtml(track.duration)}</span>` : ''}
+    ${normalizeLanguages(track.language)
+      .filter((l) => !/^instrumental$/i.test(l))
+      .map((l) => `<span class="np-chip">${escapeHtml(l)}</span>`)
+      .join('')}
+    ${splitMultiValue(track.genres?.length ? track.genres : track.genre).slice(0, 2).map((g) => `<span class="np-chip">${escapeHtml(g)}</span>`).join('')}
+    ${track.pace ? `<span class="np-chip">${escapeHtml(track.pace)}</span>` : ''}
+  `.trim();
+}
+
+export function renderNowPlayingPlatformSwitcherHtml(ctx) {
+  const { spId, scUrl, ytId, mode } = ctx;
+  return `
+    <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+      ${spId ? `<button type="button" class="np-mode-btn ${mode === 'spotify' ? 'is-active' : ''}" data-np-mode="spotify">Spotify</button>` : ''}
+      ${scUrl ? `<button type="button" class="np-mode-btn ${mode === 'soundcloud' ? 'is-active' : ''}" data-np-mode="soundcloud">SoundCloud</button>` : ''}
+      ${ytId ? `<button type="button" class="np-mode-btn ${mode === 'youtube' ? 'is-active' : ''}" data-np-mode="youtube">YouTube</button>` : ''}
+    </div>
+  `;
+}
+
+export function renderNowPlayingEmbedBoxHtml(track, ctx, nowPlayingPaused) {
+  const { mode, spId, scUrl, ytId } = ctx;
+  return `
+    <div class="np-embed-box ${mode === 'spotify' && spId ? 'np-embed-box--spotify' : ''}">
+      ${
+        mode === 'spotify' && spId
+          ? `<div id="np-spotify-mount">
+              <iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
+            </div>`
+          : mode === 'soundcloud' && scUrl
+          ? `
+        <iframe
+          id="np-sc-iframe"
+          class="np-iframe np-iframe--spotify"
+          scrolling="no"
+          frameborder="no"
+          allow="autoplay"
+          src="https://w.soundcloud.com/player/?url=${encodeURIComponent(scUrl)}&color=%2316181d&auto_play=${nowPlayingPaused ? 'false' : 'true'}&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false"
+        ></iframe>`
+          : mode === 'youtube' && ytId
+          ? `
+        <iframe
+          id="np-yt-iframe"
+          class="np-iframe"
+          src="https://www.youtube-nocookie.com/embed/${escapeHtml(ytId)}?autoplay=${nowPlayingPaused ? 0 : 1}&enablejsapi=1&rel=0"
+          title="${escapeHtml(track.title)}"
+          referrerpolicy="strict-origin-when-cross-origin"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allowfullscreen
+        ></iframe>
+        <div style="font-size:11px;color:var(--ink-soft);padding:8px 10px;line-height:1.4;background:var(--surface-subtle);">
+          Some music labels disable third-party YouTube embeds. If blocked, switch to Spotify/SoundCloud above or click <strong>Open on YouTube ↗</strong> below.
+        </div>`
+          : `
+        <div style="padding:18px;text-align:center;font-size:12.5px;color:var(--ink-soft);">
+          No embeddable preview link for this track. Open directly on the platform below.
+        </div>`
+      }
+    </div>
+  `;
+}
+
+export function renderNowPlayingCueNoteHtml(track, { couplePortal = null } = {}) {
+  if (!track.notes) return '';
+  return `
+    <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:12px;line-height:1.45;color:var(--ink);">
+      <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:2px;">${couplePortal ? 'Note' : 'Editor Cue Note'}</strong>
+      ${escapeHtml(track.notes)}
+    </div>`;
+}
+
+export function renderNowPlayingActionsHtml(track, { couplePortal = null, isPreview = false, isLiked = false, inlineMobile = false } = {}) {
+  if (couplePortal) {
+    if (track.isCustomLink) return '';
+    const inWish = (couplePortal.wishlistTrackIds || []).includes(track.id);
+    return `
+      <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
+        <button type="button" class="${inWish ? 'btn-pill-outline' : 'btn-pill-dark'}" id="np-couple-wishlist-btn" data-in-wish="${inWish ? '1' : '0'}" style="width:100%;">
+          ${inWish ? 'In Wishlist ✓ (Click to Remove)' : '+ Add to Wishlist'}
+        </button>
+      </div>`;
+  }
+  if (isPreview) {
+    return `
+      <div style="margin-top:12px;font-size:11.5px;color:var(--ink-soft);line-height:1.4;">
+        Draft preview mode — publish this ${track.contentType === 'sfx' ? 'SFX' : 'track'} to enable catalogue actions.
+      </div>`;
+  }
+  const coupleLabel = inlineMobile ? '+ COUPLE LIST' : 'Couple List';
+  const playlistLabel = inlineMobile ? '+ PLAYLIST' : 'Playlist';
+  return `
+    <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
+      <button type="button" class="btn-pill-dark" id="np-use-track" style="width:100%;">
+        ${icons.checkCircle} ${track.contentType === 'sfx' ? 'USE SFX (OPEN LINK)' : 'USE THIS TRACK'}
+      </button>
+      <div style="display:flex;gap:8px;">
+        ${
+          track.contentType === 'sfx'
+            ? ''
+            : `<button type="button" class="btn-pill-outline btn-sm" id="np-add-couple" style="flex:1;">${inlineMobile ? coupleLabel : `${icons.coupleAdd} ${coupleLabel}`}</button>`
+        }
+        <button type="button" class="btn-pill-outline btn-sm" id="np-add-playlist" style="flex:1;">${inlineMobile ? playlistLabel : `${icons.plusCircle} ${playlistLabel}`}</button>
+        <button type="button" class="icon-action-btn ${isLiked ? 'is-liked' : ''}" id="np-toggle-like" style="color:${isLiked ? '#dc2626' : 'var(--ink)'};border-color:rgba(22,24,29,0.2);" title="Like">${icons.heart(isLiked)}</button>
+      </div>
+    </div>`;
+}
+
+export function renderNowPlayingExternalLinksHtml(ctx) {
+  const { spUrl, scUrl, ytUrl } = ctx;
+  if (!spUrl && !scUrl && !ytUrl) return '';
+  return `
+    <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft);display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);font-weight:600;">
+      ${spUrl ? `<a href="${escapeHtml(spUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on Spotify ↗</a>` : ''}
+      ${scUrl ? `<a href="${escapeHtml(scUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on SoundCloud ↗</a>` : ''}
+      ${ytUrl ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on YouTube ↗</a>` : ''}
+    </div>`;
+}
+
 export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
   const {
     nowPlayingTrackId,
@@ -220,30 +375,8 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
     ? (queuePl.trackIds || []).map((tid) => (tracks || []).find((t) => t.id === tid)).filter(Boolean)
     : [];
 
-  const ytUrl =
-    track.youtubeUrl ||
-    (track.source === 'YouTube' || getYouTubeId(track.url || '') ? track.url : '');
-  const spUrl =
-    track.spotifyUrl ||
-    (track.source === 'Spotify' || getSpotifyTrackId(track.url || '') ? track.url : '');
-  const scUrl =
-    track.soundcloudUrl ||
-    (track.source === 'SoundCloud' || /soundcloud\.com/i.test(track.url || '') ? track.url : '');
-
-  const ytId = getYouTubeId(ytUrl);
-  const spId = getSpotifyTrackId(spUrl);
-  const isPreview = Boolean(track.isPreview);
-
-  let mode = nowPlayingPlatform;
-  if (mode === 'auto') {
-    if (track.source === 'Spotify' && spId) mode = 'spotify';
-    else if (track.source === 'SoundCloud' && scUrl) mode = 'soundcloud';
-    else if (track.source === 'YouTube' && ytId) mode = 'youtube';
-    else if (spId) mode = 'spotify';
-    else if (scUrl) mode = 'soundcloud';
-    else if (ytId) mode = 'youtube';
-  }
-
+  const ctx = resolveNowPlayingContext(track, nowPlayingPlatform);
+  const { mode, spId, isPreview } = ctx;
   const isLiked = isPreview ? false : likedTrackIds.includes(track.id);
 
   return `
@@ -260,111 +393,15 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
         <h3 style="margin:0 0 4px;font-size:18px;font-weight:800;line-height:1.2;color:var(--ink);">${escapeHtml(track.title)}</h3>
         <div style="font-size:13px;color:var(--ink-soft);">${escapeHtml(track.artist)}</div>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;">
-          ${isPreview && track.contentType === 'sfx' ? '<span class="np-chip">SFX</span>' : ''}
-          ${isPreview && track.contentType === 'sfx' && track.sfxCategory ? `<span class="np-chip">${escapeHtml(track.sfxCategory)}</span>` : ''}
-          ${track.duration ? `<span class="np-chip">${escapeHtml(track.duration)}</span>` : ''}
-          ${normalizeLanguages(track.language)
-            .filter((l) => !/^instrumental$/i.test(l))
-            .map((l) => `<span class="np-chip">${escapeHtml(l)}</span>`)
-            .join('')}
-          ${splitMultiValue(track.genres?.length ? track.genres : track.genre).slice(0, 2).map((g) => `<span class="np-chip">${escapeHtml(g)}</span>`).join('')}
-          ${track.pace ? `<span class="np-chip">${escapeHtml(track.pace)}</span>` : ''}
+          ${renderNowPlayingMetaChipsHtml(track, { isPreview })}
         </div>
       </div>
 
-      <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
-        ${spId ? `<button class="np-mode-btn ${mode === 'spotify' ? 'is-active' : ''}" data-np-mode="spotify">Spotify</button>` : ''}
-        ${scUrl ? `<button class="np-mode-btn ${mode === 'soundcloud' ? 'is-active' : ''}" data-np-mode="soundcloud">SoundCloud</button>` : ''}
-        ${ytId ? `<button class="np-mode-btn ${mode === 'youtube' ? 'is-active' : ''}" data-np-mode="youtube">YouTube</button>` : ''}
-      </div>
-
-      <div class="np-embed-box ${mode === 'spotify' && spId ? 'np-embed-box--spotify' : ''}">
-        ${
-          mode === 'spotify' && spId
-            ? `<div id="np-spotify-mount">
-                <iframe class="np-iframe np-iframe--spotify" src="https://open.spotify.com/embed/track/${escapeHtml(spId)}?utm_source=generator" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" loading="lazy"></iframe>
-              </div>`
-            : mode === 'soundcloud' && scUrl
-            ? `
-          <iframe
-            id="np-sc-iframe"
-            class="np-iframe np-iframe--spotify"
-            scrolling="no"
-            frameborder="no"
-            allow="autoplay"
-            src="https://w.soundcloud.com/player/?url=${encodeURIComponent(scUrl)}&color=%2316181d&auto_play=${nowPlayingPaused ? 'false' : 'true'}&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false"
-          ></iframe>`
-            : mode === 'youtube' && ytId
-            ? `
-          <iframe
-            id="np-yt-iframe"
-            class="np-iframe"
-            src="https://www.youtube-nocookie.com/embed/${escapeHtml(ytId)}?autoplay=${nowPlayingPaused ? 0 : 1}&enablejsapi=1&rel=0"
-            title="${escapeHtml(track.title)}"
-            referrerpolicy="strict-origin-when-cross-origin"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-            allowfullscreen
-          ></iframe>
-          <div style="font-size:11px;color:var(--ink-soft);padding:8px 10px;line-height:1.4;background:var(--surface-subtle);">
-            Some music labels disable third-party YouTube embeds. If blocked, switch to Spotify/SoundCloud above or click <strong>Open on YouTube ↗</strong> below.
-          </div>`
-            : `
-          <div style="padding:18px;text-align:center;font-size:12.5px;color:var(--ink-soft);">
-            No embeddable preview link for this track. Open directly on the platform below.
-          </div>`
-        }
-      </div>
-
-      ${
-        track.notes
-          ? `
-        <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:12px;line-height:1.45;color:var(--ink);">
-          <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:2px;">${couplePortal ? 'Note' : 'Editor Cue Note'}</strong>
-          ${escapeHtml(track.notes)}
-        </div>`
-          : ''
-      }
-
-      ${
-        couplePortal
-          ? track.isCustomLink
-            ? ''
-            : `
-        <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
-          ${(() => {
-            const inWish = (couplePortal.wishlistTrackIds || []).includes(track.id);
-            return `<button type="button" class="${inWish ? 'btn-pill-outline' : 'btn-pill-dark'}" id="np-couple-wishlist-btn" data-in-wish="${inWish ? '1' : '0'}" style="width:100%;">
-              ${inWish ? 'In Wishlist ✓ (Click to Remove)' : '+ Add to Wishlist'}
-            </button>`;
-          })()}
-        </div>`
-          : isPreview
-          ? `
-        <div style="margin-top:12px;font-size:11.5px;color:var(--ink-soft);line-height:1.4;">
-          Draft preview mode — publish this ${track.contentType === 'sfx' ? 'SFX' : 'track'} to enable catalogue actions.
-        </div>`
-          : `
-      <div style="margin-top:14px;display:flex;flex-direction:column;gap:8px;">
-        <button class="btn-pill-dark" id="np-use-track" style="width:100%;">
-          ${icons.checkCircle} ${track.contentType === 'sfx' ? 'USE SFX (OPEN LINK)' : 'USE THIS TRACK'}
-        </button>
-        <div style="display:flex;gap:8px;">
-          ${
-            track.contentType === 'sfx'
-              ? ''
-              : `<button class="btn-pill-outline btn-sm" id="np-add-couple" style="flex:1;">${icons.coupleAdd} Couple List</button>`
-          }
-          <button class="btn-pill-outline btn-sm" id="np-add-playlist" style="flex:1;">${icons.plusCircle} Playlist</button>
-          <button class="icon-action-btn ${isLiked ? 'is-liked' : ''}" id="np-toggle-like" style="color:${isLiked ? '#dc2626' : 'var(--ink)'};border-color:rgba(22,24,29,0.2);" title="Like">${icons.heart(isLiked)}</button>
-        </div>
-      </div>`
-      }
-
-      <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft);display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);font-weight:600;">
-        ${spUrl ? `<a href="${escapeHtml(spUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on Spotify ↗</a>` : ''}
-        ${scUrl ? `<a href="${escapeHtml(scUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on SoundCloud ↗</a>` : ''}
-        ${ytUrl ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on YouTube ↗</a>` : ''}
-      </div>
+      ${renderNowPlayingPlatformSwitcherHtml(ctx)}
+      ${renderNowPlayingEmbedBoxHtml(track, ctx, nowPlayingPaused)}
+      ${renderNowPlayingCueNoteHtml(track, { couplePortal })}
+      ${renderNowPlayingActionsHtml(track, { couplePortal, isPreview, isLiked })}
+      ${renderNowPlayingExternalLinksHtml(ctx)}
     </div>
     ${
       queuePl
@@ -481,34 +518,17 @@ function bindEmbedPlaybackSync(trackId) {
   window.addEventListener('message', activeWindowMessageHandler);
 }
 
-export function bindNowPlayingEvents({ couplePortal = null } = {}) {
-  const id = store.state.nowPlayingTrackId;
-  if (!id) {
-    cleanupNowPlayingEmbeds();
-    return;
-  }
-
-  const panel = document.querySelector('.now-playing-panel');
-  if (panel?.dataset.npMode === 'spotify' && panel?.dataset.spId) {
-    mountSpotifyAutoPlayer(panel.dataset.spId);
+export function mountNowPlayingMedia(id, hostEl) {
+  if (hostEl?.dataset.npMode === 'spotify' && hostEl?.dataset.spId) {
+    mountSpotifyAutoPlayer(hostEl.dataset.spId);
   } else {
     activeEmbedMountToken += 1;
     activeSpotifyController = null;
     bindEmbedPlaybackSync(id);
   }
+}
 
-  document.querySelectorAll('.np-queue-play-btn[data-np-queue-play]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const queueId = document.getElementById('np-queue-panel')?.dataset.queuePl || null;
-      store.togglePlayPauseTrack(btn.dataset.npQueuePlay, { handcraftedPlaylistId: queueId });
-    });
-  });
-
-  document.getElementById('close-now-playing')?.addEventListener('click', () => {
-    cleanupNowPlayingEmbeds();
-    store.closeNowPlaying();
-  });
-
+export function bindNowPlayingControlEvents(id, { couplePortal = null } = {}) {
   document.querySelectorAll('.np-mode-btn[data-np-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       store.openNowPlaying(id, btn.dataset.npMode);
@@ -535,4 +555,29 @@ export function bindNowPlayingEvents({ couplePortal = null } = {}) {
   document.getElementById('np-add-couple')?.addEventListener('click', () => openAddToCoupleListModal(id));
   document.getElementById('np-add-playlist')?.addEventListener('click', () => openAddToPlaylistModal(id));
   document.getElementById('np-toggle-like')?.addEventListener('click', () => store.toggleLike(id));
+}
+
+export function bindNowPlayingEvents({ couplePortal = null } = {}) {
+  const id = store.state.nowPlayingTrackId;
+  if (!id) {
+    cleanupNowPlayingEmbeds();
+    return;
+  }
+
+  const panel = document.querySelector('.now-playing-panel');
+  mountNowPlayingMedia(id, panel);
+
+  document.querySelectorAll('.np-queue-play-btn[data-np-queue-play]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const queueId = document.getElementById('np-queue-panel')?.dataset.queuePl || null;
+      store.togglePlayPauseTrack(btn.dataset.npQueuePlay, { handcraftedPlaylistId: queueId });
+    });
+  });
+
+  document.getElementById('close-now-playing')?.addEventListener('click', () => {
+    cleanupNowPlayingEmbeds();
+    store.closeNowPlaying();
+  });
+
+  bindNowPlayingControlEvents(id, { couplePortal });
 }

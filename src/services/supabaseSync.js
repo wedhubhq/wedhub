@@ -404,6 +404,9 @@ export async function fetchGlobalConfig() {
   const data = cfgRes?.data;
   if ((cfgRes?.error || !data) && (fsRes?.error || !fsRes?.data?.length)) return null;
   const rawCfg = { ...(data?.site_config || {}) };
+  if (rawCfg.tagline === 'helping wedding filmmakers tell stories better') {
+    rawCfg.tagline = DEFAULT_SITE_CONFIG.tagline;
+  }
   delete rawCfg.coupons;
   delete rawCfg.planPricing;
   const baseTax = normalizeTaxonomies(data?.taxonomies || {});

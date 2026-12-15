@@ -11,8 +11,7 @@ export function getSavedThemePreference() {
 }
 
 export function getSystemThemePreference() {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'light';
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return 'dark';
 }
 
 export function getActiveTheme() {
@@ -20,7 +19,7 @@ export function getActiveTheme() {
     const attr = document.documentElement.getAttribute('data-theme');
     if (attr === 'dark' || attr === 'light') return attr;
   }
-  return getSavedThemePreference() || getSystemThemePreference();
+  return getSavedThemePreference() || 'dark';
 }
 
 export function applyTheme(theme, { persist = false } = {}) {
