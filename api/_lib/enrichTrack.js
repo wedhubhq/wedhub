@@ -6,7 +6,6 @@
 
 export const GEMINI_PRIMARY_MODEL = 'gemini-3.8-flash';
 export const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
-const GEMINI_SAFETY_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
 /**
  * Exact allowed dropdown option values extracted from Curator Console
@@ -805,11 +804,15 @@ async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
     }
   };
 
-  const modelOrder = [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL, ...GEMINI_SAFETY_MODELS];
+  const modelOrder = [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL];
   let lastErr = null;
   for (let i = 0; i < modelOrder.length; i++) {
     const modelName = modelOrder[i];
-    const res = await invokeModel(modelName);
+    let res = await invokeModel(modelName);
+    if (!res.ok && (res.status === 429 || res.status === 503 || res.status === 0) && modelName === GEMINI_FALLBACK_MODEL) {
+      await sleep(1200);
+      res = await invokeModel(modelName);
+    }
     if (res.ok) return res;
     lastErr = { ...res, modelUsed: modelName };
     if (res.status !== 0 && res.status !== 429 && res.status !== 404 && res.status !== 503 && res.status !== 500) {
