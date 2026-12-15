@@ -16,6 +16,7 @@ import {
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
 import {
+  durationToLengthBucket,
   normalizeEraValue,
   normalizeEventLabel,
   normalizeLanguages,
@@ -3316,12 +3317,13 @@ class WedHubStore {
     if (isSfx || cleanVocalType === 'Instrumental' || /^n\/?a$/i.test(String(cleanCustomFilters.custom_vocal_gender || ''))) {
       delete cleanCustomFilters.custom_vocal_gender;
     }
+    const resolvedDuration = String(trackData.duration ?? '').trim() || (isSfx ? '0:12' : '3:30');
     const track = {
       id: genUuid(),
       title: normalizedObj.title,
       artist: (trackData.artist || '').trim(),
-      duration: (trackData.duration || (isSfx ? '0:12' : '3:30')).trim(),
-      lengthBucket: trackData.lengthBucket || '3:00 - 3:45',
+      duration: resolvedDuration,
+      lengthBucket: durationToLengthBucket(resolvedDuration) || trackData.lengthBucket || '',
       year: Number(trackData.year) || 2026,
       era: isSfx ? '' : normalizeEraValue(trackData.era || ''),
       genre: isSfx ? '' : cleanGenres.join(', '),
@@ -3401,6 +3403,7 @@ class WedHubStore {
     this.state.tracks = prevTracks.map((t) => {
       if (t.id !== trackId) return t;
       const merged = { ...t, ...patch };
+      merged.lengthBucket = durationToLengthBucket(merged.duration) || merged.lengthBucket || '';
       if (patch.genres !== undefined || patch.genre !== undefined) {
         const nextGenres = splitMultiValue(patch.genres !== undefined ? patch.genres : patch.genre);
         merged.genres = nextGenres;

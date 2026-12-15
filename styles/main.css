@@ -2924,6 +2924,7 @@ select:not([multiple])::-ms-expand {
   cursor: pointer;
 }
 
+.filter-select.has-selection,
 .multi-checklist-trigger.has-selection {
   font-weight: 600;
   border-color: rgba(20, 22, 27, 0.34);
@@ -3429,6 +3430,7 @@ select:not([multiple])::-ms-expand {
 :root[data-theme='dark'] .field-input:focus,
 :root[data-theme='dark'] .field-select:focus,
 :root[data-theme='dark'] .field-textarea:focus,
+:root[data-theme='dark'] .filter-select.has-selection,
 :root[data-theme='dark'] .multi-checklist-trigger.has-selection,
 :root[data-theme='dark'] .pin-box:focus {
   border-color: rgba(255, 255, 255, 0.22);

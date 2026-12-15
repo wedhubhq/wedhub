@@ -4,10 +4,12 @@ import { store } from '../services/store.js';
 import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
 import {
+  getTrackLengthBucket,
   matchesTrackSearch,
   normalizeEraValue,
   normalizeEventLabel,
   normalizeLanguages,
+  normalizeLengthBucketLabel,
   normalizeVocalTypeValue,
   parseSearchQuery,
   splitMultiValue
@@ -102,7 +104,11 @@ const BUILTIN_FILTER_MATCHERS = {
   genre: (t, val) => matchesMultiFilterValue(t.genres?.length ? t.genres : t.genre, val, LEGACY_GENRE_SYNONYMS),
   pace: (t, val) => t.pace === val,
   vocalType: (t, val) => normalizeVocalTypeValue(t.vocalType || '') === normalizeVocalTypeValue(val),
-  lengthBucket: (t, val) => t.lengthBucket === val
+  lengthBucket: (t, val) => {
+    const bucket = normalizeLengthBucketLabel(getTrackLengthBucket(t));
+    const target = normalizeLengthBucketLabel(val);
+    return Boolean(bucket && target && bucket === target);
+  }
 };
 
 export function buildExploreFilterOptions(
@@ -283,7 +289,7 @@ export function renderExploreFilterGridHtml(
           return `
             <div>
               <label class="filter-label">${escapeHtml(sec.label)}</label>
-              <select class="filter-select" id="${idPrefix}-${escapeHtml(sec.key)}" data-filter-key="${escapeHtml(sec.key)}" ${disabled ? 'disabled' : ''}>
+              <select class="filter-select ${currentVal ? 'has-selection' : ''}" id="${idPrefix}-${escapeHtml(sec.key)}" data-filter-key="${escapeHtml(sec.key)}" ${disabled ? 'disabled' : ''}>
                 <option value="">All</option>
                 ${vals
                   .map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
@@ -531,8 +537,11 @@ export function bindExploreEvents() {
           .map((el) => el.value.trim())
           .filter(Boolean);
         exploreLangMenuOpen = true;
+        const prevLimit = exploreVisibleLimit;
+        resetExplorePagination();
         const ok = store.setFilter('language', nextLangs);
         if (!ok) {
+          exploreVisibleLimit = prevLimit;
           chk.checked = false;
         }
       });
@@ -549,8 +558,11 @@ export function bindExploreEvents() {
     el.addEventListener('change', (e) => {
       const key = el.dataset.filterKey;
       if (!key) return;
+      const prevLimit = exploreVisibleLimit;
+      resetExplorePagination();
       const ok = store.setFilter(key, e.target.value);
       if (!ok) {
+        exploreVisibleLimit = prevLimit;
         e.target.value = store.state.filters[key] || '';
       }
     });

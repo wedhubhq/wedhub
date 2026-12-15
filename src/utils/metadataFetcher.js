@@ -1,5 +1,6 @@
 import { supabase } from '../services/supabaseClient.js';
 import {
+  durationToLengthBucket,
   normalizeCatalogStyleInput,
   normalizeEraValue,
   normalizeEventLabel,
@@ -105,13 +106,7 @@ export function formatMs(ms) {
 }
 
 export function computeLengthBucket(duration = '') {
-  const parts = String(duration).split(':').map(Number);
-  if (parts.length !== 2 || Number.isNaN(parts[0]) || Number.isNaN(parts[1])) return '3:00 - 3:45';
-  const total = parts[0] * 60 + parts[1];
-  if (total < 180) return 'Under 3:00';
-  if (total <= 225) return '3:00 - 3:45';
-  if (total <= 255) return '3:45 - 4:15';
-  return '4:15+';
+  return durationToLengthBucket(duration, { fallback: '' });
 }
 
 export function yearToEra(year) {

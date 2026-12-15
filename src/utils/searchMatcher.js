@@ -209,6 +209,62 @@ export function buildTrackSearchHaystack(track, { titleArtistOnly = false } = {}
   return normalizeSearchText(combined);
 }
 
+export function parseDurationToSeconds(rawDuration) {
+  if (rawDuration === null || rawDuration === undefined) return null;
+  if (typeof rawDuration === 'number') {
+    return Number.isFinite(rawDuration) && rawDuration >= 0 ? Math.round(rawDuration) : null;
+  }
+  const clean = String(rawDuration).trim();
+  if (!clean) return null;
+
+  if (/^\d+(?:\.\d+)?$/.test(clean)) {
+    const secs = Number(clean);
+    return Number.isFinite(secs) && secs >= 0 ? Math.round(secs) : null;
+  }
+
+  const parts = clean.split(':').map((p) => p.trim());
+  if (parts.length !== 2 && parts.length !== 3) return null;
+  if (parts.some((p) => !/^\d+$/.test(p))) return null;
+
+  const nums = parts.map(Number);
+  if (nums.some((n) => !Number.isFinite(n) || n < 0)) return null;
+
+  if (nums.length === 2) {
+    const [mins, secs] = nums;
+    if (secs >= 60) return null;
+    return mins * 60 + secs;
+  }
+  const [hours, mins, secs] = nums;
+  if (mins >= 60 || secs >= 60) return null;
+  return hours * 3600 + mins * 60 + secs;
+}
+
+export function durationToLengthBucket(rawDuration, { fallback = '' } = {}) {
+  const totalSeconds = parseDurationToSeconds(rawDuration);
+  if (totalSeconds === null || totalSeconds <= 0) return fallback;
+  if (totalSeconds < 180) return 'Under 3:00';
+  if (totalSeconds <= 225) return '3:00 - 3:45';
+  if (totalSeconds <= 255) return '3:45 - 4:15';
+  return '4:15+';
+}
+
+export function normalizeLengthBucketLabel(raw = '') {
+  return String(raw ?? '')
+    .trim()
+    .replace(/[–—]/g, '-')
+    .replace(/\s*-\s*/g, ' - ')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export function getTrackLengthBucket(track) {
+  if (!track || typeof track !== 'object') return '';
+  const fromDuration = durationToLengthBucket(track.duration);
+  if (fromDuration) return fromDuration;
+  const fallbackBucket = String(track.lengthBucket ?? track.length_bucket ?? '').trim();
+  return fallbackBucket || '';
+}
+
 export function matchesTrackSearch(track, parsedOrRawQuery, { titleArtistOnly = false } = {}) {
   const parsed =
     parsedOrRawQuery && typeof parsedOrRawQuery === 'object' && Array.isArray(parsedOrRawQuery.tokenGroups)
