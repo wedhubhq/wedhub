@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import {
   ALLOWED_CURATOR_OPTIONS,
+  GEMINI_FALLBACK_MODEL,
   GEMINI_PRIMARY_MODEL,
   cleanRawTrackTitleAndArtist,
   enrichTrackMetadata,
@@ -234,78 +235,128 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
   const prompt = [
     'You are a music curator discovering fresh, modern wedding-ready songs and indie gems for wedding filmmakers.',
     `Today's lead spotlight lane is: ${leadLane.label} (${leadLane.focus}).`,
-    'Propose 18 distinct, verifiable songs spread across these 4 rotated lanes (6 from today\'s lead lane, and 4 from each remaining lane):',
+    'Propose 16 distinct, real songs distributed across these 4 rotated lanes (6 from the lead lane, 3-4 from each other lane):',
     ...rotatedLanes.map((l, idx) => `${idx + 1}. ${l.label}: ${l.focus}`),
     '',
-    'STRICT QUALITY & SAFETY RULES:',
-    '- Every song MUST be genuinely uplifting, romantic, warm, joyous, playful, or celebratory—suitable for wedding films, couple portraits, Haldi, Mehndi, Sangeet, or wedding celebrations.',
-    '- EXCLUDE all heartbreak, breakup, betrayal, sad farewell-breakup, or depressing songs.',
-    '- Focus on modern indie gems, under-the-radar heartfelt releases, and non-cliché modern romantic songs from ~2015–2025 (avoid overplayed obvious hits like "Kesariya", "Kudmayi", "Din Shagna Da", "Perfect", "A Thousand Years").',
-    '- Do NOT invent tracks; use web search to verify exact song titles and primary artist names.',
+    'RULES:',
+    '- Every song MUST be uplifting, romantic, warm, joyous, playful, or celebratory—suitable for wedding films, couple portraits, Haldi, Mehndi, or Sangeet.',
+    '- EXCLUDE all heartbreak, breakup, betrayal, or sad songs.',
+    '- Focus on modern indie gems & non-cliché romantic tracks (~2015–2025); avoid overplayed clichés like Kesariya, Kudmayi, Din Shagna Da, Perfect, A Thousand Years.',
     existingTitlesSample.length
-      ? `- Do NOT suggest any of these already-known catalog/queue tracks: ${existingTitlesSample.slice(0, 90).join(', ')}`
+      ? `- Do NOT suggest any of: ${existingTitlesSample.slice(0, 45).join(', ')}`
       : '',
     '',
-    'Return ONLY valid JSON matching this shape:',
-    '{"candidates":[{"title":"Exact Song Title","artist":"Primary Artist","lane":"Hindi Indie / Romantic | Marathi | English Indie | South Indian (Tamil / Telugu / Malayalam)","discoveryReason":"1 short sentence explaining why wedding filmmakers will love it"}]}'
+    'Return ONLY JSON matching the schema.'
   ]
     .filter(Boolean)
     .join('\n');
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_PRIMARY_MODEL)}:generateContent`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 60_000);
-  try {
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey
-      },
-      body: JSON.stringify({
+  const proposalSchema = {
+    type: 'OBJECT',
+    properties: {
+      candidates: {
+        type: 'ARRAY',
+        items: {
+          type: 'OBJECT',
+          properties: {
+            title: { type: 'STRING' },
+            artist: { type: 'STRING' },
+            lane: { type: 'STRING' },
+            discoveryReason: { type: 'STRING' }
+          },
+          required: ['title', 'artist', 'lane', 'discoveryReason']
+        }
+      }
+    },
+    required: ['candidates']
+  };
+
+  let accIn = 0;
+  let accOut = 0;
+  let accGround = 0;
+
+  const invokeProposal = async (modelName, { grounding = false, structured = true, timeoutMs = 24_000 } = {}) => {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const payload = {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        tools: [{ google_search: {} }],
-        generationConfig: { temperature: 0.7 }
-      }),
-      signal: controller.signal
-    });
-    const data = await res.json().catch(() => null);
-    const inputTokens = Number(data?.usageMetadata?.promptTokenCount || 0);
-    const outputTokens = Number(data?.usageMetadata?.candidatesTokenCount || 0);
-    if (!res.ok) {
+        generationConfig: structured
+          ? {
+              temperature: 0.4,
+              responseMimeType: 'application/json',
+              responseSchema: proposalSchema
+            }
+          : { temperature: 0.4 }
+      };
+      if (grounding) payload.tools = [{ google_search: {} }];
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      const data = await res.json().catch(() => null);
+      accIn += Number(data?.usageMetadata?.promptTokenCount || 0);
+      accOut += Number(data?.usageMetadata?.candidatesTokenCount || 0);
+      if (res.ok && grounding) accGround += 1;
+
+      if (!res.ok) {
+        return { ok: false, status: res.status, error: `HTTP ${res.status}: ${data?.error?.message || 'Request failed'}` };
+      }
+      const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('') || '';
+      const candidates = parseCandidateArray(rawText);
+      if (candidates.length > 0) {
+        return { ok: true, candidates };
+      }
+      return { ok: false, status: res.status, error: 'Proposal returned 0 parsed candidates.' };
+    } catch (err) {
+      const isAbort = err?.name === 'AbortError' || /abort/i.test(err?.message || '');
       return {
         ok: false,
-        error: `Gemini discovery proposal HTTP ${res.status}: ${data?.error?.message || 'Request failed'}`,
-        candidates: [],
-        inputTokens,
-        outputTokens,
-        groundingCalls: 0
+        status: 0,
+        error: isAbort ? `Timed out after ${Math.round(timeoutMs / 1000)}s` : err?.message || 'Network error'
       };
+    } finally {
+      clearTimeout(timer);
     }
-    const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('') || '';
-    const candidates = parseCandidateArray(rawText);
+  };
+
+  // 1. Primary: gemini-3.8-flash with google_search + structured schema (24s cap)
+  let attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: true, timeoutMs: 24_000 });
+  if (!attempt.ok && attempt.status === 400) {
+    attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: false, timeoutMs: 20_000 });
+  }
+  // 2. Fast fallback if search tool stalled: gemini-3.8-flash structured without search (15s) -> flash-lite (12s)
+  if (!attempt.ok) {
+    attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: false, structured: true, timeoutMs: 15_000 });
+  }
+  if (!attempt.ok) {
+    attempt = await invokeProposal(GEMINI_FALLBACK_MODEL, { grounding: false, structured: true, timeoutMs: 12_000 });
+  }
+
+  if (attempt.ok) {
     return {
       ok: true,
-      candidates,
-      inputTokens,
-      outputTokens,
-      groundingCalls: 1
+      candidates: attempt.candidates,
+      inputTokens: accIn,
+      outputTokens: accOut,
+      groundingCalls: accGround
     };
-  } catch (err) {
-    const isAbort = err?.name === 'AbortError' || /abort/i.test(err?.message || '');
-    return {
-      ok: false,
-      error: isAbort
-        ? 'Gemini discovery proposal timed out after 60s.'
-        : `Gemini discovery proposal failed: ${err?.message || 'Network error'}`,
-      candidates: [],
-      inputTokens: 0,
-      outputTokens: 0,
-      groundingCalls: 0
-    };
-  } finally {
-    clearTimeout(timer);
   }
+  return {
+    ok: false,
+    error: `Gemini discovery proposal failed: ${attempt.error || 'Unknown error'}`,
+    candidates: [],
+    inputTokens: accIn,
+    outputTokens: accOut,
+    groundingCalls: accGround
+  };
 }
 
 async function handleDiscoveryRun(request) {
