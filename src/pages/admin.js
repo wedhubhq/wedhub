@@ -75,6 +75,7 @@ let isSingleEnrichRunning = false;
 let suppressSingleTouched = false;
 let enrichTier = 'free'; // 'free' | 'paid'
 let isDiscoveryRunning = false;
+let isDismissingAllDiscovery = false;
 let activeDiscoveryActionId = '';
 
 function formatEnrichToastText(enrichRes = {}, fallbackPrefix = 'Enriched') {
@@ -2314,12 +2315,19 @@ function renderDailyDiscoveryTab(tax) {
             ${
               queue.length
                 ? `${queue.length} pending AI-vetted track${queue.length === 1 ? '' : 's'} ready for review${totalCost > 0 ? ` · ~₹${totalCost.toFixed(2)} enrichment cost` : ''}.`
-                : 'Positive, deduplicated wedding & indie tracks discovered daily at 02:00 UTC (7:30 AM IST).'
+                : 'Positive, deduplicated wedding & indie tracks from the past 7 days, updated daily at 02:00 UTC (7:30 AM IST).'
             }
           </div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="btn-pill-dark btn-sm" id="run-discovery-now-btn" ${isDiscoveryRunning ? 'disabled' : ''}>
+          ${
+            queue.length > 0
+              ? `<button type="button" class="btn-pill-outline btn-sm" id="dismiss-all-discovery-btn" ${isDiscoveryRunning || isDismissingAllDiscovery ? 'disabled' : ''}>
+                  ${isDismissingAllDiscovery ? 'Dismissing...' : 'Dismiss All Pending'}
+                </button>`
+              : ''
+          }
+          <button type="button" class="btn-pill-dark btn-sm" id="run-discovery-now-btn" ${isDiscoveryRunning || isDismissingAllDiscovery ? 'disabled' : ''}>
             ${isDiscoveryRunning ? 'Discovering...' : 'Run Discovery Now'}
           </button>
         </div>
@@ -2353,7 +2361,7 @@ function renderDailyDiscoveryTab(tax) {
                             ${costVal > 0 ? `<span class="discovery-cost-chip">~₹${costVal.toFixed(2)}</span>` : ''}
                           </div>
                           <div style="font-size:12.5px;color:var(--ink-soft);margin-top:3px;">
-                            ${escapeHtml(item.artist || 'Unknown artist')}${item.length ? ` · ${escapeHtml(item.length)}` : ''}${item.era ? ` · ${escapeHtml(item.era)}` : ''}
+                            ${escapeHtml(item.artist || 'Unknown artist')}${item.length ? ` · ${escapeHtml(item.length)}` : ''}${item.release_date ? ` · Released ${escapeHtml(item.release_date)}` : item.era ? ` · ${escapeHtml(item.era)}` : ''}
                           </div>
                           ${item.discovery_reason ? `<div class="discovery-reason-line">${escapeHtml(item.discovery_reason)}</div>` : ''}
                         </div>
@@ -3764,6 +3772,23 @@ export function bindAdminEvents() {
       }
       store.notify();
     });
+  });
+
+  document.getElementById('dismiss-all-discovery-btn')?.addEventListener('click', async () => {
+    if (isDismissingAllDiscovery || isDiscoveryRunning) return;
+    isDismissingAllDiscovery = true;
+    store.notify();
+    try {
+      const res = await store.dismissAllPendingDiscovery();
+      if (res?.error) {
+        store.toast(res.error);
+      } else {
+        store.toast(`Dismissed ${res?.dismissedCount || 0} pending discovery track(s).`);
+      }
+    } finally {
+      isDismissingAllDiscovery = false;
+      store.notify();
+    }
   });
 
   document.getElementById('run-discovery-now-btn')?.addEventListener('click', async () => {

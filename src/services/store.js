@@ -3317,6 +3317,28 @@ class WedHubStore {
     return { ok: true };
   }
 
+  async dismissAllPendingDiscovery() {
+    if (!isSupabaseConfigured || !this.isCurator()) return { error: 'Unauthorized.' };
+    const prev = this.state.discoveryQueue || [];
+    if (!prev.length) return { ok: true, dismissedCount: 0 };
+    this.state.discoveryQueue = [];
+    this.notify();
+    const { error } = await supabase
+      .from('discovery_queue')
+      .update({
+        status: 'dismissed',
+        reviewed_by: this.userId || null,
+        reviewed_at: new Date().toISOString()
+      })
+      .eq('status', 'pending');
+    if (error) {
+      this.state.discoveryQueue = prev;
+      this.notify();
+      return { error: error.message || 'Could not dismiss pending discovery tracks.' };
+    }
+    return { ok: true, dismissedCount: prev.length };
+  }
+
   async approveDiscoveryItem(id, publishedTrackId = null) {
     if (!id || !isSupabaseConfigured || !this.isCurator()) return { ok: true };
     const prev = this.state.discoveryQueue || [];

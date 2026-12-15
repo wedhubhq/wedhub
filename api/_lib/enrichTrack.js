@@ -1350,6 +1350,7 @@ export async function lookupSpotifyTrackDirect({
       primaryArtist: firstArtist,
       album: String(item?.album?.name || '').trim(),
       releaseDate,
+      releaseDatePrecision: String(item?.album?.release_date_precision || '').trim(),
       era: eraFromReleaseDate(releaseDate),
       durationMs: durMs,
       duration: formatDurationMs(durMs)
@@ -2060,7 +2061,7 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     '  * Emotional bride farewell / leaving home -> "Vidhai".',
     '- pace: Choose "Fast" ONLY if the track clearly has a driving high-BPM dance/bhangra/EDM/club beat. Disco/synth-groove tracks with a steady pulsing bassline are usually "Mid" or "Fast". Slow acoustic, ambient, devotional, indie, or romantic melodies MUST be "Slow" (or "Mid" only if there is a steady rhythmic groove). Use Deezer BPM as a guide, recognizing half-time slow ballads.',
     '- Mood & Events discipline: Do NOT use "Energetic / Party", "Afterparty", or "Baraat" unless upbeat dance energy is explicitly present. Slow romantic/soulful/devotional ballads belong to grounded feels ("Romantic", "Soulful / Intimate", "Emotional", "Dreamy / Ethereal", "Nostalgic").',
-    '- sadWarning: Check lyrics carefully! Return true ONLY if lyrics or theme clearly express heartbreak, breakup, betrayal, separation, or mourning unsuitable for happy wedding vows/romance; otherwise false.',
+    '- sadWarning: Check lyrics and theme carefully! Return true if the song centers on heartbreak, breakup, betrayal, longing, missing an absent lover, unrequited love, sorrow, loneliness, grief, bittersweet separation, or mourning unsuitable for happy wedding celebrations; otherwise false.',
     '- hiddenKeywords: Return 4 to 5 restrained, accurate lowercase search keywords STRICTLY aligned with the chosen `events` (exclude title/artist words). NEVER invent generic wedding terms ("first dance", "reception montage", "couple portrait", "wedding highlights") unless those matching events are selected. NEVER use generic deliverable words ("teaser", "trailer", "reel"). NEVER output "party anthem", "cocktail night", "sangeet entry", or "dance" unless upbeat dance energy is truly present.',
     '',
     'Strictly return ONLY a valid JSON object using ONLY these allowed options:',

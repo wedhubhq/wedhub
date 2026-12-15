@@ -16,8 +16,49 @@ import {
 export const maxDuration = 300;
 
 const TARGET_QUEUE_COUNT = 10;
-const MAX_CANDIDATES_TO_PROCESS = 18;
+const MAX_CANDIDATES_TO_PROCESS = 24;
 const ENRICH_CONCURRENCY = 4;
+
+const LONGING_OR_SAD_REGEX = /\b(?:heartbreak|breakup|broken\s*heart|longing|missing\s+you|miss\s+you|lost\s+love|unrequited|sorrow|melanchol(?:y|ic)|grief|betrayal|separation|tears|lonely|loneliness|farewell\s+to\s+love|pain\s+of\s+love|sad\s+song|bewafa|judai|dard|tanhai|alvida|yaad\s+aati)\b/i;
+
+export function isSadOrLongingCandidate(cand = {}) {
+  const txt = `${cand.title || ''} ${cand.discoveryReason || cand.reason || ''}`.trim();
+  return Boolean(txt && LONGING_OR_SAD_REGEX.test(txt));
+}
+
+export function isWithinSevenDayWindow(releaseDate = '', precision = '', now = new Date()) {
+  const raw = String(releaseDate || '').trim();
+  const prec = String(precision || '').trim().toLowerCase();
+  if (!raw) return false;
+
+  const todayUtc = now.toISOString().slice(0, 10);
+  const sevenDaysAgo = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+  // Allow +1 UTC day so releases already live in IST/APAC (+5:30/+9) aren't rejected as future
+  const maxAllowedDay = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
+
+  if (prec === 'day' || /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+    return raw >= sevenDaysAgo && raw <= maxAllowedDay;
+  }
+
+  const curYear = now.getUTCFullYear();
+  const curMonth = now.getUTCMonth() + 1;
+  if (prec === 'month' || /^\d{4}-\d{2}$/.test(raw)) {
+    const m = raw.match(/^(\d{4})-(\d{2})$/);
+    if (!m) return false;
+    const yr = Number(m[1]);
+    const mo = Number(m[2]);
+    const isPrevMonthJanWrap = curMonth === 1 && yr === curYear - 1 && mo === 12;
+    return (yr === curYear && (mo === curMonth || mo === curMonth - 1)) || isPrevMonthJanWrap;
+  }
+
+  if (prec === 'year' || /^\d{4}$/.test(raw)) {
+    const yr = Number(raw.slice(0, 4));
+    return Number.isFinite(yr) && yr >= curYear && yr <= curYear + 1;
+  }
+
+  return false;
+}
 
 const DISCOVERY_LANES = [
   {
@@ -230,20 +271,22 @@ function parseCandidateArray(rawText = '') {
   return [];
 }
 
-async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingTitlesSample = [] }) {
+async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingTitlesSample = [], now = new Date() }) {
   const leadLane = rotatedLanes[0];
+  const windowEnd = now.toISOString().slice(0, 10);
+  const windowStart = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
   const prompt = [
-    'You are a music curator discovering fresh, modern wedding-ready songs and indie gems for wedding filmmakers.',
-    `Today's lead spotlight lane is: ${leadLane.label} (${leadLane.focus}).`,
-    'Propose 16 distinct, real songs distributed across these 4 rotated lanes (6 from the lead lane, 3-4 from each other lane):',
+    `You are a music curator discovering ONLY brand-new wedding-appropriate songs released within the PAST 7 DAYS (${windowStart} to ${windowEnd}).`,
+    `Today's date: ${windowEnd}. Lead spotlight lane: ${leadLane.label} (${leadLane.focus}).`,
+    'Search the web specifically for brand-new singles, film songs, and indie releases dropped in the past 7 days across these 4 lanes (propose 20 candidates total: ~6–8 from lead lane, ~4 from each other lane):',
     ...rotatedLanes.map((l, idx) => `${idx + 1}. ${l.label}: ${l.focus}`),
     '',
-    'RULES:',
-    '- Every song MUST be uplifting, romantic, warm, joyous, playful, or celebratory—suitable for wedding films, couple portraits, Haldi, Mehndi, or Sangeet.',
-    '- EXCLUDE all heartbreak, breakup, betrayal, or sad songs.',
-    '- Focus on modern indie gems & non-cliché romantic tracks (~2015–2025); avoid overplayed clichés like Kesariya, Kudmayi, Din Shagna Da, Perfect, A Thousand Years.',
+    'STRICT FRESHNESS & MOOD RULES:',
+    `- Release date MUST be within ${windowStart} to ${windowEnd} (or very recent December ${now.getUTCFullYear()} singles/albums). Do NOT suggest older tracks from prior months or prior years.`,
+    '- ONLY suggest positive, joyful, warm romantic, celebratory, or uplifting couple/family/occasion songs.',
+    '- STRICTLY REJECT any song centered on longing, missing someone, pining, heartbreak, breakup, unrequited love, sorrow, or bittersweet separation (no "missing you", "lost love", or melancholic longing tracks).',
     existingTitlesSample.length
-      ? `- Do NOT suggest any of: ${existingTitlesSample.slice(0, 45).join(', ')}`
+      ? `- Exclude these already-known tracks: ${existingTitlesSample.slice(0, 45).join(', ')}`
       : '',
     '',
     'Return ONLY JSON matching the schema.'
@@ -327,10 +370,10 @@ async function proposeFreshDiscoveryCandidates({ apiKey, rotatedLanes, existingT
     }
   };
 
-  // 1. Primary: gemini-3.8-flash with google_search + structured schema (24s cap)
-  let attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: true, timeoutMs: 24_000 });
+  // 1. Primary: gemini-3.8-flash with google_search + structured schema (35s cap for 7-day web search)
+  let attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: true, timeoutMs: 35_000 });
   if (!attempt.ok && attempt.status === 400) {
-    attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: false, timeoutMs: 20_000 });
+    attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: false, timeoutMs: 28_000 });
   }
   // 2. Fast fallback if search tool stalled: gemini-3.8-flash structured without search (15s) -> flash-lite (12s)
   if (!attempt.ok) {
@@ -445,7 +488,8 @@ async function handleDiscoveryRun(request) {
   const proposal = await proposeFreshDiscoveryCandidates({
     apiKey: paidApiKey,
     rotatedLanes,
-    existingTitlesSample
+    existingTitlesSample,
+    now
   });
   if (!proposal.ok || !proposal.candidates.length) {
     return jsonResponse(
@@ -488,25 +532,37 @@ async function handleDiscoveryRun(request) {
   let pendingInsertSlots = 0;
   let droppedSadCount = 0;
   let skippedDuplicateCount = 0;
+  let skippedStaleCount = 0;
   let failedCount = 0;
   let firstInsertError = '';
 
   const processAndInsertCandidate = async (cand) => {
     if (!cand || insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
     try {
-      const [spMatch, ytResolved] = await Promise.all([
-        lookupSpotifyTrackDirect({
-          title: cand.title,
-          artist: cand.artist,
-          primaryArtist: cand.primaryArtist
-        }).catch(() => null),
-        searchYouTubeVideoUrl(cand.title, cand.primaryArtist).catch(() => '')
-      ]);
+      // Pre-enrichment longing/sad screen before hitting Spotify/Gemini
+      if (isSadOrLongingCandidate(cand)) {
+        droppedSadCount += 1;
+        return;
+      }
 
-      const spId = spMatch?.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
+      const spMatch = await lookupSpotifyTrackDirect({
+        title: cand.title,
+        artist: cand.artist,
+        primaryArtist: cand.primaryArtist
+      }).catch(() => null);
+
+      // Strict ~7-day freshness filter BEFORE spending enrichment credits
+      if (!spMatch || !isWithinSevenDayWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now)) {
+        skippedStaleCount += 1;
+        return;
+      }
+
+      const ytResolved = await searchYouTubeVideoUrl(spMatch.trackName || cand.title, spMatch.primaryArtist || cand.primaryArtist).catch(() => '');
+
+      const spId = spMatch.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
       const ytId = ytResolved ? extractYouTubeId(ytResolved) : '';
-      const resolvedTitle = spMatch?.trackName || cand.title;
-      const resolvedArtist = spMatch?.formattedArtist || formatArtistsPipe(cand.artist);
+      const resolvedTitle = spMatch.trackName || cand.title;
+      const resolvedArtist = spMatch.formattedArtist || formatArtistsPipe(cand.artist);
       const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
 
       if ((spId && seenSpotifyIds.has(spId)) || (ytId && seenYoutubeIds.has(ytId))) {
@@ -577,6 +633,7 @@ async function handleDiscoveryRun(request) {
         genre: Array.isArray(t.genres) ? t.genres : [],
         pace_tempo: t.pace || '',
         era: t.era || '',
+        release_date: spMatch.releaseDate || '',
         vocals: t.vocals || '',
         lyrics_instrumental: t.vocalType || '',
         instrument: Array.isArray(t.instruments) ? t.instruments : [],
@@ -651,6 +708,7 @@ async function handleDiscoveryRun(request) {
     proposedCount: proposal.candidates.length,
     insertedCount: insertedRows.length,
     droppedSadCount,
+    skippedStaleCount,
     skippedDuplicateCount,
     failedCount,
     totalEstimatedCostInr: Math.round(totalCostInr * 100) / 100,
