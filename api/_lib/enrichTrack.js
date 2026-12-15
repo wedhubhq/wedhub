@@ -6,6 +6,7 @@
 
 export const GEMINI_PRIMARY_MODEL = 'gemini-3.8-flash';
 export const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_SAFETY_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
 
 /**
  * Exact allowed dropdown option values extracted from Curator Console
@@ -441,12 +442,14 @@ async function resolveMissingPlatformLinks({ url = '', youtubeUrl = '', spotifyU
     return { youtubeUrl: nextYt, spotifyUrl: nextSp };
   }
 
-  const seedUrl = nextSp || nextYt || itunesUrl || url;
-  if (seedUrl) {
+  const cleanSeed = itunesUrl
+    ? itunesUrl.replace(/&uo=\d+/i, '')
+    : nextSp || nextYt || url;
+  if (cleanSeed) {
     const songlink = await fetchJsonWithTimeout(
-      `https://api.song.link/v1-alpha.1/links?url=${encodeURIComponent(seedUrl)}`,
+      `https://api.song.link/v1-alpha.1/links?url=${encodeURIComponent(cleanSeed)}&userCountry=US`,
       { headers: { Accept: 'application/json' } },
-      4500
+      6000
     );
     const byPlatform = songlink.data?.linksByPlatform;
     if (byPlatform && typeof byPlatform === 'object') {
@@ -802,16 +805,24 @@ async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
     }
   };
 
-  const primary = await invokeModel(GEMINI_PRIMARY_MODEL);
-  if (primary.ok) return primary;
-
-  if (primary.status === 429) {
-    const fallback = await invokeModel(GEMINI_FALLBACK_MODEL);
-    if (fallback.ok) return fallback;
-    return { ok: false, reason: 'rate_limited', modelUsed: GEMINI_FALLBACK_MODEL, error: fallback.error };
+  const modelOrder = [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL, ...GEMINI_SAFETY_MODELS];
+  let lastErr = null;
+  for (let i = 0; i < modelOrder.length; i++) {
+    const modelName = modelOrder[i];
+    const res = await invokeModel(modelName);
+    if (res.ok) return res;
+    lastErr = { ...res, modelUsed: modelName };
+    if (res.status !== 429 && res.status !== 404 && res.status !== 503 && res.status !== 500) {
+      return { ok: false, reason: 'gemini_error', modelUsed: modelName, error: res.error };
+    }
   }
 
-  return { ok: false, reason: 'gemini_error', modelUsed: GEMINI_PRIMARY_MODEL, error: primary.error };
+  return {
+    ok: false,
+    reason: lastErr?.status === 429 ? 'rate_limited' : 'gemini_error',
+    modelUsed: lastErr?.modelUsed || GEMINI_PRIMARY_MODEL,
+    error: lastErr?.error || 'Gemini request failed'
+  };
 }
 
 /**
@@ -852,7 +863,13 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey }) {
 
   const gem = await callGeminiWithFallback({ apiKey, prompt, audioPart, allowed });
   if (!gem.ok) {
-    return { usedGemini: false, modelUsed: gem.modelUsed, fallbackReason: gem.reason, raw: null };
+    return {
+      usedGemini: false,
+      modelUsed: gem.modelUsed,
+      fallbackReason: gem.reason,
+      fallbackError: gem.error || '',
+      raw: null
+    };
   }
 
   return {
@@ -1050,6 +1067,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     modelUsed: layer2.usedGemini ? layer2.modelUsed : null,
     hasAudioPreview: Boolean(layer2.hasAudioPreview),
     fallbackReason: layer2.usedGemini ? null : layer2.fallbackReason || 'no_api_key',
+    fallbackError: layer2.usedGemini ? null : layer2.fallbackError || null,
     sadWarning: track.sadWarning,
     sadReason: track.sadReason,
     previewUrl: track.previewUrl,
