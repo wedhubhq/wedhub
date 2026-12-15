@@ -182,13 +182,13 @@ a {
 
 .brand-sublabel {
   position: absolute;
-  top: calc(0.03 * var(--wm));
-  right: calc(1.02 * var(--wm));
+  top: calc(-0.07 * var(--wm));
+  right: calc(1.05 * var(--wm));
   transform: translateX(50%);
   font-family: inherit;
-  font-size: calc(0.35 * var(--wm));
-  font-weight: 600;
-  letter-spacing: -0.045em;
+  font-size: calc(0.345 * var(--wm));
+  font-weight: 500;
+  letter-spacing: -0.05em;
   line-height: 1;
   color: currentColor;
   white-space: nowrap;
