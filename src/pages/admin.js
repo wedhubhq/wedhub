@@ -69,6 +69,314 @@ let singleInvalidKeys = new Set();
 let singlePublishError = '';
 let bulkFillOpen = false;
 let adminTracksVisibleLimit = 100;
+let isBatchEnrichRunning = false;
+let batchEnrichProgress = null; // { mode, done, total }
+
+function getTouchedSet(obj) {
+  return new Set(Array.isArray(obj?._touchedFields) ? obj._touchedFields : []);
+}
+
+function addTouchedField(obj, fieldKey) {
+  if (!obj || !fieldKey) return;
+  const set = getTouchedSet(obj);
+  set.add(fieldKey);
+  obj._touchedFields = Array.from(set);
+}
+
+function buildLiveAllowedOptions(tax = {}) {
+  const sections = store.getFilterSections('music', { visibleOnly: true });
+  const secMap = new Map(sections.map((s) => [s.key, s]));
+  const getOpts = (key, fallback = []) => {
+    const sec = secMap.get(key);
+    return Array.isArray(sec?.options) && sec.options.length ? sec.options : fallback;
+  };
+  const instrumentSec = sections.find(isInstrumentSection);
+  return {
+    language: getOpts('language', tax.languages || []),
+    events: getUniqueEventOptions(tax),
+    feels: getOpts('feel', tax.feels || []),
+    genres: getOpts('genre', tax.genres || []),
+    paces: getOpts('pace', tax.paces || ['Slow', 'Mid', 'Fast']),
+    eras: getOpts('era', tax.eras || []),
+    vocalTypes: getOpts('vocalType', tax.vocalTypes || ['With Lyrics', 'Instrumental']),
+    vocalGenders: getOpts('custom_vocal_gender', tax.vocalGenders || ['Male', 'Female', 'Duet']),
+    instruments: instrumentSec?.options?.length ? instrumentSec.options : undefined
+  };
+}
+
+async function requestTrackEnrichment(input = {}, tax = null) {
+  const resolvedTax = tax || store.state.taxonomies || {};
+  const payload = {
+    url: String(input.url || input.youtubeUrl || input.spotifyUrl || input.soundcloudUrl || '').trim(),
+    youtubeUrl: String(input.youtubeUrl || '').trim(),
+    spotifyUrl: String(input.spotifyUrl || '').trim(),
+    title: String(input.title || '').trim(),
+    artist: String(input.artist || '').trim(),
+    duration: String(input.duration || '').trim(),
+    allowedOptions: buildLiveAllowedOptions(resolvedTax)
+  };
+  const res = await fetch('/api/enrich-track', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.ok) {
+    return {
+      ok: false,
+      error: data?.error || `Metadata enrichment failed (${res.status || 'network error'}).`
+    };
+  }
+  return data;
+}
+
+function applyEnrichmentToDraft(
+  baseDraft = {},
+  enrichRes = {},
+  { forceOverwrite = false, fallbackUrl = '', fallbackTitle = '', tax = null } = {}
+) {
+  const t = enrichRes?.track || {};
+  const touched = forceOverwrite ? new Set() : getTouchedSet(baseDraft);
+  const keepIfTouched = (key, existingVal, nextVal) => {
+    if (!forceOverwrite && touched.has(key)) return existingVal;
+    return nextVal;
+  };
+
+  const resolvedTax = tax || store.state.taxonomies || {};
+  const instrumentSec = store
+    .getFilterSections('music', { visibleOnly: true })
+    .find(isInstrumentSection);
+  const instrumentKey = instrumentSec?.key || 'custom_instrument';
+
+  const nextYoutubeUrl = keepIfTouched('youtubeUrl', baseDraft.youtubeUrl || '', t.youtubeUrl || baseDraft.youtubeUrl || '');
+  const nextSpotifyUrl = keepIfTouched('spotifyUrl', baseDraft.spotifyUrl || '', t.spotifyUrl || baseDraft.spotifyUrl || '');
+  const nextSoundcloudUrl = baseDraft.soundcloudUrl || '';
+
+  const candidatePrimaryUrl =
+    baseDraft.url ||
+    fallbackUrl ||
+    nextSpotifyUrl ||
+    nextYoutubeUrl ||
+    nextSoundcloudUrl ||
+    '';
+  const nextUrl = keepIfTouched('url', baseDraft.url || '', candidatePrimaryUrl);
+  const inferredSource =
+    baseDraft.source ||
+    (nextUrl.includes('spotify.com')
+      ? 'Spotify'
+      : nextUrl.includes('soundcloud.com')
+      ? 'SoundCloud'
+      : nextUrl.includes('youtube.com') || nextUrl.includes('youtu.be')
+      ? 'YouTube'
+      : nextSpotifyUrl
+      ? 'Spotify'
+      : nextYoutubeUrl
+      ? 'YouTube'
+      : '');
+  const nextSource = keepIfTouched('source', baseDraft.source || '', inferredSource);
+
+  const nextVocalType = keepIfTouched(
+    'vocalType',
+    baseDraft.vocalType || '',
+    normalizeVocalTypeValue(t.vocalType || baseDraft.vocalType || '')
+  );
+  const isInstrumental = nextVocalType === 'Instrumental';
+
+  const nextLanguage = keepIfTouched(
+    'language',
+    normalizeLanguages(baseDraft.language),
+    isInstrumental
+      ? ['Instrumental']
+      : Array.isArray(t.language) && t.language.length
+      ? normalizeLanguages(t.language)
+      : normalizeLanguages(baseDraft.language)
+  );
+
+  const nextCustomFilters = { ...(baseDraft.customFilters || {}) };
+  if (isInstrumental) {
+    delete nextCustomFilters.custom_vocal_gender;
+  } else if (forceOverwrite || !touched.has('custom_vocal_gender')) {
+    if (t.vocals) nextCustomFilters.custom_vocal_gender = t.vocals;
+  }
+  if (forceOverwrite || !touched.has(instrumentKey)) {
+    if (Array.isArray(t.instruments) && t.instruments.length) {
+      nextCustomFilters[instrumentKey] = [...t.instruments];
+    }
+  }
+
+  const nextGenres = keepIfTouched(
+    'genre',
+    splitMultiValue(baseDraft.genres?.length ? baseDraft.genres : baseDraft.genre),
+    Array.isArray(t.genres) && t.genres.length ? t.genres : splitMultiValue(baseDraft.genres?.length ? baseDraft.genres : baseDraft.genre)
+  );
+  const nextFeels = keepIfTouched(
+    'feel',
+    splitMultiValue(baseDraft.feels?.length ? baseDraft.feels : baseDraft.feel),
+    Array.isArray(t.feels) && t.feels.length ? t.feels : splitMultiValue(baseDraft.feels?.length ? baseDraft.feels : baseDraft.feel)
+  );
+  const nextEvents = keepIfTouched(
+    'event',
+    splitMultiValue(baseDraft.events?.length ? baseDraft.events : baseDraft.event),
+    Array.isArray(t.events) && t.events.length ? t.events : splitMultiValue(baseDraft.events?.length ? baseDraft.events : baseDraft.event)
+  );
+
+  const fetchedEra = normalizeEraValue(t.era || '');
+  const preserveManualEra =
+    !forceOverwrite &&
+    (touched.has('era') || baseDraft._eraTouched || Boolean(baseDraft.era && baseDraft.era !== baseDraft._autoEra));
+  const nextEra = preserveManualEra ? baseDraft.era : fetchedEra || baseDraft.era || '';
+
+  const fetchedHidden = Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [];
+  const preserveManualHidden =
+    !forceOverwrite &&
+    (touched.has('hiddenTags') ||
+      baseDraft._hiddenTagsTouched ||
+      (Array.isArray(baseDraft.hiddenTags) &&
+        baseDraft.hiddenTags.length > 0 &&
+        JSON.stringify(baseDraft.hiddenTags) !== JSON.stringify(baseDraft._autoHiddenTags || [])));
+  const nextHidden = preserveManualHidden
+    ? Array.isArray(baseDraft.hiddenTags)
+      ? baseDraft.hiddenTags
+      : []
+    : fetchedHidden.length
+    ? fetchedHidden
+    : Array.isArray(baseDraft.hiddenTags)
+    ? baseDraft.hiddenTags
+    : [];
+
+  const sadWarning = Boolean(enrichRes?.sadWarning || t.sadWarning);
+  const sadReason = sadWarning
+    ? String(enrichRes?.sadReason || t.sadReason || 'Sad / Breakup lyrics detected').trim()
+    : '';
+
+  const fetchedYtId = getYouTubeId(nextYoutubeUrl || nextUrl || '');
+  const nextThumb =
+    baseDraft.thumbnail || (fetchedYtId ? `https://i.ytimg.com/vi/${fetchedYtId}/mqdefault.jpg` : '');
+
+  return {
+    ...baseDraft,
+    title: keepIfTouched('title', baseDraft.title || '', t.title || baseDraft.title || fallbackTitle || ''),
+    artist: keepIfTouched('artist', baseDraft.artist || '', t.artist || baseDraft.artist || ''),
+    duration: keepIfTouched('duration', baseDraft.duration || '', t.duration || baseDraft.duration || ''),
+    lengthBucket: t.lengthBucket || baseDraft.lengthBucket || '',
+    source: nextSource,
+    url: nextUrl,
+    youtubeUrl: nextYoutubeUrl,
+    spotifyUrl: nextSpotifyUrl,
+    soundcloudUrl: nextSoundcloudUrl,
+    thumbnail: nextThumb,
+    previewUrl: enrichRes?.previewUrl || t.previewUrl || baseDraft.previewUrl || '',
+    era: nextEra,
+    _autoEra: fetchedEra || baseDraft._autoEra || '',
+    _eraTouched: preserveManualEra,
+    vocalType: nextVocalType,
+    language: nextLanguage,
+    pace: keepIfTouched('pace', baseDraft.pace || '', t.pace || baseDraft.pace || ''),
+    genres: nextGenres,
+    genre: nextGenres.join(', '),
+    feels: nextFeels,
+    feel: nextFeels[0] || '',
+    events: nextEvents,
+    event: nextEvents[0] || '',
+    catalogStyle: keepIfTouched('catalogStyle', baseDraft.catalogStyle || '', t.catalogStyle || baseDraft.catalogStyle || ''),
+    customFilters: nextCustomFilters,
+    hiddenTags: nextHidden,
+    _autoHiddenTags: fetchedHidden.length ? fetchedHidden : baseDraft._autoHiddenTags || [],
+    _hiddenTagsTouched: preserveManualHidden,
+    _touchedFields: forceOverwrite ? [] : Array.from(touched),
+    sadWarning,
+    sadReason,
+    selected: sadWarning ? false : baseDraft.selected !== false,
+    refetchError: '',
+    publishError: '',
+    invalidKeys: []
+  };
+}
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runConcurrentEnrichmentBatch(
+  targetList,
+  { mode = 'batch', tax = null, forceOverwrite = false } = {}
+) {
+  const candidates = [];
+  targetList.forEach((item, idx) => {
+    if (item && (item.url || item.youtubeUrl || item.spotifyUrl || item.title)) {
+      candidates.push(idx);
+    }
+  });
+  if (!candidates.length) return { fetched: 0, total: 0, failed: 0 };
+
+  isBatchEnrichRunning = true;
+  batchEnrichProgress = { mode, done: 0, total: candidates.length };
+  store.notify();
+
+  let cursor = 0;
+  let fetched = 0;
+  let failed = 0;
+  const CONCURRENCY = 2;
+  const PACING_MS = 400;
+
+  const worker = async () => {
+    while (cursor < candidates.length) {
+      if (importMode !== mode) break;
+      const myIdx = candidates[cursor++];
+      const item = targetList[myIdx];
+      if (!item) {
+        batchEnrichProgress = { mode, done: Math.min(candidates.length, (batchEnrichProgress?.done || 0) + 1), total: candidates.length };
+        store.notify();
+        continue;
+      }
+
+      try {
+        const res = await requestTrackEnrichment(item, tax);
+        if (res?.ok && res.track) {
+          targetList[myIdx] = applyEnrichmentToDraft(targetList[myIdx], res, {
+            forceOverwrite,
+            fallbackUrl: item.url || '',
+            fallbackTitle: item.title || '',
+            tax
+          });
+          fetched += 1;
+        } else {
+          failed += 1;
+          targetList[myIdx] = {
+            ...targetList[myIdx],
+            refetchError: res?.error || 'Could not enrich this track.'
+          };
+        }
+      } catch (err) {
+        failed += 1;
+        targetList[myIdx] = {
+          ...targetList[myIdx],
+          refetchError: err?.message || 'Could not enrich this track.'
+        };
+      }
+
+      batchEnrichProgress = {
+        mode,
+        done: Math.min(candidates.length, (batchEnrichProgress?.done || 0) + 1),
+        total: candidates.length
+      };
+      if (mode !== 'csv') writeStoredAdminDrafts();
+      store.notify();
+
+      if (cursor < candidates.length) {
+        await waitMs(PACING_MS);
+      }
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, () => worker()));
+    return { fetched, total: candidates.length, failed };
+  } finally {
+    isBatchEnrichRunning = false;
+    batchEnrichProgress = null;
+  }
+}
 
 function createEmptyBulkFillDraft() {
   return {
@@ -1054,11 +1362,20 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
             <button type="button" class="segmented-tab ${isSfxBatch ? 'is-active' : ''}" data-batch-type="sfx">SFX</button>
           </div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          ${
+            isBatchEnrichRunning && batchEnrichProgress?.mode === mode
+              ? `<span class="batch-progress-pill" aria-live="polite">Fetching ${batchEnrichProgress.done} / ${batchEnrichProgress.total}...</span>`
+              : ''
+          }
           <button type="button" class="btn-pill-outline btn-sm ${bulkFillOpen ? 'is-active' : ''}" id="toggle-bulk-fill-btn">Bulk Fill</button>
-          <button type="button" class="btn-pill-outline btn-sm" id="fetch-all-batch-btn">Fetch All Metadata</button>
-          <button type="button" class="btn-pill-outline btn-sm" id="clear-batch-btn">Clear</button>
-          <button type="button" class="btn-pill-dark btn-sm" id="publish-batch-btn">Publish Selected (${selectedCount})</button>
+          <button type="button" class="btn-pill-outline btn-sm" id="fetch-all-batch-btn" ${isBatchEnrichRunning ? 'disabled' : ''}>${
+            isBatchEnrichRunning && batchEnrichProgress?.mode === mode
+              ? `Fetching ${batchEnrichProgress.done} / ${batchEnrichProgress.total}...`
+              : 'Fetch All Metadata'
+          }</button>
+          <button type="button" class="btn-pill-outline btn-sm" id="clear-batch-btn" ${isBatchEnrichRunning ? 'disabled' : ''}>Clear</button>
+          <button type="button" class="btn-pill-dark btn-sm" id="publish-batch-btn" ${isBatchEnrichRunning ? 'disabled' : ''}>Publish Selected (${selectedCount})</button>
         </div>
       </div>
       ${renderBulkFillPanelHtml(isSfxBatch, tax)}
@@ -1094,7 +1411,7 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
             topFields.push(`
               <div class="field-group">
                 <label class="field-label">Length</label>
-                <input class="field-input b-duration" data-idx="${idx}" value="${escapeHtml(item.duration || '')}" placeholder="${isSfxBatch ? 'e.g. 0:12' : 'e.g. 3:44'}" />
+                <input class="field-input b-duration" data-idx="${idx}" data-field-key="duration" value="${escapeHtml(item.duration || '')}" placeholder="${isSfxBatch ? 'e.g. 0:12' : 'e.g. 3:44'}" />
               </div>
             `);
 
@@ -1197,14 +1514,14 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
               dynamicFields.push(`
                 <div class="field-group">
                   <label class="field-label">Tags (Optional)</label>
-                  <input class="field-input b-hidden-tags" data-idx="${idx}" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. swoosh, transition, film burn" />
+                  <input class="field-input b-hidden-tags" data-idx="${idx}" data-field-key="hiddenTags" value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. swoosh, transition, film burn" />
                 </div>
               `);
             } else {
               dynamicFields.push(`
                 <div class="field-group">
                   <label class="field-label">Cue Note (Optional)</label>
-                  <input class="field-input b-notes" data-idx="${idx}" value="${escapeHtml(item.notes || '')}" placeholder="Timestamp / note" />
+                  <input class="field-input b-notes" data-idx="${idx}" data-field-key="notes" value="${escapeHtml(item.notes || '')}" placeholder="Timestamp / note" />
                 </div>
               `);
             }
@@ -1214,13 +1531,15 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
             const isPreviewActive = store.state.nowPlayingTrackId === previewId;
             const isPreviewPlaying = isPreviewActive && !store.state.nowPlayingPaused;
             const isPublishingThis = publishingBatchUid === uidKey;
-            const isRefetchingThis = !isCsv && refetchingBatchUids.has(uidKey);
+            const isRefetchingThis = refetchingBatchUids.has(uidKey);
             const firstGenreTag = itemGenres[0] || '';
             const ytId = getYouTubeId(item.youtubeUrl || item.url || '');
             const thumbSrc = !isCsv
               ? item.thumbnail || (ytId ? `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg` : '')
               : '';
             const cardError = item.refetchError || item.publishError || '';
+            const hasSadWarning = Boolean(item.sadWarning);
+            const sadText = item.sadReason || 'Sad / Breakup lyrics detected';
 
             return `
               <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(uidKey)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
@@ -1238,9 +1557,18 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
                     ${item.source ? `<span class="mini-tag">${escapeHtml(item.source)}</span>` : ''}
                     ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : firstGenreTag ? `<span class="mini-tag">${escapeHtml(firstGenreTag)}</span>` : ''}
+                    ${hasSadWarning ? `<span class="mini-tag sad-warning-chip">⚠ Sad Lyrics</span>` : ''}
                     <span class="mini-tag album-preview-status" style="display:${isPreviewActive ? 'inline-flex' : 'none'};">${isPreviewPlaying ? 'Playing' : 'Paused'}</span>
                   </div>
                 </div>
+                ${
+                  hasSadWarning
+                    ? `<div class="sad-warning-banner" role="status">
+                        <strong>⚠ Sad / Breakup Lyric Warning:</strong> ${escapeHtml(sadText)}
+                        <span class="sad-warning-sub">Unchecked from Publish Selected — re-check manually to include.</span>
+                      </div>`
+                    : ''
+                }
                 ${
                   cardError
                     ? `<div class="album-card-error" role="alert">${escapeHtml(cardError)}</div>`
@@ -1262,37 +1590,28 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                   ${topFields.join('')}
                 </div>
 
-                ${
-                  !isCsv
-                    ? `
                 <div class="field-group" style="margin-top:8px;">
                   <label class="field-label">Primary URL</label>
                   <div class="album-url-refetch-row">
                     <input class="field-input b-url ${invalidSet.has('url') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="url" type="url" value="${escapeHtml(item.url || '')}" placeholder="https://..." />
-                    <button type="button" class="btn-pill-outline btn-sm album-refetch-btn" data-action="refetch-batch-track" data-idx="${idx}" ${isRefetchingThis ? 'disabled' : ''}>
+                    <button type="button" class="btn-pill-outline btn-sm album-refetch-btn" data-action="refetch-batch-track" data-idx="${idx}" ${isRefetchingThis || isBatchEnrichRunning ? 'disabled' : ''}>
                       ${isRefetchingThis ? 'Fetching...' : 'Re-fetch'}
                     </button>
                   </div>
-                </div>`
-                    : `
-                <div class="field-group" style="margin-top:8px;">
-                  <label class="field-label">Primary URL</label>
-                  <input class="field-input b-url ${invalidSet.has('url') ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="url" type="url" value="${escapeHtml(item.url || '')}" placeholder="https://..." />
-                </div>`
-                }
+                </div>
 
                 <div class="grid-3">
                   <div class="field-group">
                     <label class="field-label">Spotify Link</label>
-                    <input class="field-input b-spotify" data-idx="${idx}" type="url" value="${escapeHtml(item.spotifyUrl || '')}" placeholder="Optional" />
+                    <input class="field-input b-spotify" data-idx="${idx}" data-field-key="spotifyUrl" type="url" value="${escapeHtml(item.spotifyUrl || '')}" placeholder="Optional" />
                   </div>
                   <div class="field-group">
                     <label class="field-label">SoundCloud Link</label>
-                    <input class="field-input b-soundcloud" data-idx="${idx}" type="url" value="${escapeHtml(item.soundcloudUrl || '')}" placeholder="Optional" />
+                    <input class="field-input b-soundcloud" data-idx="${idx}" data-field-key="soundcloudUrl" type="url" value="${escapeHtml(item.soundcloudUrl || '')}" placeholder="Optional" />
                   </div>
                   <div class="field-group">
                     <label class="field-label">YouTube Link</label>
-                    <input class="field-input b-youtube" data-idx="${idx}" type="url" value="${escapeHtml(item.youtubeUrl || '')}" placeholder="Optional" />
+                    <input class="field-input b-youtube" data-idx="${idx}" data-field-key="youtubeUrl" type="url" value="${escapeHtml(item.youtubeUrl || '')}" placeholder="Optional" />
                   </div>
                 </div>
 
@@ -1320,7 +1639,7 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                   </div>
                   <div class="field-group">
                     <label class="field-label">Hidden Keywords (Optional)</label>
-                    <input class="field-input b-hidden-tags" data-idx="${idx}" ${item._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
+                    <input class="field-input b-hidden-tags" data-idx="${idx}" data-field-key="hiddenTags" ${item._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(item.hiddenTags) ? item.hiddenTags.join(', ') : item.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
                   </div>
                 </div>`
                 }
@@ -1622,7 +1941,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
   topFields.push(`
     <div class="field-group">
       <label class="field-label">Length</label>
-      <input class="field-input" id="cur-duration" value="${escapeHtml(draft.duration || '')}" placeholder="${isSfxSingle ? 'e.g. 0:12' : 'e.g. 3:44'}" />
+      <input class="field-input" id="cur-duration" data-field-key="duration" value="${escapeHtml(draft.duration || '')}" placeholder="${isSfxSingle ? 'e.g. 0:12' : 'e.g. 3:44'}" />
     </div>
   `);
 
@@ -1766,6 +2085,13 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
           </div>
 
           <form id="curate-track-form" novalidate>
+            ${
+              !isSfxSingle && draft.sadWarning
+                ? `<div class="sad-warning-banner" id="curate-sad-warning" role="status" style="margin-bottom:12px;">
+                    <strong>⚠ Sad / Breakup Lyric Warning:</strong> ${escapeHtml(draft.sadReason || 'Sad / Breakup lyrics detected')}
+                  </div>`
+                : ''
+            }
             <div class="grid-2" style="gap:10px;">
               <div class="field-group">
                 <label class="field-label">${isSfxSingle ? 'SFX Title' : 'Track Name'}</label>
@@ -1789,15 +2115,15 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             <div class="grid-3" style="gap:10px;">
               <div class="field-group">
                 <label class="field-label">Spotify Link</label>
-                <input class="field-input" id="cur-spotify" type="url" value="${escapeHtml(draft.spotifyUrl || '')}" placeholder="Optional" />
+                <input class="field-input" id="cur-spotify" data-field-key="spotifyUrl" type="url" value="${escapeHtml(draft.spotifyUrl || '')}" placeholder="Optional" />
               </div>
               <div class="field-group">
                 <label class="field-label">SoundCloud Link</label>
-                <input class="field-input" id="cur-soundcloud" type="url" value="${escapeHtml(draft.soundcloudUrl || '')}" placeholder="Optional" />
+                <input class="field-input" id="cur-soundcloud" data-field-key="soundcloudUrl" type="url" value="${escapeHtml(draft.soundcloudUrl || '')}" placeholder="Optional" />
               </div>
               <div class="field-group">
                 <label class="field-label">YouTube Link</label>
-                <input class="field-input" id="cur-youtube" type="url" value="${escapeHtml(draft.youtubeUrl || '')}" placeholder="Optional" />
+                <input class="field-input" id="cur-youtube" data-field-key="youtubeUrl" type="url" value="${escapeHtml(draft.youtubeUrl || '')}" placeholder="Optional" />
               </div>
             </div>
 
@@ -1826,7 +2152,7 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
               </div>
               <div class="field-group">
                 <label class="field-label">Hidden Keywords (Optional)</label>
-                <input class="field-input" id="cur-hidden-tags" ${draft._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
+                <input class="field-input" id="cur-hidden-tags" data-field-key="hiddenTags" ${draft._hiddenTagsTouched ? 'data-touched="1"' : ''} value="${escapeHtml(Array.isArray(draft.hiddenTags) ? draft.hiddenTags.join(', ') : draft.hiddenTags || '')}" placeholder="e.g. teaser, reel, highlight, haldi, acoustic cover" />
               </div>
             </div>
             `
@@ -1882,7 +2208,11 @@ function renderTracksTab(editTrack, tracks, tax) {
             <label class="field-label">Album Link or Multiple Track Links (one per line)</label>
             <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
               <textarea class="field-textarea" id="batch-input" rows="3" placeholder="Paste an album link or paste multiple Spotify/SoundCloud/YouTube song URLs (one per line)...">${escapeHtml(batchInputText)}</textarea>
-              <button type="button" class="btn-pill-dark btn-sm" id="fetch-batch-btn">Fetch All Tracks</button>
+              <button type="button" class="btn-pill-dark btn-sm" id="fetch-batch-btn" ${isBatchEnrichRunning ? 'disabled' : ''}>${
+                isBatchEnrichRunning && batchEnrichProgress?.mode === 'batch'
+                  ? `Fetching ${batchEnrichProgress.done} / ${batchEnrichProgress.total}...`
+                  : 'Fetch All Tracks'
+              }</button>
             </div>
           </div>
           ${renderAlbumLinksBatchTable(tax)}
@@ -2360,7 +2690,12 @@ function syncBatchRowsFromDom() {
       catalogStyle: elOrPrev('.b-style', prev.catalogStyle || ''),
       customFilters,
       hiddenTags: hiddenTagsVal,
-      _hiddenTagsTouched: prev._hiddenTagsTouched || hiddenEl?.dataset.touched === '1'
+      _hiddenTagsTouched: prev._hiddenTagsTouched || hiddenEl?.dataset.touched === '1',
+      _touchedFields: Array.isArray(prev._touchedFields) ? [...prev._touchedFields] : [],
+      sadWarning: Boolean(prev.sadWarning),
+      sadReason: prev.sadReason || '',
+      lengthBucket: prev.lengthBucket || '',
+      previewUrl: prev.previewUrl || ''
     };
   });
 }
@@ -2424,68 +2759,97 @@ function snapshotSingleForm() {
       .map((s) => s.trim())
       .filter(Boolean),
     _hiddenTagsTouched: Boolean(document.getElementById('cur-hidden-tags')?.dataset.touched === '1' || fallback._hiddenTagsTouched),
-    _autoHiddenTags: Array.isArray(fallback._autoHiddenTags) ? fallback._autoHiddenTags : []
+    _autoHiddenTags: Array.isArray(fallback._autoHiddenTags) ? fallback._autoHiddenTags : [],
+    _touchedFields: Array.isArray(fallback._touchedFields) ? [...fallback._touchedFields] : [],
+    sadWarning: Boolean(fallback.sadWarning),
+    sadReason: fallback.sadReason || '',
+    lengthBucket: fallback.lengthBucket || '',
+    previewUrl: fallback.previewUrl || ''
   };
 }
 
 async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = false } = {}) {
   const cleanUrl = String(url || '').trim();
-  if (!cleanUrl) {
+  const base = snapshotSingleForm();
+  if (!cleanUrl && !base.title?.trim()) {
     if (!quiet) store.toast('Paste a SoundCloud, YouTube, or Spotify link first.');
     return;
   }
-  const base = snapshotSingleForm();
-  if (!quiet) store.toast('Fetching track details...');
-  const meta = await fetchTrackMetadata(cleanUrl);
-  if (meta.error) {
-    if (!quiet) store.toast(meta.error);
+
+  const tax = store.state.taxonomies || {};
+  if (base.contentType === 'sfx') {
+    if (!quiet) store.toast('Fetching SFX details...');
+    const meta = await fetchTrackMetadata(cleanUrl);
+    if (meta.error) {
+      if (!quiet) store.toast(meta.error);
+      return;
+    }
+    singleInvalidKeys = new Set();
+    singlePublishError = '';
+    singleDraft = {
+      ...base,
+      fetchInputUrl: cleanUrl,
+      source: base.source || meta.source || '',
+      url: meta.url || cleanUrl,
+      title: meta.title || base.title || fallbackTitle || '',
+      artist: meta.artist ?? base.artist,
+      duration: meta.duration ?? base.duration,
+      spotifyUrl: meta.source === 'Spotify' ? meta.url || cleanUrl : base.spotifyUrl,
+      soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || cleanUrl : base.soundcloudUrl,
+      youtubeUrl: meta.source === 'YouTube' ? meta.url || cleanUrl : base.youtubeUrl
+    };
+    if (!quiet) {
+      store.toast(meta.title ? `Fetched "${meta.title}".` : `Detected ${meta.source} link.`);
+    }
+    if (!editingTrackId && store.state.currentRoute === 'admin') writeStoredAdminDrafts();
+    store.notify();
     return;
   }
 
-  const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
-  const existingMatchesPrevAuto =
-    Array.isArray(base.hiddenTags) &&
-    base.hiddenTags.length > 0 &&
-    Array.isArray(base._autoHiddenTags) &&
-    base._autoHiddenTags.length > 0 &&
-    JSON.stringify(base.hiddenTags) === JSON.stringify(base._autoHiddenTags);
-  const preserveManualHidden =
-    base._hiddenTagsTouched ||
-    (Array.isArray(base.hiddenTags) && base.hiddenTags.length > 0 && !existingMatchesPrevAuto);
+  if (!quiet) store.toast('Enriching track metadata...');
+  const seedPayload = {
+    url: cleanUrl,
+    youtubeUrl: base.youtubeUrl || '',
+    spotifyUrl: base.spotifyUrl || '',
+    soundcloudUrl: base.soundcloudUrl || '',
+    title: base.title || fallbackTitle || '',
+    artist: base.artist || '',
+    duration: base.duration || ''
+  };
 
-  const fetchedEra = normalizeEraValue(meta.era || '');
-  const existingEraMatchesPrevAuto = Boolean(base.era && base._autoEra && base.era === base._autoEra);
-  const preserveManualEra =
-    base._eraTouched ||
-    Boolean(base.era && !existingEraMatchesPrevAuto);
+  // For SoundCloud URLs without a title yet, grab oEmbed title/artist first so iTunes/Gemini has clean inputs
+  if (cleanUrl && /soundcloud\.com/i.test(cleanUrl) && !seedPayload.title) {
+    try {
+      const scMeta = await fetchTrackMetadata(cleanUrl);
+      if (scMeta?.title) seedPayload.title = scMeta.title;
+      if (scMeta?.artist && !seedPayload.artist) seedPayload.artist = scMeta.artist;
+      if (scMeta?.duration && !seedPayload.duration) seedPayload.duration = scMeta.duration;
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  const enrichRes = await requestTrackEnrichment(seedPayload, tax);
+  if (!enrichRes?.ok || !enrichRes.track) {
+    if (!quiet) store.toast(enrichRes?.error || 'Could not enrich track details.');
+    return;
+  }
 
   singleInvalidKeys = new Set();
   singlePublishError = '';
-
-  singleDraft = {
-    ...base,
-    fetchInputUrl: cleanUrl,
-    source: base.source || meta.source || '',
-    url: meta.url || cleanUrl,
-    title: meta.title || base.title || fallbackTitle || '',
-    artist: meta.artist ?? base.artist,
-    duration: meta.duration ?? base.duration,
-    era: preserveManualEra ? base.era : fetchedEra || '',
-    _autoEra: fetchedEra || base._autoEra || '',
-    _eraTouched: preserveManualEra,
-    hiddenTags: preserveManualHidden ? base.hiddenTags : fetchedHidden,
-    _autoHiddenTags: fetchedHidden.length ? fetchedHidden : base._autoHiddenTags || [],
-    _hiddenTagsTouched: preserveManualHidden,
-    spotifyUrl: meta.source === 'Spotify' ? meta.url || cleanUrl : base.spotifyUrl,
-    soundcloudUrl: meta.source === 'SoundCloud' ? meta.url || cleanUrl : base.soundcloudUrl,
-    youtubeUrl: meta.source === 'YouTube' ? meta.url || cleanUrl : base.youtubeUrl
-  };
+  singleDraft = applyEnrichmentToDraft(
+    { ...base, fetchInputUrl: cleanUrl || base.fetchInputUrl || '' },
+    enrichRes,
+    { forceOverwrite: false, fallbackUrl: cleanUrl, fallbackTitle, tax }
+  );
 
   if (!quiet) {
+    const t = singleDraft;
+    const warnNote = t.sadWarning ? ' (Sad lyrics warning flagged)' : '';
     store.toast(
-      meta.title
-        ? `Fetched "${meta.title}"${meta.duration ? ` (${meta.duration})` : ''}.`
-        : `Detected ${meta.source} link — fill any remaining fields.`
+      t.title
+        ? `Fetched "${t.title}"${t.duration ? ` (${t.duration})` : ''}${warnNote}.`
+        : `Enriched track details${warnNote}.`
     );
   }
   if (!editingTrackId && store.state.currentRoute === 'admin') {
@@ -2522,12 +2886,21 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
     });
   });
 
+  const recordSingleTouched = (el) => {
+    const key = el?.dataset?.fieldKey || el?.dataset?.customFilterKey;
+    if (!key) return;
+    if (!singleDraft) singleDraft = snapshotSingleForm();
+    addTouchedField(singleDraft, key);
+  };
+
   document.getElementById('curate-track-form')?.addEventListener('input', (e) => {
     clearSingleInvalidField(e.target);
+    recordSingleTouched(e.target);
     if (persistDraft && !editingTrackId) scheduleDraftAutosave();
   });
   document.getElementById('curate-track-form')?.addEventListener('change', (e) => {
     clearSingleInvalidField(e.target);
+    recordSingleTouched(e.target);
     if (e.target?.id === 'cur-vocal') {
       const vocalsEl = document.querySelector('#curate-track-form select[data-custom-filter-key="custom_vocal_gender"]');
       syncVocalsControlState(e.target.value, vocalsEl);
@@ -2565,6 +2938,7 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
 
   bindMultiChecklistEvents(document.getElementById('curate-track-form'), (dd) => {
     clearSingleInvalidField(dd);
+    recordSingleTouched(dd);
     if (persistDraft && !editingTrackId) {
       scheduleDraftAutosave();
     }
@@ -3066,6 +3440,11 @@ export function bindAdminEvents() {
       }
       if (targetList[idx]) {
         const fieldKey = e.target?.dataset?.fieldKey || e.target?.dataset?.customFilterKey || '';
+        const ddKey = e.target?.closest?.('.multi-checklist-dropdown')?.dataset?.fieldKey || e.target?.closest?.('.multi-checklist-dropdown')?.dataset?.customFilterKey || '';
+        const touchedKey = fieldKey || ddKey;
+        if (touchedKey) {
+          addTouchedField(targetList[idx], touchedKey);
+        }
         if (fieldKey) {
           e.target.classList.remove('field-invalid');
           if (Array.isArray(targetList[idx].invalidKeys)) {
@@ -3098,7 +3477,7 @@ export function bindAdminEvents() {
     row.addEventListener('input', onRowEdit);
     row.addEventListener('change', onRowEdit);
     row.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && importMode !== 'csv' && (e.target?.classList?.contains('b-url') || e.target?.classList?.contains('b-youtube'))) {
+      if (e.key === 'Enter' && (e.target?.classList?.contains('b-url') || e.target?.classList?.contains('b-youtube'))) {
         e.preventDefault();
         refetchSingleBatchTrack(idx, e.target.value);
       }
@@ -3106,9 +3485,11 @@ export function bindAdminEvents() {
   });
 
   async function refetchSingleBatchTrack(idx, explicitRawUrl = null) {
-    if (importMode === 'csv') return;
+    const isCsv = importMode === 'csv';
+    const targetList = isCsv ? csvItems : batchItems;
+    const isSfxCard = (isCsv ? csvContentType : batchContentType) === 'sfx';
     syncBatchRowsFromDom();
-    const item = batchItems[idx];
+    const item = targetList[idx];
     if (!item) return;
     const uid = item._draftUid || `csv_${idx}`;
     if (refetchingBatchUids.has(uid)) return;
@@ -3130,19 +3511,19 @@ export function bindAdminEvents() {
         isValidHttpUrl = false;
       }
     }
-    if (!isValidHttpUrl) {
-      batchItems[idx] = {
+    if (!isValidHttpUrl && !item.title) {
+      targetList[idx] = {
         ...item,
-        refetchError: 'Enter a valid YouTube, Spotify, or SoundCloud link before re-fetching.',
+        refetchError: 'Enter a valid YouTube, Spotify, or SoundCloud link (or track title) before re-fetching.',
         invalidKeys: Array.from(new Set([...(item.invalidKeys || []), 'url']))
       };
-      writeStoredAdminDrafts();
+      if (!isCsv) writeStoredAdminDrafts();
       store.notify();
       return;
     }
 
     refetchingBatchUids.add(uid);
-    batchItems[idx] = {
+    targetList[idx] = {
       ...item,
       refetchError: '',
       publishError: '',
@@ -3150,95 +3531,82 @@ export function bindAdminEvents() {
     };
     store.notify();
 
-    let meta = null;
+    let updatedCard = null;
     try {
-      meta = await fetchTrackMetadata(cleanTargetUrl, {});
+      if (isSfxCard) {
+        const meta = await fetchTrackMetadata(cleanTargetUrl, {});
+        if (!meta || meta.error || (!meta.title && !meta.artist)) {
+          targetList[idx] = {
+            ...targetList[idx],
+            url: cleanTargetUrl || targetList[idx].url,
+            refetchError: meta?.error || 'Could not fetch SFX details from that URL.'
+          };
+          if (!isCsv) writeStoredAdminDrafts();
+          store.notify();
+          return;
+        }
+        updatedCard = {
+          ...targetList[idx],
+          title: meta.title || targetList[idx].title,
+          artist: meta.artist ?? targetList[idx].artist,
+          duration: meta.duration || targetList[idx].duration || '',
+          source: meta.source || targetList[idx].source || '',
+          url: normalizeMediaUrl(meta.url || cleanTargetUrl) || cleanTargetUrl,
+          refetchError: '',
+          publishError: '',
+          invalidKeys: []
+        };
+      } else {
+        const tax = store.state.taxonomies || {};
+        const seedInput = {
+          ...item,
+          url: cleanTargetUrl || item.url || '',
+          youtubeUrl: getYouTubeId(cleanTargetUrl) ? cleanTargetUrl : item.youtubeUrl || '',
+          spotifyUrl: /spotify\.com/i.test(cleanTargetUrl) ? cleanTargetUrl : item.spotifyUrl || ''
+        };
+        if (cleanTargetUrl && /soundcloud\.com/i.test(cleanTargetUrl) && !seedInput.title) {
+          try {
+            const scMeta = await fetchTrackMetadata(cleanTargetUrl, {});
+            if (scMeta?.title) seedInput.title = scMeta.title;
+            if (scMeta?.artist && !seedInput.artist) seedInput.artist = scMeta.artist;
+          } catch {
+            // Non-fatal
+          }
+        }
+        const enrichRes = await requestTrackEnrichment(seedInput, tax);
+        if (!enrichRes?.ok || !enrichRes.track) {
+          targetList[idx] = {
+            ...targetList[idx],
+            url: cleanTargetUrl || targetList[idx].url,
+            refetchError: enrichRes?.error || 'Could not enrich track details.'
+          };
+          if (!isCsv) writeStoredAdminDrafts();
+          store.notify();
+          return;
+        }
+        updatedCard = applyEnrichmentToDraft(
+          { ...targetList[idx], url: cleanTargetUrl || targetList[idx].url },
+          enrichRes,
+          { forceOverwrite: true, fallbackUrl: cleanTargetUrl, fallbackTitle: item.title || '', tax }
+        );
+      }
     } finally {
       refetchingBatchUids.delete(uid);
     }
 
-    const curIdx = batchItems.findIndex((it) => (it._draftUid || '') === uid || it === item);
+    const curIdx = targetList.findIndex((it) => (it._draftUid || '') === uid || it === item);
     if (curIdx < 0) {
       store.notify();
       return;
     }
-    const current = batchItems[curIdx];
+    targetList[curIdx] = updatedCard;
 
-    if (!meta || meta.error || (!meta.title && !meta.artist)) {
-      batchItems[curIdx] = {
-        ...current,
-        url: cleanTargetUrl,
-        ...(getYouTubeId(cleanTargetUrl) ? { youtubeUrl: cleanTargetUrl } : {}),
-        refetchError: meta?.error || 'Could not fetch track details from that URL. Check the link and try again.',
-        invalidKeys: Array.from(new Set([...(current.invalidKeys || []), 'url']))
-      };
-      writeStoredAdminDrafts();
-      store.notify();
-      return;
-    }
-
-    const finalUrl = normalizeMediaUrl(meta.url || cleanTargetUrl) || cleanTargetUrl;
-    const fetchedYtId = getYouTubeId(finalUrl);
-    const nextThumb =
-      meta.thumbnail ||
-      (fetchedYtId ? `https://i.ytimg.com/vi/${fetchedYtId}/mqdefault.jpg` : current.thumbnail || '');
-
-    const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
-    const prevAutoHiddenMatch =
-      Array.isArray(current.hiddenTags) &&
-      current.hiddenTags.length > 0 &&
-      Array.isArray(current._autoHiddenTags) &&
-      current._autoHiddenTags.length > 0 &&
-      JSON.stringify(current.hiddenTags) === JSON.stringify(current._autoHiddenTags);
-    const preserveManualHidden =
-      current._hiddenTagsTouched ||
-      (Array.isArray(current.hiddenTags) && current.hiddenTags.length > 0 && !prevAutoHiddenMatch);
-
-    const fetchedEra = normalizeEraValue(meta.era || '');
-    const prevAutoEraMatch = Boolean(current.era && current._autoEra && current.era === current._autoEra);
-    const preserveManualEra = current._eraTouched || Boolean(current.era && !prevAutoEraMatch);
-
-    let nextYoutubeUrl = current.youtubeUrl || '';
-    let nextSpotifyUrl = current.spotifyUrl || '';
-    let nextSoundcloudUrl = current.soundcloudUrl || '';
-    if (meta.source === 'YouTube' || fetchedYtId) {
-      nextYoutubeUrl = finalUrl;
-    } else if (meta.source === 'Spotify') {
-      nextSpotifyUrl = finalUrl;
-    } else if (meta.source === 'SoundCloud') {
-      nextSoundcloudUrl = finalUrl;
-    }
-
-    const updatedCard = {
-      ...current,
-      title: meta.title || current.title,
-      artist: meta.artist !== null && meta.artist !== undefined && meta.artist !== '' ? meta.artist : current.artist,
-      duration: meta.duration || current.duration || '',
-      lengthBucket: meta.lengthBucket || current.lengthBucket,
-      thumbnail: nextThumb,
-      source: meta.source || current.source || '',
-      url: finalUrl,
-      youtubeUrl: nextYoutubeUrl,
-      spotifyUrl: nextSpotifyUrl,
-      soundcloudUrl: nextSoundcloudUrl,
-      era: preserveManualEra ? current.era : fetchedEra || '',
-      _autoEra: fetchedEra || current._autoEra || '',
-      _eraTouched: preserveManualEra,
-      hiddenTags: preserveManualHidden ? current.hiddenTags : fetchedHidden,
-      _autoHiddenTags: fetchedHidden.length ? fetchedHidden : current._autoHiddenTags || [],
-      _hiddenTagsTouched: preserveManualHidden,
-      refetchError: '',
-      publishError: '',
-      invalidKeys: []
-    };
-    batchItems[curIdx] = updatedCard;
-
-    // Keep top batch textarea synced cleanly on matching line without re-fetching all cards
-    if (batchInputText) {
+    if (!isCsv && batchInputText) {
+      const finalUrl = updatedCard.url || cleanTargetUrl;
       const replaceCandidates = new Set(
         [prevPrimaryUrl, prevYtUrl].map((u) => normalizeMediaUrl(u)).filter(Boolean)
       );
-      if (replaceCandidates.size > 0) {
+      if (replaceCandidates.size > 0 && finalUrl) {
         let replacedOne = false;
         const nextLines = batchInputText.split('\n').map((line) => {
           const normLine = normalizeMediaUrl(line);
@@ -3258,12 +3626,16 @@ export function bindAdminEvents() {
 
     const previewId = `__preview_batch_${uid}`;
     if (store.state.nowPlayingTrackId === previewId) {
-      const nextPreview = buildDraftPreviewTrack(updatedCard, previewId, batchContentType === 'sfx');
+      const nextPreview = buildDraftPreviewTrack(updatedCard, previewId, isSfxCard);
       if (nextPreview) store.openPreviewTrack(nextPreview);
     }
 
-    writeStoredAdminDrafts();
-    store.toast('Updated track details from link.');
+    if (!isCsv) writeStoredAdminDrafts();
+    store.toast(
+      updatedCard.sadWarning
+        ? 'Updated track (Sad / Breakup lyric warning flagged).'
+        : 'Updated track details via AI enrichment.'
+    );
     store.notify();
   }
 
@@ -3480,7 +3852,7 @@ export function bindAdminEvents() {
 
   document.getElementById('fetch-batch-btn')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    if (btn?.disabled) return;
+    if (btn?.disabled || isBatchEnrichRunning) return;
     const raw = document.getElementById('batch-input')?.value.trim() || '';
     batchInputText = raw;
     if (!raw) {
@@ -3490,17 +3862,33 @@ export function bindAdminEvents() {
     const prevText = btn ? btn.textContent : '';
     if (btn) {
       btn.disabled = true;
-      btn.textContent = 'Fetching...';
+      btn.textContent = 'Extracting...';
     }
-    store.toast('Fetching tracks...');
+    store.toast('Extracting links & enriching metadata...');
     try {
       const res = await fetchBatchFromInput(raw);
       batchTitle = res.collectionTitle;
       batchItems = ensureBatchUids(res.items);
       if (batchItems.length === 0) {
         store.toast(res.error || 'Could not extract tracks from that URL automatically. Try pasting individual links (one per line) or uploading a CSV.');
+        writeStoredAdminDrafts();
+        store.notify();
+        return;
+      }
+      writeStoredAdminDrafts();
+      store.notify();
+
+      if (batchContentType !== 'sfx') {
+        const stats = await runConcurrentEnrichmentBatch(batchItems, {
+          mode: 'batch',
+          tax: store.state.taxonomies || {},
+          forceOverwrite: false
+        });
+        store.toast(
+          `Enriched ${stats.fetched} of ${stats.total} track(s)${stats.failed ? ` (${stats.failed} failed)` : ''}.`
+        );
       } else {
-        store.toast(`Loaded ${batchItems.length} track(s) for review.`);
+        store.toast(`Loaded ${batchItems.length} SFX track(s) for review.`);
       }
       writeStoredAdminDrafts();
       store.notify();
@@ -3536,84 +3924,68 @@ export function bindAdminEvents() {
 
   document.getElementById('fetch-all-batch-btn')?.addEventListener('click', async (e) => {
     const btn = e.currentTarget;
-    if (btn?.disabled) return;
+    if (btn?.disabled || isBatchEnrichRunning) return;
     syncBatchRowsFromDom();
     const activeMode = importMode;
     const targetList = activeMode === 'csv' ? csvItems : batchItems;
-    const fetchable = targetList.filter((item) => item.url);
+    const isSfxMode = (activeMode === 'csv' ? csvContentType : batchContentType) === 'sfx';
+    const fetchable = targetList.filter((item) => item.url || item.youtubeUrl || item.spotifyUrl || item.title);
     if (fetchable.length === 0) {
-      store.toast('Add at least one track URL in the table first.');
+      store.toast('Add at least one track URL or title in the list first.');
       return;
     }
-    const prevText = btn ? btn.textContent : '';
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Fetching...';
-    }
-    store.toast(`Fetching metadata for ${fetchable.length} track(s)...`);
-    let fetched = 0;
-    try {
-      const prefetchedYt = await fetchYouTubeBatchMetadata(fetchable.map((item) => item.url));
 
-      for (let i = 0; i < targetList.length; i++) {
-        if (importMode !== activeMode) break;
-        const item = targetList[i];
-        if (!item.url) continue;
-        let meta = {};
-        try {
-          meta = await fetchTrackMetadata(item.url, prefetchedYt);
-        } catch {
-          meta = {};
-        }
-        if (meta.title || meta.artist || meta.duration || meta.era || meta.hiddenTags?.length) fetched++;
-
-        const fetchedHidden = Array.isArray(meta.hiddenTags) ? meta.hiddenTags : [];
-        const existingMatchesPrevAuto =
-          Array.isArray(item.hiddenTags) &&
-          item.hiddenTags.length > 0 &&
-          Array.isArray(item._autoHiddenTags) &&
-          item._autoHiddenTags.length > 0 &&
-          JSON.stringify(item.hiddenTags) === JSON.stringify(item._autoHiddenTags);
-        const preserveManualHidden =
-          item._hiddenTagsTouched ||
-          (Array.isArray(item.hiddenTags) && item.hiddenTags.length > 0 && !existingMatchesPrevAuto);
-
-        const fetchedEra = normalizeEraValue(meta.era || '');
-        const existingEraMatchesPrevAuto = Boolean(item.era && item._autoEra && item.era === item._autoEra);
-        const preserveManualEra =
-          item._eraTouched || Boolean(item.era && !existingEraMatchesPrevAuto);
-
-        targetList[i] = {
-          ...item,
-          publishError: '',
-          invalidKeys: [],
-          title: meta.title || item.title,
-          artist: meta.artist || item.artist,
-          duration: meta.duration ?? item.duration ?? '',
-          source: item.source || meta.source || '',
-          url: meta.url || item.url,
-          era: preserveManualEra ? item.era : fetchedEra || '',
-          _autoEra: fetchedEra || item._autoEra || '',
-          _eraTouched: preserveManualEra,
-          hiddenTags: preserveManualHidden ? item.hiddenTags : fetchedHidden,
-          _autoHiddenTags: fetchedHidden.length ? fetchedHidden : item._autoHiddenTags || [],
-          _hiddenTagsTouched: preserveManualHidden,
-          spotifyUrl: item.spotifyUrl || (meta.source === 'Spotify' ? meta.url || item.url : ''),
-          soundcloudUrl: item.soundcloudUrl || (meta.source === 'SoundCloud' ? meta.url || item.url : ''),
-          youtubeUrl: item.youtubeUrl || (meta.source === 'YouTube' ? meta.url || item.url : '')
-        };
+    if (isSfxMode) {
+      const prevText = btn ? btn.textContent : '';
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Fetching...';
       }
+      try {
+        const prefetchedYt = await fetchYouTubeBatchMetadata(fetchable.map((item) => item.url).filter(Boolean));
+        let fetched = 0;
+        for (let i = 0; i < targetList.length; i++) {
+          if (importMode !== activeMode) break;
+          const item = targetList[i];
+          if (!item.url) continue;
+          const meta = await fetchTrackMetadata(item.url, prefetchedYt).catch(() => ({}));
+          if (meta.title || meta.artist || meta.duration) fetched++;
+          targetList[i] = {
+            ...item,
+            title: meta.title || item.title,
+            artist: meta.artist || item.artist,
+            duration: meta.duration ?? item.duration ?? '',
+            source: item.source || meta.source || '',
+            url: meta.url || item.url
+          };
+        }
+        if (activeMode !== 'csv') writeStoredAdminDrafts();
+        store.toast(`Fetched metadata for ${fetched} of ${fetchable.length} SFX item(s).`);
+        store.notify();
+      } finally {
+        if (btn && btn.isConnected) {
+          btn.disabled = false;
+          btn.textContent = prevText;
+        }
+      }
+      return;
+    }
 
+    store.toast(`Enriching metadata for ${fetchable.length} track(s)...`);
+    try {
+      const stats = await runConcurrentEnrichmentBatch(targetList, {
+        mode: activeMode,
+        tax: store.state.taxonomies || {},
+        forceOverwrite: false
+      });
       if (activeMode !== 'csv') writeStoredAdminDrafts();
-      store.toast(`Fetched metadata for ${fetched} of ${fetchable.length} track(s).`);
+      store.toast(
+        `Enriched ${stats.fetched} of ${stats.total} track(s)${stats.failed ? ` (${stats.failed} failed)` : ''}.`
+      );
       store.notify();
     } catch (err) {
       store.toast(err?.message || 'Could not fetch metadata for batch.');
-    } finally {
-      if (btn && btn.isConnected) {
-        btn.disabled = false;
-        btn.textContent = prevText;
-      }
+      store.notify();
     }
   });
 
