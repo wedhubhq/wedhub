@@ -182,23 +182,17 @@ a {
 
 .brand-sublabel {
   position: absolute;
-  top: calc(0.145 * var(--wm));
+  top: calc(0.03 * var(--wm));
   right: calc(1.02 * var(--wm));
   transform: translateX(50%);
   font-family: inherit;
-  font-size: calc(0.195 * var(--wm));
+  font-size: calc(0.35 * var(--wm));
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.045em;
   line-height: 1;
   color: currentColor;
   white-space: nowrap;
   pointer-events: none;
-}
-
-.brand-wordmark--nav .brand-sublabel {
-  top: calc(0.13 * var(--wm));
-  right: calc(1.02 * var(--wm));
-  font-size: calc(0.215 * var(--wm));
 }
 
 /* Landing Page */
