@@ -161,9 +161,11 @@ a {
 }
 
 .brand-wordmark {
+  --wm: 24px;
   position: relative;
   display: inline-block;
   font-family: inherit;
+  font-size: var(--wm);
   font-weight: 800;
   letter-spacing: -0.04em;
   line-height: 1;
@@ -171,20 +173,20 @@ a {
 }
 
 .brand-wordmark--nav {
-  font-size: 24px;
+  --wm: 24px;
 }
 
 .brand-wordmark--hero {
-  font-size: clamp(46px, 7vw, 72px);
+  --wm: clamp(46px, 7vw, 72px);
 }
 
 .brand-sublabel {
   position: absolute;
-  top: 0.11em;
-  right: 0.96em;
+  top: calc(0.145 * var(--wm));
+  right: calc(1.02 * var(--wm));
   transform: translateX(50%);
   font-family: inherit;
-  font-size: 0.21em;
+  font-size: calc(0.195 * var(--wm));
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1;
@@ -194,9 +196,9 @@ a {
 }
 
 .brand-wordmark--nav .brand-sublabel {
-  top: 0.08em;
-  right: 0.96em;
-  font-size: 0.25em;
+  top: calc(0.13 * var(--wm));
+  right: calc(1.02 * var(--wm));
+  font-size: calc(0.215 * var(--wm));
 }
 
 /* Landing Page */
