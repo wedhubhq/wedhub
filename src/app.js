@@ -507,7 +507,7 @@ function applySiteTheme() {
     store.state.currentRoute !== 'landing' &&
     store.state.currentRoute !== 'couple-view'
   );
-  const targetTitle = isLoggedInWorkspace ? 'WedHub' : SEO_LANDING_TITLE;
+  const targetTitle = isLoggedInWorkspace ? 'WedHub Music' : SEO_LANDING_TITLE;
   if (document.title !== targetTitle) {
     document.title = targetTitle;
   }

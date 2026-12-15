@@ -6,9 +6,9 @@ export const FONT_OPTIONS = [
   { id: "Georgia, 'Times New Roman', serif", label: 'Editorial Serif' }
 ];
 
-export const SEO_LANDING_TITLE = 'WedHub: Music discovery platform for wedding filmmakers';
+export const SEO_LANDING_TITLE = 'WedHub Music — Curated Music Discovery for Wedding Filmmakers';
 export const SEO_LANDING_DESCRIPTION =
-  'Discover curated wedding music across Spotify, SoundCloud and YouTube. Build studio playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
+  'Discover curated wedding music and SFX across Spotify, SoundCloud and YouTube. Build studio playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
 
 export const GENRE_OPTIONS = [
   'Bollywood',
