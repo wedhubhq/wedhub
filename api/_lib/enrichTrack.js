@@ -597,6 +597,7 @@ async function fetchOembedTitleArtist(rawUrl = '') {
       return {
         source: 'YouTube',
         youtubeUrl: canonical,
+        rawAuthorName: ytRes.data.author_name || '',
         ...cleanRawTrackTitleAndArtist(ytRes.data.title, ytRes.data.author_name || '')
       };
     }
@@ -1273,7 +1274,7 @@ async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
         },
         body
       },
-      24_000
+      14_000
     );
     if (!res.ok) {
       return { ok: false, status: res.status, error: res.data?.error?.message || `HTTP ${res.status}` };
@@ -1552,7 +1553,14 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     return 0;
   };
   const targetDurationSec = ytWatch?.targetDurationSec || parseMmSsToSec(input.duration) || 0;
-  const itunes = title ? await searchItunesSong(title, artist, { targetDurationSec }) : null;
+  const unresolvedGenericTopic =
+    !artist &&
+    !targetDurationSec &&
+    Boolean(oembed?.rawAuthorName && isGenericChannelArtist(oembed.rawAuthorName));
+  const itunes =
+    title && !unresolvedGenericTopic
+      ? await searchItunesSong(title, artist, { targetDurationSec })
+      : null;
 
   const finalTitle = itunes?.trackName && title.length > 50 ? itunes.trackName : title;
   const finalArtist =
@@ -1561,7 +1569,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       : artist || itunes?.artistName || '';
 
   const duration = String(itunes?.duration || ytWatch?.duration || input.duration || '').trim();
-  const era = itunes?.era || ytWatch?.era || '';
+  const era = itunes?.era || ytWatch?.era || String(input.era || '').trim() || '';
   const releaseDate = itunes?.releaseDate || ytWatch?.releaseDate || '';
   const seedYoutubeUrl =
     input.youtubeUrl ||

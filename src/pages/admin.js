@@ -121,6 +121,7 @@ async function requestTrackEnrichment(input = {}, tax = null) {
     title: String(input.title || '').trim(),
     artist: String(input.artist || '').trim(),
     duration: String(input.duration || '').trim(),
+    era: String(input.era || '').trim(),
     allowedOptions: buildLiveAllowedOptions(resolvedTax)
   };
   const res = await fetch('/api/enrich-track', {
@@ -2994,13 +2995,22 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
       duration: base.duration || ''
     };
 
-    // For SoundCloud URLs without a title yet, grab oEmbed title/artist first so iTunes/Gemini has clean inputs
-    if (cleanUrl && /soundcloud\.com/i.test(cleanUrl) && !seedPayload.title) {
+    // Pre-fetch YouTube Data API / SoundCloud oEmbed metadata via Supabase Edge Function when missing duration or title
+    if (cleanUrl && /(?:soundcloud\.com|youtube\.com|youtu\.be)/i.test(cleanUrl) && (!seedPayload.title || !seedPayload.duration)) {
       try {
-        const scMeta = await fetchTrackMetadata(cleanUrl);
-        if (scMeta?.title) seedPayload.title = scMeta.title;
-        if (scMeta?.artist && !seedPayload.artist) seedPayload.artist = scMeta.artist;
-        if (scMeta?.duration && !seedPayload.duration) seedPayload.duration = scMeta.duration;
+        const edgeMeta = await fetchTrackMetadata(cleanUrl);
+        if (edgeMeta?.title && !seedPayload.title) seedPayload.title = edgeMeta.title;
+        if (
+          edgeMeta?.artist &&
+          !seedPayload.artist &&
+          !/^(?:release|various\s*artists?|auto-?generated|topic|music|unknown)$/i.test(
+            String(edgeMeta.artist).replace(/\s*-\s*topic$/i, '').trim()
+          )
+        ) {
+          seedPayload.artist = edgeMeta.artist;
+        }
+        if (edgeMeta?.duration && !seedPayload.duration) seedPayload.duration = edgeMeta.duration;
+        if (edgeMeta?.era && !seedPayload.era) seedPayload.era = edgeMeta.era;
       } catch {
         // Non-fatal
       }

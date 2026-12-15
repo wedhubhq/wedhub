@@ -37,6 +37,7 @@ async function handleEnrichRequest(payload = {}) {
   const title = String(payload.title || '').trim();
   const artist = String(payload.artist || '').trim();
   const duration = String(payload.duration || '').trim();
+  const era = String(payload.era || '').trim();
   const primaryUrl = urlCheck.value || ytCheck.value || spCheck.value;
 
   if (!primaryUrl && !title) {
@@ -54,7 +55,8 @@ async function handleEnrichRequest(payload = {}) {
         spotifyUrl: spCheck.value,
         title,
         artist,
-        duration
+        duration,
+        era
       },
       {
         allowedOptions: payload.allowedOptions || null,
