@@ -60,7 +60,8 @@ async function handleEnrichRequest(payload = {}) {
       },
       {
         allowedOptions: payload.allowedOptions || null,
-        bypassCache: Boolean(payload.bypassCache)
+        bypassCache: Boolean(payload.bypassCache),
+        tier: payload.tier === 'paid' ? 'paid' : 'free'
       }
     );
     return jsonResponse(enriched, 200);
@@ -94,6 +95,8 @@ export async function GET(request) {
     title: reqUrl.searchParams.get('title') || '',
     artist: reqUrl.searchParams.get('artist') || '',
     duration: reqUrl.searchParams.get('duration') || '',
+    era: reqUrl.searchParams.get('era') || '',
+    tier: reqUrl.searchParams.get('tier') === 'paid' ? 'paid' : 'free',
     bypassCache: reqUrl.searchParams.get('bypassCache') === '1'
   });
 }

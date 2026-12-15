@@ -115,7 +115,54 @@ const MAX_CACHE_ENTRIES = 400;
 const itunesRequestTimestamps = [];
 let itunesQueue = Promise.resolve();
 const itunesSearchCache = new Map();
+const deezerSearchCache = new Map();
+const lrclibCache = new Map();
 const enrichmentResultCache = new Map();
+
+const USD_TO_INR = 86;
+const PAID_INPUT_USD_PER_M = 0.30;
+const PAID_OUTPUT_USD_PER_M = 2.50;
+const PAID_GROUNDING_USD_PER_REQ = 0.003;
+
+function estimateGeminiCostInr({ tierUsed = 'free', inputTokens = 0, outputTokens = 0, groundingCalls = 0 }) {
+  if (tierUsed !== 'paid') return 0;
+  const inCostUsd = (Math.max(0, Number(inputTokens) || 0) / 1_000_000) * PAID_INPUT_USD_PER_M;
+  const outCostUsd = (Math.max(0, Number(outputTokens) || 0) / 1_000_000) * PAID_OUTPUT_USD_PER_M;
+  const groundCostUsd = Math.max(0, Number(groundingCalls) || 0) * PAID_GROUNDING_USD_PER_REQ;
+  const totalInr = (inCostUsd + outCostUsd + groundCostUsd) * USD_TO_INR;
+  if (totalInr <= 0 && (inputTokens > 0 || outputTokens > 0)) return 0.01;
+  return Math.round(totalInr * 100) / 100;
+}
+
+function extractJsonObjectFromText(rawText = '') {
+  const txt = String(rawText || '').trim();
+  if (!txt) return null;
+  try {
+    return JSON.parse(txt);
+  } catch {
+    // Strip markdown code fences or prose around JSON object
+  }
+  const fenced = txt.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fenced?.[1]) {
+    try {
+      return JSON.parse(fenced[1].trim());
+    } catch {
+      // fall through
+    }
+  }
+  const firstBrace = txt.indexOf('{');
+  if (firstBrace >= 0) {
+    const balanced = extractBalancedJsonObject(txt, firstBrace);
+    if (balanced) {
+      try {
+        return JSON.parse(balanced);
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
 
 function getCached(map, key) {
   const entry = map.get(key);
@@ -167,6 +214,8 @@ async function waitForItunesSlot() {
 
 export function clearEnrichmentCachesForTesting() {
   itunesSearchCache.clear();
+  deezerSearchCache.clear();
+  lrclibCache.clear();
   enrichmentResultCache.clear();
   itunesRequestTimestamps.length = 0;
 }
@@ -839,17 +888,260 @@ function extractSpotifyTrackCandidatesFromHtml(html = '') {
   return found.slice(0, 4);
 }
 
-async function resolveSpotifyTrackUrl({ title = '', artist = '', targetDurationSec = 0, descriptionSpotifyUrl = '' }) {
+function stripSyncedLyricsTimestamps(synced = '') {
+  return String(synced || '')
+    .split('\n')
+    .map((line) => line.replace(/\[\d{1,2}:\d{2}(?:\.\d{1,3})?\]/g, '').trim())
+    .filter(Boolean)
+    .join('\n');
+}
+
+function isReasonableTrackMatch(candidateTitle, candidateArtist, candidateDurationSec, targetTitle, targetArtist, targetDurationSec = 0) {
+  const fakeHit = {
+    trackName: candidateTitle || '',
+    artistName: candidateArtist || '',
+    trackTimeMillis: Number(candidateDurationSec) > 0 ? Number(candidateDurationSec) * 1000 : 0
+  };
+  return scoreItunesCandidate(fakeHit, targetTitle, targetArtist, targetDurationSec);
+}
+
+export async function fetchLrclibLyrics(title, artist = '', { targetDurationSec = 0 } = {}) {
+  const cleaned = cleanRawTrackTitleAndArtist(title, artist);
+  const cleanTitle = cleaned.title;
+  const cleanArtist = cleaned.artist;
+  if (!cleanTitle) return null;
+
+  const cacheKey = `${cleanTitle.toLowerCase()}::${cleanArtist.toLowerCase()}::${targetDurationSec ? Math.round(targetDurationSec / 5) : 0}`;
+  const cached = getCached(lrclibCache, cacheKey);
+  if (cached !== null) return cached;
+
+  const lrcHeaders = {
+    'User-Agent': 'WedHubMusic/1.0 (https://music.wedhubhq.com)',
+    Accept: 'application/json'
+  };
+
+  let matched = null;
+  if (cleanArtist) {
+    const getParams = new URLSearchParams({
+      track_name: cleanTitle,
+      artist_name: cleanArtist
+    });
+    if (targetDurationSec > 0) getParams.set('duration', String(Math.round(targetDurationSec)));
+    const getRes = await fetchJsonWithTimeout(
+      `https://lrclib.net/api/get?${getParams.toString()}`,
+      { headers: lrcHeaders },
+      3500
+    );
+    if (getRes.ok && getRes.data && (getRes.data.trackName || getRes.data.plainLyrics || getRes.data.syncedLyrics || typeof getRes.data.instrumental === 'boolean')) {
+      const dur = Number(getRes.data.duration || 0);
+      if (targetDurationSec <= 0 || dur <= 0 || Math.abs(dur - targetDurationSec) <= 25) {
+        matched = getRes.data;
+      }
+    }
+  }
+
+  if (!matched && (cleanArtist || targetDurationSec > 0)) {
+    const searchParams = new URLSearchParams({ track_name: cleanTitle });
+    if (cleanArtist) searchParams.set('artist_name', cleanArtist);
+    const searchRes = await fetchJsonWithTimeout(
+      `https://lrclib.net/api/search?${searchParams.toString()}`,
+      { headers: lrcHeaders },
+      3800
+    );
+    const list = searchRes.ok && Array.isArray(searchRes.data) ? searchRes.data : [];
+    let bestScore = -1;
+    for (const item of list.slice(0, 8)) {
+      const s = isReasonableTrackMatch(
+        item?.trackName || '',
+        item?.artistName || '',
+        Number(item?.duration || 0),
+        cleanTitle,
+        cleanArtist,
+        targetDurationSec
+      );
+      if (s > bestScore) {
+        bestScore = s;
+        matched = item;
+      }
+    }
+    if (bestScore < 28) matched = null;
+  }
+
+  const lyricsText = matched
+    ? String(matched.plainLyrics || '').trim() || stripSyncedLyricsTimestamps(matched.syncedLyrics || '')
+    : '';
+  const out = matched
+    ? {
+        trackName: matched.trackName || '',
+        artistName: matched.artistName || '',
+        durationSec: Number(matched.duration || 0) || 0,
+        instrumental: Boolean(matched.instrumental),
+        plainLyrics: lyricsText
+      }
+    : null;
+
+  setCached(lrclibCache, cacheKey, out);
+  return out;
+}
+
+export async function fetchDeezerTrackMeta(title, artist = '', { targetDurationSec = 0 } = {}) {
+  const cleaned = cleanRawTrackTitleAndArtist(title, artist);
+  const cleanTitle = cleaned.title;
+  const cleanArtist = cleaned.artist;
+  if (!cleanTitle) return null;
+
+  const cacheKey = `${cleanTitle.toLowerCase()}::${cleanArtist.toLowerCase()}::${targetDurationSec ? Math.round(targetDurationSec / 5) : 0}`;
+  const cached = getCached(deezerSearchCache, cacheKey);
+  if (cached !== null) return cached;
+
+  const runSearch = async (q) => {
+    const res = await fetchJsonWithTimeout(
+      `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=5`,
+      { headers: { Accept: 'application/json' } },
+      3500
+    );
+    return res.ok && Array.isArray(res.data?.data) ? res.data.data : [];
+  };
+
+  let results = cleanArtist
+    ? await runSearch(`track:"${cleanTitle}" artist:"${cleanArtist}"`)
+    : await runSearch(cleanTitle);
+  if (!results.length && cleanArtist) {
+    results = await runSearch(`${cleanTitle} ${cleanArtist}`);
+  }
+  if (!results.length && targetDurationSec > 0) {
+    results = await runSearch(cleanTitle);
+  }
+
+  let bestHit = null;
+  let bestScore = -1;
+  for (const hit of results) {
+    const s = isReasonableTrackMatch(
+      hit?.title || '',
+      hit?.artist?.name || '',
+      Number(hit?.duration || 0),
+      cleanTitle,
+      cleanArtist,
+      targetDurationSec
+    );
+    if (s > bestScore) {
+      bestScore = s;
+      bestHit = hit;
+    }
+  }
+
+  let mapped = null;
+  if (bestHit && bestScore >= 24 && bestHit.id) {
+    const detailRes = await fetchJsonWithTimeout(
+      `https://api.deezer.com/track/${encodeURIComponent(String(bestHit.id))}`,
+      { headers: { Accept: 'application/json' } },
+      3000
+    );
+    const detail = detailRes.ok && detailRes.data ? detailRes.data : {};
+    const bpmNum = Number(detail.bpm || bestHit.bpm || 0);
+    const durSec = Number(detail.duration || bestHit.duration || 0);
+    const releaseDate = String(detail.release_date || '').trim();
+    mapped = {
+      deezerId: String(bestHit.id),
+      trackName: detail.title || bestHit.title || '',
+      artistName: detail.artist?.name || bestHit.artist?.name || '',
+      album: detail.album?.title || bestHit.album?.title || '',
+      duration: durSec > 0 ? formatDurationMs(durSec * 1000) : '',
+      durationSec: durSec,
+      releaseDate,
+      era: eraFromReleaseDate(releaseDate),
+      bpm: Number.isFinite(bpmNum) && bpmNum > 0 ? Math.round(bpmNum) : 0,
+      previewUrl: detail.preview || bestHit.preview || ''
+    };
+  }
+
+  setCached(deezerSearchCache, cacheKey, mapped);
+  return mapped;
+}
+
+async function resolveSpotifyViaGeminiSearch({ title = '', artist = '', apiKey = '', modelName = GEMINI_PRIMARY_MODEL }) {
+  if (!apiKey || !title) {
+    return { spotifyUrl: '', inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
+  }
+  const prompt = [
+    `Find the official Spotify track URL (https://open.spotify.com/track/<22-char-id>) for:`,
+    `Title: "${title}"`,
+    artist ? `Artist: "${artist}"` : '',
+    `Use web search and return ONLY the https://open.spotify.com/track/... URL (or "" if not found).`
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
+  const res = await fetchJsonWithTimeout(
+    endpoint,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey
+      },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: { temperature: 0 }
+      })
+    },
+    5500
+  );
+
+  const inputTokens = Number(res.data?.usageMetadata?.promptTokenCount || 0);
+  const outputTokens = Number(res.data?.usageMetadata?.candidatesTokenCount || 0);
+  const groundingCalls = res.ok ? 1 : 0;
+  if (!res.ok) {
+    return { spotifyUrl: '', inputTokens, outputTokens, groundingCalls: 0 };
+  }
+
+  const candIds = [];
+  const collectMatches = (text = '') => {
+    for (const m of String(text || '').matchAll(/https?:\/\/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/gi)) {
+      const url = `https://open.spotify.com/track/${m[1]}`;
+      if (!candIds.includes(url)) candIds.push(url);
+    }
+  };
+
+  const candObj = res.data?.candidates?.[0] || {};
+  for (const part of candObj?.content?.parts || []) {
+    if (part?.text) collectMatches(part.text);
+  }
+  for (const chunk of candObj?.groundingMetadata?.groundingChunks || []) {
+    if (chunk?.web?.uri) collectMatches(chunk.web.uri);
+    if (chunk?.web?.title) collectMatches(chunk.web.title);
+  }
+
+  for (const cand of candIds.slice(0, 4)) {
+    const verified = await verifySpotifyTrackOembed(cand, title);
+    if (verified) {
+      return { spotifyUrl: verified, inputTokens, outputTokens, groundingCalls };
+    }
+  }
+  return { spotifyUrl: '', inputTokens, outputTokens, groundingCalls };
+}
+
+async function resolveSpotifyTrackUrl({
+  title = '',
+  artist = '',
+  targetDurationSec = 0,
+  descriptionSpotifyUrl = '',
+  tierUsed = 'free',
+  apiKey = ''
+}) {
+  let usage = { inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
   if (descriptionSpotifyUrl) {
     const verifiedDesc = await verifySpotifyTrackOembed(descriptionSpotifyUrl, title);
-    if (verifiedDesc) return verifiedDesc;
+    if (verifiedDesc) return { spotifyUrl: verifiedDesc, usage };
   }
 
   const cleanTitle = String(title || '').trim();
   const cleanArtist = String(artist || '').trim();
-  if (!cleanTitle) return '';
+  if (!cleanTitle) return { spotifyUrl: '', usage };
 
-  // 1. Official Spotify Web API (when SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET are set)
+  // Priority 1: Official Spotify Client Credentials Web API (when SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET are set)
   const spToken = await getSpotifyAppAccessToken();
   if (spToken) {
     const queryStr = cleanArtist ? `track:${cleanTitle} artist:${cleanArtist}` : `track:${cleanTitle}`;
@@ -882,12 +1174,29 @@ async function resolveSpotifyTrackUrl({ title = '', artist = '', targetDurationS
       }
     }
     if (bestUrl && bestScore >= 24) {
-      const m = bestUrl.match(/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
-      return m ? `https://open.spotify.com/track/${m[1]}` : bestUrl;
+      const verifiedApi = await verifySpotifyTrackOembed(bestUrl, cleanTitle);
+      if (verifiedApi) return { spotifyUrl: verifiedApi, usage };
     }
   }
 
-  // 2. Keyless fallback: parallel site:open.spotify.com/track searches + open.spotify.com/oembed verification
+  // Priority 2: Grounded Gemini google_search + open.spotify.com/oembed verification (Paid tier or missing Spotify credentials)
+  if ((tierUsed === 'paid' || !spToken) && apiKey) {
+    const groundedModel = tierUsed === 'paid' ? GEMINI_PRIMARY_MODEL : GEMINI_FALLBACK_MODEL;
+    const gemSp = await resolveSpotifyViaGeminiSearch({
+      title: cleanTitle,
+      artist: cleanArtist,
+      apiKey,
+      modelName: groundedModel
+    });
+    usage.inputTokens += gemSp.inputTokens || 0;
+    usage.outputTokens += gemSp.outputTokens || 0;
+    usage.groundingCalls += gemSp.groundingCalls || 0;
+    if (gemSp.spotifyUrl) {
+      return { spotifyUrl: gemSp.spotifyUrl, usage };
+    }
+  }
+
+  // Priority 3: Keyless HTML site:open.spotify.com/track search + open.spotify.com/oembed verification
   const q = cleanArtist
     ? `site:open.spotify.com/track "${cleanTitle}" "${cleanArtist}"`
     : `site:open.spotify.com/track "${cleanTitle}"`;
@@ -913,11 +1222,11 @@ async function resolveSpotifyTrackUrl({ title = '', artist = '', targetDurationS
       if (seenCandidates.has(cand)) continue;
       seenCandidates.add(cand);
       const verified = await verifySpotifyTrackOembed(cand, cleanTitle);
-      if (verified) return verified;
+      if (verified) return { spotifyUrl: verified, usage };
     }
   }
 
-  return '';
+  return { spotifyUrl: '', usage };
 }
 
 async function resolveMissingPlatformLinks({
@@ -927,22 +1236,29 @@ async function resolveMissingPlatformLinks({
   title = '',
   artist = '',
   targetDurationSec = 0,
-  descriptionSpotifyUrl = ''
+  descriptionSpotifyUrl = '',
+  tierUsed = 'free',
+  apiKey = ''
 }) {
   let nextYt = youtubeUrl || (extractYouTubeId(url) ? `https://www.youtube.com/watch?v=${extractYouTubeId(url)}` : '');
   let nextSp = spotifyUrl || (/open\.spotify\.com\/track\//i.test(url) ? url : '');
+  let spotifyUsage = { inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
 
   if (!nextSp) {
-    nextSp = await resolveSpotifyTrackUrl({
+    const spRes = await resolveSpotifyTrackUrl({
       title,
       artist,
       targetDurationSec,
-      descriptionSpotifyUrl
+      descriptionSpotifyUrl,
+      tierUsed,
+      apiKey
     });
+    nextSp = spRes.spotifyUrl || '';
+    spotifyUsage = spRes.usage || spotifyUsage;
   }
 
   if (nextYt && nextSp) {
-    return { youtubeUrl: nextYt, spotifyUrl: nextSp };
+    return { youtubeUrl: nextYt, spotifyUrl: nextSp, usage: spotifyUsage };
   }
 
   if (!nextYt && title && process.env.YOUTUBE_API_KEY) {
@@ -956,7 +1272,7 @@ async function resolveMissingPlatformLinks({
     if (vid) nextYt = `https://www.youtube.com/watch?v=${vid}`;
   }
 
-  return { youtubeUrl: nextYt, spotifyUrl: nextSp };
+  return { youtubeUrl: nextYt, spotifyUrl: nextSp, usage: spotifyUsage };
 }
 
 function isAllowedPreviewAudioUrl(rawUrl = '') {
@@ -967,7 +1283,8 @@ function isAllowedPreviewAudioUrl(rawUrl = '') {
     return (
       host.endsWith('.mzstatic.com') ||
       host === 'itunes.apple.com' ||
-      host.endsWith('.itunes.apple.com')
+      host.endsWith('.itunes.apple.com') ||
+      host.endsWith('.dzcdn.net')
     );
   } catch {
     return false;
@@ -1246,23 +1563,47 @@ function buildGeminiStructuredSchema(allowed) {
   };
 }
 
-async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
-  if (!apiKey) return { ok: false, reason: 'missing_api_key', modelUsed: null, data: null };
+async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed, useGrounding = false, tierUsed = 'free' }) {
+  if (!apiKey) {
+    return {
+      ok: false,
+      reason: 'missing_api_key',
+      modelUsed: null,
+      data: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      groundingCalls: 0
+    };
+  }
 
   const parts = [];
   if (audioPart) parts.push(audioPart);
   parts.push({ text: prompt });
 
-  const body = JSON.stringify({
-    contents: [{ role: 'user', parts }],
-    generationConfig: {
-      temperature: 0.2,
-      responseMimeType: 'application/json',
-      responseSchema: buildGeminiStructuredSchema(allowed)
+  const buildPayload = ({ structured = true, grounding = false } = {}) => {
+    const payload = {
+      contents: [{ role: 'user', parts }],
+      generationConfig: structured
+        ? {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            responseSchema: buildGeminiStructuredSchema(allowed)
+          }
+        : {
+            temperature: 0.2
+          }
+    };
+    if (grounding) {
+      payload.tools = [{ google_search: {} }];
     }
-  });
+    return JSON.stringify(payload);
+  };
 
-  const invokeModel = async (modelName) => {
+  let accInputTokens = 0;
+  let accOutputTokens = 0;
+  let accGroundingCalls = 0;
+
+  const invokeModel = async (modelName, { structured = true, grounding = false } = {}) => {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
     const res = await fetchJsonWithTimeout(
       endpoint,
@@ -1272,35 +1613,74 @@ async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey
         },
-        body
+        body: buildPayload({ structured, grounding })
       },
       14_000
     );
+    accInputTokens += Number(res.data?.usageMetadata?.promptTokenCount || 0);
+    accOutputTokens += Number(res.data?.usageMetadata?.candidatesTokenCount || 0);
+    if (res.ok && grounding) accGroundingCalls += 1;
+
     if (!res.ok) {
       return { ok: false, status: res.status, error: res.data?.error?.message || `HTTP ${res.status}` };
     }
-    const rawText = res.data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    try {
-      const parsed = JSON.parse(rawText);
-      return { ok: true, status: res.status, modelUsed: modelName, data: parsed };
-    } catch {
-      return { ok: false, status: res.status, error: 'Invalid JSON from Gemini' };
+    const rawText = res.data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('') || '';
+    const parsed = extractJsonObjectFromText(rawText);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        ok: true,
+        status: res.status,
+        modelUsed: modelName,
+        data: parsed,
+        inputTokens: accInputTokens,
+        outputTokens: accOutputTokens,
+        groundingCalls: accGroundingCalls
+      };
     }
+    return { ok: false, status: res.status, error: 'Invalid JSON from Gemini' };
   };
 
+  const invokeWithGroundingHandling = async (modelName) => {
+    if (useGrounding) {
+      let res = await invokeModel(modelName, { structured: true, grounding: true });
+      if (res.ok) return res;
+      // Some models reject responseSchema combined with google_search grounding (HTTP 400); retry keeping grounding enabled
+      if (res.status === 400 || res.error === 'Invalid JSON from Gemini') {
+        const groundedText = await invokeModel(modelName, { structured: false, grounding: true });
+        if (groundedText.ok) return groundedText;
+        res = groundedText;
+      }
+      return res;
+    }
+    return invokeModel(modelName, { structured: true, grounding: false });
+  };
+
+  // On paid tier, lock to gemini-3.8-flash and only fall back to flash-lite if the paid call itself errors
   const modelOrder = [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL];
   let lastErr = null;
   for (let i = 0; i < modelOrder.length; i++) {
     const modelName = modelOrder[i];
-    let res = await invokeModel(modelName);
+    let res = await invokeWithGroundingHandling(modelName);
     if (!res.ok && (res.status === 429 || res.status === 503 || res.status === 0) && modelName === GEMINI_FALLBACK_MODEL) {
-      await sleep(1200);
-      res = await invokeModel(modelName);
+      await sleep(1000);
+      res = await invokeWithGroundingHandling(modelName);
     }
     if (res.ok) return res;
     lastErr = { ...res, modelUsed: modelName };
-    if (res.status !== 0 && res.status !== 429 && res.status !== 404 && res.status !== 503 && res.status !== 500) {
-      return { ok: false, reason: 'gemini_error', modelUsed: modelName, error: res.error };
+    if (res.status !== 0 && res.status !== 429 && res.status !== 404 && res.status !== 503 && res.status !== 500 && res.status !== 400) {
+      return {
+        ok: false,
+        reason: 'gemini_error',
+        modelUsed: modelName,
+        error: res.error,
+        inputTokens: accInputTokens,
+        outputTokens: accOutputTokens,
+        groundingCalls: accGroundingCalls
+      };
+    }
+    if (tierUsed === 'paid' && i === 0) {
+      // Paid error -> explicit error fallback to flash-lite only after logging error
+      continue;
     }
   }
 
@@ -1308,39 +1688,59 @@ async function callGeminiWithFallback({ apiKey, prompt, audioPart, allowed }) {
     ok: false,
     reason: lastErr?.status === 429 ? 'rate_limited' : 'gemini_error',
     modelUsed: lastErr?.modelUsed || GEMINI_PRIMARY_MODEL,
-    error: lastErr?.error || 'Gemini request failed'
+    error: lastErr?.error || 'Gemini request failed',
+    inputTokens: accInputTokens,
+    outputTokens: accOutputTokens,
+    groundingCalls: accGroundingCalls
   };
 }
 
 /**
- * Layer 2: Audio + Track Metadata analysis via Gemini structured JSON output.
+ * Layer 2: Audio + Lyrics + BPM + Metadata analysis via Gemini.
  */
-async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey }) {
+async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding = false, tierUsed = 'free' }) {
   if (!apiKey) {
-    return { usedGemini: false, modelUsed: null, fallbackReason: 'no_api_key', raw: null };
+    return {
+      usedGemini: false,
+      modelUsed: null,
+      fallbackReason: 'no_api_key',
+      raw: null,
+      inputTokens: 0,
+      outputTokens: 0,
+      groundingCalls: 0
+    };
   }
 
   const audioPart = layer1.previewUrl ? await fetchAudioInlinePart(layer1.previewUrl) : null;
+  const lyricsExcerpt = String(layer1.lyrics || '').trim().slice(0, 1400);
   const prompt = [
     'You are a wedding film music supervisor tagging tracks for Indian & Western wedding editors.',
     audioPart
-      ? 'Listen closely to the attached 30-second audio preview AND review the track details below.'
-      : 'No audio preview is attached; classify carefully and conservatively from the track title, artist, duration, and credits below.',
+      ? 'Listen closely to the attached 30-second audio preview AND review all track details, lyrics, and BPM below.'
+      : 'No audio preview is attached; classify carefully from the track details, lyrics, BPM, and credits below.',
+    useGrounding
+      ? 'Web search grounding is enabled: if artist, era, language, or genre details are sparse or unclear, search for the song details before returning JSON.'
+      : '',
     '',
     `Track Title: ${layer1.title || 'Unknown'}`,
     `Artist: ${layer1.artist || 'Unknown'}`,
     `Track Duration: ${layer1.duration || 'Unknown'}`,
+    `Deezer BPM Reference: ${layer1.bpm ? String(layer1.bpm) : 'Unknown'}`,
+    `LRCLIB Instrumental Flag: ${layer1.lyricsInstrumental ? 'true (verified instrumental)' : 'false / unknown'}`,
     `Album / Film: ${layer1.album || 'Unknown'}`,
     `iTunes Genre Hint: ${layer1.itunesGenre || 'Unknown'}`,
     `Release Era: ${layer1.era || 'Unknown'}`,
     `YouTube Context / Credits: ${layer1.descriptionContext || 'None'}`,
+    lyricsExcerpt ? `Lyrics Excerpt:\n${lyricsExcerpt}` : 'Lyrics Excerpt: Unavailable',
     '',
     'CRITICAL TAGGING DISCIPLINE:',
-    '- pace: Choose "Fast" ONLY if the track clearly has a driving high-BPM dance/bhangra/EDM/club beat. Slow acoustic, ambient, devotional, indie, or romantic melodies MUST be "Slow" (or "Mid" only if there is a steady rhythmic groove).',
+    '- Always return a JSON object matching the schema keys below (never leave language or filter arrays empty when a track can be classified).',
+    '- pace: Choose "Fast" ONLY if the track clearly has a driving high-BPM dance/bhangra/EDM/club beat. Slow acoustic, ambient, devotional, indie, or romantic melodies (like soft acoustic/indie Hindi ballads) MUST be "Slow" (or "Mid" only if there is a steady rhythmic groove). Use Deezer BPM as a guide, recognizing half-time slow ballads.',
     '- Mood & Events discipline: Do NOT use "Energetic / Party", "Afterparty", or "Baraat" unless upbeat dance energy is explicitly present. Slow romantic/soulful/devotional ballads belong to grounded feels ("Romantic", "Soulful / Intimate", "Emotional", "Dreamy / Ethereal", "Nostalgic") and grounded events ("Wedding", "Pre-Wedding", "Engagement", "Haldi", "Mehndi", "Nikah", "Reception", "Vidhai" as genuinely fitting).',
+    '- sadWarning: Check lyrics carefully! Return true ONLY if lyrics or theme clearly express heartbreak, breakup, betrayal, separation, or mourning unsuitable for happy wedding vows/romance; otherwise false.',
     '- hiddenKeywords: Return 4 to 6 restrained, accurate lowercase wedding-film search keywords strictly consistent with pace, feels, and events (exclude title/artist words). NEVER output "party anthem", "cocktail night", "sangeet entry", or "dance" unless upbeat dance energy is truly present.',
     '',
-    'Strictly return JSON using ONLY these allowed options:',
+    'Strictly return ONLY a valid JSON object using ONLY these allowed options:',
     `- vocalType (Lyrics / Instrumental): ${JSON.stringify(allowed.vocalTypes)}`,
     `- vocals (if With Lyrics; return "" if Instrumental): ${JSON.stringify(allowed.vocalGenders)}`,
     `- language (return ["Instrumental"] if vocalType is "Instrumental"): ${JSON.stringify(allowed.language)}`,
@@ -1351,15 +1751,24 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey }) {
     `- feels (Feel / Mood, choose 1-3): ${JSON.stringify(allowed.feels)}`,
     `- events (Suggested Event, choose 1-4): ${JSON.stringify(allowed.events)}`,
     `- catalogStyle (Type of Wedding: "south_asian" = Indian, "western" = Western, "both" = works cleanly for both): ${JSON.stringify(allowed.catalogStyles)}`,
-    '- sadWarning: true ONLY if lyrics or theme clearly express heartbreak, breakup, betrayal, separation, or mourning unsuitable for happy wedding vows/romance; otherwise false.',
+    '- sadWarning: boolean',
     '- sadReason: short 1-sentence reason when sadWarning is true, else "".',
-    '- hiddenKeywords: 4-6 lowercase wedding filmmaker search terms (e.g. "wedding teaser", "romantic ballad", "bridal entry", "first dance", "couple portrait").'
-  ].join('\n');
+    '- hiddenKeywords: array of 4-6 lowercase wedding filmmaker search terms (e.g. "wedding teaser", "romantic ballad", "bridal entry", "first dance", "couple portrait").'
+  ]
+    .filter((line) => line !== undefined)
+    .join('\n');
 
-  let gem = await callGeminiWithFallback({ apiKey, prompt, audioPart, allowed });
+  let gem = await callGeminiWithFallback({ apiKey, prompt, audioPart, allowed, useGrounding, tierUsed });
+  let totalIn = gem.inputTokens || 0;
+  let totalOut = gem.outputTokens || 0;
+  let totalGround = gem.groundingCalls || 0;
+
   // If audio attachment caused an error, guarantee text-only retry
   if (!gem.ok && audioPart) {
-    gem = await callGeminiWithFallback({ apiKey, prompt, audioPart: null, allowed });
+    gem = await callGeminiWithFallback({ apiKey, prompt, audioPart: null, allowed, useGrounding, tierUsed });
+    totalIn += gem.inputTokens || 0;
+    totalOut += gem.outputTokens || 0;
+    totalGround += gem.groundingCalls || 0;
   }
   if (!gem.ok) {
     return {
@@ -1367,7 +1776,10 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey }) {
       modelUsed: gem.modelUsed,
       fallbackReason: gem.reason,
       fallbackError: gem.error || '',
-      raw: null
+      raw: null,
+      inputTokens: totalIn,
+      outputTokens: totalOut,
+      groundingCalls: totalGround
     };
   }
 
@@ -1375,7 +1787,10 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey }) {
     usedGemini: true,
     modelUsed: gem.modelUsed,
     hasAudioPreview: Boolean(audioPart),
-    raw: gem.data
+    raw: gem.data,
+    inputTokens: totalIn,
+    outputTokens: totalOut,
+    groundingCalls: totalGround
   };
 }
 
@@ -1501,7 +1916,8 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
 /**
  * Main 3-layer metadata enrichment entrypoint.
  */
-export async function enrichTrackMetadata(input = {}, { allowedOptions = null, bypassCache = false } = {}) {
+export async function enrichTrackMetadata(input = {}, { allowedOptions = null, bypassCache = false, tier = 'free' } = {}) {
+  const requestedTier = tier === 'paid' ? 'paid' : 'free';
   let rawUrl = String(input.url || input.youtubeUrl || input.spotifyUrl || '').trim();
   const rawYtId = extractYouTubeId(rawUrl);
   if (rawYtId) {
@@ -1517,7 +1933,8 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   const cacheKey = JSON.stringify({
     url: rawUrl,
     title: title.toLowerCase(),
-    artist: artist.toLowerCase()
+    artist: artist.toLowerCase(),
+    tier: requestedTier
   });
 
   if (!bypassCache) {
@@ -1545,7 +1962,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     artist = ytWatch.artist;
   }
 
-  // Layer 1b: Query throttled & cached iTunes Search API (top 5 scored with duration proximity)
+  // Layer 1b: Query iTunes Search API + LRCLIB (lyrics/instrumental) + Deezer (BPM/backup MP3) in parallel
   const parseMmSsToSec = (str = '') => {
     const parts = String(str || '').trim().split(':').map(Number);
     if (parts.length === 2 && parts.every(Number.isFinite)) return parts[0] * 60 + parts[1];
@@ -1557,43 +1974,60 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     !artist &&
     !targetDurationSec &&
     Boolean(oembed?.rawAuthorName && isGenericChannelArtist(oembed.rawAuthorName));
-  const itunes =
-    title && !unresolvedGenericTopic
-      ? await searchItunesSong(title, artist, { targetDurationSec })
-      : null;
+
+  const [itunes, lrclib, deezer] = title && !unresolvedGenericTopic
+    ? await Promise.all([
+        searchItunesSong(title, artist, { targetDurationSec }),
+        fetchLrclibLyrics(title, artist, { targetDurationSec }).catch(() => null),
+        fetchDeezerTrackMeta(title, artist, { targetDurationSec }).catch(() => null)
+      ])
+    : [null, null, null];
 
   const finalTitle = itunes?.trackName && title.length > 50 ? itunes.trackName : title;
   const finalArtist =
     itunes?.artistName && (!artist || isGenericChannelArtist(artist))
       ? itunes.artistName
-      : artist || itunes?.artistName || '';
+      : deezer?.artistName && (!artist || isGenericChannelArtist(artist))
+      ? deezer.artistName
+      : artist || itunes?.artistName || deezer?.artistName || '';
 
-  const duration = String(itunes?.duration || ytWatch?.duration || input.duration || '').trim();
-  const era = itunes?.era || ytWatch?.era || String(input.era || '').trim() || '';
-  const releaseDate = itunes?.releaseDate || ytWatch?.releaseDate || '';
+  const lrclibDuration = lrclib?.durationSec ? formatDurationMs(lrclib.durationSec * 1000) : '';
+  const duration = String(
+    itunes?.duration || deezer?.duration || ytWatch?.duration || lrclibDuration || input.duration || ''
+  ).trim();
+  const era = itunes?.era || ytWatch?.era || deezer?.era || String(input.era || '').trim() || '';
+  const releaseDate = itunes?.releaseDate || ytWatch?.releaseDate || deezer?.releaseDate || '';
   const seedYoutubeUrl =
     input.youtubeUrl ||
     oembed?.youtubeUrl ||
     (rawYtId ? `https://www.youtube.com/watch?v=${rawYtId}` : '');
   const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || '';
 
+  const freeKey = String(process.env.GEMINI_API_KEY || '').trim();
+  const paidKey = String(process.env.GEMINI_API_KEY_PAID || '').trim();
+  const usePaid = requestedTier === 'paid' && Boolean(paidKey);
+  const apiKey = usePaid ? paidKey : freeKey;
+  const tierUsed = usePaid ? 'paid' : 'free';
+
   const layer1 = {
     title: finalTitle,
     artist: finalArtist,
-    album: itunes?.collectionName || '',
+    album: itunes?.collectionName || deezer?.album || '',
     itunesGenre: itunes?.primaryGenreName || '',
     duration,
     releaseDate,
     era,
+    bpm: deezer?.bpm || 0,
+    lyrics: lrclib?.plainLyrics || '',
+    lyricsInstrumental: Boolean(lrclib?.instrumental),
     descriptionContext: ytWatch?.descriptionContext || '',
-    previewUrl: itunes?.previewUrl || '',
+    previewUrl: itunes?.previewUrl || deezer?.previewUrl || '',
     youtubeUrl: seedYoutubeUrl,
     spotifyUrl: seedSpotifyUrl
   };
 
   // Run Layer 1c (platform link resolution) and Layer 2 (Gemini analysis) concurrently
   const allowed = mergeAllowedOptions(allowedOptions || input.allowedOptions || {});
-  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   const [links, layer2] = await Promise.all([
     resolveMissingPlatformLinks({
       url: rawUrl,
@@ -1602,13 +2036,31 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       title: finalTitle,
       artist: finalArtist,
       targetDurationSec,
-      descriptionSpotifyUrl: ytWatch?.spotifyUrl || ''
+      descriptionSpotifyUrl: ytWatch?.spotifyUrl || '',
+      tierUsed,
+      apiKey
     }),
-    runLayer2GeminiAnalysis({ layer1, allowed, apiKey })
+    runLayer2GeminiAnalysis({
+      layer1,
+      allowed,
+      apiKey,
+      useGrounding: tierUsed === 'paid',
+      tierUsed
+    })
   ]);
 
   layer1.youtubeUrl = links.youtubeUrl || seedYoutubeUrl || '';
   layer1.spotifyUrl = links.spotifyUrl || seedSpotifyUrl || '';
+
+  const totalInputTokens = (layer2.inputTokens || 0) + (links.usage?.inputTokens || 0);
+  const totalOutputTokens = (layer2.outputTokens || 0) + (links.usage?.outputTokens || 0);
+  const totalGroundingCalls = (layer2.groundingCalls || 0) + (links.usage?.groundingCalls || 0);
+  const estimatedCostInr = estimateGeminiCostInr({
+    tierUsed,
+    inputTokens: totalInputTokens,
+    outputTokens: totalOutputTokens,
+    groundingCalls: totalGroundingCalls
+  });
 
   // Layer 3: Strict Curator Console dropdown mapping
   const track = mapEnrichmentToCuratorValues({
@@ -1616,12 +2068,39 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     geminiRaw: layer2.raw,
     allowed
   });
+  if (layer1.lyricsInstrumental && track.vocalType !== 'Instrumental') {
+    track.vocalType = 'Instrumental';
+    track.vocals = '';
+    if (allowed.language.includes('Instrumental')) track.language = ['Instrumental'];
+  }
+
+  const hasAudioPreview = Boolean(layer2.hasAudioPreview);
+  const hasLyrics = Boolean(layer1.lyrics || layer1.lyricsInstrumental);
+  const hasBpm = Number(layer1.bpm || 0) > 0;
+  const confidence = track.sadWarning
+    ? 'sad_lyrics'
+    : layer2.usedGemini && hasAudioPreview && (hasLyrics || hasBpm)
+    ? 'verified'
+    : 'spot_check';
 
   const result = {
     ok: true,
+    tierRequested: requestedTier,
+    tierUsed,
     enrichedBy: layer2.usedGemini ? 'gemini_3_layer' : 'layer1_metadata_only',
     modelUsed: layer2.usedGemini ? layer2.modelUsed : null,
-    hasAudioPreview: Boolean(layer2.hasAudioPreview),
+    inputTokens: totalInputTokens,
+    outputTokens: totalOutputTokens,
+    estimatedCostInr,
+    confidence,
+    signals: {
+      hasAudioPreview,
+      hasLyrics,
+      lyricsInstrumental: layer1.lyricsInstrumental,
+      hasBpm,
+      bpm: layer1.bpm || null
+    },
+    hasAudioPreview,
     fallbackReason: layer2.usedGemini ? null : layer2.fallbackReason || 'no_api_key',
     fallbackError: layer2.usedGemini ? null : layer2.fallbackError || null,
     sadWarning: track.sadWarning,

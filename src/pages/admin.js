@@ -73,6 +73,49 @@ let isBatchEnrichRunning = false;
 let batchEnrichProgress = null; // { mode, done, total }
 let isSingleEnrichRunning = false;
 let suppressSingleTouched = false;
+let enrichTier = 'free'; // 'free' | 'paid'
+
+function formatEnrichToastText(enrichRes = {}, fallbackPrefix = 'Enriched') {
+  const tierLabel = enrichRes?.tierUsed === 'paid' ? 'Paid' : 'Free';
+  const costNum = Number(enrichRes?.estimatedCostInr || 0);
+  const costLabel =
+    enrichRes?.tierUsed === 'paid'
+      ? `~₹${costNum.toFixed(2)}`
+      : `₹${costNum.toFixed(2)}`;
+  const prefix = enrichRes?.track?.sadWarning || enrichRes?.sadWarning
+    ? `${fallbackPrefix} (Sad lyrics flagged) via ${tierLabel}`
+    : `${fallbackPrefix} via ${tierLabel}`;
+  return `${prefix} · ${costLabel}`;
+}
+
+function formatBatchEnrichToastText(stats = {}) {
+  const tierLabel = stats?.tierUsed === 'paid' ? 'Paid' : 'Free';
+  const costNum = Number(stats?.totalCostInr || 0);
+  const costLabel = stats?.tierUsed === 'paid' ? `~₹${costNum.toFixed(2)}` : `₹${costNum.toFixed(2)}`;
+  const failSuffix = stats?.failed ? ` (${stats.failed} failed)` : '';
+  return `Enriched ${stats?.fetched || 0} of ${stats?.total || 0} track(s) via ${tierLabel} · ${costLabel}${failSuffix}.`;
+}
+
+function formatConfidenceBadgeHtml(draft = {}) {
+  if (!draft || draft.contentType === 'sfx') return '';
+  const conf = draft.sadWarning ? 'sad_lyrics' : draft.confidence || '';
+  if (!conf) return '';
+  const s = draft.signals || {};
+  const metaParts = [
+    s.hasAudioPreview ? '30s audio' : 'no audio preview',
+    s.hasLyrics ? (s.lyricsInstrumental ? 'instrumental verified' : 'LRCLIB lyrics') : 'no lyrics',
+    s.hasBpm && s.bpm ? `${s.bpm} BPM` : null
+  ].filter(Boolean);
+  const detailHint = metaParts.join(' · ');
+
+  if (conf === 'sad_lyrics') {
+    return `<span class="enrich-confidence-badge is-sad-lyrics" id="curate-confidence-badge" title="${escapeHtml(draft.sadReason || detailHint || 'Sad / breakup lyrics flagged')}">Sad lyrics</span>`;
+  }
+  if (conf === 'verified') {
+    return `<span class="enrich-confidence-badge is-verified" id="curate-confidence-badge" title="${escapeHtml(`Verified: ${detailHint}`)}">Verified</span>`;
+  }
+  return `<span class="enrich-confidence-badge is-spot-check" id="curate-confidence-badge" title="${escapeHtml(`Spot-check recommended: ${detailHint || 'partial metadata signals'}`)}">Spot-check</span>`;
+}
 
 function getTouchedSet(obj) {
   return new Set(Array.isArray(obj?._touchedFields) ? obj._touchedFields : []);
@@ -122,6 +165,7 @@ async function requestTrackEnrichment(input = {}, tax = null) {
     artist: String(input.artist || '').trim(),
     duration: String(input.duration || '').trim(),
     era: String(input.era || '').trim(),
+    tier: enrichTier === 'paid' ? 'paid' : 'free',
     allowedOptions: buildLiveAllowedOptions(resolvedTax)
   };
   const res = await fetch('/api/enrich-track', {
@@ -257,6 +301,16 @@ function applyEnrichmentToDraft(
   const sadReason = sadWarning
     ? String(enrichRes?.sadReason || t.sadReason || 'Sad / Breakup lyrics detected').trim()
     : '';
+  const confidence = sadWarning
+    ? 'sad_lyrics'
+    : enrichRes?.confidence ||
+      (enrichRes?.enrichedBy === 'gemini_3_layer' &&
+      enrichRes?.hasAudioPreview &&
+      (enrichRes?.signals?.hasLyrics || enrichRes?.signals?.hasBpm)
+        ? 'verified'
+        : enrichRes?.ok
+        ? 'spot_check'
+        : baseDraft.confidence || '');
 
   const fetchedYtId = getYouTubeId(nextYoutubeUrl || nextUrl || '');
   const nextThumb =
@@ -295,6 +349,13 @@ function applyEnrichmentToDraft(
     _touchedFields: forceOverwrite ? [] : Array.from(touched),
     sadWarning,
     sadReason,
+    confidence,
+    signals: enrichRes?.signals || baseDraft.signals || null,
+    tierUsed: enrichRes?.tierUsed || baseDraft.tierUsed || '',
+    estimatedCostInr:
+      enrichRes?.estimatedCostInr !== undefined
+        ? Number(enrichRes.estimatedCostInr || 0)
+        : Number(baseDraft.estimatedCostInr || 0),
     selected: sadWarning ? false : baseDraft.selected !== false,
     refetchError: '',
     publishError: '',
@@ -325,6 +386,8 @@ async function runConcurrentEnrichmentBatch(
   let cursor = 0;
   let fetched = 0;
   let failed = 0;
+  let totalCostInr = 0;
+  let usedPaid = enrichTier === 'paid';
   const CONCURRENCY = 2;
   const PACING_MS = 400;
 
@@ -342,6 +405,9 @@ async function runConcurrentEnrichmentBatch(
       try {
         const res = await requestTrackEnrichment(item, tax);
         if (res?.ok && res.track) {
+          if (res.tierUsed === 'paid') usedPaid = true;
+          else if (res.tierUsed === 'free' && !totalCostInr) usedPaid = false;
+          totalCostInr += Number(res.estimatedCostInr || 0);
           targetList[myIdx] = applyEnrichmentToDraft(targetList[myIdx], res, {
             forceOverwrite,
             fallbackUrl: item.url || '',
@@ -380,7 +446,13 @@ async function runConcurrentEnrichmentBatch(
 
   try {
     await Promise.all(Array.from({ length: Math.min(CONCURRENCY, candidates.length) }, () => worker()));
-    return { fetched, total: candidates.length, failed };
+    return {
+      fetched,
+      total: candidates.length,
+      failed,
+      totalCostInr: Math.round(totalCostInr * 100) / 100,
+      tierUsed: usedPaid ? 'paid' : 'free'
+    };
   } finally {
     isBatchEnrichRunning = false;
     batchEnrichProgress = null;
@@ -2069,7 +2141,10 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
 
   return `
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;flex-wrap:wrap;">
-            <div style="font-size:12px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:0.05em;">Content Type</div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div style="font-size:12px;font-weight:700;color:var(--ink-soft);text-transform:uppercase;letter-spacing:0.05em;">Content Type</div>
+              ${!isSfxSingle ? formatConfidenceBadgeHtml(draft) : ''}
+            </div>
             <div class="segmented-tabs" role="tablist" aria-label="Track content type">
               <button type="button" class="segmented-tab ${!isSfxSingle ? 'is-active' : ''}" data-cur-type="music">Music</button>
               <button type="button" class="segmented-tab ${isSfxSingle ? 'is-active' : ''}" data-cur-type="sfx">SFX</button>
@@ -2185,10 +2260,16 @@ function renderTracksTab(editTrack, tracks, tax) {
             editTrack
               ? `<button type="button" class="btn-pill-outline btn-sm" id="cancel-edit-track">Cancel Edit</button>`
               : `
-            <div class="segmented-tabs">
-              <button type="button" class="segmented-tab ${importMode === 'single' ? 'is-active' : ''}" data-imp-mode="single">Single Track</button>
-              <button type="button" class="segmented-tab ${importMode === 'batch' ? 'is-active' : ''}" data-imp-mode="batch">Album / Links</button>
-              <button type="button" class="segmented-tab ${importMode === 'csv' ? 'is-active' : ''}" data-imp-mode="csv">CSV Upload</button>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <div class="segmented-tabs enrich-tier-tabs" role="group" aria-label="AI enrichment tier" title="Free uses standard Gemini quota; Paid enables Gemini 3.8 Flash + Search grounding">
+                <button type="button" class="segmented-tab ${enrichTier !== 'paid' ? 'is-active' : ''}" data-enrich-tier="free">Free</button>
+                <button type="button" class="segmented-tab ${enrichTier === 'paid' ? 'is-active' : ''}" data-enrich-tier="paid">Paid</button>
+              </div>
+              <div class="segmented-tabs">
+                <button type="button" class="segmented-tab ${importMode === 'single' ? 'is-active' : ''}" data-imp-mode="single">Single Track</button>
+                <button type="button" class="segmented-tab ${importMode === 'batch' ? 'is-active' : ''}" data-imp-mode="batch">Album / Links</button>
+                <button type="button" class="segmented-tab ${importMode === 'csv' ? 'is-active' : ''}" data-imp-mode="csv">CSV Upload</button>
+              </div>
             </div>`
           }
         </div>
@@ -2772,6 +2853,11 @@ function snapshotSingleForm() {
     _touchedFields: Array.isArray(fallback._touchedFields) ? [...fallback._touchedFields] : [],
     sadWarning: Boolean(fallback.sadWarning),
     sadReason: fallback.sadReason || '',
+    confidence: fallback.confidence || '',
+    signals: fallback.signals || null,
+    tierUsed: fallback.tierUsed || '',
+    estimatedCostInr: Number(fallback.estimatedCostInr || 0),
+    _lastFetchedUrl: fallback._lastFetchedUrl || '',
     lengthBucket: fallback.lengthBucket || '',
     previewUrl: fallback.previewUrl || ''
   };
@@ -2894,6 +2980,10 @@ function buildResetSingleDraft(nextFetchUrl = '', contentType = 'music') {
     _touchedFields: [],
     sadWarning: false,
     sadReason: '',
+    confidence: '',
+    signals: null,
+    tierUsed: '',
+    estimatedCostInr: 0,
     previewUrl: ''
   };
 }
@@ -3037,7 +3127,7 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     store.notify();
     syncSingleTrackDomControlsFromDraft(singleDraft);
     if (!quiet) {
-      store.toast('Track metadata enriched');
+      store.toast(formatEnrichToastText(enrichRes, 'Enriched'));
     }
   } finally {
     isSingleEnrichRunning = false;
@@ -3498,6 +3588,14 @@ export function bindAdminEvents() {
     });
   });
 
+  document.querySelectorAll('[data-enrich-tier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      flushCuratorDraftsNow();
+      enrichTier = btn.dataset.enrichTier === 'paid' ? 'paid' : 'free';
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('[data-imp-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
       flushCuratorDraftsNow();
@@ -3734,6 +3832,7 @@ export function bindAdminEvents() {
     store.notify();
 
     let updatedCard = null;
+    let lastEnrichRes = null;
     try {
       if (isSfxCard) {
         const meta = await fetchTrackMetadata(cleanTargetUrl, {});
@@ -3766,16 +3865,27 @@ export function bindAdminEvents() {
           youtubeUrl: getYouTubeId(cleanTargetUrl) ? cleanTargetUrl : item.youtubeUrl || '',
           spotifyUrl: /spotify\.com/i.test(cleanTargetUrl) ? cleanTargetUrl : item.spotifyUrl || ''
         };
-        if (cleanTargetUrl && /soundcloud\.com/i.test(cleanTargetUrl) && !seedInput.title) {
+        if (cleanTargetUrl && /(?:soundcloud\.com|youtube\.com|youtu\.be)/i.test(cleanTargetUrl) && (!seedInput.title || !seedInput.duration)) {
           try {
-            const scMeta = await fetchTrackMetadata(cleanTargetUrl, {});
-            if (scMeta?.title) seedInput.title = scMeta.title;
-            if (scMeta?.artist && !seedInput.artist) seedInput.artist = scMeta.artist;
+            const edgeMeta = await fetchTrackMetadata(cleanTargetUrl, {});
+            if (edgeMeta?.title && !seedInput.title) seedInput.title = edgeMeta.title;
+            if (
+              edgeMeta?.artist &&
+              !seedInput.artist &&
+              !/^(?:release|various\s*artists?|auto-?generated|topic|music|unknown)$/i.test(
+                String(edgeMeta.artist).replace(/\s*-\s*topic$/i, '').trim()
+              )
+            ) {
+              seedInput.artist = edgeMeta.artist;
+            }
+            if (edgeMeta?.duration && !seedInput.duration) seedInput.duration = edgeMeta.duration;
+            if (edgeMeta?.era && !seedInput.era) seedInput.era = edgeMeta.era;
           } catch {
             // Non-fatal
           }
         }
         const enrichRes = await requestTrackEnrichment(seedInput, tax);
+        lastEnrichRes = enrichRes;
         if (!enrichRes?.ok || !enrichRes.track) {
           targetList[idx] = {
             ...targetList[idx],
@@ -3834,9 +3944,11 @@ export function bindAdminEvents() {
 
     if (!isCsv) writeStoredAdminDrafts();
     store.toast(
-      updatedCard.sadWarning
+      lastEnrichRes
+        ? formatEnrichToastText(lastEnrichRes, 'Enriched')
+        : updatedCard.sadWarning
         ? 'Updated track (Sad / Breakup lyric warning flagged).'
-        : 'Updated track details via AI enrichment.'
+        : 'Updated track details.'
     );
     store.notify();
   }
@@ -4086,9 +4198,7 @@ export function bindAdminEvents() {
           tax: store.state.taxonomies || {},
           forceOverwrite: false
         });
-        store.toast(
-          `Enriched ${stats.fetched} of ${stats.total} track(s)${stats.failed ? ` (${stats.failed} failed)` : ''}.`
-        );
+        store.toast(formatBatchEnrichToastText(stats));
       } else {
         store.toast(`Loaded ${batchItems.length} SFX track(s) for review.`);
       }
@@ -4181,9 +4291,7 @@ export function bindAdminEvents() {
         forceOverwrite: false
       });
       if (activeMode !== 'csv') writeStoredAdminDrafts();
-      store.toast(
-        `Enriched ${stats.fetched} of ${stats.total} track(s)${stats.failed ? ` (${stats.failed} failed)` : ''}.`
-      );
+      store.toast(formatBatchEnrichToastText(stats));
       store.notify();
     } catch (err) {
       store.toast(err?.message || 'Could not fetch metadata for batch.');
