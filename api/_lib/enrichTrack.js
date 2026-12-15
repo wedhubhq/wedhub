@@ -1059,15 +1059,34 @@ export async function fetchDeezerTrackMeta(title, artist = '', { targetDurationS
   return mapped;
 }
 
+async function unwrapGroundingRedirectUrl(uri = '') {
+  if (!/^https:\/\/vertexaisearch\.cloud\.google\.com\/grounding-api-redirect\//i.test(uri)) {
+    return uri;
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const res = await fetch(uri, { method: 'HEAD', redirect: 'manual', signal: controller.signal });
+    const loc = res.headers.get('location') || '';
+    if (loc) return loc;
+    const getRes = await fetch(uri, { method: 'GET', redirect: 'manual', signal: controller.signal });
+    return getRes.headers.get('location') || uri;
+  } catch {
+    return uri;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function resolveSpotifyViaGeminiSearch({ title = '', artist = '', apiKey = '', modelName = GEMINI_PRIMARY_MODEL }) {
   if (!apiKey || !title) {
     return { spotifyUrl: '', inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
   }
   const prompt = [
-    `Find the official Spotify track URL (https://open.spotify.com/track/<22-char-id>) for:`,
+    `Search site:open.spotify.com/track for the song:`,
     `Title: "${title}"`,
     artist ? `Artist: "${artist}"` : '',
-    `Use web search and return ONLY the https://open.spotify.com/track/... URL (or "" if not found).`
+    `Return ONLY the exact https://open.spotify.com/track/<id> URL if found in search results, otherwise "".`
   ]
     .filter(Boolean)
     .join('\n');
@@ -1087,7 +1106,7 @@ async function resolveSpotifyViaGeminiSearch({ title = '', artist = '', apiKey =
         generationConfig: { temperature: 0 }
       })
     },
-    5500
+    9500
   );
 
   const inputTokens = Number(res.data?.usageMetadata?.promptTokenCount || 0);
@@ -1109,12 +1128,28 @@ async function resolveSpotifyViaGeminiSearch({ title = '', artist = '', apiKey =
   for (const part of candObj?.content?.parts || []) {
     if (part?.text) collectMatches(part.text);
   }
+  const redirectUris = [];
   for (const chunk of candObj?.groundingMetadata?.groundingChunks || []) {
-    if (chunk?.web?.uri) collectMatches(chunk.web.uri);
-    if (chunk?.web?.title) collectMatches(chunk.web.title);
+    const wUri = chunk?.web?.uri || '';
+    const wTitle = chunk?.web?.title || '';
+    if (wUri) collectMatches(wUri);
+    if (wTitle) collectMatches(wTitle);
+    if (/^https:\/\/vertexaisearch\.cloud\.google\.com\/grounding-api-redirect\//i.test(wUri)) {
+      // Prioritize chunks whose title/domain indicates Spotify
+      if (/spotify/i.test(`${wTitle} ${chunk?.web?.domain || ''}`)) {
+        redirectUris.unshift(wUri);
+      } else {
+        redirectUris.push(wUri);
+      }
+    }
   }
 
-  for (const cand of candIds.slice(0, 4)) {
+  if (redirectUris.length) {
+    const unwrapped = await Promise.all(redirectUris.slice(0, 5).map(unwrapGroundingRedirectUrl));
+    unwrapped.forEach(collectMatches);
+  }
+
+  for (const cand of candIds.slice(0, 5)) {
     const verified = await verifySpotifyTrackOembed(cand, title);
     if (verified) {
       return { spotifyUrl: verified, inputTokens, outputTokens, groundingCalls };
