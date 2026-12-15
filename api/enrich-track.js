@@ -1,0 +1,97 @@
+import { enrichTrackMetadata } from './_lib/enrichTrack.js';
+
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    }
+  });
+}
+
+function validateOptionalHttpUrl(raw = '') {
+  const clean = String(raw || '').trim();
+  if (!clean) return { ok: true, value: '' };
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { ok: false, error: 'Unsupported URL protocol.' };
+    }
+    return { ok: true, value: parsed.toString() };
+  } catch {
+    return { ok: false, error: 'Invalid URL format.' };
+  }
+}
+
+async function handleEnrichRequest(payload = {}) {
+  const urlCheck = validateOptionalHttpUrl(payload.url || '');
+  if (!urlCheck.ok) return jsonResponse({ ok: false, error: urlCheck.error }, 400);
+
+  const ytCheck = validateOptionalHttpUrl(payload.youtubeUrl || '');
+  if (!ytCheck.ok) return jsonResponse({ ok: false, error: ytCheck.error }, 400);
+
+  const spCheck = validateOptionalHttpUrl(payload.spotifyUrl || '');
+  if (!spCheck.ok) return jsonResponse({ ok: false, error: spCheck.error }, 400);
+
+  const title = String(payload.title || '').trim();
+  const artist = String(payload.artist || '').trim();
+  const duration = String(payload.duration || '').trim();
+  const primaryUrl = urlCheck.value || ytCheck.value || spCheck.value;
+
+  if (!primaryUrl && !title) {
+    return jsonResponse(
+      { ok: false, error: 'Provide either a track url or title to enrich metadata.' },
+      400
+    );
+  }
+
+  try {
+    const enriched = await enrichTrackMetadata(
+      {
+        url: primaryUrl,
+        youtubeUrl: ytCheck.value,
+        spotifyUrl: spCheck.value,
+        title,
+        artist,
+        duration
+      },
+      {
+        allowedOptions: payload.allowedOptions || null,
+        bypassCache: Boolean(payload.bypassCache)
+      }
+    );
+    return jsonResponse(enriched, 200);
+  } catch (err) {
+    return jsonResponse(
+      { ok: false, error: err?.message || 'Track enrichment failed.' },
+      500
+    );
+  }
+}
+
+export async function POST(request) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON request body.' }, 400);
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return jsonResponse({ ok: false, error: 'Expected a JSON object body.' }, 400);
+  }
+  return handleEnrichRequest(body);
+}
+
+export async function GET(request) {
+  const reqUrl = new URL(request.url);
+  return handleEnrichRequest({
+    url: reqUrl.searchParams.get('url') || '',
+    youtubeUrl: reqUrl.searchParams.get('youtubeUrl') || '',
+    spotifyUrl: reqUrl.searchParams.get('spotifyUrl') || '',
+    title: reqUrl.searchParams.get('title') || '',
+    artist: reqUrl.searchParams.get('artist') || '',
+    duration: reqUrl.searchParams.get('duration') || '',
+    bypassCache: reqUrl.searchParams.get('bypassCache') === '1'
+  });
+}
