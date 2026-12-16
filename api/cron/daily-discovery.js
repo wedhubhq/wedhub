@@ -16,7 +16,7 @@ import {
 export const maxDuration = 300;
 
 const TARGET_QUEUE_COUNT = 10;
-const SECOND_PASS_THRESHOLD = 8;
+const SECOND_PASS_THRESHOLD = 6;
 const MAX_CANDIDATES_TO_PROCESS = 28;
 const ENRICH_CONCURRENCY = 4;
 const FRESH_WINDOW_DAYS = 24; // ~3 weeks recent release window + slight indexing margin
@@ -26,6 +26,209 @@ const LONGING_OR_SAD_REGEX = /\b(?:heartbreak|breakup|broken\s*heart|longing|mis
 export function isSadOrLongingCandidate(cand = {}) {
   const txt = `${cand.title || ''} ${cand.discoveryReason || cand.reason || ''}`.trim();
   return Boolean(txt && LONGING_OR_SAD_REGEX.test(txt));
+}
+
+function normVerifyStr(val = '') {
+  return String(val || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function doesYouTubeOembedTitleMatchTrack(oembedTitle = '', oembedAuthor = '', trackTitle = '', primaryArtist = '') {
+  const ytTitle = String(oembedTitle || '').trim();
+  if (!ytTitle || /#shorts\b|\/shorts\//i.test(ytTitle)) return false;
+
+  const coreTrackTitle = String(trackTitle || '')
+    .replace(/\s*[\(\[]\s*(?:feat\.?|ft\.?|from\s+["']?[^)\]]*["']?|version|remix)[^)\]]*[\)\]]/gi, ' ')
+    .replace(/\s+-\s+from\s+["']?.*$/i, '')
+    .trim();
+  const tClean = normVerifyStr(coreTrackTitle || trackTitle);
+  const ytClean = normVerifyStr(ytTitle);
+  if (!tClean || !ytClean) return false;
+
+  // Reject reactions / tutorials / karaoke / slowed / ringtones unless in the official track title itself
+  const junkRe = /\b(?:reaction|tutorial|karaoke|8d\s*audio|slowed\s*(?:\+|and)?\s*reverb|ringtone|whatsapp\s*status)\b/i;
+  if (junkRe.test(ytClean) && !junkRe.test(tClean)) return false;
+
+  const aClean = normVerifyStr(primaryArtist);
+  const ytPlusAuthor = `${ytClean} ${normVerifyStr(oembedAuthor)}`.trim();
+  const artistTokens = aClean.split(' ').filter((w) => w.length >= 3);
+  const artistOk =
+    !artistTokens.length ||
+    ytPlusAuthor.includes(aClean) ||
+    artistTokens.some((tok) => ytPlusAuthor.includes(tok));
+
+  if (tClean.length <= 4) {
+    // Very short single-word titles require exact word boundary + artist alignment
+    const reShort = new RegExp(`(?:^|\\s)${tClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`);
+    return reShort.test(ytClean) && artistOk;
+  }
+
+  if (ytClean.includes(tClean)) return true;
+
+  const titleTokens = tClean.split(' ').filter((w) => w.length >= 2);
+  if (!titleTokens.length) return false;
+  const matched = titleTokens.filter((tok) => ytClean.includes(tok)).length;
+  return matched / titleTokens.length >= 0.75 && (titleTokens.length >= 2 || artistOk);
+}
+
+async function fetchJsonBrief(url, options = {}, timeoutMs = 4000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...options, signal: controller.signal });
+    const rawText = await res.text().catch(() => '');
+    let data = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = null;
+    }
+    return { ok: res.ok, status: res.status, data, rawText };
+  } catch {
+    return { ok: false, status: 0, data: null, rawText: '' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyYouTubeWatchOembed(videoId = '', trackTitle = '', primaryArtist = '') {
+  const cleanId = String(videoId || '').trim();
+  if (!/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return null;
+  const watchUrl = `https://www.youtube.com/watch?v=${cleanId}`;
+  const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
+  const res = await fetchJsonBrief(oembedUrl, { headers: { Accept: 'application/json' } }, 3500);
+  if (!res.ok || !res.data?.title) return null;
+  if (!doesYouTubeOembedTitleMatchTrack(res.data.title, res.data.author_name || '', trackTitle, primaryArtist)) {
+    return null;
+  }
+  return {
+    youtubeUrl: watchUrl,
+    oembedTitle: String(res.data.title || '').trim(),
+    oembedAuthor: String(res.data.author_name || '').trim()
+  };
+}
+
+async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primaryArtist = '', apiKey = '' }) {
+  const cleanTitle = String(title || '').trim();
+  const leadArtist = String(primaryArtist || String(artist || '').split(' | ')[0] || '').trim();
+  if (!cleanTitle) return null;
+
+  const candidateIds = [];
+  const seenIds = new Set();
+  const pushCandidateUrlOrId = (raw = '') => {
+    const s = String(raw || '').trim();
+    if (!s || /\/shorts\//i.test(s)) return;
+    const id = /^[A-Za-z0-9_-]{11}$/.test(s) ? s : extractYouTubeId(s);
+    if (id && !seenIds.has(id)) {
+      seenIds.add(id);
+      candidateIds.push(id);
+    }
+  };
+
+  // 1. Official YouTube Data API v3 search (embeddable videos only, maxResults=5)
+  if (process.env.YOUTUBE_API_KEY) {
+    const q = leadArtist ? `"${cleanTitle}" ${leadArtist}` : cleanTitle;
+    const ytApiRes = await fetchJsonBrief(
+      `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=5&q=${encodeURIComponent(q)}&key=${encodeURIComponent(process.env.YOUTUBE_API_KEY)}`,
+      {},
+      4000
+    );
+    const items = Array.isArray(ytApiRes.data?.items) ? ytApiRes.data.items : [];
+    for (const it of items) {
+      if (/#shorts\b/i.test(it?.snippet?.title || '')) continue;
+      pushCandidateUrlOrId(it?.id?.videoId || '');
+    }
+  }
+
+  // 2. YouTube Innertube web search (collect multiple watch candidates; skip Shorts blocks)
+  const ytQuery = leadArtist ? `${cleanTitle} ${leadArtist} official audio` : cleanTitle;
+  const innertubeRes = await fetchJsonBrief(
+    'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+      },
+      body: JSON.stringify({
+        query: ytQuery,
+        context: {
+          client: {
+            clientName: 'WEB',
+            clientVersion: '2.20240726.00.00',
+            hl: 'en',
+            gl: 'IN'
+          }
+        }
+      })
+    },
+    3800
+  );
+  if (innertubeRes.ok && innertubeRes.rawText) {
+    // Strip explicit reel/shorts renderer sections so we don't pick YouTube Shorts IDs
+    const sanitizedText = innertubeRes.rawText.replace(/"reelWatchEndpoint":\{[^}]*\}/g, '');
+    for (const m of sanitizedText.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) {
+      pushCandidateUrlOrId(m[1]);
+      if (candidateIds.length >= 6) break;
+    }
+  }
+
+  // 3. Existing shared helper fallback if empty so far
+  if (!candidateIds.length) {
+    const fallbackYt = await searchYouTubeVideoUrl(cleanTitle, leadArtist).catch(() => '');
+    pushCandidateUrlOrId(fallbackYt);
+  }
+
+  for (const vid of candidateIds) {
+    const verified = await verifyYouTubeWatchOembed(vid, cleanTitle, leadArtist);
+    if (verified) return verified;
+  }
+
+  // 4. Last-resort Gemini Google Search restricted strictly to site:youtube.com/watch?v=
+  if (apiKey) {
+    const searchPrompt = [
+      `Find the official YouTube watch URL (site:youtube.com/watch?v=) for the song "${cleanTitle}" by "${leadArtist || artist}".`,
+      'Return ONLY full https://www.youtube.com/watch?v=<ID> URLs (NEVER youtube.com/shorts/).',
+      'Query: site:youtube.com/watch?v= "' + cleanTitle + '" "' + (leadArtist || artist) + '"'
+    ].join('\n');
+    const gemRes = await fetchJsonBrief(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_PRIMARY_MODEL)}:generateContent`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: searchPrompt }] }],
+          tools: [{ google_search: {} }],
+          generationConfig: { temperature: 0.1 }
+        })
+      },
+      7500
+    );
+    const gemIds = [];
+    const txt = gemRes.data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join(' ') || '';
+    const chunks = gemRes.data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+    const combined = `${txt} ${chunks.map((c) => `${c?.web?.uri || ''} ${c?.web?.title || ''}`).join(' ')}`;
+    for (const m of combined.matchAll(/https?:\/\/(?:www\.|m\.)?youtube\.com\/watch\?(?:[^&\s"'<>]+&)*v=([A-Za-z0-9_-]{11})/gi)) {
+      if (!seenIds.has(m[1])) {
+        seenIds.add(m[1]);
+        gemIds.push(m[1]);
+      }
+    }
+    for (const vid of gemIds) {
+      const verified = await verifyYouTubeWatchOembed(vid, cleanTitle, leadArtist);
+      if (verified) return verified;
+    }
+  }
+
+  return null;
 }
 
 export function isWithinFreshnessWindow(releaseDate = '', precision = '', now = new Date()) {
@@ -508,7 +711,7 @@ async function handleDiscoveryRun(request) {
     rotatedLanes,
     existingTitlesSample,
     now,
-    countHint: 28
+    countHint: 24
   });
   if (!proposal.ok || !proposal.candidates.length) {
     return jsonResponse(
@@ -559,6 +762,8 @@ async function handleDiscoveryRun(request) {
   let droppedSadCount = 0;
   let skippedDuplicateCount = 0;
   let skippedStaleCount = 0;
+  let skippedUnverifiedSpotifyCount = 0;
+  let skippedUnverifiedYoutubeCount = 0;
   let failedCount = 0;
   let firstInsertError = '';
 
@@ -578,41 +783,54 @@ async function handleDiscoveryRun(request) {
         return;
       }
 
+      // 1. Verify on Spotify first (require high-confidence title + artist match; discard unverified LLM tracks)
       const spMatch = await lookupSpotifyTrackDirect({
         title: cand.title,
         artist: cand.artist,
-        primaryArtist: cand.primaryArtist
+        primaryArtist: cand.primaryArtist,
+        requireStrongMatch: true
       }).catch(() => null);
 
-      // Verify release freshness BEFORE spending enrichment credits:
-      // - If Spotify matched, check BOTH primary releaseDate and earliestReleaseDate across matches (rejecting reissues/compilations of older tracks).
-      // - If Spotify didn't index the drop yet (spMatch === null), allow only if Google Search verified a recent releaseDate within the window.
-      if (spMatch) {
-        const primaryOk = isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now);
-        const earliestOk = spMatch.earliestReleaseDate
-          ? isWithinFreshnessWindow(spMatch.earliestReleaseDate, spMatch.earliestReleaseDatePrecision, now)
-          : primaryOk;
-        if (!primaryOk || !earliestOk) {
-          skippedStaleCount += 1;
-          return;
-        }
-      } else if (!isWithinFreshnessWindow(candReportedDate, '', now)) {
+      if (!spMatch || !spMatch.spotifyUrl || !spMatch.trackName) {
+        skippedUnverifiedSpotifyCount += 1;
+        return;
+      }
+
+      // 2. Verify release freshness BEFORE YouTube resolution / Gemini enrichment
+      const primaryOk = isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now);
+      const earliestOk = spMatch.earliestReleaseDate
+        ? isWithinFreshnessWindow(spMatch.earliestReleaseDate, spMatch.earliestReleaseDatePrecision, now)
+        : primaryOk;
+      if (!primaryOk || !earliestOk) {
         skippedStaleCount += 1;
         return;
       }
 
-      const ytResolved = await searchYouTubeVideoUrl(
-        spMatch?.trackName || cand.title,
-        spMatch?.primaryArtist || cand.primaryArtist
-      ).catch(() => '');
-
-      const spId = spMatch?.spotifyUrl ? extractSpotifyTrackId(spMatch.spotifyUrl) : '';
-      const ytId = ytResolved ? extractYouTubeId(ytResolved) : '';
-      const resolvedTitle = spMatch?.trackName || cand.title;
-      const resolvedArtist = spMatch?.formattedArtist || formatArtistsPipe(cand.artist);
+      const spId = extractSpotifyTrackId(spMatch.spotifyUrl);
+      const resolvedTitle = spMatch.trackName;
+      const resolvedArtist = spMatch.formattedArtist || formatArtistsPipe(cand.artist);
       const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
 
-      if ((spId && seenSpotifyIds.has(spId)) || (ytId && seenYoutubeIds.has(ytId))) {
+      if ((spId && seenSpotifyIds.has(spId)) || (resolvedKey && seenTitleArtist.has(resolvedKey))) {
+        skippedDuplicateCount += 1;
+        return;
+      }
+
+      // 3. Resolve & oEmbed-verify real YouTube watch URL (no /shorts/, must return 200 OK + title match)
+      const ytVerified = await resolveVerifiedYouTubeWatchUrl({
+        title: resolvedTitle,
+        artist: resolvedArtist,
+        primaryArtist: spMatch.primaryArtist || cand.primaryArtist,
+        apiKey: paidApiKey
+      }).catch(() => null);
+
+      if (!ytVerified || !ytVerified.youtubeUrl) {
+        skippedUnverifiedYoutubeCount += 1;
+        return;
+      }
+
+      const ytId = extractYouTubeId(ytVerified.youtubeUrl);
+      if (ytId && seenYoutubeIds.has(ytId)) {
         skippedDuplicateCount += 1;
         return;
       }
@@ -621,20 +839,20 @@ async function handleDiscoveryRun(request) {
       if (resolvedKey) seenTitleArtist.add(resolvedKey);
 
       const resolvedReleaseDate =
-        (spMatch?.earliestReleaseDate && /^\d{4}-\d{2}-\d{2}$/.test(spMatch.earliestReleaseDate)
+        (spMatch.earliestReleaseDate && /^\d{4}-\d{2}-\d{2}$/.test(spMatch.earliestReleaseDate)
           ? spMatch.earliestReleaseDate
-          : spMatch?.releaseDate || spMatch?.earliestReleaseDate || '') ||
+          : spMatch.releaseDate || spMatch.earliestReleaseDate || '') ||
         (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) ? candReportedDate : '');
 
       const enrichRes = await enrichTrackMetadata(
         {
-          url: ytResolved || spMatch?.spotifyUrl || '',
-          youtubeUrl: ytResolved || '',
-          spotifyUrl: spMatch?.spotifyUrl || '',
+          url: ytVerified.youtubeUrl,
+          youtubeUrl: ytVerified.youtubeUrl,
+          spotifyUrl: spMatch.spotifyUrl,
           title: resolvedTitle,
           artist: resolvedArtist,
-          duration: spMatch?.duration || '',
-          era: spMatch?.era || (resolvedReleaseDate ? 'Modern' : '')
+          duration: spMatch.duration || '',
+          era: spMatch.era || (resolvedReleaseDate ? 'Modern' : '')
         },
         {
           allowedOptions,
@@ -655,49 +873,36 @@ async function handleDiscoveryRun(request) {
         return;
       }
 
-      const t = enrichRes?.track;
-      if (!t || !t.title) {
-        failedCount += 1;
-        return;
-      }
-
-      // YouTube is ALWAYS platform/primary_url; Spotify stays secondary metadata only
-      const resolvedYoutubeUrl = t.youtubeUrl || ytResolved || '';
-      const resolvedSpotifyUrl = t.spotifyUrl || spMatch?.spotifyUrl || '';
-      if (!resolvedYoutubeUrl) {
-        failedCount += 1;
-        return;
-      }
-
+      const t = enrichRes?.track || {};
       if (insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
       pendingInsertSlots += 1;
 
       const row = {
         batch_date: todayUtc,
         status: 'pending',
-        title: t.title,
-        artist: formatArtistsPipe(t.artist || resolvedArtist),
+        title: resolvedTitle,
+        artist: resolvedArtist,
         platform: 'YouTube',
         language: Array.isArray(t.language) ? t.language : [],
-        length: t.duration || '',
-        primary_url: resolvedYoutubeUrl,
-        youtube_url: resolvedYoutubeUrl,
-        spotify_url: resolvedSpotifyUrl,
-        preview_url: t.previewUrl || enrichRes?.previewUrl || spMatch?.previewUrl || '',
+        length: spMatch.duration || t.duration || '',
+        primary_url: ytVerified.youtubeUrl,
+        youtube_url: ytVerified.youtubeUrl,
+        spotify_url: spMatch.spotifyUrl,
+        preview_url: t.previewUrl || enrichRes?.previewUrl || spMatch.previewUrl || '',
         suggested_event: Array.isArray(t.events) ? t.events : [],
         feel_mood: Array.isArray(t.feels) ? t.feels : [],
         genre: Array.isArray(t.genres) ? t.genres : [],
         pace_tempo: t.pace || '',
-        era: t.era || '',
+        era: t.era || spMatch.era || '',
         release_date: resolvedReleaseDate,
         vocals: t.vocals || '',
         lyrics_instrumental: t.vocalType || '',
         instrument: Array.isArray(t.instruments) ? t.instruments : [],
         type_of_wedding: t.catalogStyle || 'both',
         hidden_keywords: Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [],
-        confidence: enrichRes.confidence || 'spot_check',
-        tier_used: enrichRes.tierUsed || 'paid',
-        estimated_cost_inr: Number(enrichRes.estimatedCostInr || 0),
+        confidence: enrichRes?.confidence || 'spot_check',
+        tier_used: enrichRes?.tierUsed || 'paid',
+        estimated_cost_inr: Number(enrichRes?.estimatedCostInr || 0),
         discovery_reason: cand.discoveryReason,
         discovery_lane: cand.lane
       };
@@ -794,6 +999,8 @@ async function handleDiscoveryRun(request) {
     insertedCount: insertedRows.length,
     droppedSadCount,
     skippedStaleCount,
+    skippedUnverifiedSpotifyCount,
+    skippedUnverifiedYoutubeCount,
     skippedDuplicateCount,
     failedCount,
     totalEstimatedCostInr: Math.round(totalCostInr * 100) / 100,

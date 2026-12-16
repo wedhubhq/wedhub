@@ -1323,7 +1323,8 @@ export async function lookupSpotifyTrackDirect({
   artist = '',
   primaryArtist = '',
   targetDurationSec = 0,
-  spotifyUrl = ''
+  spotifyUrl = '',
+  requireStrongMatch = false
 }) {
   const spToken = await getSpotifyAppAccessToken();
   if (!spToken) return null;
@@ -1449,10 +1450,27 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
   let bestItem = null;
   let bestScore = -1;
   const scoredMatches = [];
+  const normCmp = (s) =>
+    String(s || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const targetTitleCmp = normCmp(cleanTitle);
+  const targetArtistCmp = normCmp(cleanArtist.replace(/\s*\|\s*/g, ' '));
+  const targetPrimaryArtistCmp = normCmp(searchArtist);
+  const targetArtistTokens = Array.from(
+    new Set(`${targetPrimaryArtistCmp} ${targetArtistCmp}`.split(' ').filter((w) => w.length >= 2))
+  );
+
   for (const item of candidateItems) {
+    const cleanedItemTitle = cleanSpotifyTrackTitle(item?.name || '');
+    const joinedItemArtist = Array.isArray(item?.artists) ? item.artists.map((a) => a?.name || '').join(' ') : '';
     const fakeHit = {
-      trackName: cleanSpotifyTrackTitle(item?.name || ''),
-      artistName: Array.isArray(item?.artists) ? item.artists.map((a) => a?.name || '').join(' ') : '',
+      trackName: cleanedItemTitle,
+      artistName: joinedItemArtist,
       trackTimeMillis: item?.duration_ms || 0
     };
     const scorePrimary = scoreItunesCandidate(fakeHit, cleanTitle, searchArtist, targetDurationSec);
@@ -1461,16 +1479,36 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
         ? scoreItunesCandidate(fakeHit, cleanTitle, cleanArtist.replace(/\s*\|\s*/g, ' '), targetDurationSec)
         : scorePrimary;
     const score = Math.max(scorePrimary, scoreFull);
-    if (score >= 24 && item?.external_urls?.spotify) {
+
+    const hitTitleCmp = normCmp(cleanedItemTitle);
+    const hitArtistCmp = normCmp(joinedItemArtist);
+    const titleWords = targetTitleCmp.split(' ').filter((w) => w.length >= 2);
+    const titleMatched =
+      Boolean(targetTitleCmp && hitTitleCmp) &&
+      (hitTitleCmp === targetTitleCmp ||
+        hitTitleCmp.includes(targetTitleCmp) ||
+        targetTitleCmp.includes(hitTitleCmp) ||
+        (titleWords.length >= 2 &&
+          titleWords.filter((w) => hitTitleCmp.includes(w)).length / titleWords.length >= 0.75));
+    const artistMatched =
+      !targetArtistTokens.length ||
+      Boolean(targetPrimaryArtistCmp && (hitArtistCmp.includes(targetPrimaryArtistCmp) || targetPrimaryArtistCmp.includes(hitArtistCmp))) ||
+      targetArtistTokens.some((tok) => tok.length >= 3 && hitArtistCmp.includes(tok));
+
+    const passesThreshold = requireStrongMatch
+      ? score >= 52 && titleMatched && artistMatched
+      : score >= 24;
+
+    if (passesThreshold && item?.external_urls?.spotify) {
       scoredMatches.push({ item, score });
-    }
-    if (score > bestScore && item?.external_urls?.spotify) {
-      bestScore = score;
-      bestItem = item;
+      if (score > bestScore) {
+        bestScore = score;
+        bestItem = item;
+      }
     }
   }
 
-  if (!bestItem || bestScore < 24) return null;
+  if (!bestItem) return null;
 
   const mappedBest = mapSpotifyItem(bestItem);
   const minEarliestScore = Math.max(40, bestScore - 15);

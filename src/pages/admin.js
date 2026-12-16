@@ -77,120 +77,35 @@ let enrichTier = 'free'; // 'free' | 'paid'
 let isDiscoveryRunning = false;
 let isDismissingAllDiscovery = false;
 let activeDiscoveryActionId = '';
-let discoveryPreviewAudio = null;
-let activeDiscoveryPreviewId = '';
-let discoveryPreviewPaused = true;
-let discoveryAudioGuardSubscribed = false;
 
-function syncDiscoveryPreviewButtons() {
-  if (typeof document === 'undefined') return;
-  document.querySelectorAll('.discovery-card[data-discovery-id]').forEach((card) => {
-    const id = card.dataset.discoveryId || '';
-    const isPlayingCard = Boolean(id && id === activeDiscoveryPreviewId && !discoveryPreviewPaused);
-    card.classList.toggle('is-playing', Boolean(id && id === activeDiscoveryPreviewId && !discoveryPreviewPaused));
-    const btn = card.querySelector('[data-action="preview-discovery"]');
-    if (btn && !btn.disabled) {
-      btn.classList.toggle('is-playing', isPlayingCard);
-      btn.innerHTML = `${isPlayingCard ? icons.pause : icons.play}<span>${isPlayingCard ? 'Pause' : 'Play'}</span>`;
-      btn.title = isPlayingCard ? 'Pause audio preview' : 'Play 30s audio preview';
-      btn.setAttribute('aria-pressed', isPlayingCard ? 'true' : 'false');
-    }
-  });
-}
-
-function stopDiscoveryAudioPreview({ updateDom = true } = {}) {
-  if (discoveryPreviewAudio) {
-    try {
-      discoveryPreviewAudio.pause();
-      discoveryPreviewAudio.removeAttribute('src');
-      discoveryPreviewAudio.load();
-    } catch {
-      // Ignore cleanup failures
-    }
-  }
-  activeDiscoveryPreviewId = '';
-  discoveryPreviewPaused = true;
-  if (updateDom) syncDiscoveryPreviewButtons();
-}
-
-function ensureDiscoveryAudioCleanupGuard() {
-  if (discoveryAudioGuardSubscribed) return;
-  discoveryAudioGuardSubscribed = true;
-  store.subscribe(() => {
-    if (!activeDiscoveryPreviewId) return;
-    if (store.state.currentRoute !== 'admin' || (!store.state.nowPlayingPaused && store.state.nowPlayingTrackId)) {
-      stopDiscoveryAudioPreview();
-    }
-  });
-}
-
-function toggleDiscoveryAudioPreview(item) {
-  if (!item || !item.id) return;
-  const streamUrl = String(item.preview_url || '').trim();
-  if (!streamUrl) return;
-
-  ensureDiscoveryAudioCleanupGuard();
-
-  // Pause main Now Playing bar so two tracks never overlap
-  if (!store.state.nowPlayingPaused && store.state.nowPlayingTrackId) {
-    store.setNowPlayingPaused(true);
-  }
-
-  if (discoveryPreviewAudio && activeDiscoveryPreviewId === item.id) {
-    if (discoveryPreviewAudio.paused) {
-      discoveryPreviewPaused = false;
-      syncDiscoveryPreviewButtons();
-      discoveryPreviewAudio.play().catch((err) => {
-        discoveryPreviewPaused = true;
-        syncDiscoveryPreviewButtons();
-        store.toast(err?.message ? `Could not play preview: ${err.message}` : 'Could not play audio preview.');
-      });
-    } else {
-      discoveryPreviewAudio.pause();
-      discoveryPreviewPaused = true;
-      syncDiscoveryPreviewButtons();
-    }
-    return;
-  }
-
-  stopDiscoveryAudioPreview({ updateDom: false });
-  if (!discoveryPreviewAudio && typeof Audio !== 'undefined') {
-    discoveryPreviewAudio = new Audio();
-    discoveryPreviewAudio.preload = 'none';
-    discoveryPreviewAudio.addEventListener('play', () => {
-      discoveryPreviewPaused = false;
-      syncDiscoveryPreviewButtons();
-    });
-    discoveryPreviewAudio.addEventListener('pause', () => {
-      discoveryPreviewPaused = true;
-      syncDiscoveryPreviewButtons();
-    });
-    discoveryPreviewAudio.addEventListener('ended', () => {
-      activeDiscoveryPreviewId = '';
-      discoveryPreviewPaused = true;
-      syncDiscoveryPreviewButtons();
-    });
-    discoveryPreviewAudio.addEventListener('error', () => {
-      const failedId = activeDiscoveryPreviewId;
-      activeDiscoveryPreviewId = '';
-      discoveryPreviewPaused = true;
-      syncDiscoveryPreviewButtons();
-      if (failedId) store.toast('Audio preview stream expired or unavailable for this track.');
-    });
-  }
-  if (!discoveryPreviewAudio) return;
-
-  activeDiscoveryPreviewId = item.id;
-  discoveryPreviewPaused = false;
-  syncDiscoveryPreviewButtons();
-  discoveryPreviewAudio.src = streamUrl;
-  discoveryPreviewAudio.currentTime = 0;
-  discoveryPreviewAudio.play().catch((err) => {
-    activeDiscoveryPreviewId = '';
-    discoveryPreviewPaused = true;
-    syncDiscoveryPreviewButtons();
-    store.toast(err?.message ? `Could not play preview: ${err.message}` : 'Could not play audio preview.');
-  });
+function buildDiscoveryPlayerTrack(item) {
+  if (!item || !item.id) return null;
+  const ytUrl = item.youtube_url || (getYouTubeId(item.primary_url || '') ? item.primary_url : '') || '';
+  const primaryUrl = ytUrl || (!/spotify\.com/i.test(item.primary_url || '') ? item.primary_url : '') || '';
+  const spotifyUrl = item.spotify_url || '';
+  if (!primaryUrl && !spotifyUrl) return null;
+  const lengthStr = String(item.length || '').trim();
+  return {
+    id: `__preview_discovery_${item.id}`,
+    isPreview: true,
+    contentType: 'music',
+    title: String(item.title || '').trim() || 'Untitled',
+    artist: String(item.artist || '').trim() || 'Unknown artist',
+    platform: 'YouTube',
+    source: 'YouTube',
+    primary_url: primaryUrl,
+    url: primaryUrl || spotifyUrl,
+    youtube_url: ytUrl,
+    youtubeUrl: ytUrl,
+    spotify_url: spotifyUrl,
+    spotifyUrl,
+    length: lengthStr,
+    duration: lengthStr,
+    language: Array.isArray(item.language) ? normalizeLanguages(item.language) : [],
+    genre: Array.isArray(item.genre) ? item.genre.join(', ') : '',
+    pace: item.pace_tempo || '',
+    notes: item.discovery_reason || ''
+  };
 }
 
 function formatEnrichToastText(enrichRes = {}, fallbackPrefix = 'Enriched') {
@@ -1043,7 +958,19 @@ export function syncDraftPreviewButtons() {
       playBtn.setAttribute('aria-pressed', isActivelyPlaying ? 'true' : 'false');
     }
   });
-  syncDiscoveryPreviewButtons();
+
+  document.querySelectorAll('.discovery-card[data-preview-id]').forEach((card) => {
+    const isCard = card.dataset.previewId === nowPlayingTrackId;
+    const isActivelyPlaying = isCard && !nowPlayingPaused;
+    card.classList.toggle('is-playing', isActivelyPlaying);
+    const playBtn = card.querySelector('[data-action="play-discovery-track"]');
+    if (playBtn && !playBtn.disabled) {
+      playBtn.classList.toggle('is-playing', isActivelyPlaying);
+      playBtn.innerHTML = `${isActivelyPlaying ? icons.pause : icons.play} <span>${isActivelyPlaying ? 'Pause' : 'Play'}</span>`;
+      playBtn.title = isActivelyPlaying ? 'Pause' : 'Play in Now Playing';
+      playBtn.setAttribute('aria-pressed', isActivelyPlaying ? 'true' : 'false');
+    }
+  });
 }
 
 export function renderAdminPage() {
@@ -1057,9 +984,6 @@ export function renderAdminPage() {
     curatorConsoleError,
     curatorConsoleLoading
   } = store.state;
-  if ((adminTab !== 'tracks' || importMode !== 'discovery') && activeDiscoveryPreviewId) {
-    stopDiscoveryAudioPreview({ updateDom: false });
-  }
   if (!store.isCurator()) {
     return `
       <div class="card-surface" style="text-align:center;padding:38px;">
@@ -2464,10 +2388,12 @@ function renderDailyDiscoveryTab(tax) {
                   const confLabel = conf === 'verified' ? 'Verified' : 'Spot-check';
                   const costVal = Number(item.estimated_cost_inr || 0);
                   const isBusy = activeDiscoveryActionId === item.id;
-                  const hasPreviewStream = Boolean(String(item.preview_url || '').trim());
-                  const isPreviewPlaying = Boolean(item.id === activeDiscoveryPreviewId && !discoveryPreviewPaused);
+                  const previewId = `__preview_discovery_${item.id}`;
+                  const isCardTrack = store.state.nowPlayingTrackId === previewId;
+                  const isCardPlaying = isCardTrack && !store.state.nowPlayingPaused;
+                  const hasPlayableUrl = Boolean(buildDiscoveryPlayerTrack(item));
                   return `
-                    <article class="discovery-card ${isPreviewPlaying ? 'is-playing' : ''}" data-discovery-id="${escapeHtml(item.id)}">
+                    <article class="discovery-card ${isCardPlaying ? 'is-playing' : ''}" data-discovery-id="${escapeHtml(item.id)}" data-preview-id="${escapeHtml(previewId)}">
                       <div class="discovery-card-top">
                         <div style="min-width:0;flex:1;">
                           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -2482,8 +2408,8 @@ function renderDailyDiscoveryTab(tax) {
                           ${item.discovery_reason ? `<div class="discovery-reason-line">${escapeHtml(item.discovery_reason)}</div>` : ''}
                         </div>
                         <div class="discovery-card-actions">
-                          <button type="button" class="btn-pill-outline btn-sm discovery-preview-btn ${isPreviewPlaying ? 'is-playing' : ''}" data-action="preview-discovery" data-discovery-id="${escapeHtml(item.id)}" ${hasPreviewStream ? '' : 'disabled'} title="${hasPreviewStream ? (isPreviewPlaying ? 'Pause audio preview' : 'Play 30s audio preview') : 'No audio preview stream available'}" aria-pressed="${isPreviewPlaying ? 'true' : 'false'}" style="display:inline-flex;align-items:center;gap:5px;">
-                            ${isPreviewPlaying ? icons.pause : icons.play}<span>${isPreviewPlaying ? 'Pause' : 'Play'}</span>
+                          <button type="button" class="btn-pill-outline btn-sm discovery-preview-btn ${isCardPlaying ? 'is-playing' : ''}" data-action="play-discovery-track" data-discovery-id="${escapeHtml(item.id)}" ${hasPlayableUrl ? '' : 'disabled'} title="${hasPlayableUrl ? (isCardPlaying ? 'Pause' : 'Play in Now Playing') : 'No playable URL available'}" aria-pressed="${isCardPlaying ? 'true' : 'false'}" style="display:inline-flex;align-items:center;gap:5px;">
+                            ${isCardPlaying ? icons.pause : icons.play} <span>${isCardPlaying ? 'Pause' : 'Play'}</span>
                           </button>
                           ${
                             item.spotify_url
@@ -3886,9 +3812,6 @@ export function bindAdminEvents() {
       if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_')) {
         store.closeNowPlaying();
       }
-      if (importMode !== 'discovery' && activeDiscoveryPreviewId) {
-        stopDiscoveryAudioPreview({ updateDom: false });
-      }
       if (importMode === 'discovery') {
         store.fetchDiscoveryQueue().catch(() => {});
       }
@@ -3898,7 +3821,9 @@ export function bindAdminEvents() {
 
   document.getElementById('dismiss-all-discovery-btn')?.addEventListener('click', async () => {
     if (isDismissingAllDiscovery || isDiscoveryRunning) return;
-    stopDiscoveryAudioPreview({ updateDom: false });
+    if (String(store.state.nowPlayingTrackId || '').startsWith('__preview_discovery_')) {
+      store.closeNowPlaying();
+    }
     isDismissingAllDiscovery = true;
     store.notify();
     try {
@@ -3914,12 +3839,16 @@ export function bindAdminEvents() {
     }
   });
 
-  document.querySelectorAll('[data-action="preview-discovery"]').forEach((btn) => {
+  document.querySelectorAll('[data-action="play-discovery-track"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.dataset.discoveryId;
       const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
-      if (!item) return;
-      toggleDiscoveryAudioPreview(item);
+      const playerTrack = buildDiscoveryPlayerTrack(item);
+      if (!playerTrack) {
+        store.toast('No playable YouTube or Spotify URL on this discovery track.');
+        return;
+      }
+      store.togglePreviewTrack(playerTrack);
     });
   });
 
@@ -3951,7 +3880,6 @@ export function bindAdminEvents() {
       const id = btn.dataset.discoveryId;
       const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
       if (!item) return;
-      stopDiscoveryAudioPreview({ updateDom: false });
       editingTrackId = null;
       singleDraft = buildDraftFromDiscoveryItem(item, store.state.taxonomies || {});
       singleInvalidKeys = new Set();
@@ -3967,8 +3895,8 @@ export function bindAdminEvents() {
     btn.addEventListener('click', async () => {
       const id = btn.dataset.discoveryId;
       if (!id || activeDiscoveryActionId) return;
-      if (activeDiscoveryPreviewId === id) {
-        stopDiscoveryAudioPreview({ updateDom: false });
+      if (store.state.nowPlayingTrackId === `__preview_discovery_${id}`) {
+        store.closeNowPlaying();
       }
       const item = (store.state.discoveryQueue || []).find((it) => it.id === id);
       activeDiscoveryActionId = id;
