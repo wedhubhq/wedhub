@@ -286,6 +286,17 @@ const isGenericChannelArtist = (name = '') => {
   );
 };
 
+const isStudioOrLabelSegment = (seg = '') => {
+  const cleaned = String(seg || '')
+    .replace(/^["“”'‘’]+|["“”'‘’]+$/g, '')
+    .trim();
+  if (!cleaned) return true;
+  if (isGenericChannelArtist(cleaned)) return true;
+  return /\b(?:studios?|records?|recordz|entertainment|films?|productions?|pictures|creations?|media|label|music\s*(?:company|india|world|label)?|official\s*(?:channel|music)?)\b/i.test(
+    cleaned
+  );
+};
+
 const isDescriptorPipeSegment = (seg = '') =>
   /^(?:(?:holi|wedding|haldi|mehndi|sangeet|baraat|romantic|sad|party|new|latest|hindi|punjabi|indie|official|full|lyrical|video)\s+(?:song|video|track|audio|mix)|songs?|audio|video|4k|hd|uhd|lyrics?|lyrical)$/i.test(
     String(seg || '').trim()
@@ -386,6 +397,26 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
     .replace(/^["“”'‘’]+([^"“”'‘’]+)["“”'‘’]+\s+/g, '$1 ')
     .trim();
 
+  // Strip trailing studio / label / descriptor pipe segments BEFORE inspecting title/artist splits
+  if (title.includes('|')) {
+    const rawPipeParts = title.split(/\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
+    while (
+      rawPipeParts.length > 1 &&
+      (isDescriptorPipeSegment(rawPipeParts[rawPipeParts.length - 1]) ||
+        isStudioOrLabelSegment(rawPipeParts[rawPipeParts.length - 1]))
+    ) {
+      rawPipeParts.pop();
+    }
+    title = rawPipeParts.join(' | ');
+  }
+
+  // Detect whether left side before " - " carries the video/audio release tag (strong signal of "Title (Official Video) - Artists")
+  const rawDashParts = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+  const hasReleaseTagOnLeft = Boolean(
+    rawDashParts &&
+      /[\(\[]\s*(?:official|full|lyrical|lyric|music\s*video|video|audio|visualizer|unplugged)/i.test(rawDashParts[1])
+  );
+
   // Strip noise before splitting pipes/dashes
   const stripParentheticalNoise = (s) =>
     s
@@ -397,19 +428,26 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
       .trim();
 
   title = stripParentheticalNoise(title);
-  let collectedArtists = artist ? mergeArtistNames(artist) : [];
+  let collectedArtists = artist && !isStudioOrLabelSegment(artist) ? mergeArtistNames(artist) : [];
 
-  // Split "Title | Artist" or "Title : Artist1 | Artist2 | ..."
+  // Split remaining "Title | Artist" or "Artist | Title" (never pick a studio/label segment as title, and never split a `A - B` block into artists)
   if (title.includes(' | ')) {
-    const pipeParts = title.split(/\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
+    const pipeParts = title
+      .split(/\s*\|\s*/)
+      .map((p) => p.trim())
+      .filter((p) => p && !isDescriptorPipeSegment(p) && !isStudioOrLabelSegment(p));
     if (pipeParts.length >= 2) {
       const [p0, p1] = pipeParts;
       const tailSegments = pipeParts.slice(1);
-      if (artist && segmentContainsArtist(p1, artist) && !segmentContainsArtist(p0, artist)) {
-        collectedArtists = mergeArtistNames(artist, ...tailSegments.map(extractFeaturedArtistsFromSegment));
+      if (/\s+[-–—]\s+/.test(p0)) {
+        // Primary segment holds "Title - Artists" or "Artist - Title"; let dash parser handle p0 cleanly
+        title = p0;
+        collectedArtists = mergeArtistNames(collectedArtists, ...tailSegments.map(extractFeaturedArtistsFromSegment));
+      } else if (artist && segmentContainsArtist(p1, artist) && !segmentContainsArtist(p0, artist)) {
+        collectedArtists = mergeArtistNames(collectedArtists, ...tailSegments.map(extractFeaturedArtistsFromSegment));
         title = p0;
       } else if (artist && segmentContainsArtist(p0, artist) && !segmentContainsArtist(p1, artist)) {
-        collectedArtists = mergeArtistNames(artist, extractFeaturedArtistsFromSegment(p0));
+        collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(p0));
         title = p1;
       } else {
         const colonInFirst = p0.match(/^([^:]{1,45}?)\s*:\s*(.+)$/);
@@ -427,6 +465,8 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
           }
         }
       }
+    } else if (pipeParts.length === 1) {
+      title = pipeParts[0];
     }
   }
 
@@ -440,23 +480,35 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
     }
   }
 
-  // Split "Title - Artist ft. Feat" OR "Artist ft. Feat - Title"
+  // Split "Title - Artist1, Artist2" OR "Artist - Title"
   const dashMatch = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   if (dashMatch) {
     const left = dashMatch[1].trim();
     const right = dashMatch[2].trim();
     if (left && right) {
+      const multiArtistSep = /,|\s&\s|\bft\.|\bfeat\.|\bfeaturing\b/i;
+      const rightHasMulti = multiArtistSep.test(right);
+      const leftHasMulti = multiArtistSep.test(left);
       if (artist && segmentContainsArtist(right, artist) && !segmentContainsArtist(left, artist)) {
-        // e.g. "Woh - Khatth ft. Sthiti" on channel "Khatth"
-        collectedArtists = mergeArtistNames(artist, extractFeaturedArtistsFromSegment(right));
+        // e.g. "rijhaaun - ANJANA, Nakul Chugh, Anchit Magee" on channel "ANJANA"
+        collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(right));
+        title = left;
+      } else if ((hasReleaseTagOnLeft || (rightHasMulti && !leftHasMulti)) && !segmentContainsArtist(left, artist)) {
+        // e.g. "rijhaaun (Official Music Video) - ANJANA, Nakul Chugh, Anchit Magee" on a label/studio channel
+        collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(right));
         title = left;
       } else if (artist && segmentContainsArtist(left, artist) && !segmentContainsArtist(right, artist)) {
         // e.g. "Khatth ft. Sthiti - Woh" on channel "Khatth"
-        collectedArtists = mergeArtistNames(artist, extractFeaturedArtistsFromSegment(left));
+        collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(left));
         title = right;
-      } else if (!artist) {
-        collectedArtists = mergeArtistNames(extractFeaturedArtistsFromSegment(left));
-        title = right;
+      } else if (!artist || isStudioOrLabelSegment(artist)) {
+        if (leftHasMulti && !rightHasMulti) {
+          collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(left));
+          title = right;
+        } else {
+          collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(left));
+          title = right;
+        }
       } else if (title.toLowerCase().startsWith(artist.toLowerCase())) {
         title = right;
       }
@@ -477,7 +529,7 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
     .replace(/\s+/g, ' ')
     .trim();
 
-  const cleanList = mergeArtistNames(collectedArtists);
+  const cleanList = mergeArtistNames(collectedArtists).filter((a) => !isStudioOrLabelSegment(a));
   const primaryArtist = cleanList[0] || '';
   artist = formatArtistsPipe(cleanList);
   if (isGenericChannelArtist(artist)) {
@@ -547,28 +599,38 @@ export function extractYouTubeTopicDetails(shortDescription = '') {
     }
   }
 
-  // 2. Collect structured credits (Lead Vocals, Female/Male vocals, Composer, Singer, Artist)
+  // 2. Collect structured credits (Lead Vocals, Singers - ..., Composers - ..., Lyricist: ...)
   const credits = [];
   let creditArtistFallback = '';
   for (const line of lines) {
     const m = line.match(
-      /^((?:Male\s+|Female\s+)?(?:Lead\s+)?(?:Vocals?|Vocalist|Singer|Artist|Performer|Music|Composer|Lyricist)|Written,?\s*Performed\s*(?:&|and)\s*Composed\s+by)\s*:\s*(.+)$/i
+      /^((?:Male\s+|Female\s+)?(?:Lead\s+)?(?:Vocals?|Vocalists?|Singers?|Artists?|Performers?|Music|Composers?|Lyricists?|Lyrics)|Written,?\s*Performed\s*(?:&|and)\s*Composed\s+by)\s*(?::|[-–—])\s*(.+)$/i
     );
     if (m && m[2]) {
       const cleanedCreditVal = m[2].replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim();
       if (cleanedCreditVal) credits.push(`${m[1]}: ${cleanedCreditVal}`);
-      if (!creditArtistFallback && /^(?:(?:Male\s+|Female\s+)?(?:Lead\s+)?(?:Vocals?|Vocalist|Singer|Artist|Performer))$/i.test(m[1])) {
-        const firstVal = cleanedCreditVal.split(',')[0].trim();
-        if (firstVal && !isGenericChannelArtist(firstVal)) creditArtistFallback = firstVal;
-      } else if (!creditArtistFallback && /^(?:Composer|Music|Written)/i.test(m[1])) {
-        const firstVal = cleanedCreditVal.split(',')[0].trim();
-        if (firstVal && !isGenericChannelArtist(firstVal)) creditArtistFallback = firstVal;
+      if (!creditArtistFallback && /^(?:(?:Male\s+|Female\s+)?(?:Lead\s+)?(?:Vocals?|Vocalists?|Singers?|Artists?|Performers?))$/i.test(m[1])) {
+        const pipeCredit = formatArtistsPipe(cleanedCreditVal);
+        if (pipeCredit && !isStudioOrLabelSegment(pipeCredit)) creditArtistFallback = pipeCredit;
+      } else if (!creditArtistFallback && /^(?:Composers?|Music|Written)/i.test(m[1])) {
+        const pipeCredit = formatArtistsPipe(cleanedCreditVal);
+        if (pipeCredit && !isStudioOrLabelSegment(pipeCredit)) creditArtistFallback = pipeCredit;
       }
     }
   }
 
   if (!extractedArtist && creditArtistFallback) {
     extractedArtist = creditArtistFallback;
+  }
+
+  // 2b. Extract embedded "Lyrics:" section if present in indie YouTube descriptions
+  let lyricsExcerpt = '';
+  const lyricsBlockMatch = desc.match(/(?:^|\n)\s*Lyrics\s*:\s*\n([\s\S]{10,1600})/i);
+  if (lyricsBlockMatch && lyricsBlockMatch[1]) {
+    lyricsExcerpt = lyricsBlockMatch[1]
+      .split(/\n\s*(?:Video\s+Credits?|Audio\s+Credits?|Subscribe|Follow\s+us|Connect\s+with)\s*:/i)[0]
+      .trim()
+      .slice(0, 1400);
   }
 
   // 3. Extract release date / year ("Released on: YYYY-MM-DD" or ℗ YYYY)
@@ -615,7 +677,8 @@ export function extractYouTubeTopicDetails(shortDescription = '') {
     spotifyUrl,
     credits,
     openingDescription,
-    descriptionContext
+    descriptionContext,
+    lyricsExcerpt
   };
 }
 
@@ -1404,17 +1467,21 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
   if (!cleanTitle) return null;
 
   const queries = [];
+  const allArtistsList = cleanArtist.split(/\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
   if (searchArtist) {
     queries.push({ q: `track:${cleanTitle} artist:${searchArtist}`, market: 'IN' });
     queries.push({ q: `${cleanTitle} ${searchArtist}`, market: 'IN' });
     queries.push({ q: `${cleanTitle} ${searchArtist}`, market: '' });
-  } else {
-    queries.push({ q: `track:${cleanTitle}`, market: 'IN' });
-    queries.push({ q: cleanTitle, market: '' });
   }
   if (cleanArtist && cleanArtist !== searchArtist) {
     queries.push({ q: `${cleanTitle} ${cleanArtist.replace(/\s*\|\s*/g, ' ')}`, market: 'IN' });
+    if (allArtistsList[1]) {
+      queries.push({ q: `track:${cleanTitle} artist:${allArtistsList[1]}`, market: 'IN' });
+    }
   }
+  // Fallback when track title or indie credits differ on Spotify (scored strictly below)
+  queries.push({ q: `track:${cleanTitle}`, market: 'IN' });
+  queries.push({ q: cleanTitle, market: '' });
 
   const candidateItems = [];
   const seenIds = new Set();
@@ -1935,10 +2002,38 @@ function normalizeCatalogStyle(raw = '') {
   return 'both';
 }
 
+const MOOD_REJECT_BREAKUP_RE =
+  /\b(?:heartbreak|breakup|broken\s*heart|bewafa|judai|alvida|tanhai|dard\s*e|dil\s*toota|dil\s*toda|chhod\s*ke\s*(?:chale|gaye|mat\s*ja)|goodbye\s+my\s+love|lost\s+love|unrequited|grief|mourning|funeral|rest\s+in\s+peace)\b/i;
+
+const MOOD_CAUTION_MIXED_RE =
+  /\b(?:theher\s*jao+\s*na|thahar\s*jao+\s*na|tarsao+\s*na|tarsaao+\s*na|rijhaa?un|manaa?un|samjhaa?un|rooth[aei]?\b|khafa\b|maan\s*jao?|please\s+stay|don'?t\s+leave|need\s+(?:some\s+)?space|meet\s+in\s+the\s+middle|arguing|fight\s+with\s+you|making\s+up|plead(?:ing)?|begging\s+you|forgive\s+me)\b/i;
+
+export function screenLyricsAndTitleForMood({ title = '', lyrics = '', openingDescription = '', descriptionContext = '' } = {}) {
+  const combined = `${title}\n${lyrics}\n${openingDescription}\n${descriptionContext}`.trim();
+  if (!combined) return { moodVerdict: 'happy_wedding_safe', moodWarningReason: '' };
+  if (MOOD_REJECT_BREAKUP_RE.test(combined)) {
+    return {
+      moodVerdict: 'reject_sad_breakup',
+      moodWarningReason: 'Sad / heartbreak / breakup theme detected in lyrics or description.'
+    };
+  }
+  if (MOOD_CAUTION_MIXED_RE.test(combined)) {
+    return {
+      moodVerdict: 'caution_mixed_tone',
+      moodWarningReason: 'Not pure happy wedding tone — pleading, conflict, or reconciliation lyrics detected.'
+    };
+  }
+  return { moodVerdict: 'happy_wedding_safe', moodWarningReason: '' };
+}
+
 function buildGeminiStructuredSchema(allowed) {
   return {
     type: 'OBJECT',
     properties: {
+      cleanTitle: { type: 'STRING' },
+      cleanArtists: { type: 'ARRAY', items: { type: 'STRING' } },
+      moodVerdict: { type: 'STRING', enum: ['happy_wedding_safe', 'caution_mixed_tone', 'reject_sad_breakup'] },
+      moodWarningReason: { type: 'STRING' },
       sadWarning: { type: 'BOOLEAN' },
       sadReason: { type: 'STRING' },
       vocalType: { type: 'STRING', enum: allowed.vocalTypes },
@@ -1954,6 +2049,10 @@ function buildGeminiStructuredSchema(allowed) {
       hiddenKeywords: { type: 'ARRAY', items: { type: 'STRING' } }
     },
     required: [
+      'cleanTitle',
+      'cleanArtists',
+      'moodVerdict',
+      'moodWarningReason',
       'sadWarning',
       'sadReason',
       'vocalType',
@@ -2132,6 +2231,8 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     '',
     `Track Title: ${layer1.title || 'Unknown'}`,
     `Artist: ${layer1.artist || 'Unknown'}`,
+    layer1.rawYoutubeTitle ? `Raw YouTube Title: ${layer1.rawYoutubeTitle}` : undefined,
+    layer1.youtubeChannel ? `YouTube Channel: ${layer1.youtubeChannel}` : undefined,
     `Track Duration: ${layer1.duration || 'Unknown'}`,
     `Deezer BPM Reference: ${layer1.bpm ? String(layer1.bpm) : 'Unknown'}`,
     `LRCLIB Instrumental Flag: ${layer1.lyricsInstrumental ? 'true (verified instrumental)' : 'false / unknown'}`,
@@ -2144,6 +2245,7 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     lyricsExcerpt ? `Lyrics Excerpt:\n${lyricsExcerpt}` : 'Lyrics Excerpt: Unavailable',
     '',
     'CRITICAL TAGGING DISCIPLINE:',
+    '- Always extract `cleanTitle` (pure song title, never studio/label names) and `cleanArtists` (array of singer/composer names from Raw YouTube Title and Audio Credits, excluding label/studio channel names).',
     '- Always return a JSON object matching the schema keys below (never leave language or filter arrays empty when a track can be classified).',
     '- Pay close attention to the Opening YouTube Description and Credits for explicit musical cues (e.g., "shimmering duet", "70s/80s disco-inspired beat", "pulsing bassline", synth/electronic vs acoustic ballad) so Genre, Instrument, Vocals, Pace, and Hidden Keywords reflect the actual production rather than defaulting to acoustic clichés.',
     '- EVENT PRECISION (NO PADDING): Returning 1 or 2 `events` tags is preferred when a song fits a specific occasion. NEVER pad `events` to 3–4 items just to fill slots.',
@@ -2155,10 +2257,19 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     '  * Emotional bride farewell / leaving home -> "Vidhai".',
     '- pace: Choose "Fast" ONLY if the track clearly has a driving high-BPM dance/bhangra/EDM/club beat. Disco/synth-groove tracks with a steady pulsing bassline are usually "Mid" or "Fast". Slow acoustic, ambient, devotional, indie, or romantic melodies MUST be "Slow" (or "Mid" only if there is a steady rhythmic groove). Use Deezer BPM as a guide, recognizing half-time slow ballads.',
     '- Mood & Events discipline: Do NOT use "Energetic / Party", "Afterparty", or "Baraat" unless upbeat dance energy is explicitly present. Slow romantic/soulful/devotional ballads belong to grounded feels ("Romantic", "Soulful / Intimate", "Emotional", "Dreamy / Ethereal", "Nostalgic").',
-    '- sadWarning: Check lyrics and theme carefully! Return true if the song centers on heartbreak, breakup, betrayal, longing, missing an absent lover, unrequited love, sorrow, loneliness, grief, bittersweet separation, or mourning unsuitable for happy wedding celebrations; otherwise false.',
+    '- WEDDING-MOOD VERDICT (`moodVerdict`, 3 states — check lyrics, title, and song description closely):',
+    '  * "happy_wedding_safe": Genuinely joyful, warm, celebratory, or pure secure love/devotion without conflict or pleading.',
+    '  * "caution_mixed_tone": Contains pleading, trying to pacify/persuade an upset partner, relationship conflict, reconciliation after a fight ("meet in the middle"), emotional tension, "don\'t leave / please stay / theher jaao na / tarsaao na / kaise main tumko rijhaaun / samjhaaun", "need space", or yearning/bittersweet undertone—even if melodic or hopeful.',
+    '  * "reject_sad_breakup": Sadness, heartbreak, breakup, betrayal, separation, loss, grieving, loneliness, or mourning unsuitable for happy weddings.',
+    '- sadWarning: Return true ONLY when `moodVerdict` is "reject_sad_breakup"; otherwise false.',
+    '- moodWarningReason / sadReason: Short 1-sentence reason explaining the pleading/conflict/sad lyrics when `moodVerdict` is NOT "happy_wedding_safe", else "".',
     '- hiddenKeywords: Return 4 to 5 restrained, accurate lowercase search keywords STRICTLY aligned with the chosen `events` (exclude title/artist words). NEVER invent generic wedding terms ("first dance", "reception montage", "couple portrait", "wedding highlights") unless those matching events are selected. NEVER use generic deliverable words ("teaser", "trailer", "reel"). NEVER output "party anthem", "cocktail night", "sangeet entry", or "dance" unless upbeat dance energy is truly present.',
     '',
     'Strictly return ONLY a valid JSON object using ONLY these allowed options:',
+    '- cleanTitle: string (pure song title only)',
+    '- cleanArtists: array of strings (real performers/composers only, never studio/record labels)',
+    '- moodVerdict: "happy_wedding_safe" | "caution_mixed_tone" | "reject_sad_breakup"',
+    '- moodWarningReason: string (1 concise sentence if caution/reject, else "")',
     `- vocalType (Lyrics / Instrumental): ${JSON.stringify(allowed.vocalTypes)}`,
     `- vocals (if With Lyrics; return "" if Instrumental): ${JSON.stringify(allowed.vocalGenders)}`,
     `- language (return ["Instrumental"] if vocalType is "Instrumental"): ${JSON.stringify(allowed.language)}`,
@@ -2169,8 +2280,8 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     `- feels (Feel / Mood, choose 1-3): ${JSON.stringify(allowed.feels)}`,
     `- events (Suggested Event, choose 1-2 preferred, max 3): ${JSON.stringify(allowed.events)}`,
     `- catalogStyle (Type of Wedding: "south_asian" = Indian, "western" = Western, "both" = works cleanly for both): ${JSON.stringify(allowed.catalogStyles)}`,
-    '- sadWarning: boolean',
-    '- sadReason: short 1-sentence reason when sadWarning is true, else "".',
+    '- sadWarning: boolean (true if reject_sad_breakup)',
+    '- sadReason: short 1-sentence reason when sad/caution detected, else "".',
     '- hiddenKeywords: array of 4-5 lowercase occasion-matched search terms (e.g. "birthday tribute", "haldi celebration", "first dance", "bridal entry" — never use "teaser", "trailer", or "reel").'
   ]
     .filter((line) => line !== undefined)
@@ -2370,6 +2481,35 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
     findBestOptionMatch(layer1.era, allowed.eras) ||
     findBestOptionMatch(geminiRaw?.era, allowed.eras);
 
+  const detScreen = screenLyricsAndTitleForMood({
+    title: safeTitle,
+    lyrics: layer1.lyrics || '',
+    openingDescription: layer1.openingDescription || '',
+    descriptionContext: layer1.descriptionContext || ''
+  });
+  const gemVerdictRaw = String(geminiRaw?.moodVerdict || '').trim();
+  const gemReason = String(geminiRaw?.moodWarningReason || geminiRaw?.sadReason || '').trim();
+  let moodVerdict =
+    gemVerdictRaw === 'reject_sad_breakup' || geminiRaw?.sadWarning === true
+      ? 'reject_sad_breakup'
+      : gemVerdictRaw === 'caution_mixed_tone'
+      ? 'caution_mixed_tone'
+      : 'happy_wedding_safe';
+  let moodWarningReason = gemReason;
+
+  const rank = { happy_wedding_safe: 0, caution_mixed_tone: 1, reject_sad_breakup: 2 };
+  if (rank[detScreen.moodVerdict] > rank[moodVerdict]) {
+    moodVerdict = detScreen.moodVerdict;
+    moodWarningReason = moodWarningReason || detScreen.moodWarningReason;
+  }
+  if (moodVerdict === 'caution_mixed_tone' && !moodWarningReason) {
+    moodWarningReason = 'Not pure happy wedding tone — pleading, conflict, or bittersweet lyrics detected.';
+  } else if (moodVerdict === 'reject_sad_breakup' && !moodWarningReason) {
+    moodWarningReason = 'Sad, heartbreak, or breakup lyrics detected.';
+  } else if (moodVerdict === 'happy_wedding_safe') {
+    moodWarningReason = '';
+  }
+
   return {
     title: safeTitle,
     artist: formattedArtistFinal,
@@ -2391,8 +2531,11 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
     events,
     catalogStyle,
     hiddenKeywords,
-    sadWarning: Boolean(geminiRaw?.sadWarning),
-    sadReason: geminiRaw?.sadWarning ? String(geminiRaw?.sadReason || 'Sad or breakup lyrics detected.').trim() : ''
+    moodVerdict,
+    moodWarningReason,
+    cautionWarning: moodVerdict === 'caution_mixed_tone',
+    sadWarning: moodVerdict === 'reject_sad_breakup',
+    sadReason: moodWarningReason
   };
 }
 
@@ -2427,18 +2570,35 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
 
   // Layer 1a: Resolve oEmbed + YouTube watch page context in parallel
   const [oembed, ytWatch] = await Promise.all([
-    rawUrl && (!title || !artist) ? fetchOembedTitleArtist(rawUrl) : Promise.resolve(null),
+    rawUrl ? fetchOembedTitleArtist(rawUrl) : Promise.resolve(null),
     rawYtId ? fetchYouTubeWatchContext(rawYtId) : Promise.resolve(null)
   ]);
 
-  if (oembed) {
-    if (!title && oembed.title) title = oembed.title;
-    if (!artist && oembed.artist) artist = oembed.artist;
-  }
-  if (!title && ytWatch?.title) title = ytWatch.title;
-  if (!artist && ytWatch?.artist) artist = ytWatch.artist;
+  const rawYoutubeTitle = ytWatch?.title || oembed?.rawTitle || oembed?.title || '';
+  const youtubeChannel = ytWatch?.author || oembed?.rawAuthorName || '';
+  const ytCleaned = rawYoutubeTitle
+    ? cleanRawTrackTitleAndArtist(rawYoutubeTitle, ytWatch?.artist || youtubeChannel || '')
+    : null;
 
-  const rawYoutubeTitle = oembed?.title || ytWatch?.title || title;
+  // Prefer fresh YouTube parser output over noisy pre-filled studio/delimiter strings from legacy client pre-fetch
+  const titleLooksNoisy =
+    !title ||
+    title.includes('|') ||
+    /\s+[-–—]\s+/.test(title) ||
+    isStudioOrLabelSegment(title) ||
+    Boolean(ytCleaned?.title && rawYoutubeTitle && /[\(\[]\s*official|\s\|\s/i.test(rawYoutubeTitle) && isStudioOrLabelSegment(title));
+
+  if (titleLooksNoisy && ytCleaned?.title) {
+    title = ytCleaned.title;
+  } else if (oembed?.title && !title) {
+    title = oembed.title;
+  }
+  if ((titleLooksNoisy || !artist || isStudioOrLabelSegment(artist)) && (ytCleaned?.artist || ytWatch?.artist)) {
+    artist = formatArtistsPipe([ytCleaned?.artist || '', ytWatch?.artist || '']);
+  } else if (oembed?.artist && !artist) {
+    artist = oembed.artist;
+  }
+
   const cleaned = cleanRawTrackTitleAndArtist(title, artist);
   title = cleaned.title || title;
   artist = cleaned.artist || artist;
@@ -2460,8 +2620,8 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     Boolean(oembed?.rawAuthorName && isGenericChannelArtist(oembed.rawAuthorName));
 
   // Layer 1a-Spotify: Query Spotify FIRST when credentials exist so we get exact artists array & clean track name
-  const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || '';
-  const spotifyMatch = title && !unresolvedGenericTopic
+  const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || ytWatch?.spotifyUrl || '';
+  let spotifyMatch = title && !unresolvedGenericTopic
     ? await lookupSpotifyTrackDirect({
         title,
         artist,
@@ -2494,17 +2654,17 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       ])
     : [null, null, null];
 
-  const finalTitle =
+  let finalTitle =
     spotifyMatch?.trackName ||
     (itunes?.trackName && queryTitle.length > 50 ? itunes.trackName : queryTitle);
-  const finalArtist = formatArtistsPipe(
+  let finalArtist = formatArtistsPipe(
     spotifyMatch?.artistsRaw?.length
       ? spotifyMatch.artistsRaw
       : queryArtist || itunes?.artistName || deezer?.artistName || ''
   );
 
   const lrclibDuration = lrclib?.durationSec ? formatDurationMs(lrclib.durationSec * 1000) : '';
-  const duration = String(
+  let duration = String(
     spotifyMatch?.duration ||
       itunes?.duration ||
       deezer?.duration ||
@@ -2513,14 +2673,14 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       input.duration ||
       ''
   ).trim();
-  const era =
+  let era =
     spotifyMatch?.era ||
     itunes?.era ||
     ytWatch?.era ||
     deezer?.era ||
     String(input.era || '').trim() ||
     '';
-  const releaseDate =
+  let releaseDate =
     spotifyMatch?.releaseDate ||
     itunes?.releaseDate ||
     ytWatch?.releaseDate ||
@@ -2540,17 +2700,19 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   const layer1 = {
     title: finalTitle,
     artist: finalArtist,
+    rawYoutubeTitle,
+    youtubeChannel,
     album: spotifyMatch?.album || itunes?.collectionName || deezer?.album || '',
     itunesGenre: itunes?.primaryGenreName || '',
     duration,
     releaseDate,
     era,
     bpm: deezer?.bpm || 0,
-    lyrics: lrclib?.plainLyrics || '',
+    lyrics: lrclib?.plainLyrics || ytWatch?.lyricsExcerpt || '',
     lyricsInstrumental: Boolean(lrclib?.instrumental),
     openingDescription: ytWatch?.openingDescription || '',
     descriptionContext: ytWatch?.descriptionContext || '',
-    previewUrl: itunes?.previewUrl || deezer?.previewUrl || '',
+    previewUrl: spotifyMatch?.previewUrl || itunes?.previewUrl || deezer?.previewUrl || '',
     youtubeUrl: seedYoutubeUrl,
     spotifyUrl: spotifyMatch?.spotifyUrl || seedSpotifyUrl
   };
@@ -2583,6 +2745,36 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   layer1.youtubeUrl = links.youtubeUrl || seedYoutubeUrl || '';
   layer1.spotifyUrl = links.spotifyUrl || seedSpotifyUrl || '';
 
+  // If Spotify missed initially AND Gemini extracted cleaner title/artists from YouTube/credits, re-verify on Spotify
+  if (!spotifyMatch && layer2.usedGemini && layer2.raw) {
+    const gemTitle = String(layer2.raw.cleanTitle || '').trim();
+    const gemArtists = formatArtistsPipe(layer2.raw.cleanArtists || []);
+    if (gemTitle && !isStudioOrLabelSegment(gemTitle)) {
+      const retrySpotify = await lookupSpotifyTrackDirect({
+        title: gemTitle,
+        artist: gemArtists || finalArtist,
+        primaryArtist: (gemArtists || finalArtist).split(' | ')[0] || '',
+        targetDurationSec
+      }).catch(() => null);
+      if (retrySpotify) {
+        spotifyMatch = retrySpotify;
+        finalTitle = retrySpotify.trackName || gemTitle;
+        finalArtist = retrySpotify.formattedArtist || gemArtists || finalArtist;
+        layer1.title = finalTitle;
+        layer1.artist = finalArtist;
+        layer1.spotifyUrl = retrySpotify.spotifyUrl || layer1.spotifyUrl;
+        layer1.album = retrySpotify.album || layer1.album;
+        layer1.duration = retrySpotify.duration || layer1.duration;
+        layer1.releaseDate = retrySpotify.releaseDate || layer1.releaseDate;
+        layer1.era = retrySpotify.era || layer1.era;
+        layer1.previewUrl = retrySpotify.previewUrl || layer1.previewUrl;
+      } else if (isStudioOrLabelSegment(layer1.title) || /\s+[-–—]\s+|\|/.test(layer1.title)) {
+        layer1.title = gemTitle;
+        if (gemArtists) layer1.artist = gemArtists;
+      }
+    }
+  }
+
   const totalInputTokens = (layer2.inputTokens || 0) + (links.usage?.inputTokens || 0);
   const totalOutputTokens = (layer2.outputTokens || 0) + (links.usage?.outputTokens || 0);
   const totalGroundingCalls = (layer2.groundingCalls || 0) + (links.usage?.groundingCalls || 0);
@@ -2608,11 +2800,11 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   const hasAudioPreview = Boolean(layer2.hasAudioPreview);
   const hasLyrics = Boolean(layer1.lyrics || layer1.lyricsInstrumental);
   const hasBpm = Number(layer1.bpm || 0) > 0;
-  const confidence = track.sadWarning
-    ? 'sad_lyrics'
-    : layer2.usedGemini && hasAudioPreview && (hasLyrics || hasBpm)
-    ? 'verified'
-    : 'spot_check';
+  const hasSpotifyMatch = Boolean(spotifyMatch?.spotifyUrl);
+  const confidence =
+    layer2.usedGemini && ((hasAudioPreview && (hasLyrics || hasBpm)) || (hasSpotifyMatch && (hasLyrics || hasBpm || hasAudioPreview)))
+      ? 'verified'
+      : 'spot_check';
 
   const result = {
     ok: true,
@@ -2629,11 +2821,15 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       hasLyrics,
       lyricsInstrumental: layer1.lyricsInstrumental,
       hasBpm,
-      bpm: layer1.bpm || null
+      bpm: layer1.bpm || null,
+      hasSpotifyMatch
     },
     hasAudioPreview,
     fallbackReason: layer2.usedGemini ? null : layer2.fallbackReason || 'no_api_key',
     fallbackError: layer2.usedGemini ? null : layer2.fallbackError || null,
+    moodVerdict: track.moodVerdict,
+    moodWarningReason: track.moodWarningReason,
+    cautionWarning: track.cautionWarning,
     sadWarning: track.sadWarning,
     sadReason: track.sadReason,
     previewUrl: track.previewUrl,

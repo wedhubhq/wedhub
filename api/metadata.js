@@ -1,4 +1,5 @@
 import { guardCuratorRoute } from './_lib/curatorAuth.js';
+import { cleanRawTrackTitleAndArtist } from './_lib/enrichTrack.js';
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -36,20 +37,16 @@ function extractYouTubeId(rawUrl = '') {
 function parseTitleAndArtist(rawTitle = '', authorName = '') {
   const cleanTitle = String(rawTitle || '').trim();
   const cleanAuthor = String(authorName || '').trim();
-  if (cleanTitle.includes(' - ')) {
-    const idx = cleanTitle.indexOf(' - ');
-    const left = cleanTitle.slice(0, idx).trim();
-    const right = cleanTitle.slice(idx + 3).trim();
-    if (left && right) {
-      return {
-        artist: cleanAuthor || left,
-        title: right
-      };
-    }
+  const cleaned = cleanRawTrackTitleAndArtist(cleanTitle, cleanAuthor);
+  const resolvedTitle = String(cleaned?.title || '').trim() || cleanTitle;
+  let resolvedArtist = String(cleaned?.artist || '').trim();
+  if (!resolvedArtist && cleanAuthor) {
+    const fallback = cleanRawTrackTitleAndArtist('', cleanAuthor);
+    resolvedArtist = String(fallback?.artist || '').trim();
   }
   return {
-    title: cleanTitle,
-    artist: cleanAuthor
+    title: resolvedTitle,
+    artist: resolvedArtist
   };
 }
 

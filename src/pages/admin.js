@@ -132,8 +132,10 @@ function formatBatchEnrichToastText(stats = {}) {
 
 function formatConfidenceBadgeHtml(draft = {}) {
   if (!draft || draft.contentType === 'sfx') return '';
-  const conf = draft.sadWarning ? 'sad_lyrics' : draft.confidence || '';
-  if (!conf) return '';
+  const rawConf = draft.confidence && draft.confidence !== 'sad_lyrics' ? draft.confidence : '';
+  const moodVerdict =
+    draft.moodVerdict ||
+    (draft.sadWarning ? 'reject_sad_breakup' : draft.cautionWarning ? 'caution_mixed_tone' : '');
   const s = draft.signals || {};
   const metaParts = [
     s.hasAudioPreview ? '30s audio' : 'no audio preview',
@@ -141,14 +143,30 @@ function formatConfidenceBadgeHtml(draft = {}) {
     s.hasBpm && s.bpm ? `${s.bpm} BPM` : null
   ].filter(Boolean);
   const detailHint = metaParts.join(' · ');
+  const parts = [];
 
-  if (conf === 'sad_lyrics') {
-    return `<span class="enrich-confidence-badge is-sad-lyrics" id="curate-confidence-badge" title="${escapeHtml(draft.sadReason || detailHint || 'Sad / breakup lyrics flagged')}">Sad lyrics</span>`;
+  if (rawConf === 'verified') {
+    parts.push(
+      `<span class="enrich-confidence-badge is-verified" title="${escapeHtml(`Verified: ${detailHint || 'Spotify + Gemini signals'}`)}">Verified</span>`
+    );
+  } else if (rawConf === 'spot_check' || draft.confidence) {
+    parts.push(
+      `<span class="enrich-confidence-badge is-spot-check" title="${escapeHtml(`Spot-check recommended: ${detailHint || 'partial metadata signals'}`)}">Spot-check</span>`
+    );
   }
-  if (conf === 'verified') {
-    return `<span class="enrich-confidence-badge is-verified" id="curate-confidence-badge" title="${escapeHtml(`Verified: ${detailHint}`)}">Verified</span>`;
+
+  if (moodVerdict === 'reject_sad_breakup') {
+    parts.push(
+      `<span class="enrich-confidence-badge is-reject-sad" title="${escapeHtml(draft.sadReason || draft.moodWarningReason || 'Sad / breakup tone flagged')}">Sad / Rejected</span>`
+    );
+  } else if (moodVerdict === 'caution_mixed_tone' || draft.cautionWarning) {
+    parts.push(
+      `<span class="enrich-confidence-badge is-sad-lyrics" title="${escapeHtml(draft.moodWarningReason || draft.sadReason || 'Not pure happy wedding tone')}">Mixed Tone</span>`
+    );
   }
-  return `<span class="enrich-confidence-badge is-spot-check" id="curate-confidence-badge" title="${escapeHtml(`Spot-check recommended: ${detailHint || 'partial metadata signals'}`)}">Spot-check</span>`;
+
+  if (!parts.length) return '';
+  return `<span id="curate-confidence-badge" class="enrich-badge-group">${parts.join('')}</span>`;
 }
 
 function getTouchedSet(obj) {
@@ -325,20 +343,46 @@ function applyEnrichmentToDraft(
     ? baseDraft.hiddenTags
     : [];
 
-  const sadWarning = Boolean(enrichRes?.sadWarning || t.sadWarning);
+  const rawVerdict = String(enrichRes?.moodVerdict || t.moodVerdict || '').trim();
+  const sadWarning = Boolean(
+    rawVerdict === 'reject_sad_breakup' ||
+      (!rawVerdict && (enrichRes?.sadWarning || t.sadWarning))
+  );
+  const cautionWarning = Boolean(
+    !sadWarning &&
+      (rawVerdict === 'caution_mixed_tone' || enrichRes?.cautionWarning || t.cautionWarning)
+  );
+  const moodVerdict = sadWarning
+    ? 'reject_sad_breakup'
+    : cautionWarning
+    ? 'caution_mixed_tone'
+    : rawVerdict || 'happy_wedding_safe';
   const sadReason = sadWarning
-    ? String(enrichRes?.sadReason || t.sadReason || 'Sad / Breakup lyrics detected').trim()
+    ? String(
+        enrichRes?.sadReason ||
+          enrichRes?.moodWarningReason ||
+          t.sadReason ||
+          'Sad / Breakup lyrics or tone detected'
+      ).trim()
+    : cautionWarning
+    ? String(
+        enrichRes?.moodWarningReason ||
+          enrichRes?.sadReason ||
+          t.moodWarningReason ||
+          t.sadReason ||
+          'Not pure happy wedding tone — verify lyrics/theme before publishing'
+      ).trim()
     : '';
-  const confidence = sadWarning
-    ? 'sad_lyrics'
-    : enrichRes?.confidence ||
-      (enrichRes?.enrichedBy === 'gemini_3_layer' &&
-      enrichRes?.hasAudioPreview &&
-      (enrichRes?.signals?.hasLyrics || enrichRes?.signals?.hasBpm)
-        ? 'verified'
-        : enrichRes?.ok
-        ? 'spot_check'
-        : baseDraft.confidence || '');
+  const confidence =
+    enrichRes?.confidence && enrichRes.confidence !== 'sad_lyrics'
+      ? enrichRes.confidence
+      : enrichRes?.enrichedBy === 'gemini_3_layer' &&
+        enrichRes?.hasAudioPreview &&
+        (enrichRes?.signals?.hasLyrics || enrichRes?.signals?.hasBpm)
+      ? 'verified'
+      : enrichRes?.ok
+      ? 'spot_check'
+      : baseDraft.confidence || '';
 
   const fetchedYtId = getYouTubeId(nextYoutubeUrl || nextUrl || '');
   const nextThumb =
@@ -375,6 +419,9 @@ function applyEnrichmentToDraft(
     _autoHiddenTags: fetchedHidden.length ? fetchedHidden : baseDraft._autoHiddenTags || [],
     _hiddenTagsTouched: preserveManualHidden,
     _touchedFields: forceOverwrite ? [] : Array.from(touched),
+    moodVerdict,
+    cautionWarning,
+    moodWarningReason: sadReason,
     sadWarning,
     sadReason,
     confidence,
@@ -384,7 +431,7 @@ function applyEnrichmentToDraft(
       enrichRes?.estimatedCostInr !== undefined
         ? Number(enrichRes.estimatedCostInr || 0)
         : Number(baseDraft.estimatedCostInr || 0),
-    selected: sadWarning ? false : baseDraft.selected !== false,
+    selected: sadWarning || cautionWarning ? false : baseDraft.selected !== false,
     refetchError: '',
     publishError: '',
     invalidKeys: []
@@ -1660,8 +1707,17 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
               ? item.thumbnail || (ytId ? `https://i.ytimg.com/vi/${ytId}/mqdefault.jpg` : '')
               : '';
             const cardError = item.refetchError || item.publishError || '';
-            const hasSadWarning = Boolean(item.sadWarning);
-            const sadText = item.sadReason || 'Sad / Breakup lyrics detected';
+            const cardVerdict =
+              item.moodVerdict ||
+              (item.sadWarning ? 'reject_sad_breakup' : item.cautionWarning ? 'caution_mixed_tone' : '');
+            const isRejectedSad = cardVerdict === 'reject_sad_breakup';
+            const isCautionTone = !isRejectedSad && (cardVerdict === 'caution_mixed_tone' || Boolean(item.cautionWarning));
+            const warningText =
+              item.moodWarningReason ||
+              item.sadReason ||
+              (isRejectedSad
+                ? 'Sad / Breakup lyrics detected'
+                : 'Not pure happy wedding tone — verify before publishing');
 
             return `
               <div class="batch-row album-batch-row ${isPreviewActive ? 'is-playing' : ''}" data-batch-idx="${idx}" data-draft-uid="${escapeHtml(uidKey)}" data-preview-id="${previewId}" style="padding:12px 14px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
@@ -1679,14 +1735,25 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                     <strong style="font-size:12.5px;">${isSfxBatch ? 'SFX' : 'Track'} ${idx + 1}</strong>
                     ${item.source ? `<span class="mini-tag">${escapeHtml(item.source)}</span>` : ''}
                     ${isSfxBatch ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : firstGenreTag ? `<span class="mini-tag">${escapeHtml(firstGenreTag)}</span>` : ''}
-                    ${hasSadWarning ? `<span class="mini-tag sad-warning-chip">⚠ Sad Lyrics</span>` : ''}
+                    ${
+                      isRejectedSad
+                        ? `<span class="mini-tag reject-warning-chip">⛔ Sad / Rejected</span>`
+                        : isCautionTone
+                        ? `<span class="mini-tag sad-warning-chip">⚠ Mixed Tone</span>`
+                        : ''
+                    }
                     <span class="mini-tag album-preview-status" style="display:${isPreviewActive ? 'inline-flex' : 'none'};">${isPreviewPlaying ? 'Playing' : 'Paused'}</span>
                   </div>
                 </div>
                 ${
-                  hasSadWarning
+                  isRejectedSad
+                    ? `<div class="reject-warning-banner" role="status">
+                        <strong>⛔ Rejected — Sad / Breakup Tone:</strong> ${escapeHtml(warningText)}
+                        <span class="sad-warning-sub">Unchecked from Publish Selected — re-check manually to include.</span>
+                      </div>`
+                    : isCautionTone
                     ? `<div class="sad-warning-banner" role="status">
-                        <strong>⚠ Sad / Breakup Lyric Warning:</strong> ${escapeHtml(sadText)}
+                        <strong>⚠ Caution — Not Pure Happy Wedding Tone:</strong> ${escapeHtml(warningText)}
                         <span class="sad-warning-sub">Unchecked from Publish Selected — re-check manually to include.</span>
                       </div>`
                     : ''
@@ -2210,13 +2277,29 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
           </div>
 
           <form id="curate-track-form" novalidate>
-            ${
-              !isSfxSingle && draft.sadWarning
-                ? `<div class="sad-warning-banner" id="curate-sad-warning" role="status" style="margin-bottom:12px;">
-                    <strong>⚠ Sad / Breakup Lyric Warning:</strong> ${escapeHtml(draft.sadReason || 'Sad / Breakup lyrics detected')}
-                  </div>`
-                : ''
-            }
+            ${(() => {
+              if (isSfxSingle) return '';
+              const singleVerdict =
+                draft.moodVerdict ||
+                (draft.sadWarning ? 'reject_sad_breakup' : draft.cautionWarning ? 'caution_mixed_tone' : '');
+              const singleReason =
+                draft.moodWarningReason ||
+                draft.sadReason ||
+                (singleVerdict === 'reject_sad_breakup'
+                  ? 'Sad / Breakup lyrics detected'
+                  : 'Not pure happy wedding tone — verify lyrics/theme before publishing');
+              if (singleVerdict === 'reject_sad_breakup') {
+                return `<div class="reject-warning-banner" id="curate-sad-warning" role="status" style="margin-bottom:12px;">
+                    <strong>⛔ Rejected — Sad / Breakup Tone:</strong> ${escapeHtml(singleReason)}
+                  </div>`;
+              }
+              if (singleVerdict === 'caution_mixed_tone' || draft.cautionWarning) {
+                return `<div class="sad-warning-banner" id="curate-sad-warning" role="status" style="margin-bottom:12px;">
+                    <strong>⚠ Caution — Not Pure Happy Wedding Tone:</strong> ${escapeHtml(singleReason)}
+                  </div>`;
+              }
+              return '';
+            })()}
             <div class="grid-2" style="gap:10px;">
               <div class="field-group">
                 <label class="field-label">${isSfxSingle ? 'SFX Title' : 'Track Name'}</label>
@@ -2332,6 +2415,9 @@ function buildDraftFromDiscoveryItem(item, tax = {}) {
     _hiddenTagsTouched: false,
     _autoHiddenTags: Array.isArray(item.hidden_keywords) ? [...item.hidden_keywords] : [],
     _touchedFields: [],
+    moodVerdict: '',
+    cautionWarning: false,
+    moodWarningReason: '',
     sadWarning: false,
     sadReason: '',
     confidence: item.confidence || 'spot_check',
@@ -2983,6 +3069,9 @@ function syncBatchRowsFromDom() {
       hiddenTags: hiddenTagsVal,
       _hiddenTagsTouched: prev._hiddenTagsTouched || hiddenEl?.dataset.touched === '1',
       _touchedFields: Array.isArray(prev._touchedFields) ? [...prev._touchedFields] : [],
+      moodVerdict: prev.moodVerdict || '',
+      cautionWarning: Boolean(prev.cautionWarning),
+      moodWarningReason: prev.moodWarningReason || prev.sadReason || '',
       sadWarning: Boolean(prev.sadWarning),
       sadReason: prev.sadReason || '',
       lengthBucket: prev.lengthBucket || '',
@@ -3052,6 +3141,9 @@ function snapshotSingleForm() {
     _hiddenTagsTouched: Boolean(document.getElementById('cur-hidden-tags')?.dataset.touched === '1' || fallback._hiddenTagsTouched),
     _autoHiddenTags: Array.isArray(fallback._autoHiddenTags) ? fallback._autoHiddenTags : [],
     _touchedFields: Array.isArray(fallback._touchedFields) ? [...fallback._touchedFields] : [],
+    moodVerdict: fallback.moodVerdict || '',
+    cautionWarning: Boolean(fallback.cautionWarning),
+    moodWarningReason: fallback.moodWarningReason || fallback.sadReason || '',
     sadWarning: Boolean(fallback.sadWarning),
     sadReason: fallback.sadReason || '',
     confidence: fallback.confidence || '',
@@ -3180,6 +3272,9 @@ function buildResetSingleDraft(nextFetchUrl = '', contentType = 'music') {
     _hiddenTagsTouched: false,
     _autoHiddenTags: [],
     _touchedFields: [],
+    moodVerdict: '',
+    cautionWarning: false,
+    moodWarningReason: '',
     sadWarning: false,
     sadReason: '',
     confidence: '',

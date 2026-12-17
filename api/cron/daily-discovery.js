@@ -863,11 +863,15 @@ async function handleDiscoveryRun(request) {
 
       totalCostInr += Number(enrichRes?.estimatedCostInr || 0);
 
-      // Automatically drop any sad / breakup song from entering the queue
+      // Automatically drop any sad / breakup / pleading / conflict-heavy song from entering the queue
+      const enrichMoodVerdict = String(enrichRes?.moodVerdict || enrichRes?.track?.moodVerdict || '');
       if (
         enrichRes?.sadWarning === true ||
+        enrichRes?.cautionWarning === true ||
         enrichRes?.confidence === 'sad_lyrics' ||
-        enrichRes?.track?.sadWarning === true
+        enrichRes?.track?.sadWarning === true ||
+        enrichMoodVerdict === 'reject_sad_breakup' ||
+        enrichMoodVerdict === 'caution_mixed_tone'
       ) {
         droppedSadCount += 1;
         return;

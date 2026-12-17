@@ -257,11 +257,33 @@ export async function fetchTrackMetadata(rawUrl, prefetchedYouTubeMap = null) {
       if (res.ok) {
         const data = await res.json();
         if (!data.error) {
-          const rawTitle = data.title || '';
-          if (rawTitle.includes(' - ')) {
-            const [a, b] = rawTitle.split(' - ');
-            artist = data.author_name || a.trim() || null;
-            title = b.trim();
+          const rawTitle = String(data.title || '').trim();
+          const rawAuthor = String(data.author_name || '').replace(/\s*-\s*Topic$/i, '').trim();
+          const parts = rawTitle.split(/\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
+          const studioRe = /\b(studios?|records?|music|entertainment|films?|productions?|t-series|sony\s*music|zee\s*music|saregama|tips|yrf|times\s*music|official|lyrics?|audio|video)\b/i;
+          const meaningfulParts = parts.filter((p, i) => i === 0 || !studioRe.test(p));
+          const primaryPart = (meaningfulParts[0] || rawTitle)
+            .replace(/\((?:official\s*(?:music\s*)?(?:video|audio|lyric(?:s)?\s*video)?|lyric(?:s)?\s*video|audio|4k|hd)\)/gi, ' ')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+          if (primaryPart.includes(' - ')) {
+            const idx = primaryPart.indexOf(' - ');
+            const left = primaryPart.slice(0, idx).trim();
+            const right = primaryPart.slice(idx + 3).trim();
+            const rawLeft = (parts[0] || '').split(' - ')[0] || '';
+            const hasReleaseTagOnLeft = /\((?:official|lyric|audio|video)/i.test(rawLeft);
+            const authorLower = rawAuthor.toLowerCase();
+            if (hasReleaseTagOnLeft || (authorLower && right.toLowerCase().includes(authorLower)) || right.includes(',')) {
+              title = left;
+              artist = right.replace(/\s*,\s*/g, ' | ') || rawAuthor || null;
+            } else {
+              artist = rawAuthor || left || null;
+              title = right;
+            }
+          } else {
+            title = primaryPart;
+            artist = rawAuthor || null;
+          }
           } else {
             title = rawTitle;
             artist = data.author_name || null;

@@ -3713,6 +3713,34 @@ select:not([multiple])::-ms-expand {
   border: 1px solid rgba(217, 119, 6, 0.35);
 }
 
+.reject-warning-banner {
+  margin-bottom: 10px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: rgba(220, 38, 38, 0.1);
+  border: 1px solid rgba(220, 38, 38, 0.36);
+  color: #991b1b;
+  font-size: 12px;
+  line-height: 1.4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.reject-warning-chip {
+  background: rgba(220, 38, 38, 0.14) !important;
+  color: #991b1b !important;
+  border: 1px solid rgba(220, 38, 38, 0.36);
+}
+
+.enrich-badge-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .batch-progress-pill {
   font-size: 11.5px;
   font-weight: 700;
@@ -3749,6 +3777,12 @@ select:not([multiple])::-ms-expand {
   border: 1px solid rgba(217, 119, 6, 0.38);
 }
 
+.enrich-confidence-badge.is-reject-sad {
+  background: rgba(220, 38, 38, 0.14);
+  color: #991b1b;
+  border: 1px solid rgba(220, 38, 38, 0.38);
+}
+
 :root[data-theme='dark'] .enrich-confidence-badge.is-verified {
   background: rgba(16, 185, 129, 0.16);
   color: #6ee7b7;
@@ -3765,6 +3799,12 @@ select:not([multiple])::-ms-expand {
   background: rgba(245, 158, 11, 0.18);
   color: #fcd34d;
   border-color: rgba(251, 191, 36, 0.38);
+}
+
+:root[data-theme='dark'] .enrich-confidence-badge.is-reject-sad {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.38);
 }
 
 .discovery-queue-wrap {
@@ -3907,6 +3947,18 @@ select:not([multiple])::-ms-expand {
   background: rgba(245, 158, 11, 0.18) !important;
   color: #fcd34d !important;
   border-color: rgba(251, 191, 36, 0.38);
+}
+
+:root[data-theme='dark'] .reject-warning-banner {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
+}
+
+:root[data-theme='dark'] .reject-warning-chip {
+  background: rgba(239, 68, 68, 0.18) !important;
+  color: #fca5a5 !important;
+  border-color: rgba(248, 113, 113, 0.38);
 }
 
 :root[data-theme='dark'] .tagline-pill {
