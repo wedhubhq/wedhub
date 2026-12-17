@@ -208,15 +208,25 @@ Deno.serve(async (req) => {
             headers: { ...corsHeaders, 'Content-Type': 'application/json' }
           });
         }
+        const rawMeta = payload.meta && typeof payload.meta === 'object' && !Array.isArray(payload.meta)
+          ? payload.meta
+          : null;
+        const safeMeta = rawMeta
+          ? {
+              artist: String(rawMeta.artist || '').trim().slice(0, 120),
+              duration: String(rawMeta.duration || '').trim().slice(0, 24),
+              genre: String(rawMeta.genre || '').trim().slice(0, 80)
+            }
+          : null;
         const entry = {
           id: `cl-${Date.now()}`,
           title: String(payload.title).trim().slice(0, 140),
           url: safeUrl,
           event: String(payload.event || 'General').slice(0, 60),
           note: String(payload.note || '').trim().slice(0, 240),
-          meta: payload.meta || null
+          meta: safeMeta
         };
-        customLinks = [entry, ...customLinks];
+        customLinks = [entry, ...customLinks].slice(0, 100);
         await admin
           .from('couple_portals')
           .update({ custom_links: customLinks })
@@ -264,7 +274,8 @@ Deno.serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err) {
-    return new Response(JSON.stringify({ error: String(err) }), {
+    console.error('[couple-portal] failed:', err);
+    return new Response(JSON.stringify({ error: 'Could not load Couple Portal. Please try again.' }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });

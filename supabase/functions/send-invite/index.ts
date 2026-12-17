@@ -10,6 +10,15 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
 
+function escapeHtml(raw = '') {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -218,6 +227,10 @@ Deno.serve(async (req) => {
       emailError = 'RESEND_API_KEY secret is not added in Supabase Edge Functions -> Secrets.';
     } else {
       const workspaceName = callerProfile.agency || 'WedHub';
+      const safeWorkspaceName = escapeHtml(workspaceName);
+      const safeInviteeName = escapeHtml(name || 'there');
+      const safeCallerName = escapeHtml(callerProfile.name || 'Your team');
+      const safeInviteeEmail = escapeHtml(email);
       const roleLabel =
         finalRole === 'wedhub_admin'
           ? 'WedHub Admin'
@@ -226,11 +239,12 @@ Deno.serve(async (req) => {
           : finalRole === 'studio_admin'
           ? 'Studio Manager'
           : 'Studio Editor';
+      const safeRoleLabel = escapeHtml(roleLabel);
 
       const studioNoticeHtml =
         finalRole === 'studio_editor' || finalRole === 'studio_admin'
           ? `<div style="margin:0 0 22px;padding:12px 14px;border-radius:12px;background-color:#fef3c7;border:1px solid #f59e0b33;font-size:13px;line-height:1.5;color:#78350f;">
-              Accepting this invite joins <strong>${workspaceName}</strong> as <strong>${roleLabel}</strong>, cancels any active Individual Pro plan, and flags it for a manual pro-rata refund.
+              Accepting this invite joins <strong>${safeWorkspaceName}</strong> as <strong>${safeRoleLabel}</strong>, cancels any active Individual Pro plan, and flags it for a manual pro-rata refund.
              </div>`
           : '';
 
@@ -240,7 +254,7 @@ Deno.serve(async (req) => {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>You're invited to ${workspaceName} on WedHub</title>
+  <title>You're invited to ${safeWorkspaceName} on WedHub</title>
 </head>
 <body style="margin:0;padding:0;background-color:#edf1f8;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#16181d;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:linear-gradient(155deg,#c3d0e8 0%,#dbe3f2 48%,#edf1f8 100%);padding:40px 16px;">
@@ -255,20 +269,20 @@ Deno.serve(async (req) => {
           <tr>
             <td style="padding:32px 36px 28px;">
               <h1 style="margin:0 0 12px;font-size:22px;line-height:1.3;font-weight:800;color:#111317;letter-spacing:-0.02em;">
-                You’re invited to ${workspaceName}
+                You’re invited to ${safeWorkspaceName}
               </h1>
               <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:#4e5666;">
-                Hi ${name || 'there'},<br/><br/>
-                <strong>${callerProfile.name || 'Your team'}</strong> invited you to collaborate in <strong>${workspaceName}</strong> on WedHub as <strong>${roleLabel}</strong>.
+                Hi ${safeInviteeName},<br/><br/>
+                <strong>${safeCallerName}</strong> invited you to collaborate in <strong>${safeWorkspaceName}</strong> on WedHub as <strong>${safeRoleLabel}</strong>.
               </p>
               ${studioNoticeHtml}
               <div style="margin:0 0 24px;text-align:center;">
-                <a href="${inviteUrl}" style="display:inline-block;background-color:#14161b;color:#ffffff;text-decoration:none;padding:13px 26px;border-radius:999px;font-weight:700;font-size:14px;letter-spacing:0.01em;">
+                <a href="${escapeHtml(inviteUrl)}" style="display:inline-block;background-color:#14161b;color:#ffffff;text-decoration:none;padding:13px 26px;border-radius:999px;font-weight:700;font-size:14px;letter-spacing:0.01em;">
                   Accept Invite &amp; Sign In &rarr;
                 </a>
               </div>
               <p style="margin:0;font-size:13px;line-height:1.6;color:#70798b;">
-                Sign in with <strong>${email}</strong> to review and confirm this invitation. This invite expires in 7 days.
+                Sign in with <strong>${safeInviteeEmail}</strong> to review and confirm this invitation. This invite expires in 7 days.
               </p>
             </td>
           </tr>
@@ -310,7 +324,8 @@ Deno.serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err) {
-    return new Response(JSON.stringify({ error: String(err) }), {
+    console.error('[send-invite] failed:', err);
+    return new Response(JSON.stringify({ error: 'Could not send invite. Please try again.' }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });

@@ -2563,7 +2563,7 @@ function renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin) {
               (pl) => `
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:12px;background:var(--surface-subtle);border:1px solid ${editingPrebuiltId === pl.id ? 'var(--ink)' : 'var(--line-soft)'};">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-                <img src="${escapeHtml(pl.thumbnail || '')}" alt="" loading="lazy" decoding="async" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex-shrink:0;" />
+                <img src="${escapeHtml(pl.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" alt="" loading="lazy" decoding="async" style="width:36px;height:36px;border-radius:8px;object-fit:cover;flex-shrink:0;" />
                 <div style="min-width:0;">
                   <div style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
                     ${escapeHtml(pl.title)}
@@ -3251,7 +3251,7 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
       if (!quiet) store.toast('Fetching SFX details...');
       const meta = await fetchTrackMetadata(cleanUrl);
       if (meta.error) {
-        if (!quiet) store.toast(meta.error);
+        store.toast(meta.error);
         return;
       }
       singleInvalidKeys = new Set();
@@ -3311,7 +3311,10 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
 
     const enrichRes = await requestTrackEnrichment(seedPayload, tax);
     if (!enrichRes?.ok || !enrichRes.track) {
-      if (!quiet) store.toast(enrichRes?.error || 'Could not enrich track details.');
+      const errMsg = enrichRes?.error || 'Could not enrich track details.';
+      singlePublishError = errMsg;
+      store.toast(errMsg);
+      store.notify();
       return;
     }
 
