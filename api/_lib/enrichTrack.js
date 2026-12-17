@@ -292,15 +292,90 @@ const isStudioOrLabelSegment = (seg = '') => {
     .trim();
   if (!cleaned) return true;
   if (isGenericChannelArtist(cleaned)) return true;
-  return /\b(?:studios?|records?|recordz|entertainment|films?|productions?|pictures|creations?|media|label|music\s*(?:company|india|world|label)?|official\s*(?:channel|music)?)\b/i.test(
+  if (/vevo$/i.test(cleaned) || /^\d{2,4}s?\s*hd$/i.test(cleaned)) return true;
+  return /\b(?:studios?|records?|recordz|entertainment|films?|productions?|pictures|creations?|media|label|playback|music\s*(?:company|india|world|label|playback)?|official\s*(?:channel|music)?)\b/i.test(
     cleaned
   );
 };
 
 const isDescriptorPipeSegment = (seg = '') =>
-  /^(?:(?:holi|wedding|haldi|mehndi|sangeet|baraat|romantic|sad|party|new|latest|hindi|punjabi|indie|official|full|lyrical|video)\s+(?:song|video|track|audio|mix)|songs?|audio|video|4k|hd|uhd|lyrics?|lyrical)$/i.test(
+  /^(?:(?:holi|wedding|haldi|mehndi|sangeet|baraat|romantic|sad|party|new|latest|hindi|punjabi|indie|official|full|lyrical|lyric|video|audio)\s+(?:song|video|track|audio|mix)|songs?|audio|video|4k|hd|uhd|lyrics?|lyrical|full\s+video|full\s+song|lyrical\s+video|4k\s+video|hd\s+video)$/i.test(
     String(seg || '').trim()
   );
+
+function extractFilmHintFromSegment(seg = '') {
+  const clean = String(seg || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return { isFilm: false, filmName: '', languageHint: '' };
+  const prefixMovie = clean.match(/^(?:movie|film)\s*[-:]?\s+(.+)$/i);
+  if (prefixMovie && prefixMovie[1]) {
+    return { isFilm: true, filmName: prefixMovie[1].trim(), languageHint: '' };
+  }
+  const suffixMovie = clean.match(
+    /^(.+?)\s+(?:(telugu|tamil|hindi|marathi|malayalam|kannada|punjabi)\s+)?(?:movie|film)$/i
+  );
+  if (suffixMovie && suffixMovie[1]) {
+    return {
+      isFilm: true,
+      filmName: suffixMovie[1].trim(),
+      languageHint: suffixMovie[2] ? suffixMovie[2].trim() : ''
+    };
+  }
+  return { isFilm: false, filmName: '', languageHint: '' };
+}
+
+export function detectTrackVariantKind(title = '') {
+  const s = String(title || '').toLowerCase();
+  if (!s) return '';
+  if (/\blofi\b|\blo-fi\b|\bslowed\b|\breverb\b|\bflip\b/.test(s)) return 'lofi';
+  if (/\bvocals?\s+only\b|\bacapella\b|\ba\s*cappella\b/.test(s)) return 'vocals_only';
+  if (/\bremix\b|\bmashup\b|\bbootleg\b|\bclub\s*mix\b|\bdj\s+mix\b/.test(s)) return 'remix';
+  if (/\bacoustic\b/.test(s)) return 'acoustic';
+  if (/\bunplugged\b/.test(s)) return 'unplugged';
+  if (/\breprise\b/.test(s)) return 'reprise';
+  if (/\binstrumental\b|\bkaraoke\b|\bpiano\s+version\b/.test(s)) return 'instrumental';
+  if (/\blive\b/.test(s)) return 'live';
+  return '';
+}
+
+export function isShortOrClipVideo({ url = '', title = '', durationSec = 0, minDurationSec = 90 } = {}) {
+  const u = String(url || '').trim();
+  const t = String(title || '').trim();
+  const dur = Number(durationSec || 0);
+  if (/\/shorts\//i.test(u)) {
+    return { rejected: true, reason: 'YouTube Shorts URL rejected' };
+  }
+  if (/#shorts?\b/i.test(t)) {
+    return { rejected: true, reason: 'Title flagged as #shorts promo/clip' };
+  }
+  if (Number.isFinite(dur) && dur > 0 && dur < minDurationSec) {
+    return { rejected: true, reason: `Clip duration ${dur}s is under minimum ${minDurationSec}s` };
+  }
+  return { rejected: false, reason: '' };
+}
+
+function parseReleaseDateParts(rawDate = '') {
+  const s = String(rawDate || '').trim().slice(0, 10);
+  const mDay = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (mDay) return { year: Number(mDay[1]), month: Number(mDay[2]), day: Number(mDay[3]), precision: 3, raw: s };
+  const mMon = s.match(/^(\d{4})-(\d{2})$/);
+  if (mMon) return { year: Number(mMon[1]), month: Number(mMon[2]), day: null, precision: 2, raw: s };
+  const mYr = s.match(/^(\d{4})$/);
+  if (mYr) return { year: Number(mYr[1]), month: null, day: null, precision: 1, raw: s };
+  return null;
+}
+
+export function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
+  const a = parseReleaseDateParts(aRaw);
+  const b = parseReleaseDateParts(bRaw);
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  if (a.year !== b.year) return a.year - b.year;
+  if (a.month !== null && b.month !== null && a.month !== b.month) return a.month - b.month;
+  if (a.day !== null && b.day !== null && a.day !== b.day) return a.day - b.day;
+  // Prefer higher precision when year/month match; break ties cleanly
+  return b.precision - a.precision;
+}
 
 function extractFeaturedArtistsFromSegment(segment = '') {
   const cleanedSeg = String(segment || '')
@@ -313,7 +388,8 @@ function extractFeaturedArtistsFromSegment(segment = '') {
     .map((p) =>
       p
         .replace(/\b(?:official|vevo|music\s*india|t-series|records)\b/gi, '')
-        .replace(/^[.\-–—:,;&"“”'‘’()\[\]\s]+|[.\-–—:,;&"“”'‘’()\[\]\s]+$/g, '')
+        .replace(/#\w+/g, '')
+        .replace(/^[.\-–—:,;&"“”'‘’()\[\]\s\u{1F300}-\u{1FAFF}]+|[.\-–—:,;&"“”'‘’()\[\]\s\u{1F300}-\u{1FAFF}]+$/gu, '')
         .replace(/\s+/g, ' ')
         .trim()
     )
@@ -399,7 +475,7 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
 
   // Strip trailing studio / label / descriptor pipe segments BEFORE inspecting title/artist splits
   if (title.includes('|')) {
-    const rawPipeParts = title.split(/\s*\|\s*/).map((p) => p.trim()).filter(Boolean);
+    const rawPipeParts = title.split(/\s*\|\|?\s*/).map((p) => p.trim()).filter(Boolean);
     while (
       rawPipeParts.length > 1 &&
       (isDescriptorPipeSegment(rawPipeParts[rawPipeParts.length - 1]) ||
@@ -414,56 +490,95 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
   const rawDashParts = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   const hasReleaseTagOnLeft = Boolean(
     rawDashParts &&
-      /[\(\[]\s*(?:official|full|lyrical|lyric|music\s*video|video|audio|visualizer|unplugged)/i.test(rawDashParts[1])
+      /[\(\[]\s*(?:official|full|lyrical|lyric|music\s*video|video|audio|visualizer|unplugged|song|studio)/i.test(
+        rawDashParts[1]
+      )
   );
 
-  // Strip noise before splitting pipes/dashes
+  // Strip noise before splitting pipes/dashes (match multi-word phrases before shorter ones)
   const stripParentheticalNoise = (s) =>
     s
-      .replace(/\((?:official|full|lyrical|lyric|video|audio|music\s*video|hd|4k|uhd|visualizer|unplugged\s*video)[^)]*\)/gi, '')
-      .replace(/\[(?:official|full|lyrical|lyric|video|audio|music\s*video|hd|4k|uhd|visualizer)[^\]]*\]/gi, '')
-      .replace(/\s*\|\s*(?:t-series|zee\s*music(?:\s*company)?|sony\s*music(?:\s*india)?|yrf|tips\s*official|saregama|speed\s*records|shemaroo|vevo|official\s*video|full\s*song|lyrical|video\s*song|4k|hd)$/gi, '')
-      .replace(/\b(?:official\s+music\s+video|official\s+lyric\s+video|official\s+lyrical\s+video|official\s+video|official\s+audio|full\s+video\s+song|full\s+song\s+with\s+lyrics|full\s+song|video\s+song|lyrical\s+video|4k\s+video|hd\s+video)\b/gi, '')
+      .replace(
+        /\((?:official|full|lyrical|lyric|video|audio|music\s*video|hd|4k|uhd|visualizer|unplugged\s*video|studio(?:\s*version)?|songs?)[^)]*\)/gi,
+        ''
+      )
+      .replace(
+        /\[(?:official|full|lyrical|lyric|video|audio|music\s*video|hd|4k|uhd|visualizer|studio(?:\s*version)?|songs?)[^\]]*\]/gi,
+        ''
+      )
+      .replace(
+        /\s*\|\|?\s*(?:t-series|zee\s*music(?:\s*company)?|sony\s*music(?:\s*india)?|yrf|tips\s*official|saregama|speed\s*records|shemaroo|vevo|official\s*video|full\s*song|lyrical|video\s*song|4k|hd)$/gi,
+        ''
+      )
+      .replace(
+        /(?:\s*[-–—]\s*|\b)(?:official\s+music\s+video|official\s+lyric(?:al)?\s+video|official\s+video|official\s+audio|full\s+video\s+song|full\s+song\s+with\s+lyrics|full\s+video|full\s+song|lyrical\s+video|lyric\s+video|4k\s+video\s+song|hd\s+video\s+song|video\s+song|4k\s+video|hd\s+video)(?=\b|\s|$)/gi,
+        ' '
+      )
+      .replace(/\s+song(?=\s*(?:[-–—]\s*(?:movie|film)\b|\|))/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
 
   title = stripParentheticalNoise(title);
   let collectedArtists = artist && !isStudioOrLabelSegment(artist) ? mergeArtistNames(artist) : [];
+  let filmHint = '';
+  let explicitFilmHint = false;
+  let filmLanguageHint = '';
+  let hadMultiPipeCredits = false;
 
-  // Split remaining "Title | Artist" or "Artist | Title" (never pick a studio/label segment as title, and never split a `A - B` block into artists)
-  if (title.includes(' | ')) {
+  // Split remaining "Title | Artist" or "Title || Movie || Cast"
+  if (title.includes('|')) {
     const pipeParts = title
-      .split(/\s*\|\s*/)
+      .split(/\s*\|\|?\s*/)
       .map((p) => p.trim())
       .filter((p) => p && !isDescriptorPipeSegment(p) && !isStudioOrLabelSegment(p));
     if (pipeParts.length >= 2) {
+      hadMultiPipeCredits = pipeParts.length >= 3;
       const [p0, p1] = pipeParts;
       const tailSegments = pipeParts.slice(1);
-      if (/\s+[-–—]\s+/.test(p0)) {
-        // Primary segment holds "Title - Artists" or "Artist - Title"; let dash parser handle p0 cleanly
+      const colonInFirst = p0.match(/^([^:]{1,60}?)\s*:\s*(.+)$/);
+      const absorbTailSegments = (segments) => {
+        for (const seg of segments) {
+          const fm = extractFilmHintFromSegment(seg);
+          if (fm.isFilm) {
+            if (!filmHint) {
+              filmHint = fm.filmName;
+              explicitFilmHint = true;
+            }
+            if (!filmLanguageHint && fm.languageHint) filmLanguageHint = fm.languageHint;
+            continue;
+          }
+          // When artist is already established from Title/Credits in multi-pipe film uploads,
+          // don't treat film title / star cast segments as performers unless clearly a DJ/credit or matching channel artist.
+          const hasSeededArtist = collectedArtists.length > 0;
+          const matchesSeededArtist = Boolean(artist && segmentContainsArtist(seg, artist));
+          const looksLikeMusicCredit = /^dj\s+/i.test(seg);
+          if (hasSeededArtist && (segments.length >= 2 || colonInFirst) && !matchesSeededArtist && !looksLikeMusicCredit) {
+            if (!filmHint && !/,/.test(seg)) {
+              filmHint = seg;
+            }
+            continue;
+          }
+          collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(seg));
+        }
+      };
+
+      if (colonInFirst && !/^\d{1,2}:\d{2}$/.test(p0)) {
+        // e.g. "Sajni : Arijit Singh, Ram Sampath | Laapataa Ladies"
+        title = colonInFirst[1].trim();
+        collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(colonInFirst[2]));
+        absorbTailSegments(tailSegments);
+      } else if (/\s+[-–—]\s+/.test(p0)) {
         title = p0;
-        collectedArtists = mergeArtistNames(collectedArtists, ...tailSegments.map(extractFeaturedArtistsFromSegment));
+        absorbTailSegments(tailSegments);
       } else if (artist && segmentContainsArtist(p1, artist) && !segmentContainsArtist(p0, artist)) {
-        collectedArtists = mergeArtistNames(collectedArtists, ...tailSegments.map(extractFeaturedArtistsFromSegment));
         title = p0;
-      } else if (artist && segmentContainsArtist(p0, artist) && !segmentContainsArtist(p1, artist)) {
+        absorbTailSegments(tailSegments);
+      } else if (artist && segmentContainsArtist(p0, artist) && !segmentContainsArtist(p1, artist) && !hadMultiPipeCredits) {
         collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(p0));
         title = p1;
-      } else {
-        const colonInFirst = p0.match(/^([^:]{1,45}?)\s*:\s*(.+)$/);
-        if (colonInFirst) {
-          title = colonInFirst[1].trim();
-          collectedArtists = mergeArtistNames(
-            collectedArtists,
-            extractFeaturedArtistsFromSegment(colonInFirst[2]),
-            ...tailSegments.map(extractFeaturedArtistsFromSegment)
-          );
-        } else if (p0.length >= 2) {
-          title = p0;
-          if (!collectedArtists.length) {
-            collectedArtists = mergeArtistNames(...tailSegments.map(extractFeaturedArtistsFromSegment));
-          }
-        }
+      } else if (p0.length >= 2) {
+        title = p0;
+        absorbTailSegments(tailSegments);
       }
     } else if (pipeParts.length === 1) {
       title = pipeParts[0];
@@ -471,7 +586,7 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
   }
 
   // Handle remaining "Title : Artist" (e.g. "RANG : Garvit Soni")
-  const directColon = title.match(/^([^:]{1,45}?)\s*:\s*(.+)$/);
+  const directColon = title.match(/^([^:]{1,60}?)\s*:\s*(.+)$/);
   if (directColon && !/^\d{1,2}:\d{2}$/.test(title)) {
     const rightArtists = extractFeaturedArtistsFromSegment(directColon[2]);
     if (rightArtists.length) {
@@ -480,38 +595,51 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
     }
   }
 
-  // Split "Title - Artist1, Artist2" OR "Artist - Title"
+  // Split "Title - Artist1, Artist2" OR "Artist - Title" OR "Title - FilmName"
   const dashMatch = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   if (dashMatch) {
     const left = dashMatch[1].trim();
     const right = dashMatch[2].trim();
     if (left && right) {
+      const rightFilm = extractFilmHintFromSegment(right);
       const multiArtistSep = /,|\s&\s|\bft\.|\bfeat\.|\bfeaturing\b/i;
       const rightHasMulti = multiArtistSep.test(right);
       const leftHasMulti = multiArtistSep.test(left);
-      if (artist && segmentContainsArtist(right, artist) && !segmentContainsArtist(left, artist)) {
-        // e.g. "rijhaaun - ANJANA, Nakul Chugh, Anchit Magee" on channel "ANJANA"
+      if (rightFilm.isFilm) {
+        title = left;
+        if (!filmHint) {
+          filmHint = rightFilm.filmName;
+          explicitFilmHint = true;
+        }
+        if (!filmLanguageHint && rightFilm.languageHint) filmLanguageHint = rightFilm.languageHint;
+      } else if (artist && segmentContainsArtist(right, artist) && !segmentContainsArtist(left, artist)) {
         collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(right));
         title = left;
       } else if ((hasReleaseTagOnLeft || (rightHasMulti && !leftHasMulti)) && !segmentContainsArtist(left, artist)) {
-        // e.g. "rijhaaun (Official Music Video) - ANJANA, Nakul Chugh, Anchit Magee" on a label/studio channel
         collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(right));
         title = left;
       } else if (artist && segmentContainsArtist(left, artist) && !segmentContainsArtist(right, artist)) {
-        // e.g. "Khatth ft. Sthiti - Woh" on channel "Khatth"
         collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(left));
         title = right;
+      } else if (hadMultiPipeCredits && collectedArtists.length > 0 && !rightHasMulti && !leftHasMulti) {
+        // e.g. "Jeev Rangla - Jogwa | Ajay-Atul | Hariharan | ..." -> right is Film/Album, left is Title
+        title = left;
+        if (!filmHint) filmHint = right;
       } else if (!artist || isStudioOrLabelSegment(artist)) {
-        if (leftHasMulti && !rightHasMulti) {
-          collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(left));
-          title = right;
-        } else {
-          collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(left));
-          title = right;
-        }
+        collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(left));
+        title = right;
       } else if (title.toLowerCase().startsWith(artist.toLowerCase())) {
         title = right;
       }
+    }
+  }
+
+  // Strip trailing channel/artist name appended without separator (e.g. "BAARISHEIN Anuv Jain")
+  if (artist && !artist.includes('|')) {
+    const escapedArt = artist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const strippedTailArtist = title.replace(new RegExp(`\\s+${escapedArt}$`, 'i'), '').trim();
+    if (strippedTailArtist && strippedTailArtist.length >= 2) {
+      title = strippedTailArtist;
     }
   }
 
@@ -522,21 +650,24 @@ export function cleanRawTrackTitleAndArtist(rawTitle = '', rawArtist = '') {
     collectedArtists = mergeArtistNames(collectedArtists, extractFeaturedArtistsFromSegment(trailingFeatMatch[2]));
   }
 
-  // Strip trailing quotes / movie / album credit after pipe or em-dash
+  // Strip trailing quotes / dangling delimiters
   title = title
     .replace(/^["“”'‘’]+([^"“”'‘’]+)["“”'‘’]+$/g, '$1')
-    .replace(/\s*[|–—:]\s*$/, '')
+    .replace(/[\s|–—:-]+$/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  const cleanList = mergeArtistNames(collectedArtists).filter((a) => !isStudioOrLabelSegment(a));
+  const lowerTitle = title.toLowerCase();
+  const cleanList = mergeArtistNames(collectedArtists).filter(
+    (a) => !isStudioOrLabelSegment(a) && a.toLowerCase() !== lowerTitle
+  );
   const primaryArtist = cleanList[0] || '';
   artist = formatArtistsPipe(cleanList);
   if (isGenericChannelArtist(artist)) {
     artist = '';
   }
 
-  return { title, artist, primaryArtist };
+  return { title, artist, primaryArtist, filmHint, explicitFilmHint, filmLanguageHint };
 }
 
 function extractBalancedJsonObject(source, startBraceIdx) {
@@ -633,7 +764,7 @@ export function extractYouTubeTopicDetails(shortDescription = '') {
       .slice(0, 1400);
   }
 
-  // 3. Extract release date / year ("Released on: YYYY-MM-DD" or ℗ YYYY)
+  // 3. Extract release date / year ("Released on: YYYY-MM-DD" or ℗ YYYY) + film hint
   let releaseDate = '';
   const relMatch = desc.match(/Released\s+on\s*:\s*(\d{4}-\d{2}-\d{2}|\d{4})/i);
   if (relMatch) {
@@ -643,6 +774,15 @@ export function extractYouTubeTopicDetails(shortDescription = '') {
     if (pMatch) releaseDate = pMatch[1];
   }
   const era = eraFromReleaseDate(releaseDate);
+
+  let filmHint = '';
+  const filmDescMatch =
+    desc.match(/(?:^|\n)\s*(?:Movie|Film|Album)\s*(?::|[-–—])\s*([^\n|]{2,60})/i) ||
+    desc.match(/\bfrom\s+(?:the\s+)?(?:movie|film)\s+["“']?([A-Za-z0-9][^\n.,|()"”']{1,45})["”']?/i);
+  if (filmDescMatch && filmDescMatch[1]) {
+    const candFilm = filmDescMatch[1].replace(/\s*\(.*$/, '').trim();
+    if (candFilm && !isStudioOrLabelSegment(candFilm)) filmHint = candFilm;
+  }
 
   // 4. Direct Spotify track URL in description if present
   const spMatch = desc.match(/https?:\/\/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
@@ -675,6 +815,7 @@ export function extractYouTubeTopicDetails(shortDescription = '') {
     releaseDate,
     era,
     spotifyUrl,
+    filmHint,
     credits,
     openingDescription,
     descriptionContext,
@@ -708,10 +849,17 @@ async function fetchYouTubePlayerApiContext(ytId, clientConfig) {
   );
   const vd = res.ok ? res.data?.videoDetails : null;
   if (!vd || (!vd.shortDescription && !vd.lengthSeconds && !vd.title)) return null;
-  return vd;
+  const pubRaw =
+    res.data?.microformat?.playerMicroformatRenderer?.publishDate ||
+    res.data?.microformat?.playerMicroformatRenderer?.uploadDate ||
+    '';
+  return {
+    ...vd,
+    _microformatPublishDate: String(pubRaw || '').slice(0, 10)
+  };
 }
 
-async function fetchYouTubeWatchContext(ytId) {
+export async function fetchYouTubeWatchContext(ytId) {
   if (!ytId) return null;
 
   // 1. Official YouTube Data API v3 when YOUTUBE_API_KEY is available
@@ -725,12 +873,14 @@ async function fetchYouTubeWatchContext(ytId) {
     if (item?.snippet) {
       const lengthSec = parseIsoDurationToSec(item.contentDetails?.duration || '');
       const topicDetails = extractYouTubeTopicDetails(item.snippet.description || '');
-      const pubEra = !topicDetails.era ? eraFromReleaseDate(item.snippet.publishedAt || '') : '';
+      const ytPublishDate = String(item.snippet.publishedAt || '').slice(0, 10);
+      const pubEra = !topicDetails.era ? eraFromReleaseDate(ytPublishDate) : '';
       return {
         title: String(item.snippet.title || '').trim(),
         author: String(item.snippet.channelTitle || '').trim(),
         targetDurationSec: lengthSec,
         duration: lengthSec > 0 ? formatDurationMs(lengthSec * 1000) : '',
+        ytPublishDate,
         ...topicDetails,
         era: topicDetails.era || pubEra
       };
@@ -757,7 +907,9 @@ async function fetchYouTubeWatchContext(ytId) {
         ...embedDetails,
         shortDescription: embedDetails.shortDescription || videoDetails?.shortDescription || '',
         lengthSeconds: embedDetails.lengthSeconds || videoDetails?.lengthSeconds || '',
-        title: embedDetails.title || videoDetails?.title || ''
+        title: embedDetails.title || videoDetails?.title || '',
+        _microformatPublishDate:
+          videoDetails?._microformatPublishDate || embedDetails._microformatPublishDate || ''
       };
     }
   }
@@ -827,17 +979,20 @@ async function fetchYouTubeWatchContext(ytId) {
     author: String(videoDetails?.author || '').trim(),
     targetDurationSec: Number.isFinite(lengthSec) && lengthSec > 0 ? lengthSec : 0,
     duration: Number.isFinite(lengthSec) && lengthSec > 0 ? formatDurationMs(lengthSec * 1000) : '',
+    ytPublishDate: String(videoDetails?._microformatPublishDate || '').slice(0, 10),
     ...topicDetails
   };
 }
 
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const useAbortTimeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function';
+  const controller = useAbortTimeout ? null : new AbortController();
+  const timer = useAbortTimeout ? null : setTimeout(() => controller.abort(), timeoutMs);
+  const signal = useAbortTimeout ? AbortSignal.timeout(timeoutMs) : controller.signal;
   try {
     const res = await fetch(url, {
       ...options,
-      signal: controller.signal
+      signal
     });
     const text = await res.text();
     let json = null;
@@ -850,7 +1005,7 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
   } catch (err) {
     return { ok: false, status: 0, data: null, error: err?.message || 'Network error' };
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -896,10 +1051,12 @@ async function fetchOembedTitleArtist(rawUrl = '') {
   return null;
 }
 
-function scoreItunesCandidate(hit, targetTitle, targetArtist, targetDurationSec = 0) {
+function scoreItunesCandidate(hit, targetTitle, targetArtist, targetDurationSec = 0, { targetVariant = '' } = {}) {
   if (!hit || !hit.trackName) return -1;
   const norm = (s) =>
     String(s || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
       .toLowerCase()
       .replace(/[^a-z0-9\s]/g, ' ')
       .replace(/\s+/g, ' ')
@@ -941,6 +1098,16 @@ function scoreItunesCandidate(hit, targetTitle, targetArtist, targetDurationSec 
     }
   }
 
+  const hitVariant = detectTrackVariantKind(hit.trackName || '');
+  if (targetVariant) {
+    if (hitVariant === targetVariant) score += 25;
+    else if (!hitVariant) score -= 28;
+    else score -= 35;
+  } else if (hitVariant) {
+    // Original track should prefer original studio release over acoustic/lofi/remix/vocals-only reissues
+    score -= 28;
+  }
+
   const hitSec = Number(hit.trackTimeMillis) > 0 ? Math.round(Number(hit.trackTimeMillis) / 1000) : 0;
   if (targetDurationSec > 0 && hitSec > 0) {
     const diff = Math.abs(hitSec - targetDurationSec);
@@ -959,65 +1126,346 @@ function scoreItunesCandidate(hit, targetTitle, targetArtist, targetDurationSec 
   return score;
 }
 
-export async function searchItunesSong(title, artist = '', { targetDurationSec = 0 } = {}) {
+export async function searchItunesSong(title, artist = '', { targetDurationSec = 0, country = 'IN', timeoutMs = 3800 } = {}) {
   const cleaned = cleanRawTrackTitleAndArtist(title, artist);
-  const cleanTitle = cleaned.title;
-  const cleanArtist = cleaned.artist;
+  const cleanTitle = cleaned.title || String(title || '').trim();
+  const cleanArtist = cleaned.artist || formatArtistsPipe(artist);
   if (!cleanTitle) return null;
 
-  const term = cleanArtist ? `${cleanTitle} ${cleanArtist}` : cleanTitle;
-  const cacheKey = `${term.toLowerCase()}::${targetDurationSec ? Math.round(targetDurationSec / 5) : 0}`;
+  const targetVariant = detectTrackVariantKind(cleanTitle);
+  const searchArtist = cleanArtist.split(' | ')[0] || '';
+  const term = searchArtist ? `${cleanTitle} ${searchArtist}` : cleanTitle;
+  const cacheKey = `${country}::${term.toLowerCase()}::${targetDurationSec ? Math.round(targetDurationSec / 5) : 0}`;
   const cached = getCached(itunesSearchCache, cacheKey);
   if (cached !== null) return cached;
 
-  const queryTerm = async (q) => {
+  let transientError = false;
+  const queryTerm = async (q, ctry = 'IN') => {
     await waitForItunesSlot();
+    const countryParam = ctry ? `&country=${encodeURIComponent(ctry)}` : '';
     const res = await fetchJsonWithTimeout(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=5`,
+      `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song${countryParam}&limit=10`,
       { headers: { Accept: 'application/json' } },
-      5500
+      timeoutMs
     );
+    if (!res.ok && (res.status === 0 || res.status === 429 || res.status >= 500)) {
+      transientError = true;
+    }
     return res.ok && Array.isArray(res.data?.results) ? res.data.results : [];
   };
 
-  let results = await queryTerm(term);
-  let bestHit = null;
-  let bestScore = -1;
-  for (const hit of results) {
-    const s = scoreItunesCandidate(hit, cleanTitle, cleanArtist, targetDurationSec);
-    if (s > bestScore) {
-      bestScore = s;
-      bestHit = hit;
+  const evaluateResults = (list) => {
+    const scored = [];
+    for (const hit of list) {
+      const s = scoreItunesCandidate(hit, cleanTitle, cleanArtist.replace(/\s*\|\s*/g, ' '), targetDurationSec, { targetVariant });
+      scored.push({ hit, score: s });
     }
+    scored.sort((a, b) => b.score - a.score);
+    return scored;
+  };
+
+  let results = await queryTerm(term, country);
+  let scored = evaluateResults(results);
+  let best = scored[0] || null;
+
+  // Retry global US store if India store missed (e.g., Western indie tracks)
+  if ((!best || best.score < 32) && country) {
+    const globalRes = await queryTerm(term, '');
+    const merged = [...results, ...globalRes];
+    scored = evaluateResults(merged);
+    best = scored[0] || null;
   }
 
-  if ((!results.length || bestScore < 18) && cleanArtist) {
-    const fallbackResults = await queryTerm(cleanTitle);
-    for (const hit of fallbackResults) {
-      const s = scoreItunesCandidate(hit, cleanTitle, cleanArtist, targetDurationSec);
-      if (s > bestScore) {
-        bestScore = s;
-        bestHit = hit;
-      }
-    }
+  // Retry title-only when artist spelling / duo credit differs
+  if ((!best || best.score < 28) && searchArtist) {
+    const titleOnlyRes = await queryTerm(cleanTitle, country);
+    const merged = [...results, ...titleOnlyRes];
+    scored = evaluateResults(merged);
+    best = scored[0] || null;
   }
 
-  const mapped = bestHit && bestScore >= 24
-    ? {
-        trackName: bestHit.trackName || '',
-        artistName: bestHit.artistName || '',
-        collectionName: bestHit.collectionName || '',
-        primaryGenreName: bestHit.primaryGenreName || '',
-        duration: formatDurationMs(bestHit.trackTimeMillis),
-        releaseDate: bestHit.releaseDate || '',
-        era: eraFromReleaseDate(bestHit.releaseDate || ''),
-        previewUrl: bestHit.previewUrl || '',
-        trackViewUrl: bestHit.trackViewUrl || ''
-      }
-    : null;
+  const bestHit = best && best.score >= 28 ? best.hit : null;
+  let mapped = null;
+  if (bestHit) {
+    const minEarliestScore = Math.max(28, best.score - 18);
+    const comparableDates = scored
+      .filter(
+        (entry) =>
+          entry.score >= minEarliestScore &&
+          detectTrackVariantKind(entry.hit?.trackName || '') === targetVariant &&
+          entry.hit?.releaseDate
+      )
+      .map((entry) => String(entry.hit.releaseDate).slice(0, 10))
+      .filter(Boolean);
+    comparableDates.sort(compareReleaseDatesEarliestFirst);
 
-  setCached(itunesSearchCache, cacheKey, mapped);
+    const bestRelDate = String(bestHit.releaseDate || '').slice(0, 10);
+    const earliestRelDate = comparableDates[0] || bestRelDate;
+    mapped = {
+      trackName: bestHit.trackName || '',
+      artistName: bestHit.artistName || '',
+      collectionName: bestHit.collectionName || '',
+      primaryGenreName: bestHit.primaryGenreName || '',
+      duration: formatDurationMs(bestHit.trackTimeMillis),
+      releaseDate: bestRelDate,
+      earliestReleaseDate: earliestRelDate,
+      era: eraFromReleaseDate(earliestRelDate || bestRelDate),
+      previewUrl: bestHit.previewUrl || '',
+      trackViewUrl: bestHit.trackViewUrl || ''
+    };
+  }
+
+  if (mapped || !transientError) {
+    setCached(itunesSearchCache, cacheKey, mapped);
+  }
   return mapped;
+}
+
+const musicBrainzCache = new Map();
+const filmYearCache = new Map();
+let musicBrainzCooldownUntil = 0;
+
+export async function lookupMusicBrainzEarliestRelease(
+  title = '',
+  primaryArtist = '',
+  { variantKind = '', timeoutMs = 3500 } = {}
+) {
+  const cleanTitle = String(title || '').trim();
+  const cleanArtist = String(primaryArtist || '').split(' | ')[0].trim();
+  if (!cleanTitle) return '';
+  if (Date.now() < musicBrainzCooldownUntil) return '';
+  const cacheKey = `${cleanTitle.toLowerCase()}::${cleanArtist.toLowerCase()}::${variantKind}`;
+  const cached = getCached(musicBrainzCache, cacheKey);
+  if (cached !== null) return cached;
+
+  const q = cleanArtist
+    ? `recording:"${cleanTitle}" AND artist:"${cleanArtist}"`
+    : `recording:"${cleanTitle}"`;
+  const res = await fetchJsonWithTimeout(
+    `https://musicbrainz.org/ws/2/recording/?query=${encodeURIComponent(q)}&fmt=json&limit=8`,
+    {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': 'WedHubMusic/1.0 (https://music.wedhubhq.com)'
+      }
+    },
+    timeoutMs
+  );
+  if (res.status === 429 || res.status === 503) {
+    musicBrainzCooldownUntil = Date.now() + 20_000;
+    return '';
+  }
+  if (!res.ok) return '';
+  const recs = Array.isArray(res.data?.recordings) ? res.data.recordings : [];
+  const normCmp = (s) =>
+    String(s || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const targetCmp = normCmp(cleanTitle);
+  const artTokens = normCmp(cleanArtist).split(' ').filter((w) => w.length >= 3);
+
+  const dates = [];
+  for (const r of recs) {
+    const rTitle = String(r?.title || '').trim();
+    const rDate = String(r?.['first-release-date'] || '').trim();
+    if (!rTitle || !rDate) continue;
+    const rCmp = normCmp(rTitle);
+    const titleOk = rCmp === targetCmp || rCmp.includes(targetCmp) || targetCmp.includes(rCmp);
+    if (!titleOk) continue;
+    if (detectTrackVariantKind(rTitle) !== variantKind) continue;
+    if (artTokens.length) {
+      const creditStr = normCmp((r['artist-credit'] || []).map((c) => c?.name || c?.artist?.name || '').join(' '));
+      if (creditStr && !artTokens.some((tok) => creditStr.includes(tok))) continue;
+    }
+    dates.push(rDate);
+  }
+  dates.sort(compareReleaseDatesEarliestFirst);
+  const earliest = dates[0] || '';
+  setCached(musicBrainzCache, cacheKey, earliest);
+  return earliest;
+}
+
+export function extractFilmContextFromAlbumOrHint({
+  album = '',
+  title = '',
+  filmHint = '',
+  ytFilmHint = '',
+  explicitFilmHint = false
+} = {}) {
+  const sources = [String(album || ''), String(title || '')];
+  for (const src of sources) {
+    const fromMatch = src.match(/from\s+["“']([^"”']{2,60})["”']/i);
+    if (fromMatch?.[1]) return { filmName: fromMatch[1].trim(), explicitSoundtrack: true };
+    const ostMatch = src.match(/^(.+?)\s*\((?:Original\s+Motion\s+Picture\s+Soundtrack|Soundtrack|OST)\b/i);
+    if (ostMatch?.[1]) return { filmName: ostMatch[1].trim(), explicitSoundtrack: true };
+  }
+  if (ytFilmHint) {
+    return { filmName: String(ytFilmHint).trim(), explicitSoundtrack: true };
+  }
+  if (filmHint && explicitFilmHint) {
+    return { filmName: String(filmHint).trim(), explicitSoundtrack: true };
+  }
+  if (filmHint) {
+    return { filmName: String(filmHint).trim(), explicitSoundtrack: false };
+  }
+  return { filmName: '', explicitSoundtrack: false };
+}
+
+export function extractFilmNameFromAlbumOrHint(opts = {}) {
+  return extractFilmContextFromAlbumOrHint(opts).filmName;
+}
+
+export async function lookupSoundtrackFilmReleaseYear(
+  filmName = '',
+  { languageHint = '', artistContext = [], explicitSoundtrack = false, timeoutMs = 3500 } = {}
+) {
+  const cleanFilm = String(filmName || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleanFilm || cleanFilm.length < 2) return '';
+
+  const artistList = (Array.isArray(artistContext) ? artistContext : [artistContext])
+    .flatMap((a) => String(a || '').split(/\s*(?:\||,|&)\s*/))
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const artistTokens = Array.from(
+    new Set(
+      artistList
+        .flatMap((a) =>
+          a
+            .normalize('NFKD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, ' ')
+            .split(/\s+/)
+        )
+        .filter((tok) => tok.length >= 4 && !['feat', 'featuring', 'with', 'music', 'official'].includes(tok))
+    )
+  );
+
+  // Never query Wikipedia to backdate an unlabelled single sharing a generic movie title unless we have soundtrack context OR artist tokens to cross-check
+  if (!explicitSoundtrack && !artistTokens.length) return '';
+
+  const cacheKey = `${cleanFilm.toLowerCase()}::${String(languageHint || '').toLowerCase()}::${explicitSoundtrack ? '1' : '0'}::${artistTokens.slice(0, 4).join(',')}`;
+  const cached = getCached(filmYearCache, cacheKey);
+  if (cached !== null) return cached;
+
+  const q = languageHint ? `${cleanFilm} ${languageHint} film` : `${cleanFilm} film`;
+  const res = await fetchJsonWithTimeout(
+    `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=4&format=json`,
+    { headers: { Accept: 'application/json', 'User-Agent': 'WedHubMusic/1.0 (https://music.wedhubhq.com)' } },
+    timeoutMs
+  );
+  if (!res.ok) return '';
+  const items = Array.isArray(res.data?.query?.search) ? res.data.query.search : [];
+  const normFilm = cleanFilm
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let fallbackExplicitYear = '';
+  let matchedArtistYear = '';
+  for (const it of items) {
+    const wTitle = String(it?.title || '').trim();
+    const wTitleNorm = wTitle
+      .replace(/\s*\([^)]*\)\s*/g, ' ')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!wTitleNorm || wTitleNorm !== normFilm) continue;
+    const snippet = String(it?.snippet || '').replace(/<[^>]+>/g, ' ');
+    if (!/\bfilm\b/i.test(`${wTitle} ${snippet}`)) continue;
+
+    const titleYear = wTitle.match(/\(((?:19|20)\d{2})\s+film\)/i);
+    const snipYear = snippet.match(
+      /\bis\s+(?:a|an)\s+((?:19|20)\d{2})\s+(?:Indian\s+)?(?:[A-Za-z-]+\s+){0,3}(?:film|drama|comedy|action|romance|thriller)\b/i
+    );
+    const year = titleYear?.[1] || snipYear?.[1] || '';
+    if (!year) continue;
+
+    const snippetNorm = snippet
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+    const hasArtistInSnippet = artistTokens.some((tok) => snippetNorm.includes(tok));
+    const hasLangInSnippet = languageHint
+      ? snippetNorm.includes(String(languageHint || '').toLowerCase())
+      : false;
+
+    if (hasArtistInSnippet || hasLangInSnippet) {
+      matchedArtistYear = year;
+      break;
+    }
+    if (explicitSoundtrack && !fallbackExplicitYear) {
+      fallbackExplicitYear = year;
+    }
+  }
+  const foundYear = matchedArtistYear || fallbackExplicitYear;
+  setCached(filmYearCache, cacheKey, foundYear);
+  return foundYear;
+}
+
+export function resolveEarliestReleaseDate({
+  spotify = null,
+  itunes = null,
+  deezer = null,
+  musicbrainzDate = '',
+  filmYear = '',
+  ytTopicDate = '',
+  ytPublishDate = '',
+  variantKind = ''
+} = {}) {
+  const officialDates = [];
+  const addDate = (d) => {
+    const clean = String(d || '').trim().slice(0, 10);
+    if (parseReleaseDateParts(clean)) officialDates.push(clean);
+  };
+
+  addDate(spotify?.earliestReleaseDate);
+  addDate(spotify?.releaseDate);
+  addDate(itunes?.earliestReleaseDate);
+  addDate(itunes?.releaseDate);
+  addDate(deezer?.releaseDate);
+  addDate(musicbrainzDate);
+
+  // Film release year anchors classic movie soundtracks against later streaming/YouTube reissues
+  // (e.g., 2009 film vs 2013 streaming EP), without overriding a day-accurate OST drop within 0-1 year (festival premiere vs OST release).
+  const filmYearNum = !variantKind && /^\d{4}$/.test(String(filmYear || '').trim()) ? Number(filmYear) : 0;
+
+  if (officialDates.length) {
+    officialDates.sort(compareReleaseDatesEarliestFirst);
+    const earliestOfficial = officialDates[0];
+    const earliestYearNum = Number(earliestOfficial.slice(0, 4)) || 0;
+    if (filmYearNum && earliestYearNum - filmYearNum >= 2) {
+      return String(filmYearNum);
+    }
+    // If YouTube Topic has a FULL day-level explicit "Released on: YYYY-MM-DD" earlier than official DBs (rare indie day-0 drop), keep it;
+    // otherwise ignore YouTube re-upload/Topic reissue dates.
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(ytTopicDate || '').trim())) {
+      const candidates = [earliestOfficial, String(ytTopicDate).trim()].sort(compareReleaseDatesEarliestFirst);
+      return candidates[0];
+    }
+    return earliestOfficial;
+  }
+
+  if (filmYearNum) {
+    return String(filmYearNum);
+  }
+
+  // Fallback to YouTube Topic or microformat publishDate only when music databases haven't indexed the release
+  const ytTopicClean = String(ytTopicDate || '').trim().slice(0, 10);
+  if (parseReleaseDateParts(ytTopicClean)) return ytTopicClean;
+  const ytPubClean = String(ytPublishDate || '').trim().slice(0, 10);
+  if (parseReleaseDateParts(ytPubClean)) return ytPubClean;
+  return '';
 }
 
 let spotifyTokenCache = { token: '', expiresAt: 0 };
@@ -1397,30 +1845,6 @@ export async function lookupSpotifyTrackDirect({
     return m ? `https://open.spotify.com/track/${m[1]}` : '';
   };
 
-function parseReleaseDateParts(rawDate = '') {
-  const s = String(rawDate || '').trim();
-  const mDay = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (mDay) return { year: Number(mDay[1]), month: Number(mDay[2]), day: Number(mDay[3]), precision: 3, raw: s };
-  const mMon = s.match(/^(\d{4})-(\d{2})$/);
-  if (mMon) return { year: Number(mMon[1]), month: Number(mMon[2]), day: null, precision: 2, raw: s };
-  const mYr = s.match(/^(\d{4})$/);
-  if (mYr) return { year: Number(mYr[1]), month: null, day: null, precision: 1, raw: s };
-  return null;
-}
-
-function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
-  const a = parseReleaseDateParts(aRaw);
-  const b = parseReleaseDateParts(bRaw);
-  if (!a && !b) return 0;
-  if (!a) return 1;
-  if (!b) return -1;
-  if (a.year !== b.year) return a.year - b.year;
-  if (a.month !== null && b.month !== null && a.month !== b.month) return a.month - b.month;
-  if (a.day !== null && b.day !== null && a.day !== b.day) return a.day - b.day;
-  // Same year/month: keep the higher-precision date first so day-level exactness isn't lost
-  return b.precision - a.precision;
-}
-
   const mapSpotifyItem = (item) => {
     const artistsRaw = Array.isArray(item?.artists)
       ? item.artists.map((a) => String(a?.name || '').trim()).filter(Boolean)
@@ -1514,6 +1938,7 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
     }
   }
 
+  const targetVariant = detectTrackVariantKind(cleanTitle);
   let bestItem = null;
   let bestScore = -1;
   const scoredMatches = [];
@@ -1540,10 +1965,10 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
       artistName: joinedItemArtist,
       trackTimeMillis: item?.duration_ms || 0
     };
-    const scorePrimary = scoreItunesCandidate(fakeHit, cleanTitle, searchArtist, targetDurationSec);
+    const scorePrimary = scoreItunesCandidate(fakeHit, cleanTitle, searchArtist, targetDurationSec, { targetVariant });
     const scoreFull =
       cleanArtist && cleanArtist !== searchArtist
-        ? scoreItunesCandidate(fakeHit, cleanTitle, cleanArtist.replace(/\s*\|\s*/g, ' '), targetDurationSec)
+        ? scoreItunesCandidate(fakeHit, cleanTitle, cleanArtist.replace(/\s*\|\s*/g, ' '), targetDurationSec, { targetVariant })
         : scorePrimary;
     const score = Math.max(scorePrimary, scoreFull);
 
@@ -1554,7 +1979,7 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
       Boolean(targetTitleCmp && hitTitleCmp) &&
       (hitTitleCmp === targetTitleCmp ||
         hitTitleCmp.includes(targetTitleCmp) ||
-        targetTitleCmp.includes(hitTitleCmp) ||
+        (targetTitleCmp.includes(hitTitleCmp) && hitTitleCmp.length >= Math.max(4, Math.ceil(targetTitleCmp.length * 0.7))) ||
         (titleWords.length >= 2 &&
           titleWords.filter((w) => hitTitleCmp.includes(w)).length / titleWords.length >= 0.75));
     const artistMatched =
@@ -1564,10 +1989,10 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
 
     const passesThreshold = requireStrongMatch
       ? score >= 52 && titleMatched && artistMatched
-      : score >= 24;
+      : score >= 28;
 
     if (passesThreshold && item?.external_urls?.spotify) {
-      scoredMatches.push({ item, score });
+      scoredMatches.push({ item, score, variant: detectTrackVariantKind(item?.name || '') });
       if (score > bestScore) {
         bestScore = score;
         bestItem = item;
@@ -1580,7 +2005,7 @@ function compareReleaseDatesEarliestFirst(aRaw = '', bRaw = '') {
   const mappedBest = mapSpotifyItem(bestItem);
   const minEarliestScore = Math.max(40, bestScore - 15);
   const comparable = scoredMatches
-    .filter((entry) => entry.score >= minEarliestScore)
+    .filter((entry) => entry.score >= minEarliestScore && entry.variant === targetVariant)
     .map((entry) => ({
       releaseDate: String(entry.item?.album?.release_date || '').trim(),
       releaseDatePrecision: String(entry.item?.album?.release_date_precision || '').trim(),
@@ -2003,13 +2428,13 @@ function normalizeCatalogStyle(raw = '') {
 }
 
 const MOOD_REJECT_BREAKUP_RE =
-  /\b(?:heartbreak|breakup|broken\s*heart|bewafa|judai|alvida|tanhai|dard\s*e|dil\s*toota|dil\s*toda|chhod\s*ke\s*(?:chale|gaye|mat\s*ja)|goodbye\s+my\s+love|lost\s+love|unrequited|grief|mourning|funeral|rest\s+in\s+peace)\b/i;
+  /(?:\b(?:heartbreak|breakup|broken\s*heart|bewafa|judai|alvida|tanhai|dard\s*e|dil\s*toota|dil\s*toda|chhod\s*ke\s*(?:chale|gaye|mat\s*ja)|goodbye\s+my\s+love|lost\s+love|unrequited|grief|mourning|funeral|rest\s+in\s+peace|teri\s+yaad\s+sata(?:ve|ye|ti)|kaise\s+kate\s+din[\s-]*raat|tere\s+bina\s+ab\s+kaise\s+jiye|teri\s+kami\s+ki|birha|virah|bichhad\s+(?:gaye|gaya|gayi|ke|kar))\b|तेरी\s+याद\s+सता|कैसे\s+कटे\s+दिन|जुदाई|बेवफ़ा|बेवफा|अलविदा|तन्हाई|दिल\s+टूटा|विरह|बिछड़\s*(?:गए|गया|गई|के|कर))/i;
 
 const MOOD_CAUTION_MIXED_RE =
-  /\b(?:theher\s*jao+\s*na|thahar\s*jao+\s*na|tarsao+\s*na|tarsaao+\s*na|rijhaa?un|manaa?un|samjhaa?un|rooth[aei]?\b|khafa\b|maan\s*jao?|please\s+stay|don'?t\s+leave|need\s+(?:some\s+)?space|meet\s+in\s+the\s+middle|arguing|fight\s+with\s+you|making\s+up|plead(?:ing)?|begging\s+you|forgive\s+me)\b/i;
+  /(?:\b(?:theher\s*jao+\s*na|thahar\s*jao+\s*na|tarsao+\s*na|tarsaao+\s*na|rijhaa?un|manaa?un|samjhaa?un|rooth[aei]?|khafa|maan\s*jao?|please\s+stay|don'?t\s+leave|need\s+(?:some\s+)?space|meet\s+in\s+the\s+middle|arguing|fight\s+with\s+you|making\s+up|plead(?:ing)?|begging\s+you|forgive\s+me|tere\s+bina\b[^\n]{0,45}\b(?:khafa|rooth|tanha|akela|akele|aansu|dard|neend|nindiya|kaise\s+jiye)|adhoori\s+(?:si\s+)?(?:hai\s+)?kahani)\b|तेरे\s+बिना[^\n]{0,45}(?:ख़फ़ा|खफा|रूठ|तन्हा|अकेल|आँसू|दर्द|निंदिया|नींद|कैसे\s+जिय)|ठहर\s+जाओ\s+ना|तरसाओ\s+ना|रिझाऊँ|मनाऊँ|समझाऊँ|रूठे|ख़फ़ा|खफा|मान\s+जाओ|अधूरी\s+(?:सी\s+)?(?:है\s+)?कहानी|पानी\s+में\s+डूबे\s+(?:हुए\s+)?ख़्वाब)/i;
 
 export function screenLyricsAndTitleForMood({ title = '', lyrics = '', openingDescription = '', descriptionContext = '' } = {}) {
-  const combined = `${title}\n${lyrics}\n${openingDescription}\n${descriptionContext}`.trim();
+  const combined = `${title}\n${lyrics}\n${openingDescription}\n${descriptionContext}`.normalize('NFKC').trim();
   if (!combined) return { moodVerdict: 'happy_wedding_safe', moodWarningReason: '' };
   if (MOOD_REJECT_BREAKUP_RE.test(combined)) {
     return {
@@ -2259,8 +2684,8 @@ async function runLayer2GeminiAnalysis({ layer1, allowed, apiKey, useGrounding =
     '- Mood & Events discipline: Do NOT use "Energetic / Party", "Afterparty", or "Baraat" unless upbeat dance energy is explicitly present. Slow romantic/soulful/devotional ballads belong to grounded feels ("Romantic", "Soulful / Intimate", "Emotional", "Dreamy / Ethereal", "Nostalgic").',
     '- WEDDING-MOOD VERDICT (`moodVerdict`, 3 states — check lyrics, title, and song description closely):',
     '  * "happy_wedding_safe": Genuinely joyful, warm, celebratory, or pure secure love/devotion without conflict or pleading.',
-    '  * "caution_mixed_tone": Contains pleading, trying to pacify/persuade an upset partner, relationship conflict, reconciliation after a fight ("meet in the middle"), emotional tension, "don\'t leave / please stay / theher jaao na / tarsaao na / kaise main tumko rijhaaun / samjhaaun", "need space", or yearning/bittersweet undertone—even if melodic or hopeful.',
-    '  * "reject_sad_breakup": Sadness, heartbreak, breakup, betrayal, separation, loss, grieving, loneliness, or mourning unsuitable for happy weddings.',
+    '  * "caution_mixed_tone": Contains pleading, trying to pacify/persuade an upset partner, relationship conflict, reconciliation after a fight ("meet in the middle"), emotional tension, longing "without you / tere bina" bridges inside an otherwise sweet song, wistful/dreamy escapism about feeling lost ("adhoori si kahani", drifting away), or bittersweet undertone—do NOT tag wistful escapism songs as pure "Haldi".',
+    '  * "reject_sad_breakup": Sadness, heartbreak, breakup, betrayal, virah/separation, yearning/pining ("kaise kate din-raat", "teri yaad satave"), loss, grieving, loneliness, or mourning unsuitable for happy weddings.',
     '- sadWarning: Return true ONLY when `moodVerdict` is "reject_sad_breakup"; otherwise false.',
     '- moodWarningReason / sadReason: Short 1-sentence reason explaining the pleading/conflict/sad lyrics when `moodVerdict` is NOT "happy_wedding_safe", else "".',
     '- hiddenKeywords: Return 4 to 5 restrained, accurate lowercase search keywords STRICTLY aligned with the chosen `events` (exclude title/artist words). NEVER invent generic wedding terms ("first dance", "reception montage", "couple portrait", "wedding highlights") unless those matching events are selected. NEVER use generic deliverable words ("teaser", "trailer", "reel"). NEVER output "party anthem", "cocktail night", "sangeet entry", or "dance" unless upbeat dance energy is truly present.',
@@ -2403,7 +2828,7 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
       events = milestoneOnly;
     }
   } else {
-    if (/\b(?:rang|gulaal|gulal|holi)\b/i.test(cueText) && allowed.events.includes('Haldi') && !events.includes('Haldi')) {
+    if (/\b(?:gulaal|gulal|holi|haldi|ubtan|rang\s+barse|rang\s+de|khele\s+holi)\b/i.test(cueText) && allowed.events.includes('Haldi') && !events.includes('Haldi')) {
       events = ['Haldi', ...events].slice(0, 3);
     }
     if (/\b(?:mehndi|mehendi|henna)\b/i.test(cueText) && allowed.events.includes('Mehndi') && !events.includes('Mehndi')) {
@@ -2515,6 +2940,8 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
     artist: formattedArtistFinal,
     duration: layer1.duration || '',
     lengthBucket: computeLengthBucketFromDuration(layer1.duration || ''),
+    releaseDate: layer1.releaseDate || '',
+    earliestReleaseDate: layer1.earliestReleaseDate || layer1.releaseDate || '',
     era,
     platform: 'YouTube',
     primaryUrl: layer1.youtubeUrl || '',
@@ -2645,14 +3072,53 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   const primarySearchArtist =
     spotifyMatch?.primaryArtist || initialPrimaryArtist || queryArtist.split(' | ')[0].trim() || '';
 
-  // Layer 1b: Query iTunes Search API + LRCLIB (lyrics/instrumental) + Deezer (BPM/backup MP3) in parallel
-  const [itunes, lrclib, deezer] = queryTitle && !unresolvedGenericTopic
+  const seedYoutubeUrl =
+    input.youtubeUrl ||
+    oembed?.youtubeUrl ||
+    (rawYtId ? `https://www.youtube.com/watch?v=${rawYtId}` : '');
+  const variantKind = detectTrackVariantKind(`${queryTitle} ${rawYoutubeTitle}`);
+  const preFilmCtx = extractFilmContextFromAlbumOrHint({
+    album: spotifyMatch?.album || '',
+    title: rawYoutubeTitle || queryTitle,
+    filmHint: ytCleaned?.filmHint || cleaned.filmHint || '',
+    ytFilmHint: ytWatch?.filmHint || '',
+    explicitFilmHint: Boolean(ytCleaned?.explicitFilmHint || cleaned.explicitFilmHint)
+  });
+  const preFilmName = preFilmCtx.filmName;
+  const preFilmLangHint = ytCleaned?.filmLanguageHint || cleaned.filmLanguageHint || '';
+
+  // Layer 1b: Query iTunes Search API + LRCLIB + Deezer + MusicBrainz + optional Soundtrack Film Year in parallel
+  const [itunes, lrclib, deezer, musicbrainzDate, preFilmYear] = queryTitle && !unresolvedGenericTopic
     ? await Promise.all([
         searchItunesSong(queryTitle, primarySearchArtist, { targetDurationSec }),
         fetchLrclibLyrics(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null),
-        fetchDeezerTrackMeta(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null)
+        fetchDeezerTrackMeta(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null),
+        lookupMusicBrainzEarliestRelease(queryTitle, primarySearchArtist, { variantKind }).catch(() => ''),
+        !variantKind && preFilmName
+          ? lookupSoundtrackFilmReleaseYear(preFilmName, {
+              languageHint: preFilmLangHint,
+              artistContext: [queryArtist, spotifyMatch?.formattedArtist || ''],
+              explicitSoundtrack: preFilmCtx.explicitSoundtrack
+            }).catch(() => '')
+          : Promise.resolve('')
       ])
-    : [null, null, null];
+    : [null, null, null, '', ''];
+
+  // If film name only became visible inside iTunes album ("Jogwa (Original Motion Picture Soundtrack)"), check Wikipedia film year once
+  let filmYear = preFilmYear || '';
+  if (!filmYear && !variantKind && itunes?.collectionName) {
+    const itFilmCtx = extractFilmContextFromAlbumOrHint({
+      album: itunes.collectionName,
+      title: itunes.trackName || ''
+    });
+    if (itFilmCtx.filmName && (itFilmCtx.explicitSoundtrack || itFilmCtx.filmName.toLowerCase() !== preFilmName.toLowerCase())) {
+      filmYear = await lookupSoundtrackFilmReleaseYear(itFilmCtx.filmName, {
+        languageHint: preFilmLangHint,
+        artistContext: [queryArtist, itunes?.artistName || ''],
+        explicitSoundtrack: itFilmCtx.explicitSoundtrack
+      }).catch(() => '');
+    }
+  }
 
   let finalTitle =
     spotifyMatch?.trackName ||
@@ -2673,23 +3139,24 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       input.duration ||
       ''
   ).trim();
+  let releaseDate = resolveEarliestReleaseDate({
+    spotify: spotifyMatch,
+    itunes,
+    deezer,
+    musicbrainzDate,
+    filmYear,
+    ytTopicDate: ytWatch?.releaseDate || '',
+    ytPublishDate: ytWatch?.ytPublishDate || '',
+    variantKind
+  });
   let era =
+    eraFromReleaseDate(releaseDate) ||
     spotifyMatch?.era ||
     itunes?.era ||
     ytWatch?.era ||
     deezer?.era ||
     String(input.era || '').trim() ||
     '';
-  let releaseDate =
-    spotifyMatch?.releaseDate ||
-    itunes?.releaseDate ||
-    ytWatch?.releaseDate ||
-    deezer?.releaseDate ||
-    '';
-  const seedYoutubeUrl =
-    input.youtubeUrl ||
-    oembed?.youtubeUrl ||
-    (rawYtId ? `https://www.youtube.com/watch?v=${rawYtId}` : '');
 
   const freeKey = String(process.env.GEMINI_API_KEY || '').trim();
   const paidKey = String(process.env.GEMINI_API_KEY_PAID || '').trim();
@@ -2706,6 +3173,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     itunesGenre: itunes?.primaryGenreName || '',
     duration,
     releaseDate,
+    earliestReleaseDate: releaseDate,
     era,
     bpm: deezer?.bpm || 0,
     lyrics: lrclib?.plainLyrics || ytWatch?.lyricsExcerpt || '',
@@ -2765,8 +3233,19 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
         layer1.spotifyUrl = retrySpotify.spotifyUrl || layer1.spotifyUrl;
         layer1.album = retrySpotify.album || layer1.album;
         layer1.duration = retrySpotify.duration || layer1.duration;
-        layer1.releaseDate = retrySpotify.releaseDate || layer1.releaseDate;
-        layer1.era = retrySpotify.era || layer1.era;
+        const recomputedEarliest = resolveEarliestReleaseDate({
+          spotify: retrySpotify,
+          itunes,
+          deezer,
+          musicbrainzDate,
+          filmYear,
+          ytTopicDate: ytWatch?.releaseDate || '',
+          ytPublishDate: ytWatch?.ytPublishDate || '',
+          variantKind
+        });
+        layer1.releaseDate = recomputedEarliest || retrySpotify.releaseDate || layer1.releaseDate;
+        layer1.earliestReleaseDate = layer1.releaseDate;
+        layer1.era = eraFromReleaseDate(layer1.releaseDate) || retrySpotify.era || layer1.era;
         layer1.previewUrl = retrySpotify.previewUrl || layer1.previewUrl;
       } else if (isStudioOrLabelSegment(layer1.title) || /\s+[-–—]\s+|\|/.test(layer1.title)) {
         layer1.title = gemTitle;
@@ -2827,6 +3306,8 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     hasAudioPreview,
     fallbackReason: layer2.usedGemini ? null : layer2.fallbackReason || 'no_api_key',
     fallbackError: layer2.usedGemini ? null : layer2.fallbackError || null,
+    releaseDate: layer1.releaseDate || '',
+    earliestReleaseDate: layer1.earliestReleaseDate || layer1.releaseDate || '',
     moodVerdict: track.moodVerdict,
     moodWarningReason: track.moodWarningReason,
     cautionWarning: track.cautionWarning,

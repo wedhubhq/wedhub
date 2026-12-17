@@ -4,12 +4,22 @@ import {
   GEMINI_FALLBACK_MODEL,
   GEMINI_PRIMARY_MODEL,
   cleanRawTrackTitleAndArtist,
+  cleanSpotifyTrackTitle,
+  detectTrackVariantKind,
   enrichTrackMetadata,
   estimateGeminiCostInr,
+  extractFilmContextFromAlbumOrHint,
+  extractFilmNameFromAlbumOrHint,
   extractJsonObjectFromText,
   extractYouTubeId,
+  fetchYouTubeWatchContext,
   formatArtistsPipe,
+  isShortOrClipVideo,
+  lookupMusicBrainzEarliestRelease,
+  lookupSoundtrackFilmReleaseYear,
   lookupSpotifyTrackDirect,
+  resolveEarliestReleaseDate,
+  searchItunesSong,
   searchYouTubeVideoUrl
 } from '../_lib/enrichTrack.js';
 
@@ -96,20 +106,33 @@ async function fetchJsonBrief(url, options = {}, timeoutMs = 4000) {
   }
 }
 
-async function verifyYouTubeWatchOembed(videoId = '', trackTitle = '', primaryArtist = '') {
+export async function verifyYouTubeWatchOembed(
+  videoId = '',
+  trackTitle = '',
+  primaryArtist = '',
+  { checkDuration = true } = {}
+) {
   const cleanId = String(videoId || '').trim();
   if (!/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return null;
   const watchUrl = `https://www.youtube.com/watch?v=${cleanId}`;
   const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
-  const res = await fetchJsonBrief(oembedUrl, { headers: { Accept: 'application/json' } }, 3500);
+  const [res, ytCtx] = await Promise.all([
+    fetchJsonBrief(oembedUrl, { headers: { Accept: 'application/json' } }, 3500),
+    checkDuration ? fetchYouTubeWatchContext(cleanId).catch(() => null) : Promise.resolve(null)
+  ]);
   if (!res.ok || !res.data?.title) return null;
-  if (!doesYouTubeOembedTitleMatchTrack(res.data.title, res.data.author_name || '', trackTitle, primaryArtist)) {
+  const oembedTitle = String(res.data.title || '').trim();
+  const durationSec = Number(ytCtx?.targetDurationSec || 0);
+  const clipCheck = isShortOrClipVideo({ url: watchUrl, title: oembedTitle, durationSec });
+  if (clipCheck.rejected) return null;
+  if (!doesYouTubeOembedTitleMatchTrack(oembedTitle, res.data.author_name || '', trackTitle, primaryArtist)) {
     return null;
   }
   return {
     youtubeUrl: watchUrl,
-    oembedTitle: String(res.data.title || '').trim(),
-    oembedAuthor: String(res.data.author_name || '').trim()
+    oembedTitle,
+    oembedAuthor: String(res.data.author_name || '').trim(),
+    durationSec
   };
 }
 
@@ -326,11 +349,94 @@ function normStr(val = '') {
     .trim();
 }
 
-function normTitleArtistKey(title = '', artist = '') {
-  const t = normStr(title);
+export function normTitleArtistKey(title = '', artist = '') {
+  const stripped = cleanSpotifyTrackTitle(title || '') || String(title || '');
+  const t = normStr(stripped);
   const firstArtist = String(artist || '').split(/\s*\|\s*|,/)[0] || '';
   const a = normStr(firstArtist);
   return t && a ? `${t}::${a}` : '';
+}
+
+export function buildDedupCorpus(tracksRows = [], queueRows = []) {
+  const seenSpotifyIds = new Set();
+  const seenYoutubeIds = new Set();
+  const seenTitleArtist = new Set();
+  const existingTitlesSample = [];
+
+  const registerSeen = (row = {}, urlField = 'url') => {
+    const t = String(row.title || '').trim();
+    const a = String(row.artist || '').trim();
+    if (t) existingTitlesSample.push(t);
+    const key = normTitleArtistKey(t, a);
+    if (key) seenTitleArtist.add(key);
+
+    for (const u of [row.spotify_url, row.spotifyUrl, row.youtube_url, row.youtubeUrl, row[urlField], row.primary_url]) {
+      const spId = extractSpotifyTrackId(u);
+      if (spId) seenSpotifyIds.add(spId);
+      const ytId = extractYouTubeId(u);
+      if (ytId) seenYoutubeIds.add(ytId);
+    }
+  };
+
+  if (Array.isArray(tracksRows)) tracksRows.forEach((r) => registerSeen(r, 'url'));
+  if (Array.isArray(queueRows)) queueRows.forEach((r) => registerSeen(r, 'primary_url'));
+
+  return { seenSpotifyIds, seenYoutubeIds, seenTitleArtist, existingTitlesSample };
+}
+
+export function isCatalogDuplicate(corpus, { spotifyUrl = '', youtubeUrl = '', primaryUrl = '', title = '', artist = '' } = {}) {
+  if (!corpus) return false;
+  for (const u of [spotifyUrl, youtubeUrl, primaryUrl]) {
+    const spId = extractSpotifyTrackId(u);
+    if (spId && corpus.seenSpotifyIds?.has(spId)) return true;
+    const ytId = extractYouTubeId(u);
+    if (ytId && corpus.seenYoutubeIds?.has(ytId)) return true;
+  }
+  const key = normTitleArtistKey(title, artist);
+  return Boolean(key && corpus.seenTitleArtist?.has(key));
+}
+
+export function buildDiscoveryQueueRow({
+  todayUtc,
+  resolvedTitle,
+  resolvedArtist,
+  spMatch = null,
+  ytVerified = null,
+  resolvedReleaseDate = '',
+  enrichRes = null,
+  cand = {}
+}) {
+  const t = enrichRes?.track || {};
+  const canonicalYtUrl = ytVerified?.youtubeUrl || '';
+  return {
+    batch_date: todayUtc,
+    status: 'pending',
+    title: resolvedTitle,
+    artist: resolvedArtist,
+    platform: 'YouTube',
+    language: Array.isArray(t.language) ? t.language : [],
+    length: spMatch?.duration || t.duration || '',
+    primary_url: canonicalYtUrl,
+    youtube_url: canonicalYtUrl,
+    spotify_url: spMatch?.spotifyUrl || '',
+    preview_url: t.previewUrl || enrichRes?.previewUrl || spMatch?.previewUrl || '',
+    suggested_event: Array.isArray(t.events) ? t.events : [],
+    feel_mood: Array.isArray(t.feels) ? t.feels : [],
+    genre: Array.isArray(t.genres) ? t.genres : [],
+    pace_tempo: t.pace || '',
+    era: t.era || spMatch?.era || '',
+    release_date: resolvedReleaseDate,
+    vocals: t.vocals || '',
+    lyrics_instrumental: t.vocalType || '',
+    instrument: Array.isArray(t.instruments) ? t.instruments : [],
+    type_of_wedding: t.catalogStyle || 'both',
+    hidden_keywords: Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [],
+    confidence: enrichRes?.confidence || 'spot_check',
+    tier_used: enrichRes?.tierUsed || 'paid',
+    estimated_cost_inr: Number(enrichRes?.estimatedCostInr || 0),
+    discovery_reason: cand.discoveryReason || '',
+    discovery_lane: cand.lane || ''
+  };
 }
 
 async function supabaseRest(supabaseUrl, serviceKey, path, { method = 'GET', body = null, prefer = '' } = {}) {
@@ -678,32 +784,8 @@ async function handleDiscoveryRun(request) {
     buildLiveAllowedOptionsFromDb(supabaseUrl, serviceKey)
   ]);
 
-  const seenSpotifyIds = new Set();
-  const seenYoutubeIds = new Set();
-  const seenTitleArtist = new Set();
-  const existingTitlesSample = [];
-
-  const registerSeen = (row = {}, urlField = 'url') => {
-    const t = String(row.title || '').trim();
-    const a = String(row.artist || '').trim();
-    if (t) existingTitlesSample.push(t);
-    const key = normTitleArtistKey(t, a);
-    if (key) seenTitleArtist.add(key);
-
-    for (const u of [row.spotify_url, row.youtube_url, row[urlField]]) {
-      const spId = extractSpotifyTrackId(u);
-      if (spId) seenSpotifyIds.add(spId);
-      const ytId = extractYouTubeId(u);
-      if (ytId) seenYoutubeIds.add(ytId);
-    }
-  };
-
-  if (tracksRes.ok && Array.isArray(tracksRes.data)) {
-    tracksRes.data.forEach((r) => registerSeen(r, 'url'));
-  }
-  if (queueRes.ok && Array.isArray(queueRes.data)) {
-    queueRes.data.forEach((r) => registerSeen(r, 'primary_url'));
-  }
+  const dedupCorpus = buildDedupCorpus(tracksRes.ok ? tracksRes.data : [], queueRes.ok ? queueRes.data : []);
+  const { seenSpotifyIds, seenYoutubeIds, seenTitleArtist, existingTitlesSample } = dedupCorpus;
 
   const rotatedLanes = getRotatedLanes(now);
   const proposal = await proposeFreshDiscoveryCandidates({
@@ -796,31 +878,66 @@ async function handleDiscoveryRun(request) {
         return;
       }
 
-      // 2. Verify release freshness BEFORE YouTube resolution / Gemini enrichment
+      // 2. Verify multi-source earliest release freshness BEFORE YouTube resolution / Gemini enrichment
+      const spId = extractSpotifyTrackId(spMatch.spotifyUrl);
+      const resolvedTitle = spMatch.trackName;
+      const resolvedArtist = spMatch.formattedArtist || formatArtistsPipe(cand.artist);
+      const resolvedPrimaryArtist = spMatch.primaryArtist || cand.primaryArtist || resolvedArtist.split(' | ')[0] || '';
+      const variantKind = detectTrackVariantKind(resolvedTitle);
+      const filmCtx = extractFilmContextFromAlbumOrHint({ album: spMatch.album || '', title: resolvedTitle });
+
+      const lookupTimeout = new Promise((resolve) => setTimeout(() => resolve([null, '', '']), 4500));
+      const [itunesCheck, mbDate, filmYear] = await Promise.race([
+        Promise.all([
+          searchItunesSong(resolvedTitle, resolvedPrimaryArtist, {
+            targetDurationSec: spMatch.durationMs ? Math.round(spMatch.durationMs / 1000) : 0,
+            timeoutMs: 3600
+          }).catch(() => null),
+          lookupMusicBrainzEarliestRelease(resolvedTitle, resolvedPrimaryArtist, {
+            variantKind,
+            timeoutMs: 3200
+          }).catch(() => ''),
+          !variantKind && filmCtx.filmName
+            ? lookupSoundtrackFilmReleaseYear(filmCtx.filmName, {
+                artistContext: [resolvedArtist, resolvedPrimaryArtist],
+                explicitSoundtrack: filmCtx.explicitSoundtrack,
+                timeoutMs: 3200
+              }).catch(() => '')
+            : Promise.resolve('')
+        ]),
+        lookupTimeout
+      ]);
+
+      const resolvedReleaseDate =
+        resolveEarliestReleaseDate({
+          spotify: spMatch,
+          itunes: itunesCheck,
+          musicbrainzDate: mbDate,
+          filmYear,
+          variantKind
+        }) ||
+        (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) ? candReportedDate : '');
+
       const primaryOk = isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now);
-      const earliestOk = spMatch.earliestReleaseDate
-        ? isWithinFreshnessWindow(spMatch.earliestReleaseDate, spMatch.earliestReleaseDatePrecision, now)
+      const earliestOk = resolvedReleaseDate
+        ? isWithinFreshnessWindow(resolvedReleaseDate, '', now)
         : primaryOk;
       if (!primaryOk || !earliestOk) {
         skippedStaleCount += 1;
         return;
       }
 
-      const spId = extractSpotifyTrackId(spMatch.spotifyUrl);
-      const resolvedTitle = spMatch.trackName;
-      const resolvedArtist = spMatch.formattedArtist || formatArtistsPipe(cand.artist);
       const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
-
-      if ((spId && seenSpotifyIds.has(spId)) || (resolvedKey && seenTitleArtist.has(resolvedKey))) {
+      if (isCatalogDuplicate(dedupCorpus, { spotifyUrl: spMatch.spotifyUrl, title: resolvedTitle, artist: resolvedArtist })) {
         skippedDuplicateCount += 1;
         return;
       }
 
-      // 3. Resolve & oEmbed-verify real YouTube watch URL (no /shorts/, must return 200 OK + title match)
+      // 3. Resolve & oEmbed-verify real YouTube watch URL (no /shorts/, <90s rejected, 200 OK + title match)
       const ytVerified = await resolveVerifiedYouTubeWatchUrl({
         title: resolvedTitle,
         artist: resolvedArtist,
-        primaryArtist: spMatch.primaryArtist || cand.primaryArtist,
+        primaryArtist: resolvedPrimaryArtist,
         apiKey: paidApiKey
       }).catch(() => null);
 
@@ -837,12 +954,6 @@ async function handleDiscoveryRun(request) {
       if (spId) seenSpotifyIds.add(spId);
       if (ytId) seenYoutubeIds.add(ytId);
       if (resolvedKey) seenTitleArtist.add(resolvedKey);
-
-      const resolvedReleaseDate =
-        (spMatch.earliestReleaseDate && /^\d{4}-\d{2}-\d{2}$/.test(spMatch.earliestReleaseDate)
-          ? spMatch.earliestReleaseDate
-          : spMatch.releaseDate || spMatch.earliestReleaseDate || '') ||
-        (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) ? candReportedDate : '');
 
       const enrichRes = await enrichTrackMetadata(
         {
@@ -877,39 +988,19 @@ async function handleDiscoveryRun(request) {
         return;
       }
 
-      const t = enrichRes?.track || {};
       if (insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
       pendingInsertSlots += 1;
 
-      const row = {
-        batch_date: todayUtc,
-        status: 'pending',
-        title: resolvedTitle,
-        artist: resolvedArtist,
-        platform: 'YouTube',
-        language: Array.isArray(t.language) ? t.language : [],
-        length: spMatch.duration || t.duration || '',
-        primary_url: ytVerified.youtubeUrl,
-        youtube_url: ytVerified.youtubeUrl,
-        spotify_url: spMatch.spotifyUrl,
-        preview_url: t.previewUrl || enrichRes?.previewUrl || spMatch.previewUrl || '',
-        suggested_event: Array.isArray(t.events) ? t.events : [],
-        feel_mood: Array.isArray(t.feels) ? t.feels : [],
-        genre: Array.isArray(t.genres) ? t.genres : [],
-        pace_tempo: t.pace || '',
-        era: t.era || spMatch.era || '',
-        release_date: resolvedReleaseDate,
-        vocals: t.vocals || '',
-        lyrics_instrumental: t.vocalType || '',
-        instrument: Array.isArray(t.instruments) ? t.instruments : [],
-        type_of_wedding: t.catalogStyle || 'both',
-        hidden_keywords: Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [],
-        confidence: enrichRes?.confidence || 'spot_check',
-        tier_used: enrichRes?.tierUsed || 'paid',
-        estimated_cost_inr: Number(enrichRes?.estimatedCostInr || 0),
-        discovery_reason: cand.discoveryReason,
-        discovery_lane: cand.lane
-      };
+      const row = buildDiscoveryQueueRow({
+        todayUtc,
+        resolvedTitle,
+        resolvedArtist,
+        spMatch,
+        ytVerified,
+        resolvedReleaseDate,
+        enrichRes,
+        cand
+      });
 
       // Insert immediately as each track completes so partial progress is never lost
       let insertRes;

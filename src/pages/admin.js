@@ -4,6 +4,7 @@ import { escapeHtml } from '../components/trackRow.js';
 import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { buildDiscoveryPlayerTrack } from '../utils/discoveryPlayer.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 import {
   buildSampleCsvTemplate,
@@ -78,36 +79,6 @@ let enrichTier = 'free'; // 'free' | 'paid'
 let isDiscoveryRunning = false;
 let isDismissingAllDiscovery = false;
 let activeDiscoveryActionId = '';
-
-function buildDiscoveryPlayerTrack(item) {
-  if (!item || !item.id) return null;
-  const ytUrl = item.youtube_url || (getYouTubeId(item.primary_url || '') ? item.primary_url : '') || '';
-  const primaryUrl = ytUrl || (!/spotify\.com/i.test(item.primary_url || '') ? item.primary_url : '') || '';
-  const spotifyUrl = item.spotify_url || '';
-  if (!primaryUrl && !spotifyUrl) return null;
-  const lengthStr = String(item.length || '').trim();
-  return {
-    id: `__preview_discovery_${item.id}`,
-    isPreview: true,
-    contentType: 'music',
-    title: String(item.title || '').trim() || 'Untitled',
-    artist: String(item.artist || '').trim() || 'Unknown artist',
-    platform: 'YouTube',
-    source: 'YouTube',
-    primary_url: primaryUrl,
-    url: primaryUrl || spotifyUrl,
-    youtube_url: ytUrl,
-    youtubeUrl: ytUrl,
-    spotify_url: spotifyUrl,
-    spotifyUrl,
-    length: lengthStr,
-    duration: lengthStr,
-    language: Array.isArray(item.language) ? normalizeLanguages(item.language) : [],
-    genre: Array.isArray(item.genre) ? item.genre.join(', ') : '',
-    pace: item.pace_tempo || '',
-    notes: item.discovery_reason || ''
-  };
-}
 
 function formatEnrichToastText(enrichRes = {}, fallbackPrefix = 'Enriched') {
   const tierLabel = enrichRes?.tierUsed === 'paid' ? 'Paid' : 'Free';
