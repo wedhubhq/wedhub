@@ -1057,13 +1057,3 @@ export async function adminMarkRefundResolvedRpc(userId) {
   if (error) return { error: error.message };
   return data || { ok: true };
 }
-
-export async function fetchCouplePortalCatalogRpc(slug, pin) {
-  if (!isSupabaseConfigured || !slug || !pin) return { ok: false };
-  const { data, error } = await supabase.rpc('fetch_couple_portal_catalog', {
-    p_slug: String(slug).trim(),
-    p_pin: String(pin).trim()
-  });
-  if (error) return { ok: false, error: error.message };
-  return data || { ok: false };
-}

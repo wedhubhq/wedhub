@@ -1,6 +1,6 @@
 // Supabase Edge Function: couple-portal (verify_jwt = false)
-// Serves PIN-protected Couple Portals using salted SHA-256 PIN verification
-// and 15-minute rate-limiting after 5 failed attempts per portal token AND per IP.
+// Serves PIN-protected Couple Portals. PIN verification and attempt limits live in the database function
+// verify_couple_portal_pin (5 wrong PINs pauses that visitor 15 min; 30 wrong from all visitors pauses the portal 1 h).
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -11,9 +11,6 @@ const corsHeaders = {
   'Cache-Control': 'no-store, no-cache, must-revalidate'
 };
 
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCK_MINUTES = 15;
-
 async function sha256Hex(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -22,18 +19,12 @@ async function sha256Hex(input: string): Promise<string> {
     .join('');
 }
 
-function timingSafeEqual(a: string, b: string): boolean {
-  if (!a || !b || a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
 function getClientIp(req: Request): string {
-  const fwd = req.headers.get('x-forwarded-for') || req.headers.get('cf-connecting-ip') || '';
-  return fwd.split(',')[0].trim() || 'unknown';
+  // cf-connecting-ip is set by Cloudflare itself (a visitor cannot fake it). x-forwarded-for is only a fallback.
+  const cf = (req.headers.get('cf-connecting-ip') || '').trim();
+  if (cf) return cf;
+  const fwd = (req.headers.get('x-forwarded-for') || '').split(',').map((p) => p.trim()).filter(Boolean);
+  return fwd.length ? fwd[fwd.length - 1] : 'unknown';
 }
 
 Deno.serve(async (req) => {
@@ -66,7 +57,7 @@ Deno.serve(async (req) => {
 
     const { data: portal } = await admin
       .from('couple_portals')
-      .select('id, slug, client_id, couple_id, client_name, catalog_style, wedding_month, wedding_year, editor_message, proposed_tracks, wishlist_track_ids, custom_links, pin_salt, pin_hash')
+      .select('id, slug, client_id, couple_id, client_name, catalog_style, wedding_month, wedding_year, editor_message, proposed_tracks, wishlist_track_ids, custom_links')
       .eq('slug', slug)
       .maybeSingle();
 
@@ -100,68 +91,42 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Rate-limit check per IP and per portal token
-    const rawIp = getClientIp(req);
-    const ipHash = await sha256Hex(`${slug}:${rawIp}`);
-    const tokenKey = '__TOKEN_LOCK__';
-    const nowIso = new Date().toISOString();
-
-    const { data: attempts } = await admin
-      .from('couple_portal_attempts')
-      .select('*')
-      .eq('portal_slug', slug)
-      .in('ip_hash', [ipHash, tokenKey]);
-
-    const lockedRow = (attempts || []).find(
-      (a: any) => a.locked_until && new Date(a.locked_until).getTime() > Date.now()
-    );
-    if (lockedRow) {
+    // PIN check + attempt limits happen in ONE database call (verify_couple_portal_pin).
+    // The database serialises attempts per portal, so parallel guesses cannot slip past the limit,
+    // and a wrong-PIN streak from one visitor only pauses that visitor, not the couple.
+    const visitorKey = await sha256Hex(`${slug}:${getClientIp(req)}`);
+    const { data: check, error: checkErr } = await admin.rpc('verify_couple_portal_pin', {
+      p_slug: slug,
+      p_pin: pin,
+      p_visitor: visitorKey
+    });
+    if (checkErr || !check) {
+      console.error('verify_couple_portal_pin failed', checkErr?.message);
+      return new Response(JSON.stringify({ error: 'Could not verify PIN right now. Please try again.' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
+    }
+    if (check.locked) {
       return new Response(
-        JSON.stringify({
-          ok: false,
-          locked: true,
-          error: 'Too many incorrect PIN attempts. Try again in 15 minutes.'
-        }),
-        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ ok: false, locked: true, scope: check.scope, error: check.error }),
+        {
+          status: 429,
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'application/json',
+            'Retry-After': String(check.retry_after_seconds || 900)
+          }
+        }
       );
     }
-
-    // Verify salted cryptographic PIN hash
-    const computedHash = portal.pin_salt ? await sha256Hex(`${portal.pin_salt}:${pin}`) : '';
-    const pinValid = Boolean(pin && portal.pin_hash && timingSafeEqual(computedHash, portal.pin_hash));
-
-    if (!pinValid) {
-      const keys = [ipHash, tokenKey];
-      for (const k of keys) {
-        const existing = (attempts || []).find((a: any) => a.ip_hash === k);
-        const nextCount = (existing?.failed_count || 0) + 1;
-        const lockedUntil =
-          nextCount >= MAX_FAILED_ATTEMPTS
-            ? new Date(Date.now() + LOCK_MINUTES * 60 * 1000).toISOString()
-            : null;
-        await admin.from('couple_portal_attempts').upsert(
-          {
-            portal_slug: slug,
-            ip_hash: k,
-            failed_count: nextCount,
-            locked_until: lockedUntil,
-            updated_at: nowIso
-          },
-          { onConflict: 'portal_slug,ip_hash' }
-        );
-      }
-      return new Response(
-        JSON.stringify({ ok: false, error: 'Incorrect PIN.' }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    if (!check.ok) {
+      const notFound = check.error === 'Portal not found';
+      return new Response(JSON.stringify({ ok: false, error: check.error || 'Incorrect PIN.' }), {
+        status: notFound ? 404 : 401,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+      });
     }
-
-    // Clear failed attempts on valid PIN
-    await admin
-      .from('couple_portal_attempts')
-      .delete()
-      .eq('portal_slug', slug)
-      .in('ip_hash', [ipHash, tokenKey]);
 
     let proposedTracks = portal.proposed_tracks || [];
     let wishlistTrackIds = portal.wishlist_track_ids || [];

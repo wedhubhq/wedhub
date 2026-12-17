@@ -41,7 +41,6 @@ import {
   deleteFilterSectionDb,
   ensureFreshSession,
   fetchBetaCouponStatsRpc,
-  fetchCouplePortalCatalogRpc,
   fetchGlobalConfig,
   fetchPublicCoupleHeader,
   fetchUserBundle,
@@ -2981,10 +2980,8 @@ class WedHubStore {
     }
 
     try {
-      let res = await fetchCouplePortalCatalogRpc(cleanSlug, cleanPin);
-      if (!res?.ok && !res?.locked && !res?.error?.includes('Incorrect')) {
-        res = await unlockPublicCoupleRpc(cleanSlug, cleanPin);
-      }
+      // One door only: the couple-portal Edge Function (it owns the PIN attempt limits).
+      const res = await unlockPublicCoupleRpc(cleanSlug, cleanPin);
       if (res?.ok && res.portal) {
         this.setSavedCouplePin(cleanSlug, cleanPin);
         if (Array.isArray(res.tracks)) {

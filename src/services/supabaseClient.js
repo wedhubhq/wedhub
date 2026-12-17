@@ -91,3 +91,21 @@ export const supabase = isSupabaseConfigured
         })
       }
     };
+
+/**
+ * Headers that prove the signed-in user to WedHub's own /api routes.
+ * Returns {} when nobody is signed in (the route will then answer 401).
+ */
+export async function getAuthHeaders() {
+  try {
+    let { data } = await supabase.auth.getSession();
+    let token = data?.session?.access_token || '';
+    if (!token) {
+      const { data: refreshed } = await supabase.auth.refreshSession();
+      token = refreshed?.session?.access_token || '';
+    }
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}

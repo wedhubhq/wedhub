@@ -1,4 +1,5 @@
 import { openPrebuiltPlaylistModal, openSignInModal } from '../components/modals.js';
+import { getAuthHeaders } from '../services/supabaseClient.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
@@ -203,7 +204,7 @@ async function requestTrackEnrichment(input = {}, tax = null) {
   };
   const res = await fetch('/api/enrich-track', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...(await getAuthHeaders()) },
     body: JSON.stringify(payload)
   });
   const data = await res.json().catch(() => null);

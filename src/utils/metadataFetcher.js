@@ -1,4 +1,4 @@
-import { supabase } from '../services/supabaseClient.js';
+import { supabase, getAuthHeaders } from '../services/supabaseClient.js';
 import {
   durationToLengthBucket,
   normalizeCatalogStyleInput,
@@ -236,7 +236,8 @@ export async function fetchTrackMetadata(rawUrl, prefetchedYouTubeMap = null) {
   // Server-side Vercel metadata API route (avoids browser CORS issues on YouTube oEmbed / noembed)
   try {
     const apiRes = await fetch(`/api/metadata?url=${encodeURIComponent(url)}`, {
-      cache: 'no-store'
+      cache: 'no-store',
+      headers: await getAuthHeaders()
     });
     if (apiRes.ok) {
       const apiData = await apiRes.json().catch(() => null);

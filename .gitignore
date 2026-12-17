@@ -4,3 +4,5 @@
 src/env.js
 supabase/.temp/
 _backups/
+
+tests/pg/node_modules/

@@ -1,4 +1,8 @@
 import { enrichTrackMetadata } from './_lib/enrichTrack.js';
+import { guardCuratorRoute } from './_lib/curatorAuth.js';
+
+// Curators only. 120 enrichments per 10 minutes per person (bulk CSV / album imports fit inside this).
+const RATE_LIMIT = { name: 'enrich', limit: 120, windowSeconds: 600 };
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -66,14 +70,15 @@ async function handleEnrichRequest(payload = {}) {
     );
     return jsonResponse(enriched, 200);
   } catch (err) {
-    return jsonResponse(
-      { ok: false, error: err?.message || 'Track enrichment failed.' },
-      500
-    );
+    console.error('[enrich-track] failed:', err?.message || err);
+    return jsonResponse({ ok: false, error: 'Track enrichment failed. Please try again.' }, 500);
   }
 }
 
 export async function POST(request) {
+  const guard = await guardCuratorRoute(request, RATE_LIMIT);
+  if (guard.response) return guard.response;
+
   let body;
   try {
     body = await request.json();
@@ -86,17 +91,7 @@ export async function POST(request) {
   return handleEnrichRequest(body);
 }
 
-export async function GET(request) {
-  const reqUrl = new URL(request.url);
-  return handleEnrichRequest({
-    url: reqUrl.searchParams.get('url') || '',
-    youtubeUrl: reqUrl.searchParams.get('youtubeUrl') || '',
-    spotifyUrl: reqUrl.searchParams.get('spotifyUrl') || '',
-    title: reqUrl.searchParams.get('title') || '',
-    artist: reqUrl.searchParams.get('artist') || '',
-    duration: reqUrl.searchParams.get('duration') || '',
-    era: reqUrl.searchParams.get('era') || '',
-    tier: reqUrl.searchParams.get('tier') === 'paid' ? 'paid' : 'free',
-    bypassCache: reqUrl.searchParams.get('bypassCache') === '1'
-  });
+// GET is intentionally not offered: it let anyone trigger paid lookups from a plain link.
+export async function GET() {
+  return jsonResponse({ ok: false, error: 'Use POST.' }, 405, { Allow: 'POST' });
 }

@@ -1,3 +1,5 @@
+import { guardCuratorRoute } from './_lib/curatorAuth.js';
+
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -72,7 +74,13 @@ async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
   }
 }
 
+// Curators only. 300 lookups per 10 minutes per person.
+const RATE_LIMIT = { name: 'metadata', limit: 300, windowSeconds: 600 };
+
 export async function GET(request) {
+  const guard = await guardCuratorRoute(request, RATE_LIMIT);
+  if (guard.response) return guard.response;
+
   try {
     const reqUrl = new URL(request.url);
     const rawTarget = (reqUrl.searchParams.get('url') || '').trim();
