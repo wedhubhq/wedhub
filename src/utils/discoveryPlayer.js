@@ -90,6 +90,8 @@ export function formatDiscoveryRunSummary(runResult) {
   const proposed = Number(f.proposed ?? runResult.proposed ?? runResult.proposedCount ?? 0);
   const queued = Number(f.queued ?? runResult.queued ?? runResult.insertedCount ?? 0);
   const dup = Number(f.dup ?? runResult.dup ?? runResult.skippedDuplicateCount ?? 0);
+  const spotify429 = Number(f.spotify429 ?? runResult.spotify429 ?? 0);
+  const spotifyError = Number(f.spotifyError ?? runResult.spotifyError ?? 0);
   const spotifyMiss = Number(f.spotifyMiss ?? runResult.spotifyMiss ?? runResult.skippedUnverifiedSpotifyCount ?? 0);
   const tooOld = Number(f.tooOld ?? runResult.tooOld ?? runResult.skippedStaleCount ?? 0);
   const youtubeMiss = Number(f.youtubeMiss ?? runResult.youtubeMiss ?? 0);
@@ -99,6 +101,8 @@ export function formatDiscoveryRunSummary(runResult) {
   const enrichError = Number(f.enrichError ?? runResult.enrichError ?? runResult.failedCount ?? 0);
 
   const dropParts = [
+    spotify429 > 0 ? `${spotify429} Spotify 429 rate-limited` : '',
+    spotifyError > 0 ? `${spotifyError} Spotify auth/HTTP error` : '',
     spotifyMiss > 0 ? `${spotifyMiss} missed Spotify` : '',
     tooOld > 0 ? `${tooOld} too old` : '',
     dup > 0 ? `${dup} duplicate` : '',
@@ -109,6 +113,15 @@ export function formatDiscoveryRunSummary(runResult) {
     enrichError > 0 ? `${enrichError} enrich error` : ''
   ].filter(Boolean);
 
+  const s = runResult.sources || {};
+  const sourceParts = [
+    Number(s.appleRss || 0) > 0 ? `Apple RSS ${s.appleRss}` : '',
+    Number(s.spotifyTagNew || 0) > 0 ? `Spotify New ${s.spotifyTagNew}` : '',
+    Number(s.trackedArtists || 0) > 0 ? `Tracked Artists ${s.trackedArtists}` : '',
+    Number(s.youtubeRss || 0) > 0 ? `YouTube RSS ${s.youtubeRss}` : ''
+  ].filter(Boolean);
+  const sourcesTag = sourceParts.length ? `Sources: ${sourceParts.join(', ')}` : '';
+
   const funnelLine =
     proposed > 0
       ? `${proposed} proposed → ${dropParts.length ? dropParts.join(', ') : `${queued} passed all checks`}`
@@ -117,6 +130,7 @@ export function formatDiscoveryRunSummary(runResult) {
   const elapsedSec = Number(runResult.elapsedSec || 0);
   const costVal = Number(runResult.totalEstimatedCostInr || 0);
   const metaTail = [
+    sourcesTag,
     elapsedSec > 0 ? `${elapsedSec.toFixed(1)}s` : '',
     costVal > 0 ? `~₹${costVal.toFixed(2)}` : ''
   ]

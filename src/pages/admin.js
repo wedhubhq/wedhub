@@ -109,10 +109,15 @@ function formatConfidenceBadgeHtml(draft = {}) {
     draft.moodVerdict ||
     (draft.sadWarning ? 'reject_sad_breakup' : draft.cautionWarning ? 'caution_mixed_tone' : '');
   const s = draft.signals || {};
+  const t = draft.timings || {};
+  const timingSummary = t.totalMs
+    ? `${(Number(t.totalMs) / 1000).toFixed(1)}s (YT ${t.ytMs || 0}ms, SP ${t.spotifyMs || 0}ms, iT ${t.itunesMs || 0}ms, LRC ${t.lyricsMs || 0}ms, AI ${t.geminiMs || 0}ms)`
+    : '';
   const metaParts = [
     s.hasAudioPreview ? '30s audio' : 'no audio preview',
     s.hasLyrics ? (s.lyricsInstrumental ? 'instrumental verified' : 'LRCLIB lyrics') : 'no lyrics',
-    s.hasBpm && s.bpm ? `${s.bpm} BPM` : null
+    s.hasBpm && s.bpm ? `${s.bpm} BPM` : null,
+    timingSummary || null
   ].filter(Boolean);
   const detailHint = metaParts.join(' · ');
   const parts = [];
@@ -398,6 +403,9 @@ function applyEnrichmentToDraft(
     sadReason,
     confidence,
     signals: enrichRes?.signals || baseDraft.signals || null,
+    timings: enrichRes?.timings || baseDraft.timings || null,
+    spotifyStatus: enrichRes?.spotifyStatus || baseDraft.spotifyStatus || '',
+    groundingUsed: Boolean(enrichRes?.groundingUsed),
     tierUsed: enrichRes?.tierUsed || baseDraft.tierUsed || '',
     estimatedCostInr:
       enrichRes?.estimatedCostInr !== undefined
@@ -3391,6 +3399,15 @@ async function fetchAndApplySingleTrackMeta(url, { fallbackTitle = '', quiet = f
     }
 
     const enrichRes = await requestTrackEnrichment(seedPayload, tax);
+    if (enrichRes?.timings) {
+      console.info('[WedHub Enrich Timings]', {
+        title: enrichRes.track?.title || seedPayload.title || '',
+        tier: enrichRes.tierUsed,
+        groundingUsed: enrichRes.groundingUsed,
+        spotifyStatus: enrichRes.spotifyStatus,
+        ...enrichRes.timings
+      });
+    }
     if (!enrichRes?.ok || !enrichRes.track) {
       const errMsg = enrichRes?.error || 'Could not enrich track details.';
       singlePublishError = errMsg;

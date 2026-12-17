@@ -6,32 +6,58 @@ import {
   cleanRawTrackTitleAndArtist,
   cleanSpotifyTrackTitle,
   detectTrackVariantKind,
-  enrichTrackMetadata,
+  eraFromReleaseDate,
   estimateGeminiCostInr,
   extractFilmContextFromAlbumOrHint,
-  extractFilmNameFromAlbumOrHint,
   extractJsonObjectFromText,
   extractYouTubeId,
+  fetchJsonWithTimeout,
+  fetchLrclibLyrics,
   fetchYouTubeWatchContext,
   formatArtistsPipe,
+  formatDurationMs,
+  getSpotifyAppAccessTokenWithStatus,
   isShortOrClipVideo,
   lookupMusicBrainzEarliestRelease,
   lookupSoundtrackFilmReleaseYear,
-  lookupSpotifyTrackDirect,
+  lookupSpotifyTrackWithStatus,
+  mapEnrichmentToCuratorValues,
   resolveEarliestReleaseDate,
+  screenLyricsAndTitleForMood,
   searchItunesSong,
-  searchYouTubeVideoUrl
+  searchYouTubeVideoUrl,
+  spotifyApiGet
 } from '../_lib/enrichTrack.js';
 
 export const maxDuration = 300;
 
 const TARGET_QUEUE_COUNT = 10;
-const SECOND_PASS_THRESHOLD = 6;
-const MAX_CANDIDATES_TO_PROCESS = 28;
+const MAX_SURVIVING_FOR_GEMINI = 14;
+const MAX_CANDIDATES_TO_PROCESS = 36;
 const ENRICH_CONCURRENCY = 3;
-const FRESH_WINDOW_DAYS = 60; // ~2 months window balances true freshness with distributor/Spotify/YT indexing lag
-const HARD_BUDGET_MS = 160_000; // Leave generous buffer before Vercel 300s / client 240s limits
-const SECOND_PASS_BUDGET_MS = 85_000;
+const FRESH_WINDOW_DAYS = 60;
+const HARD_BUDGET_MS = 140_000;
+
+const APPLE_INDIA_RSS_URL = 'https://rss.marketingtools.apple.com/api/v2/in/music/most-played/50/songs.json';
+
+// Configurable seed artists spanning WedHub's 4 discovery lanes (merged with live `tracks` artists)
+const SEED_DISCOVERY_ARTISTS = [
+  { artist: 'Anuv Jain', lane: 'Hindi Indie / Romantic' },
+  { artist: 'Prateek Kuhad', lane: 'Hindi Indie / Romantic' },
+  { artist: 'When Chai Met Toast', lane: 'English Indie' },
+  { artist: 'Tyler Brown Williams', lane: 'English Indie' },
+  { artist: 'Shreya Ghoshal', lane: 'Hindi Indie / Romantic' },
+  { artist: 'Onkarswaroop', lane: 'Marathi' },
+  { artist: 'Ajay-Atul', lane: 'Marathi' },
+  { artist: 'Sid Sriram', lane: 'South Indian (Tamil / Telugu / Malayalam)' },
+  { artist: 'Anirudh Ravichander', lane: 'South Indian (Tamil / Telugu / Malayalam)' },
+  { artist: 'Jasleen Royal', lane: 'Hindi Indie / Romantic' }
+];
+
+// Optional curated YouTube channel RSS feeds (strictly fail-open; supports UULF Shorts-filtered playlists)
+const CURATED_YOUTUBE_CHANNEL_FEEDS = [
+  { channelId: 'UC_tyr6k2d9K3M4Q4hH_x1_w', label: 'Indie India', lane: 'Hindi Indie / Romantic' }
+];
 
 const LONGING_OR_SAD_REGEX = /\b(?:heartbreak|breakup|broken\s*heart|longing|missing\s+you|miss\s+you|lost\s+love|unrequited|sorrow|melanchol(?:y|ic)|grief|betrayal|separation|tears|lonely|loneliness|farewell\s+to\s+love|pain\s+of\s+love|sad\s+song|bewafa|judai|dard|tanhai|alvida|yaad\s+aati)\b/i;
 
@@ -62,7 +88,6 @@ export function doesYouTubeOembedTitleMatchTrack(oembedTitle = '', oembedAuthor 
   const ytClean = normVerifyStr(ytTitle);
   if (!tClean || !ytClean) return false;
 
-  // Reject reactions / tutorials / karaoke / slowed / ringtones unless in the official track title itself
   const junkRe = /\b(?:reaction|tutorial|karaoke|8d\s*audio|slowed\s*(?:\+|and)?\s*reverb|ringtone|whatsapp\s*status)\b/i;
   if (junkRe.test(ytClean) && !junkRe.test(tClean)) return false;
 
@@ -75,7 +100,6 @@ export function doesYouTubeOembedTitleMatchTrack(oembedTitle = '', oembedAuthor 
     artistTokens.some((tok) => ytPlusAuthor.includes(tok));
 
   if (tClean.length <= 4) {
-    // Very short single-word titles require exact word boundary + artist alignment
     const reShort = new RegExp(`(?:^|\\s)${tClean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s|$)`);
     return reShort.test(ytClean) && artistOk;
   }
@@ -88,26 +112,8 @@ export function doesYouTubeOembedTitleMatchTrack(oembedTitle = '', oembedAuthor 
   return matched / titleTokens.length >= 0.75 && (titleTokens.length >= 2 || artistOk);
 }
 
-async function fetchJsonBrief(url, options = {}, timeoutMs = 2800) {
-  const useAbortTimeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function';
-  const controller = useAbortTimeout ? null : new AbortController();
-  const timer = useAbortTimeout ? null : setTimeout(() => controller.abort(), timeoutMs);
-  const signal = useAbortTimeout ? AbortSignal.timeout(timeoutMs) : controller.signal;
-  try {
-    const res = await fetch(url, { ...options, signal });
-    const rawText = await res.text().catch(() => '');
-    let data = null;
-    try {
-      data = rawText ? JSON.parse(rawText) : null;
-    } catch {
-      data = null;
-    }
-    return { ok: res.ok, status: res.status, data, rawText };
-  } catch {
-    return { ok: false, status: 0, data: null, rawText: '' };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+async function fetchBrief(url, options = {}, timeoutMs = 2800) {
+  return fetchJsonWithTimeout(url, options, timeoutMs);
 }
 
 export async function verifyYouTubeWatchOembedDetailed(
@@ -120,7 +126,7 @@ export async function verifyYouTubeWatchOembedDetailed(
   if (!/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return { ok: false, reason: 'youtube_miss' };
   const watchUrl = `https://www.youtube.com/watch?v=${cleanId}`;
   const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
-  const res = await fetchJsonBrief(oembedUrl, { headers: { Accept: 'application/json' } }, 2500);
+  const res = await fetchBrief(oembedUrl, { headers: { Accept: 'application/json' } }, 2500);
   if (!res.ok || !res.data?.title) return { ok: false, reason: 'oembed_fail', youtubeUrl: watchUrl };
 
   const oembedTitle = String(res.data.title || '').trim();
@@ -153,17 +159,17 @@ export async function verifyYouTubeWatchOembedDetailed(
   };
 }
 
-export async function verifyYouTubeWatchOembed(
-  videoId = '',
-  trackTitle = '',
-  primaryArtist = '',
-  opts = {}
-) {
+export async function verifyYouTubeWatchOembed(videoId = '', trackTitle = '', primaryArtist = '', opts = {}) {
   const res = await verifyYouTubeWatchOembedDetailed(videoId, trackTitle, primaryArtist, opts);
   return res?.ok ? res : null;
 }
 
-async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primaryArtist = '', apiKey = '' }) {
+async function resolveVerifiedYouTubeWatchUrl({
+  title = '',
+  artist = '',
+  primaryArtist = '',
+  seedVideoId = ''
+}) {
   const cleanTitle = String(title || '').trim();
   const leadArtist = String(primaryArtist || String(artist || '').split(' | ')[0] || '').trim();
   if (!cleanTitle) return { ok: false, reason: 'youtube_miss' };
@@ -180,13 +186,14 @@ async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primary
     }
   };
 
-  // 1. Official YouTube Data API v3 search (embeddable videos only, maxResults=5)
-  if (process.env.YOUTUBE_API_KEY) {
+  if (seedVideoId) pushCandidateUrlOrId(seedVideoId);
+
+  if (process.env.YOUTUBE_API_KEY && candidateIds.length < 2) {
     const q = leadArtist ? `"${cleanTitle}" ${leadArtist}` : cleanTitle;
-    const ytApiRes = await fetchJsonBrief(
+    const ytApiRes = await fetchBrief(
       `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=5&q=${encodeURIComponent(q)}&key=${encodeURIComponent(process.env.YOUTUBE_API_KEY)}`,
       {},
-      2800
+      2600
     );
     const items = Array.isArray(ytApiRes.data?.items) ? ytApiRes.data.items : [];
     for (const it of items) {
@@ -195,39 +202,39 @@ async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primary
     }
   }
 
-  // 2. YouTube Innertube web search (collect multiple watch candidates; skip Shorts blocks)
-  const ytQuery = leadArtist ? `${cleanTitle} ${leadArtist} official audio` : cleanTitle;
-  const innertubeRes = await fetchJsonBrief(
-    'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
-      },
-      body: JSON.stringify({
-        query: ytQuery,
-        context: {
-          client: {
-            clientName: 'WEB',
-            clientVersion: '2.20240726.00.00',
-            hl: 'en',
-            gl: 'IN'
+  if (candidateIds.length < 2) {
+    const ytQuery = leadArtist ? `${cleanTitle} ${leadArtist} official audio` : cleanTitle;
+    const innertubeRes = await fetchBrief(
+      'https://www.youtube.com/youtubei/v1/search?prettyPrint=false',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
+        },
+        body: JSON.stringify({
+          query: ytQuery,
+          context: {
+            client: {
+              clientName: 'WEB',
+              clientVersion: '2.20240726.00.00',
+              hl: 'en',
+              gl: 'IN'
+            }
           }
-        }
-      })
-    },
-    2800
-  );
-  if (innertubeRes.ok && innertubeRes.rawText) {
-    const sanitizedText = innertubeRes.rawText.replace(/"reelWatchEndpoint":\{[^}]*\}/g, '');
-    for (const m of sanitizedText.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) {
-      pushCandidateUrlOrId(m[1]);
-      if (candidateIds.length >= 5) break;
+        })
+      },
+      2800
+    );
+    if (innertubeRes.ok && innertubeRes.rawText) {
+      const sanitizedText = innertubeRes.rawText.replace(/"reelWatchEndpoint":\{[^}]*\}/g, '');
+      for (const m of sanitizedText.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) {
+        pushCandidateUrlOrId(m[1]);
+        if (candidateIds.length >= 5) break;
+      }
     }
   }
 
-  // 3. Shared helper fallback if empty so far
   if (!candidateIds.length) {
     const fallbackYt = await searchYouTubeVideoUrl(cleanTitle, leadArtist).catch(() => '');
     pushCandidateUrlOrId(fallbackYt);
@@ -242,47 +249,6 @@ async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primary
     else if (verified?.reason === 'oembed_fail') sawOembedFail = true;
   }
 
-  // 4. Last-resort Gemini Google Search restricted strictly to site:youtube.com/watch?v=
-  if (apiKey) {
-    const searchPrompt = [
-      `Find the official YouTube watch URL (site:youtube.com/watch?v=) for the song "${cleanTitle}" by "${leadArtist || artist}".`,
-      'Return ONLY full https://www.youtube.com/watch?v=<ID> URLs (NEVER youtube.com/shorts/).',
-      'Query: site:youtube.com/watch?v= "' + cleanTitle + '" "' + (leadArtist || artist) + '"'
-    ].join('\n');
-    const gemRes = await fetchJsonBrief(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_PRIMARY_MODEL)}:generateContent`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey
-        },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: searchPrompt }] }],
-          tools: [{ google_search: {} }],
-          generationConfig: { temperature: 0.1 }
-        })
-      },
-      6500
-    );
-    const gemIds = [];
-    const txt = gemRes.data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join(' ') || '';
-    const chunks = gemRes.data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-    const combined = `${txt} ${chunks.map((c) => `${c?.web?.uri || ''} ${c?.web?.title || ''}`).join(' ')}`;
-    for (const m of combined.matchAll(/https?:\/\/(?:www\.|m\.)?youtube\.com\/watch\?(?:[^&\s"'<>]+&)*v=([A-Za-z0-9_-]{11})/gi)) {
-      if (!seenIds.has(m[1])) {
-        seenIds.add(m[1]);
-        gemIds.push(m[1]);
-      }
-    }
-    for (const vid of gemIds.slice(0, 4)) {
-      const verified = await verifyYouTubeWatchOembedDetailed(vid, cleanTitle, leadArtist);
-      if (verified?.ok) return verified;
-      if (verified?.reason === 'clip_short') sawShort = true;
-      else if (verified?.reason === 'oembed_fail') sawOembedFail = true;
-    }
-  }
-
   return {
     ok: false,
     reason: sawShort ? 'clip_short' : sawOembedFail ? 'oembed_fail' : 'youtube_miss'
@@ -295,7 +261,6 @@ export function isWithinFreshnessWindow(releaseDate = '', precision = '', now = 
   if (!raw) return false;
 
   const minAllowedDay = new Date(now.getTime() - FRESH_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
-  // Allow +2 UTC days so brand-new timezone drops / staggered midnight releases aren't rejected as future
   const maxAllowedDay = new Date(now.getTime() + 2 * 86_400_000).toISOString().slice(0, 10);
 
   if (prec === 'day' || /^\d{4}-\d{2}-\d{2}$/.test(raw)) {
@@ -310,8 +275,12 @@ export function isWithinFreshnessWindow(releaseDate = '', precision = '', now = 
     if (!m) return false;
     const yr = Number(m[1]);
     const mo = Number(m[2]);
-    const isPrevMonthJanWrap = curMonth === 1 && yr === curYear - 1 && mo === 12;
-    return (yr === curYear && (mo === curMonth || mo === curMonth - 1)) || isPrevMonthJanWrap;
+    const minYear = Number(minAllowedDay.slice(0, 4));
+    const minMonth = Number(minAllowedDay.slice(5, 7));
+    const ym = yr * 12 + mo;
+    const minYm = minYear * 12 + minMonth;
+    const maxYm = curYear * 12 + curMonth;
+    return ym >= minYm && ym <= maxYm;
   }
 
   if (prec === 'year' || /^\d{4}$/.test(raw)) {
@@ -323,29 +292,6 @@ export function isWithinFreshnessWindow(releaseDate = '', precision = '', now = 
 }
 
 export const isWithinSevenDayWindow = isWithinFreshnessWindow;
-
-const DISCOVERY_LANES = [
-  {
-    id: 'hindi_indie_romantic',
-    label: 'Hindi Indie / Romantic',
-    focus: 'modern Hindi indie acoustic, soulful heartfelt romantic songs, and fresh non-cliché Hindi wedding film gems'
-  },
-  {
-    id: 'marathi',
-    label: 'Marathi',
-    focus: 'modern Marathi romantic songs, contemporary Marathi indie tracks, and uplifting Marathi Haldi/Sangeet celebrations'
-  },
-  {
-    id: 'english_indie',
-    label: 'English Indie',
-    focus: 'warm English indie-folk, acoustic pop, dreamy modern love songs, and joyful indie celebration tracks'
-  },
-  {
-    id: 'south_indian',
-    label: 'South Indian (Tamil / Telugu / Malayalam)',
-    focus: 'modern Tamil, Telugu, and Malayalam melodic love songs, joyful celebrations, and soulful indie/film gems'
-  }
-];
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -362,13 +308,6 @@ function safeTimingEqual(a = '', b = '') {
   const bufB = Buffer.from(String(b || ''), 'utf8');
   if (!bufA.length || bufA.length !== bufB.length) return false;
   return crypto.timingSafeEqual(bufA, bufB);
-}
-
-function getRotatedLanes(dateObj = new Date()) {
-  const startOfYear = Date.UTC(dateObj.getUTCFullYear(), 0, 1);
-  const dayOfYear = Math.floor((dateObj.getTime() - startOfYear) / 86_400_000);
-  const shift = dayOfYear % DISCOVERY_LANES.length;
-  return [...DISCOVERY_LANES.slice(shift), ...DISCOVERY_LANES.slice(0, shift)];
 }
 
 function extractSpotifyTrackId(raw = '') {
@@ -450,16 +389,16 @@ export function buildDiscoveryQueueRow({
     artist: resolvedArtist,
     platform: 'YouTube',
     language: Array.isArray(t.language) ? t.language : [],
-    length: spMatch?.duration || t.duration || '',
+    length: spMatch?.duration || cand?.duration || t.duration || '',
     primary_url: canonicalYtUrl,
     youtube_url: canonicalYtUrl,
     spotify_url: spMatch?.spotifyUrl || '',
-    preview_url: t.previewUrl || enrichRes?.previewUrl || spMatch?.previewUrl || '',
+    preview_url: t.previewUrl || enrichRes?.previewUrl || spMatch?.previewUrl || cand?.previewUrl || '',
     suggested_event: Array.isArray(t.events) ? t.events : [],
     feel_mood: Array.isArray(t.feels) ? t.feels : [],
     genre: Array.isArray(t.genres) ? t.genres : [],
     pace_tempo: t.pace || '',
-    era: t.era || spMatch?.era || '',
+    era: t.era || spMatch?.era || eraFromReleaseDate(resolvedReleaseDate) || '',
     release_date: resolvedReleaseDate,
     vocals: t.vocals || '',
     lyrics_instrumental: t.vocalType || '',
@@ -469,7 +408,7 @@ export function buildDiscoveryQueueRow({
     confidence: enrichRes?.confidence || 'spot_check',
     tier_used: enrichRes?.tierUsed || 'paid',
     estimated_cost_inr: Number(enrichRes?.estimatedCostInr || 0),
-    discovery_reason: cand.discoveryReason || '',
+    discovery_reason: t.discoveryReason || cand.discoveryReason || '',
     discovery_lane: cand.lane || ''
   };
 }
@@ -509,7 +448,6 @@ async function authenticateRequest(request, supabaseUrl, publishableKey, service
     return { ok: true, mode: 'cron', userId: null };
   }
 
-  // Otherwise validate authenticated Supabase JWT belonging to an admin or curator
   if (!supabaseUrl || !publishableKey || !serviceKey) {
     return { ok: false, mode: null };
   }
@@ -597,170 +535,587 @@ async function buildLiveAllowedOptionsFromDb(supabaseUrl, serviceKey) {
   };
 }
 
-function parseCandidateArray(rawText = '') {
-  const txt = String(rawText || '').trim();
-  if (!txt) return [];
-  const parsedObj = extractJsonObjectFromText(txt);
-  if (Array.isArray(parsedObj)) return parsedObj;
-  if (parsedObj && Array.isArray(parsedObj.candidates)) return parsedObj.candidates;
-  if (parsedObj && Array.isArray(parsedObj.tracks)) return parsedObj.tracks;
-
-  const startArr = txt.indexOf('[');
-  const endArr = txt.lastIndexOf(']');
-  if (startArr >= 0 && endArr > startArr) {
-    try {
-      const arr = JSON.parse(txt.slice(startArr, endArr + 1));
-      if (Array.isArray(arr)) return arr;
-    } catch {
-      // ignore
-    }
-  }
-  return [];
+function buildSpotifyMatchFromAlbumAndTrack(albumObj, trackObj) {
+  const spUrl = trackObj?.external_urls?.spotify || '';
+  const m = String(spUrl).match(/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
+  const canonicalUrl = m ? `https://open.spotify.com/track/${m[1]}` : '';
+  const rawArtists = Array.isArray(trackObj?.artists) && trackObj.artists.length
+    ? trackObj.artists.map((a) => String(a?.name || '').trim()).filter(Boolean)
+    : Array.isArray(albumObj?.artists)
+    ? albumObj.artists.map((a) => String(a?.name || '').trim()).filter(Boolean)
+    : [];
+  const formattedArtist = formatArtistsPipe(rawArtists);
+  const releaseDate = String(albumObj?.release_date || '').trim();
+  const durMs = Number(trackObj?.duration_ms || 0);
+  return {
+    spotifyUrl: canonicalUrl,
+    rawTrackName: String(trackObj?.name || '').trim(),
+    trackName: cleanSpotifyTrackTitle(trackObj?.name || ''),
+    artistsRaw: rawArtists,
+    formattedArtist,
+    primaryArtist: formattedArtist.split(' | ')[0] || rawArtists[0] || '',
+    album: String(albumObj?.name || '').trim(),
+    releaseDate,
+    releaseDatePrecision: String(albumObj?.release_date_precision || '').trim(),
+    earliestReleaseDate: releaseDate,
+    earliestReleaseDatePrecision: String(albumObj?.release_date_precision || '').trim(),
+    era: eraFromReleaseDate(releaseDate),
+    previewUrl: String(trackObj?.preview_url || '').trim(),
+    durationMs: durMs,
+    duration: formatDurationMs(durMs)
+  };
 }
 
-async function proposeFreshDiscoveryCandidates({
-  apiKey,
-  rotatedLanes,
-  existingTitlesSample = [],
-  now = new Date(),
-  countHint = 28,
-  passNote = ''
-}) {
-  const leadLane = rotatedLanes[0];
-  const windowEnd = now.toISOString().slice(0, 10);
-  const windowStart = new Date(now.getTime() - FRESH_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
-  const recentWindowStart = new Date(now.getTime() - 21 * 86_400_000).toISOString().slice(0, 10);
-  const curYear = now.getUTCFullYear();
-  const prompt = [
-    `You are a music curator discovering fresh wedding-appropriate songs released in the PAST 2–6 WEEKS (prioritizing ${recentWindowStart}..${windowEnd}, and extending up to ${windowStart}..${windowEnd} across late ${curYear}).`,
-    `Today's date: ${windowEnd}. Lead spotlight lane: ${leadLane.label} (${leadLane.focus}).`,
-    `Use Google Search grounding to find brand-new singles, soundtrack songs, and independent releases across these 4 lanes (propose ${countHint} candidates total, balancing ~8–10 from lead lane and ~5–6 from each other lane):`,
-    ...rotatedLanes.map((l, idx) => `${idx + 1}. ${l.label}: ${l.focus}`),
-    passNote ? `\nSECOND-PASS FOCUS: ${passNote}` : '',
-    '',
-    'OFFICIAL RELEASE DATE VERIFICATION (GOOGLE SEARCH GROUNDING):',
-    `- Verify each track's ORIGINAL official release date via Google Search on Apple Music, Genius, MusicBrainz, Spotify, or official artist/label announcements (${windowStart} to ${windowEnd}, late ${curYear}).`,
-    `- NEVER rely on YouTube video/lyric upload dates, compilations, deluxe reissues, cover versions, lo-fi/slowed versions, or old catalog classics re-uploaded recently.`,
-    '- Return the verified official `releaseDate` (YYYY-MM-DD when available, else YYYY-MM) for every track.',
-    '',
-    'STRICT MOOD & CONTENT RULES:',
-    '- ONLY suggest positive, joyful, warm romantic, celebratory, or uplifting couple/family/occasion songs.',
-    '- STRICTLY REJECT any song centered on longing, missing someone, pining, heartbreak, breakup, unrequited love, sorrow, or bittersweet separation (no "missing you", "lost love", or melancholic longing tracks).',
-    existingTitlesSample.length
-      ? `- Exclude these already-known or already-tried tracks: ${existingTitlesSample.slice(0, 80).join(', ')}`
-      : '',
-    '',
-    'Return ONLY JSON matching the schema.'
-  ]
-    .filter(Boolean)
-    .join('\n');
+function inferLaneFromLanguageAndGenres(langs = [], genres = []) {
+  const txt = `${langs.join(' ')} ${genres.join(' ')}`.toLowerCase();
+  if (/marathi/.test(txt)) return 'Marathi';
+  if (/tamil|telugu|malayalam|kannada|tollywood|kollywood/.test(txt)) return 'South Indian (Tamil / Telugu / Malayalam)';
+  if (/english|western|indie pop|folk/.test(txt) && !/hindi|bollywood|punjabi|regional indian/.test(txt)) return 'English Indie';
+  return 'Hindi Indie / Romantic';
+}
 
-  const proposalSchema = {
+function selectTrackedArtistSample(tracksRows = [], now = new Date()) {
+  const pool = [];
+  const seen = new Set();
+  const add = (artist, lane) => {
+    const first = String(artist || '').split(/\s*(?:\||,|&)\s*/)[0].trim();
+    const key = first.toLowerCase();
+    if (!first || first.length < 3 || seen.has(key)) return;
+    if (/^(?:various artists|unknown|t-series|zee music|sony music|saregama)$/i.test(first)) return;
+    seen.add(key);
+    pool.push({ artist: first, lane });
+  };
+
+  for (const row of Array.isArray(tracksRows) ? tracksRows : []) {
+    if (String(row?.content_type || '').toLowerCase() === 'sfx') continue;
+    const langs = Array.isArray(row?.language) ? row.language : [row?.language || ''];
+    const genres = Array.isArray(row?.genre) ? row.genre : [row?.genre || ''];
+    add(row?.artist, inferLaneFromLanguageAndGenres(langs, genres));
+  }
+  for (const seed of SEED_DISCOVERY_ARTISTS) {
+    add(seed.artist, seed.lane);
+  }
+
+  if (!pool.length) return [];
+  const dayIdx = Math.floor(now.getTime() / 86_400_000);
+  const start = (dayIdx * 3) % pool.length;
+  const out = [];
+  for (let i = 0; i < Math.min(5, pool.length); i++) {
+    out.push(pool[(start + i) % pool.length]);
+  }
+  return out;
+}
+
+/**
+ * Source A: Tracked catalog artists + seed indie artists (Spotify Artist -> Albums -> Tracks; iTunes fallback if throttled).
+ */
+async function fetchTrackedArtistCandidates({ tracksRows = [], now = new Date() }) {
+  const selected = selectTrackedArtistSample(tracksRows, now);
+  const candidates = [];
+  let spotify429 = 0;
+  let spotifyError = 0;
+  let spotifyMs = 0;
+  let itunesMs = 0;
+
+  const spTok = await getSpotifyAppAccessTokenWithStatus();
+  let canUseSpotify = spTok.status === 'ok';
+  if (spTok.status === 'rate_limited_429') spotify429 += 1;
+  else if (spTok.status !== 'ok') spotifyError += 1;
+
+  for (const entry of selected) {
+    if (canUseSpotify) {
+      const t0 = Date.now();
+      const searchRes = await spotifyApiGet(
+        `https://api.spotify.com/v1/search?q=${encodeURIComponent(`artist:"${entry.artist}"`)}&type=artist&market=IN&limit=1`,
+        { timeoutMs: 2800 }
+      );
+      spotifyMs += Date.now() - t0;
+      if (!searchRes.ok) {
+        if (searchRes.status === 'rate_limited_429') {
+          spotify429 += 1;
+          canUseSpotify = false;
+        } else {
+          spotifyError += 1;
+          if (searchRes.status === 'auth_error') canUseSpotify = false;
+        }
+      } else {
+        const artistObj = searchRes.data?.artists?.items?.[0];
+        if (artistObj?.id) {
+          const albT0 = Date.now();
+          const albumsRes = await spotifyApiGet(
+            `https://api.spotify.com/v1/artists/${encodeURIComponent(artistObj.id)}/albums?include_groups=single,album&market=IN&limit=3`,
+            { timeoutMs: 2800 }
+          );
+          spotifyMs += Date.now() - albT0;
+          if (!albumsRes.ok) {
+            if (albumsRes.status === 'rate_limited_429') {
+              spotify429 += 1;
+              canUseSpotify = false;
+            } else {
+              spotifyError += 1;
+            }
+          } else {
+            const freshAlbums = (albumsRes.data?.items || []).filter(
+              (alb) =>
+                alb?.id &&
+                !/various\s+artists|compilation/i.test(alb?.album_type || '') &&
+                isWithinFreshnessWindow(alb.release_date, alb.release_date_precision, now)
+            );
+            for (const alb of freshAlbums.slice(0, 2)) {
+              const trT0 = Date.now();
+              const trRes = await spotifyApiGet(
+                `https://api.spotify.com/v1/albums/${encodeURIComponent(alb.id)}/tracks?market=IN&limit=3`,
+                { timeoutMs: 2800 }
+              );
+              spotifyMs += Date.now() - trT0;
+              if (!trRes.ok) {
+                if (trRes.status === 'rate_limited_429') {
+                  spotify429 += 1;
+                  canUseSpotify = false;
+                  break;
+                }
+                continue;
+              }
+              for (const tr of trRes.data?.items || []) {
+                const spMatch = buildSpotifyMatchFromAlbumAndTrack(alb, tr);
+                if (!spMatch.trackName || !spMatch.spotifyUrl) continue;
+                candidates.push({
+                  title: spMatch.trackName,
+                  artist: spMatch.formattedArtist || entry.artist,
+                  primaryArtist: spMatch.primaryArtist || entry.artist,
+                  lane: entry.lane,
+                  releaseDate: alb.release_date,
+                  releaseDatePrecision: alb.release_date_precision || 'day',
+                  durationMs: spMatch.durationMs,
+                  duration: spMatch.duration,
+                  spotifyMatch: spMatch,
+                  sourceTag: 'tracked_artist',
+                  itunesVerified: false
+                });
+              }
+            }
+          }
+        }
+      }
+      if (canUseSpotify) continue;
+    }
+
+    // Light iTunes fallback when Spotify is unavailable or rate-limited (cap at first 3 artists)
+    if (candidates.length < 8) {
+      const itT0 = Date.now();
+      const hit = await searchItunesSong(entry.artist, entry.artist, { fastMode: true, timeoutMs: 2600 }).catch(() => null);
+      itunesMs += Date.now() - itT0;
+      const rel = String(hit?.earliestReleaseDate || hit?.releaseDate || '').slice(0, 10);
+      if (hit?.trackName && rel && isWithinFreshnessWindow(rel, 'day', now)) {
+        candidates.push({
+          title: hit.trackName,
+          artist: formatArtistsPipe(hit.artistName || entry.artist),
+          primaryArtist: String(hit.artistName || entry.artist).split(',')[0].trim(),
+          lane: entry.lane,
+          releaseDate: rel,
+          releaseDatePrecision: 'day',
+          duration: hit.duration || '',
+          itunesPrefill: hit,
+          itunesVerified: true,
+          sourceTag: 'tracked_artist_itunes'
+        });
+      }
+    }
+  }
+
+  return { candidates, spotify429, spotifyError, spotifyMs, itunesMs };
+}
+
+/**
+ * Source B: Spotify `tag:new` album search across India market (never calling removed /browse/new-releases).
+ */
+async function fetchSpotifyTagNewCandidates({ now = new Date() }) {
+  const candidates = [];
+  let spotify429 = 0;
+  let spotifyError = 0;
+  let spotifyMs = 0;
+
+  const tok = await getSpotifyAppAccessTokenWithStatus();
+  if (tok.status !== 'ok') {
+    if (tok.status === 'rate_limited_429') spotify429 += 1;
+    else spotifyError += 1;
+    return { candidates, spotify429, spotifyError, spotifyMs };
+  }
+
+  const regionalQueries = ['tag:new hindi', 'tag:new marathi', 'tag:new indie', 'tag:new tamil'];
+  const dayIdx = Math.floor(now.getTime() / 86_400_000);
+  const queries = ['tag:new', regionalQueries[dayIdx % regionalQueries.length]];
+
+  const seenAlbums = new Set();
+  const freshAlbums = [];
+
+  for (const q of queries) {
+    const t0 = Date.now();
+    const res = await spotifyApiGet(
+      `https://api.spotify.com/v1/search?q=${encodeURIComponent(q)}&type=album&market=IN&limit=10`,
+      { timeoutMs: 3200 }
+    );
+    spotifyMs += Date.now() - t0;
+    if (!res.ok) {
+      if (res.status === 'rate_limited_429') {
+        spotify429 += 1;
+        break;
+      }
+      spotifyError += 1;
+      if (res.status === 'auth_error') break;
+      continue;
+    }
+    for (const alb of res.data?.albums?.items || []) {
+      if (!alb?.id || seenAlbums.has(alb.id)) continue;
+      if (/compilation/i.test(alb.album_type || '')) continue;
+      if (!isWithinFreshnessWindow(alb.release_date, alb.release_date_precision, now)) continue;
+      seenAlbums.add(alb.id);
+      freshAlbums.push(alb);
+    }
+  }
+
+  for (const alb of freshAlbums.slice(0, 5)) {
+    const t0 = Date.now();
+    const trRes = await spotifyApiGet(
+      `https://api.spotify.com/v1/albums/${encodeURIComponent(alb.id)}/tracks?market=IN&limit=2`,
+      { timeoutMs: 2800 }
+    );
+    spotifyMs += Date.now() - t0;
+    if (!trRes.ok) {
+      if (trRes.status === 'rate_limited_429') {
+        spotify429 += 1;
+        break;
+      }
+      spotifyError += 1;
+      continue;
+    }
+    for (const tr of trRes.data?.items || []) {
+      const spMatch = buildSpotifyMatchFromAlbumAndTrack(alb, tr);
+      if (!spMatch.trackName || !spMatch.spotifyUrl) continue;
+      candidates.push({
+        title: spMatch.trackName,
+        artist: spMatch.formattedArtist,
+        primaryArtist: spMatch.primaryArtist,
+        lane: inferLaneFromLanguageAndGenres([], []),
+        releaseDate: alb.release_date,
+        releaseDatePrecision: alb.release_date_precision || 'day',
+        durationMs: spMatch.durationMs,
+        duration: spMatch.duration,
+        spotifyMatch: spMatch,
+        sourceTag: 'spotify_tag_new',
+        itunesVerified: false
+      });
+    }
+  }
+
+  return { candidates, spotify429, spotifyError, spotifyMs };
+}
+
+/**
+ * Source C: Apple Music India RSS feed (no API key) + 1 single batched iTunes Lookup call.
+ */
+async function fetchAppleIndiaRssCandidates({ now = new Date() }) {
+  const candidates = [];
+  let itunesMs = 0;
+
+  const rssT0 = Date.now();
+  const rssRes = await fetchBrief(APPLE_INDIA_RSS_URL, { headers: { Accept: 'application/json' } }, 3800);
+  itunesMs += Date.now() - rssT0;
+  const results = rssRes.ok && Array.isArray(rssRes.data?.feed?.results) ? rssRes.data.feed.results : [];
+  if (!results.length) return { candidates, itunesMs };
+
+  const freshItems = [];
+  for (const item of results) {
+    if (!item?.name || !item?.artistName) continue;
+    if (String(item?.contentAdvisoryRating || '').toLowerCase() === 'explicit') continue;
+    const rel = String(item.releaseDate || '').trim().slice(0, 10);
+    if (!rel || !isWithinFreshnessWindow(rel, 'day', now)) continue;
+    freshItems.push(item);
+    if (freshItems.length >= 25) break;
+  }
+
+  if (!freshItems.length) return { candidates, itunesMs };
+
+  // Batch up to 25 track IDs into ONE iTunes Lookup request to get exact duration & previewUrl cleanly
+  const ids = freshItems.map((it) => String(it.id || '').trim()).filter(Boolean).slice(0, 25);
+  const lookupMap = new Map();
+  if (ids.length) {
+    const lkT0 = Date.now();
+    const lkRes = await fetchBrief(
+      `https://itunes.apple.com/lookup?id=${encodeURIComponent(ids.join(','))}&country=IN`,
+      { headers: { Accept: 'application/json' } },
+      3200
+    );
+    itunesMs += Date.now() - lkT0;
+    const rows = lkRes.ok && Array.isArray(lkRes.data?.results) ? lkRes.data.results : [];
+    for (const r of rows) {
+      if (r?.trackId && r?.trackName) {
+        lookupMap.set(String(r.trackId), r);
+      }
+    }
+  }
+
+  for (const item of freshItems) {
+    const cleaned = cleanRawTrackTitleAndArtist(item.name, item.artistName);
+    const title = cleaned.title || String(item.name || '').trim();
+    const artist = cleaned.artist || formatArtistsPipe(item.artistName);
+    if (!title || !artist) continue;
+
+    const det = lookupMap.get(String(item.id || '')) || null;
+    const durMs = Number(det?.trackTimeMillis || 0);
+    const duration = durMs > 0 ? formatDurationMs(durMs) : '';
+    const genresList = (Array.isArray(item.genres) ? item.genres.map((g) => g?.name || '') : [])
+      .concat(det?.primaryGenreName ? [det.primaryGenreName] : [])
+      .filter((g) => g && !/^music$/i.test(g));
+
+    candidates.push({
+      title,
+      artist,
+      primaryArtist: cleaned.primaryArtist || artist.split(' | ')[0].trim(),
+      lane: inferLaneFromLanguageAndGenres([], genresList),
+      releaseDate: String(det?.releaseDate || item.releaseDate || '').slice(0, 10),
+      releaseDatePrecision: 'day',
+      durationMs: durMs,
+      duration,
+      previewUrl: det?.previewUrl || '',
+      album: det?.collectionName || '',
+      genreHint: genresList.join(', '),
+      itunesVerified: true,
+      itunesPrefill: det
+        ? {
+            trackName: det.trackName || title,
+            artistName: det.artistName || artist,
+            collectionName: det.collectionName || '',
+            primaryGenreName: det.primaryGenreName || '',
+            duration,
+            releaseDate: String(det.releaseDate || item.releaseDate || '').slice(0, 10),
+            earliestReleaseDate: String(det.releaseDate || item.releaseDate || '').slice(0, 10),
+            era: eraFromReleaseDate(det.releaseDate || item.releaseDate || ''),
+            previewUrl: det.previewUrl || '',
+            trackViewUrl: det.trackViewUrl || item.url || ''
+          }
+        : {
+            trackName: title,
+            artistName: artist,
+            collectionName: '',
+            primaryGenreName: genresList[0] || '',
+            duration: '',
+            releaseDate: String(item.releaseDate || '').slice(0, 10),
+            earliestReleaseDate: String(item.releaseDate || '').slice(0, 10),
+            era: eraFromReleaseDate(item.releaseDate || ''),
+            previewUrl: '',
+            trackViewUrl: item.url || ''
+          },
+      sourceTag: 'apple_rss'
+    });
+  }
+
+  return { candidates, itunesMs };
+}
+
+function parseYouTubeRssEntries(xmlText = '', channelMeta = {}, now = new Date()) {
+  const out = [];
+  const entries = String(xmlText || '').match(/<entry>[\s\S]*?<\/entry>/gi) || [];
+  for (const entry of entries) {
+    const vid = (entry.match(/<yt:videoId>([A-Za-z0-9_-]{11})<\/yt:videoId>/i) || [])[1] || '';
+    const rawTitle = ((entry.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '')
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .trim();
+    const author = ((entry.match(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>/i) || [])[1] || channelMeta.label || '')
+      .replace(/&amp;/g, '&')
+      .trim();
+    const pubDate = ((entry.match(/<published>(\d{4}-\d{2}-\d{2})/i) || [])[1] || '').trim();
+    if (!vid || !rawTitle || /#shorts?\b/i.test(rawTitle)) continue;
+    if (pubDate && !isWithinFreshnessWindow(pubDate, 'day', now)) continue;
+    const cleaned = cleanRawTrackTitleAndArtist(rawTitle, author);
+    if (!cleaned.title) continue;
+    out.push({
+      title: cleaned.title,
+      artist: cleaned.artist || formatArtistsPipe(author),
+      primaryArtist: cleaned.primaryArtist || author,
+      lane: channelMeta.lane || 'Hindi Indie / Romantic',
+      releaseDate: pubDate,
+      releaseDatePrecision: pubDate ? 'day' : '',
+      seedVideoId: vid,
+      itunesVerified: false,
+      sourceTag: 'youtube_rss'
+    });
+  }
+  return out;
+}
+
+/**
+ * Source D: Optional YouTube channel RSS feeds (UULF Shorts-filtered playlist first, fallback to channel_id; strictly fail-open).
+ */
+async function fetchYouTubeChannelRssCandidates({ now = new Date() }) {
+  const candidates = [];
+  let ytMs = 0;
+
+  for (const ch of CURATED_YOUTUBE_CHANNEL_FEEDS) {
+    if (!ch?.channelId || !ch.channelId.startsWith('UC')) continue;
+    const t0 = Date.now();
+    const uulfPlaylistId = `UULF${ch.channelId.slice(2)}`;
+    let xmlRes = await fetchBrief(
+      `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(uulfPlaylistId)}`,
+      { headers: { Accept: 'application/atom+xml,application/xml,text/xml' } },
+      3000
+    );
+    if (!xmlRes.ok || !xmlRes.rawText) {
+      xmlRes = await fetchBrief(
+        `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(ch.channelId)}`,
+        { headers: { Accept: 'application/atom+xml,application/xml,text/xml' } },
+        3000
+      );
+    }
+    ytMs += Date.now() - t0;
+    if (xmlRes.ok && xmlRes.rawText) {
+      candidates.push(...parseYouTubeRssEntries(xmlRes.rawText, ch, now));
+    }
+  }
+
+  return { candidates, ytMs };
+}
+
+/**
+ * Run Gemini LAST in ONE batched structured JSON call over ONLY the ~10-15 verified, fresh, YouTube-playable tracks.
+ */
+async function classifyDiscoveryBatchWithGemini({ survivingItems = [], allowedOptions, apiKey }) {
+  if (!survivingItems.length || !apiKey) {
+    return { ok: false, classifications: [], inputTokens: 0, outputTokens: 0, geminiMs: 0, modelUsed: null };
+  }
+
+  const tracksSummary = survivingItems.map((it, idx) => ({
+    idx,
+    title: it.resolvedTitle,
+    artist: it.resolvedArtist,
+    album: it.album || '',
+    duration: it.duration || '',
+    releaseDate: it.resolvedReleaseDate || '',
+    genreHint: it.genreHint || '',
+    lyricsSnippet: String(it.lyrics || '').slice(0, 750),
+    descriptionSnippet: String(it.openingDescription || '').slice(0, 250)
+  }));
+
+  const prompt = [
+    'You are a wedding film music supervisor tagging and screening pre-verified candidate tracks for Indian & Western wedding filmmakers.',
+    'Every track below already has a verified real song release, date, and playable YouTube link. Tag each track cleanly and run strict 3-state wedding mood screening.',
+    '',
+    'WEDDING-MOOD SCREENING (`moodVerdict`, 3 states — check lyrics & theme closely):',
+    '- "happy_wedding_safe": Genuinely joyful, warm, celebratory, or pure secure love/devotion suitable for happy wedding films.',
+    '- "caution_mixed_tone": Contains pleading ("theher jao na", "rijhaaun", "manaaun"), conflict-to-reconciliation, sweet song with a longing "without you / tere bina" bridge, or wistful/dreamy escapism about feeling lost ("adhoori si kahani").',
+    '- "reject_sad_breakup": Sadness, heartbreak, breakup, betrayal, virah/separation ("kaise kate din-raat", "teri yaad satave"), loss, grieving, or mourning.',
+    '',
+    'Return ONLY JSON matching the schema with an entry for every `idx`.',
+    `Allowed values:`,
+    `- language: ${JSON.stringify(allowedOptions.language)}`,
+    `- events (1-2 preferred, max 3): ${JSON.stringify(allowedOptions.events)}`,
+    `- feels (1-3): ${JSON.stringify(allowedOptions.feels)}`,
+    `- genres (1-3): ${JSON.stringify(allowedOptions.genres)}`,
+    `- pace: ${JSON.stringify(allowedOptions.paces)}`,
+    `- vocalType: ${JSON.stringify(allowedOptions.vocalTypes)}`,
+    `- vocals ("" if Instrumental): ${JSON.stringify(allowedOptions.vocalGenders)}`,
+    `- instruments (0-4): ${JSON.stringify(allowedOptions.instruments)}`,
+    `- catalogStyle: ["both", "western", "south_asian"]`,
+    '',
+    `Tracks JSON:\n${JSON.stringify(tracksSummary)}`
+  ].join('\n');
+
+  const batchSchema = {
     type: 'OBJECT',
     properties: {
-      candidates: {
+      tracks: {
         type: 'ARRAY',
         items: {
           type: 'OBJECT',
           properties: {
-            title: { type: 'STRING' },
-            artist: { type: 'STRING' },
-            lane: { type: 'STRING' },
-            releaseDate: { type: 'STRING' },
-            discoveryReason: { type: 'STRING' }
+            idx: { type: 'INTEGER' },
+            moodVerdict: { type: 'STRING', enum: ['happy_wedding_safe', 'caution_mixed_tone', 'reject_sad_breakup'] },
+            moodWarningReason: { type: 'STRING' },
+            discoveryReason: { type: 'STRING' },
+            vocalType: { type: 'STRING', enum: allowedOptions.vocalTypes },
+            vocals: { type: 'STRING' },
+            language: { type: 'ARRAY', items: { type: 'STRING' } },
+            pace: { type: 'STRING', enum: allowedOptions.paces },
+            instruments: { type: 'ARRAY', items: { type: 'STRING' } },
+            genres: { type: 'ARRAY', items: { type: 'STRING' } },
+            feels: { type: 'ARRAY', items: { type: 'STRING' } },
+            events: { type: 'ARRAY', items: { type: 'STRING' } },
+            catalogStyle: { type: 'STRING', enum: ['both', 'western', 'south_asian'] },
+            hiddenKeywords: { type: 'ARRAY', items: { type: 'STRING' } }
           },
-          required: ['title', 'artist', 'lane', 'discoveryReason']
+          required: [
+            'idx',
+            'moodVerdict',
+            'moodWarningReason',
+            'discoveryReason',
+            'vocalType',
+            'vocals',
+            'language',
+            'pace',
+            'instruments',
+            'genres',
+            'feels',
+            'events',
+            'catalogStyle',
+            'hiddenKeywords'
+          ]
         }
       }
     },
-    required: ['candidates']
+    required: ['tracks']
   };
 
   let accIn = 0;
   let accOut = 0;
-  let accGround = 0;
-
-  const invokeProposal = async (modelName, { grounding = false, structured = true, timeoutMs = 24_000 } = {}) => {
+  const startT = Date.now();
+  for (const modelName of [GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL]) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelName)}:generateContent`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const payload = {
-        contents: [{ role: 'user', parts: [{ text: prompt }] }],
-        generationConfig: structured
-          ? {
-              temperature: 0.4,
-              responseMimeType: 'application/json',
-              responseSchema: proposalSchema
-            }
-          : { temperature: 0.4 }
-      };
-      if (grounding) payload.tools = [{ google_search: {} }];
-
-      const res = await fetch(endpoint, {
+    const res = await fetchBrief(
+      endpoint,
+      {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey
         },
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      });
-      const data = await res.json().catch(() => null);
-      accIn += Number(data?.usageMetadata?.promptTokenCount || 0);
-      accOut += Number(data?.usageMetadata?.candidatesTokenCount || 0);
-      if (res.ok && grounding) accGround += 1;
-
-      if (!res.ok) {
-        return { ok: false, status: res.status, error: `HTTP ${res.status}: ${data?.error?.message || 'Request failed'}` };
-      }
-      const rawText = data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('') || '';
-      const candidates = parseCandidateArray(rawText);
-      if (candidates.length > 0) {
-        return { ok: true, candidates };
-      }
-      return { ok: false, status: res.status, error: 'Proposal returned 0 parsed candidates.' };
-    } catch (err) {
-      const isAbort = err?.name === 'AbortError' || /abort/i.test(err?.message || '');
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json',
+            responseSchema: batchSchema
+          }
+        })
+      },
+      22_000
+    );
+    accIn += Number(res.data?.usageMetadata?.promptTokenCount || 0);
+    accOut += Number(res.data?.usageMetadata?.candidatesTokenCount || 0);
+    if (!res.ok) continue;
+    const rawText = res.data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join('') || '';
+    const parsed = extractJsonObjectFromText(rawText);
+    const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.tracks) ? parsed.tracks : [];
+    if (arr.length) {
       return {
-        ok: false,
-        status: 0,
-        error: isAbort ? `Timed out after ${Math.round(timeoutMs / 1000)}s` : err?.message || 'Network error'
+        ok: true,
+        classifications: arr,
+        inputTokens: accIn,
+        outputTokens: accOut,
+        geminiMs: Date.now() - startT,
+        modelUsed: modelName
       };
-    } finally {
-      clearTimeout(timer);
     }
-  };
-
-  // 1. Primary: gemini-3.8-flash with google_search + structured schema (35s cap for 7-day web search)
-  let attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: true, timeoutMs: 35_000 });
-  if (!attempt.ok && attempt.status === 400) {
-    attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: true, structured: false, timeoutMs: 28_000 });
-  }
-  // 2. Fast fallback if search tool stalled: gemini-3.8-flash structured without search (15s) -> flash-lite (12s)
-  if (!attempt.ok) {
-    attempt = await invokeProposal(GEMINI_PRIMARY_MODEL, { grounding: false, structured: true, timeoutMs: 15_000 });
-  }
-  if (!attempt.ok) {
-    attempt = await invokeProposal(GEMINI_FALLBACK_MODEL, { grounding: false, structured: true, timeoutMs: 12_000 });
   }
 
-  if (attempt.ok) {
-    return {
-      ok: true,
-      candidates: attempt.candidates,
-      inputTokens: accIn,
-      outputTokens: accOut,
-      groundingCalls: accGround
-    };
-  }
   return {
     ok: false,
-    error: `Gemini discovery proposal failed: ${attempt.error || 'Unknown error'}`,
-    candidates: [],
+    classifications: [],
     inputTokens: accIn,
     outputTokens: accOut,
-    groundingCalls: accGround
+    geminiMs: Date.now() - startT,
+    modelUsed: null
   };
 }
 
@@ -770,23 +1125,22 @@ async function handleDiscoveryRun(request) {
   const publishableKey = String(process.env.SUPABASE_PUBLISHABLE_KEY || '').trim();
   const serviceKey = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   const paidApiKey = String(process.env.GEMINI_API_KEY_PAID || '').trim();
+  const freeApiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  const geminiApiKey = paidApiKey || freeApiKey;
+  const geminiTierUsed = paidApiKey ? 'paid' : 'free';
 
   const auth = await authenticateRequest(request, supabaseUrl, publishableKey, serviceKey);
   if (!auth.ok) {
     return jsonResponse({ ok: false, error: 'Unauthorized' }, 401);
   }
-
   if (!serviceKey) {
     return jsonResponse({ ok: false, error: 'Missing SUPABASE_SERVICE_ROLE_KEY configuration.' }, 500);
-  }
-  if (!paidApiKey) {
-    return jsonResponse({ ok: false, error: 'Missing GEMINI_API_KEY_PAID configuration.' }, 500);
   }
 
   const reqUrl = new URL(request.url);
   let reqBody = {};
   if (request.method === 'POST') {
-    reqBody = await request.json().catch(() => ({})) || {};
+    reqBody = (await request.json().catch(() => ({}))) || {};
   }
   const force =
     auth.mode === 'curator' &&
@@ -795,7 +1149,6 @@ async function handleDiscoveryRun(request) {
   const now = new Date();
   const todayUtc = now.toISOString().slice(0, 10);
 
-  // Idempotency guard against duplicate automatic Vercel cron deliveries
   if (!force) {
     const existingToday = await supabaseRest(
       supabaseUrl,
@@ -812,57 +1165,54 @@ async function handleDiscoveryRun(request) {
     }
   }
 
-  // Load deduplication corpus & live taxonomies concurrently
+  // Load dedup corpus + live taxonomies concurrently
   const [tracksRes, queueRes, allowedOptions] = await Promise.all([
-    supabaseRest(supabaseUrl, serviceKey, 'tracks?select=title,artist,spotify_url,youtube_url,url'),
+    supabaseRest(supabaseUrl, serviceKey, 'tracks?select=title,artist,spotify_url,youtube_url,url,language,genre,content_type'),
     supabaseRest(supabaseUrl, serviceKey, 'discovery_queue?select=title,artist,spotify_url,youtube_url,primary_url,status'),
     buildLiveAllowedOptionsFromDb(supabaseUrl, serviceKey)
   ]);
 
-  const dedupCorpus = buildDedupCorpus(tracksRes.ok ? tracksRes.data : [], queueRes.ok ? queueRes.data : []);
-  const { seenSpotifyIds, seenYoutubeIds, seenTitleArtist, existingTitlesSample } = dedupCorpus;
+  const tracksRows = tracksRes.ok && Array.isArray(tracksRes.data) ? tracksRes.data : [];
+  const queueRows = queueRes.ok && Array.isArray(queueRes.data) ? queueRes.data : [];
+  const dedupCorpus = buildDedupCorpus(tracksRows, queueRows);
+  const { seenSpotifyIds, seenYoutubeIds, seenTitleArtist } = dedupCorpus;
 
-  const rotatedLanes = getRotatedLanes(now);
-  const proposal = await proposeFreshDiscoveryCandidates({
-    apiKey: paidApiKey,
-    rotatedLanes,
-    existingTitlesSample,
-    now,
-    countHint: 24
-  });
-  if (!proposal.ok || !proposal.candidates.length) {
-    return jsonResponse(
-      {
-        ok: false,
-        error: proposal.error || 'Discovery proposal returned zero candidates.'
-      },
-      502
-    );
-  }
+  // Stage 1: Gather real candidate pools in parallel (each source fail-open)
+  const [srcArtistsSettled, srcTagNewSettled, srcAppleSettled, srcYtRssSettled] = await Promise.allSettled([
+    fetchTrackedArtistCandidates({ tracksRows, now }),
+    fetchSpotifyTagNewCandidates({ now }),
+    fetchAppleIndiaRssCandidates({ now }),
+    fetchYouTubeChannelRssCandidates({ now })
+  ]);
 
-  let totalCostInr = estimateGeminiCostInr({
-    tierUsed: 'paid',
-    inputTokens: proposal.inputTokens,
-    outputTokens: proposal.outputTokens,
-    groundingCalls: proposal.groundingCalls
-  });
+  const srcArtists = srcArtistsSettled.status === 'fulfilled' ? srcArtistsSettled.value : { candidates: [], spotify429: 0, spotifyError: 0, spotifyMs: 0, itunesMs: 0 };
+  const srcTagNew = srcTagNewSettled.status === 'fulfilled' ? srcTagNewSettled.value : { candidates: [], spotify429: 0, spotifyError: 0, spotifyMs: 0 };
+  const srcApple = srcAppleSettled.status === 'fulfilled' ? srcAppleSettled.value : { candidates: [], itunesMs: 0 };
+  const srcYtRss = srcYtRssSettled.status === 'fulfilled' ? srcYtRssSettled.value : { candidates: [], ytMs: 0 };
 
-  const insertedRows = [];
-  let pendingInsertSlots = 0;
-  let droppedSadCount = 0;
+  const sourceStats = {
+    trackedArtists: srcArtists.candidates.length,
+    spotifyTagNew: srcTagNew.candidates.length,
+    appleRss: srcApple.candidates.length,
+    youtubeRss: srcYtRss.candidates.length
+  };
+
+  let spotify429 = Number(srcArtists.spotify429 || 0) + Number(srcTagNew.spotify429 || 0);
+  let spotifyError = Number(srcArtists.spotifyError || 0) + Number(srcTagNew.spotifyError || 0);
+  let spotifyMiss = 0;
   let skippedDuplicateCount = 0;
   let skippedStaleCount = 0;
-  let skippedUnverifiedSpotifyCount = 0;
   let youtubeMiss = 0;
   let oembedFail = 0;
   let clipShort = 0;
+  let droppedSadCount = 0;
   let failedCount = 0;
   let timedOut = false;
-  let firstInsertError = '';
+
   const stageTimings = {
-    ytMs: 0,
-    spotifyMs: 0,
-    itunesMs: 0,
+    ytMs: Number(srcYtRss.ytMs || 0),
+    spotifyMs: Number(srcArtists.spotifyMs || 0) + Number(srcTagNew.spotifyMs || 0),
+    itunesMs: Number(srcArtists.itunesMs || 0) + Number(srcApple.itunesMs || 0),
     mbMs: 0,
     wikiMs: 0,
     lyricsMs: 0,
@@ -870,161 +1220,188 @@ async function handleDiscoveryRun(request) {
     totalMs: 0
   };
 
-  const proposedBatchKeys = new Set();
-  const deduplicateProposalBatch = (candidatesList = []) => {
-    const out = [];
-    for (const item of candidatesList) {
-      const cleanPair = cleanRawTrackTitleAndArtist(item?.title || '', item?.artist || '');
-      const t = cleanPair.title || String(item?.title || '').trim();
-      const a = cleanPair.artist || String(item?.artist || '').trim();
-      if (!t || !a) continue;
-      if (!existingTitlesSample.includes(t)) existingTitlesSample.push(t);
-      const key = normTitleArtistKey(t, a);
-      if (key && (seenTitleArtist.has(key) || proposedBatchKeys.has(key))) {
-        skippedDuplicateCount += 1;
-        continue;
+  // Interleave sources so Apple RSS, Spotify New, Tracked Artists, and YouTube RSS get balanced slots
+  const interleavedRaw = [];
+  const queues = [
+    srcApple.candidates,
+    srcArtists.candidates,
+    srcTagNew.candidates,
+    srcYtRss.candidates
+  ];
+  let idxPtr = 0;
+  while (interleavedRaw.length < MAX_CANDIDATES_TO_PROCESS * 2) {
+    let pushedAny = false;
+    for (const q of queues) {
+      if (idxPtr < q.length) {
+        interleavedRaw.push(q[idxPtr]);
+        pushedAny = true;
       }
-      if (key) proposedBatchKeys.add(key);
-      out.push({
-        title: t,
-        artist: a,
-        primaryArtist: cleanPair.primaryArtist || a.split(' | ')[0].trim(),
-        lane: String(item?.lane || rotatedLanes[0].label).trim(),
-        releaseDate: String(item?.releaseDate || '').trim(),
-        discoveryReason: String(item?.discoveryReason || '').trim()
-      });
-      if (out.length >= MAX_CANDIDATES_TO_PROCESS) break;
     }
-    return out;
-  };
+    if (!pushedAny) break;
+    idxPtr += 1;
+  }
 
-  let proposedTotalCount = proposal.candidates.length;
-  const uniqueProposals = deduplicateProposalBatch(proposal.candidates);
+  const proposedBatchKeys = new Set();
+  const candidatePool = [];
+  for (const cand of interleavedRaw) {
+    const key = normTitleArtistKey(cand.title, cand.artist);
+    if (
+      (key && (seenTitleArtist.has(key) || proposedBatchKeys.has(key))) ||
+      (cand.spotifyMatch?.spotifyUrl && isCatalogDuplicate(dedupCorpus, { spotifyUrl: cand.spotifyMatch.spotifyUrl })) ||
+      (cand.seedVideoId && seenYoutubeIds.has(cand.seedVideoId))
+    ) {
+      skippedDuplicateCount += 1;
+      continue;
+    }
+    if (key) proposedBatchKeys.add(key);
+    candidatePool.push(cand);
+    if (candidatePool.length >= MAX_CANDIDATES_TO_PROCESS) break;
+  }
 
+  const proposedTotalCount = candidatePool.length + skippedDuplicateCount;
   const isOverBudget = () => Date.now() - startedAt >= HARD_BUDGET_MS;
 
-  const processAndInsertCandidate = async (cand) => {
-    if (!cand || insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
+  // Stage 2: Verify Spotify / Freshness / Earliest Date / YouTube Watch + oEmbed / Lyrics / Deterministic Mood BEFORE calling Gemini
+  const survivingForGemini = [];
+
+  const verifyCandidateBeforeGemini = async (cand) => {
+    if (!cand || survivingForGemini.length >= MAX_SURVIVING_FOR_GEMINI) return;
     if (isOverBudget()) {
       timedOut = true;
       return;
     }
     try {
-      // Pre-enrichment longing/sad screen before hitting Spotify/Gemini
       if (isSadOrLongingCandidate(cand)) {
         droppedSadCount += 1;
         return;
       }
 
-      // If Gemini reported a structured older releaseDate, drop before calling Spotify/enrich
-      const candReportedDate = String(cand.releaseDate || '').trim();
-      if (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) && !isWithinFreshnessWindow(candReportedDate, '', now)) {
+      // Check candidate initial date if already known
+      if (cand.releaseDate && !isWithinFreshnessWindow(cand.releaseDate, cand.releaseDatePrecision || '', now)) {
         skippedStaleCount += 1;
         return;
       }
 
-      // 1. Verify on Spotify first (require high-confidence title + artist match; discard unverified LLM tracks)
-      const spT0 = Date.now();
-      const spMatch = await lookupSpotifyTrackDirect({
-        title: cand.title,
-        artist: cand.artist,
-        primaryArtist: cand.primaryArtist,
-        requireStrongMatch: true
-      }).catch(() => null);
-      stageTimings.spotifyMs += Date.now() - spT0;
+      // 2a. Spotify lookup (reuse if came from Spotify source; otherwise run lookupSpotifyTrackWithStatus)
+      let spMatch = cand.spotifyMatch || null;
+      let spotifyMatched = Boolean(spMatch?.spotifyUrl);
 
-      if (!spMatch || !spMatch.spotifyUrl || !spMatch.trackName) {
-        skippedUnverifiedSpotifyCount += 1;
-        return;
+      if (!spMatch) {
+        const spT0 = Date.now();
+        const spRes = await lookupSpotifyTrackWithStatus({
+          title: cand.title,
+          artist: cand.artist,
+          primaryArtist: cand.primaryArtist,
+          targetDurationSec: cand.durationMs ? Math.round(cand.durationMs / 1000) : 0,
+          requireStrongMatch: true,
+          maxQueries: 2
+        }).catch(() => ({ ok: false, status: 'http_error', match: null }));
+        stageTimings.spotifyMs += Date.now() - spT0;
+
+        if (spRes?.ok && spRes.match) {
+          spMatch = spRes.match;
+          spotifyMatched = true;
+        } else {
+          if (spRes?.status === 'rate_limited_429') spotify429 += 1;
+          else if (spRes?.status === 'auth_error' || spRes?.status === 'timeout' || spRes?.status === 'http_error') spotifyError += 1;
+          else spotifyMiss += 1;
+        }
       }
 
-      // 2a. Check Spotify primary release date FIRST; skip iTunes/MB/Wiki if already stale
-      const primaryOk = isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now);
-      if (!primaryOk) {
+      // Preserve iTunes-verified fresh tracks (e.g. Apple RSS) even when Spotify returns 429 or not_found
+      let itunesCheck = cand.itunesPrefill || null;
+      if (!spMatch && !cand.itunesVerified) {
+        const itT0 = Date.now();
+        itunesCheck = await searchItunesSong(cand.title, cand.primaryArtist, {
+          fastMode: true,
+          timeoutMs: 2600
+        }).catch(() => null);
+        stageTimings.itunesMs += Date.now() - itT0;
+        if (!itunesCheck) {
+          return;
+        }
+      } else if (spMatch && !itunesCheck) {
+        const itT0 = Date.now();
+        itunesCheck = await searchItunesSong(spMatch.trackName || cand.title, spMatch.primaryArtist || cand.primaryArtist, {
+          targetDurationSec: spMatch.durationMs ? Math.round(spMatch.durationMs / 1000) : 0,
+          fastMode: true,
+          timeoutMs: 2600
+        }).catch(() => null);
+        stageTimings.itunesMs += Date.now() - itT0;
+      }
+
+      const resolvedTitle = spMatch?.trackName || cand.title;
+      const resolvedArtist = spMatch?.formattedArtist || cand.artist;
+      const resolvedPrimaryArtist = spMatch?.primaryArtist || cand.primaryArtist || resolvedArtist.split(' | ')[0] || '';
+
+      // Initial freshness gate across Spotify + iTunes BEFORE touching MusicBrainz/Wiki
+      const spOk = spMatch ? isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now) : true;
+      const itRel = String(itunesCheck?.earliestReleaseDate || itunesCheck?.releaseDate || '').slice(0, 10);
+      const itOk = itRel ? isWithinFreshnessWindow(itRel, '', now) : true;
+      if (!spOk || !itOk) {
         skippedStaleCount += 1;
         return;
       }
 
-      const spId = extractSpotifyTrackId(spMatch.spotifyUrl);
-      const resolvedTitle = spMatch.trackName;
-      const resolvedArtist = spMatch.formattedArtist || formatArtistsPipe(cand.artist);
-      const resolvedPrimaryArtist = spMatch.primaryArtist || cand.primaryArtist || resolvedArtist.split(' | ')[0] || '';
+      // Gated deep release-date verification (MusicBrainz + Wiki) to block re-uploads/reissues of older songs
       const variantKind = detectTrackVariantKind(resolvedTitle);
-      const filmCtx = extractFilmContextFromAlbumOrHint({ album: spMatch.album || '', title: resolvedTitle });
-
-      const itT0 = Date.now();
-      const itunesCheck = await searchItunesSong(resolvedTitle, resolvedPrimaryArtist, {
-        targetDurationSec: spMatch.durationMs ? Math.round(spMatch.durationMs / 1000) : 0,
-        timeoutMs: 2600,
-        fastMode: true
-      }).catch(() => null);
-      stageTimings.itunesMs += Date.now() - itT0;
-
-      const itunesDate = itunesCheck?.earliestReleaseDate || itunesCheck?.releaseDate || '';
-      if (itunesDate && !isWithinFreshnessWindow(itunesDate, '', now)) {
-        skippedStaleCount += 1;
-        return;
-      }
-
-      // 2b. Gate deep MusicBrainz + Wikipedia lookups ONLY when Spotify + iTunes look recent enough to survive freshness
-      let mbDate = '';
-      let filmYear = '';
+      const filmCtx = extractFilmContextFromAlbumOrHint({
+        album: spMatch?.album || itunesCheck?.collectionName || cand.album || '',
+        title: resolvedTitle
+      });
       const mbWikiT0 = Date.now();
       const [mbSettled, wikiSettled] = await Promise.race([
         Promise.allSettled([
           lookupMusicBrainzEarliestRelease(resolvedTitle, resolvedPrimaryArtist, {
             variantKind,
-            timeoutMs: 2400
+            timeoutMs: 2200
           }),
           !variantKind && filmCtx.filmName
             ? lookupSoundtrackFilmReleaseYear(filmCtx.filmName, {
                 artistContext: [resolvedArtist, resolvedPrimaryArtist],
                 explicitSoundtrack: filmCtx.explicitSoundtrack,
-                timeoutMs: 2400
+                timeoutMs: 2200
               })
             : Promise.resolve('')
         ]),
         new Promise((resolve) =>
-          setTimeout(() => resolve([{ status: 'fulfilled', value: '' }, { status: 'fulfilled', value: '' }]), 3000)
+          setTimeout(() => resolve([{ status: 'fulfilled', value: '' }, { status: 'fulfilled', value: '' }]), 2600)
         )
       ]);
-      const mbWikiElapsed = Date.now() - mbWikiT0;
-      stageTimings.mbMs += mbWikiElapsed;
-      if (!variantKind && filmCtx.filmName) stageTimings.wikiMs += mbWikiElapsed;
-      mbDate = mbSettled?.status === 'fulfilled' ? mbSettled.value || '' : '';
-      filmYear = wikiSettled?.status === 'fulfilled' ? wikiSettled.value || '' : '';
+      const mbWikiMs = Date.now() - mbWikiT0;
+      stageTimings.mbMs += mbWikiMs;
+      if (!variantKind && filmCtx.filmName) stageTimings.wikiMs += mbWikiMs;
+      const mbDate = mbSettled?.status === 'fulfilled' ? mbSettled.value || '' : '';
+      const filmYear = wikiSettled?.status === 'fulfilled' ? wikiSettled.value || '' : '';
 
-      const resolvedReleaseDate =
-        resolveEarliestReleaseDate({
-          spotify: spMatch,
-          itunes: itunesCheck,
-          musicbrainzDate: mbDate,
-          filmYear,
-          variantKind
-        }) ||
-        (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) ? candReportedDate : '');
+      const resolvedReleaseDate = resolveEarliestReleaseDate({
+        spotify: spMatch,
+        itunes: itunesCheck,
+        musicbrainzDate: mbDate,
+        filmYear,
+        ytTopicDate: cand.sourceTag === 'youtube_rss' ? '' : cand.releaseDate,
+        variantKind
+      }) || cand.releaseDate || '';
 
-      const earliestOk = resolvedReleaseDate
-        ? isWithinFreshnessWindow(resolvedReleaseDate, '', now)
-        : primaryOk;
-      if (!earliestOk) {
+      if (!resolvedReleaseDate || !isWithinFreshnessWindow(resolvedReleaseDate, '', now)) {
         skippedStaleCount += 1;
         return;
       }
 
+      const spId = extractSpotifyTrackId(spMatch?.spotifyUrl || '');
       const resolvedKey = normTitleArtistKey(resolvedTitle, resolvedArtist);
-      if (isCatalogDuplicate(dedupCorpus, { spotifyUrl: spMatch.spotifyUrl, title: resolvedTitle, artist: resolvedArtist })) {
+      if (isCatalogDuplicate(dedupCorpus, { spotifyUrl: spMatch?.spotifyUrl || '', title: resolvedTitle, artist: resolvedArtist })) {
         skippedDuplicateCount += 1;
         return;
       }
 
-      // 3. Resolve & oEmbed-verify real YouTube watch URL (no /shorts/, <90s rejected, 200 OK + title match)
+      // 2b. YouTube watch URL + oEmbed + <90s/Shorts verification
       const ytT0 = Date.now();
       const ytVerified = await resolveVerifiedYouTubeWatchUrl({
         title: resolvedTitle,
         artist: resolvedArtist,
         primaryArtist: resolvedPrimaryArtist,
-        apiKey: paidApiKey
+        seedVideoId: cand.seedVideoId || ''
       }).catch(() => ({ ok: false, reason: 'youtube_miss' }));
       stageTimings.ytMs += Date.now() - ytT0;
 
@@ -1040,149 +1417,188 @@ async function handleDiscoveryRun(request) {
         skippedDuplicateCount += 1;
         return;
       }
-      if (spId) seenSpotifyIds.add(spId);
-      if (ytId) seenYoutubeIds.add(ytId);
-      if (resolvedKey) seenTitleArtist.add(resolvedKey);
 
-      if (isOverBudget()) {
-        timedOut = true;
-        return;
-      }
+      // 2c. Lyrics + deterministic mood pre-screen (rejects clear sad/pleading tracks before Gemini batch)
+      const targetDurSec = spMatch?.durationMs
+        ? Math.round(spMatch.durationMs / 1000)
+        : ytVerified.durationSec || (cand.durationMs ? Math.round(cand.durationMs / 1000) : 0);
+      const lrcT0 = Date.now();
+      const lrclib = await fetchLrclibLyrics(resolvedTitle, resolvedPrimaryArtist, {
+        targetDurationSec: targetDurSec
+      }).catch(() => null);
+      stageTimings.lyricsMs += Date.now() - lrcT0;
 
-      // Pass preResolved Spotify/iTunes/releaseDate/ytWatch so enrichTrackMetadata skips duplicate fetches
-      const enrichRes = await enrichTrackMetadata(
-        {
-          url: ytVerified.youtubeUrl,
-          youtubeUrl: ytVerified.youtubeUrl,
-          spotifyUrl: spMatch.spotifyUrl,
-          title: resolvedTitle,
-          artist: resolvedArtist,
-          duration: spMatch.duration || '',
-          era: spMatch.era || (resolvedReleaseDate ? 'Modern' : '')
-        },
-        {
-          allowedOptions,
-          bypassCache: true,
-          deepReleaseDateCheck: false,
-          preResolved: {
-            spotifyMatch: spMatch,
-            itunes: itunesCheck,
-            releaseDate: resolvedReleaseDate,
-            ytWatch: ytVerified.ytWatch || null
-          },
-          tier: 'paid'
-        }
-      );
-
-      if (enrichRes?.timings) {
-        stageTimings.lyricsMs += Number(enrichRes.timings.lyricsMs || 0);
-        stageTimings.geminiMs += Number(enrichRes.timings.geminiMs || 0);
-      }
-      totalCostInr += Number(enrichRes?.estimatedCostInr || 0);
-
-      // Automatically drop any sad / breakup / pleading / conflict-heavy song from entering the queue
-      const enrichMoodVerdict = String(enrichRes?.moodVerdict || enrichRes?.track?.moodVerdict || '');
-      if (
-        enrichRes?.sadWarning === true ||
-        enrichRes?.cautionWarning === true ||
-        enrichRes?.confidence === 'sad_lyrics' ||
-        enrichRes?.track?.sadWarning === true ||
-        enrichMoodVerdict === 'reject_sad_breakup' ||
-        enrichMoodVerdict === 'caution_mixed_tone'
-      ) {
+      const lyrics = lrclib?.plainLyrics || ytVerified.ytWatch?.lyricsExcerpt || '';
+      const openingDescription = ytVerified.ytWatch?.openingDescription || '';
+      const descriptionContext = ytVerified.ytWatch?.descriptionContext || '';
+      const preMood = screenLyricsAndTitleForMood({
+        title: resolvedTitle,
+        lyrics,
+        openingDescription,
+        descriptionContext
+      });
+      if (preMood.moodVerdict !== 'happy_wedding_safe') {
         droppedSadCount += 1;
         return;
       }
 
-      if (insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
-      pendingInsertSlots += 1;
+      if (survivingForGemini.length >= MAX_SURVIVING_FOR_GEMINI) return;
+      if (spId) seenSpotifyIds.add(spId);
+      if (ytId) seenYoutubeIds.add(ytId);
+      if (resolvedKey) seenTitleArtist.add(resolvedKey);
 
-      const row = buildDiscoveryQueueRow({
-        todayUtc,
+      survivingForGemini.push({
+        cand,
         resolvedTitle,
         resolvedArtist,
+        resolvedPrimaryArtist,
         spMatch,
+        spotifyMatched,
+        itunesCheck,
         ytVerified,
         resolvedReleaseDate,
-        enrichRes,
-        cand
+        album: spMatch?.album || itunesCheck?.collectionName || cand.album || '',
+        duration: spMatch?.duration || cand.duration || ytVerified.ytWatch?.duration || itunesCheck?.duration || '',
+        genreHint: itunesCheck?.primaryGenreName || cand.genreHint || '',
+        lyrics,
+        lyricsInstrumental: Boolean(lrclib?.instrumental),
+        openingDescription,
+        descriptionContext
       });
-
-      // Insert immediately as each track completes so partial progress is never lost
-      let insertRes;
-      try {
-        insertRes = await supabaseRest(supabaseUrl, serviceKey, 'discovery_queue', {
-          method: 'POST',
-          body: row,
-          prefer: 'resolution=ignore-duplicates,return=representation'
-        });
-      } finally {
-        pendingInsertSlots = Math.max(0, pendingInsertSlots - 1);
-      }
-
-      if (!insertRes.ok) {
-        failedCount += 1;
-        if (!firstInsertError) {
-          firstInsertError = insertRes.data?.message || insertRes.rawText || `Insert HTTP ${insertRes.status}`;
-        }
-        return;
-      }
-
-      const savedRow = Array.isArray(insertRes.data) ? insertRes.data[0] : null;
-      if (savedRow && insertedRows.length < TARGET_QUEUE_COUNT) {
-        insertedRows.push(savedRow);
-      } else if (!savedRow) {
-        skippedDuplicateCount += 1;
-      }
-    } catch (err) {
+    } catch {
       failedCount += 1;
-      if (!firstInsertError) {
-        firstInsertError = err?.message || 'Track enrichment error';
-      }
     }
   };
 
-  for (let start = 0; start < uniqueProposals.length && insertedRows.length < TARGET_QUEUE_COUNT; start += ENRICH_CONCURRENCY) {
+  for (
+    let start = 0;
+    start < candidatePool.length && survivingForGemini.length < MAX_SURVIVING_FOR_GEMINI;
+    start += ENRICH_CONCURRENCY
+  ) {
     if (isOverBudget()) {
       timedOut = true;
       break;
     }
-    const wave = uniqueProposals.slice(start, start + ENRICH_CONCURRENCY);
-    await Promise.allSettled(wave.map((cand) => processAndInsertCandidate(cand)));
+    const wave = candidatePool.slice(start, start + ENRICH_CONCURRENCY);
+    await Promise.allSettled(wave.map((cand) => verifyCandidateBeforeGemini(cand)));
   }
 
-  // Second pass if Pass 1 left fewer than SECOND_PASS_THRESHOLD queued tracks and within elapsed budget
-  let ranSecondPass = false;
-  if (insertedRows.length < SECOND_PASS_THRESHOLD && Date.now() - startedAt < SECOND_PASS_BUDGET_MS) {
-    ranSecondPass = true;
-    const secondPass = await proposeFreshDiscoveryCandidates({
-      apiKey: paidApiKey,
-      rotatedLanes,
-      existingTitlesSample,
-      now,
-      countHint: 22,
-      passNote: `First pass yielded only ${insertedRows.length} track(s). Find additional verified late-${now.getUTCFullYear()} singles & indie/soundtrack releases from the past 2–6 weeks across regional Hindi indie, Marathi, English indie, and Tamil/Telugu/Malayalam.`
+  // Stage 3: Run Gemini LAST in ONE batched structured call across surviving verified tracks
+  let totalCostInr = 0;
+  const geminiByIdx = new Map();
+  if (survivingForGemini.length > 0 && geminiApiKey && !isOverBudget()) {
+    const batchRes = await classifyDiscoveryBatchWithGemini({
+      survivingItems: survivingForGemini,
+      allowedOptions,
+      apiKey: geminiApiKey
     });
-    if (secondPass.ok && Array.isArray(secondPass.candidates) && secondPass.candidates.length) {
-      proposedTotalCount += secondPass.candidates.length;
-      totalCostInr += estimateGeminiCostInr({
-        tierUsed: 'paid',
-        inputTokens: secondPass.inputTokens,
-        outputTokens: secondPass.outputTokens,
-        groundingCalls: secondPass.groundingCalls
-      });
-      const secondBatch = deduplicateProposalBatch(secondPass.candidates);
-      for (let start = 0; start < secondBatch.length && insertedRows.length < TARGET_QUEUE_COUNT; start += ENRICH_CONCURRENCY) {
-        if (isOverBudget()) {
-          timedOut = true;
-          break;
-        }
-        const wave = secondBatch.slice(start, start + ENRICH_CONCURRENCY);
-        await Promise.allSettled(wave.map((cand) => processAndInsertCandidate(cand)));
+    stageTimings.geminiMs += Number(batchRes.geminiMs || 0);
+    totalCostInr += estimateGeminiCostInr({
+      tierUsed: geminiTierUsed,
+      inputTokens: batchRes.inputTokens,
+      outputTokens: batchRes.outputTokens,
+      groundingCalls: 0
+    });
+    for (const cls of batchRes.classifications || []) {
+      const i = Number(cls?.idx);
+      if (Number.isInteger(i) && i >= 0 && i < survivingForGemini.length) {
+        geminiByIdx.set(i, { ...cls, _modelUsed: batchRes.modelUsed });
       }
     }
-  } else if (insertedRows.length < TARGET_QUEUE_COUNT && isOverBudget()) {
+  } else if (survivingForGemini.length > 0 && isOverBudget()) {
     timedOut = true;
+  }
+
+  // Stage 4: Final mood filter + mapping + insert into discovery_queue
+  const insertedRows = [];
+  let firstInsertError = '';
+  const perTrackCostInr =
+    survivingForGemini.length > 0 && totalCostInr > 0
+      ? Math.round((totalCostInr / survivingForGemini.length) * 100) / 100
+      : 0;
+
+  for (let i = 0; i < survivingForGemini.length && insertedRows.length < TARGET_QUEUE_COUNT; i++) {
+    const item = survivingForGemini[i];
+    const gemRaw = geminiByIdx.get(i) || null;
+    const layer1 = {
+      title: item.resolvedTitle,
+      artist: item.resolvedArtist,
+      duration: item.duration,
+      releaseDate: item.resolvedReleaseDate,
+      earliestReleaseDate: item.resolvedReleaseDate,
+      era: eraFromReleaseDate(item.resolvedReleaseDate),
+      album: item.album,
+      itunesGenre: item.genreHint,
+      lyrics: item.lyrics,
+      lyricsInstrumental: item.lyricsInstrumental,
+      openingDescription: item.openingDescription,
+      descriptionContext: item.descriptionContext,
+      previewUrl: item.spMatch?.previewUrl || item.itunesCheck?.previewUrl || item.cand?.previewUrl || '',
+      youtubeUrl: item.ytVerified.youtubeUrl,
+      spotifyUrl: item.spMatch?.spotifyUrl || ''
+    };
+
+    const mappedTrack = mapEnrichmentToCuratorValues({
+      layer1,
+      geminiRaw: gemRaw,
+      allowed: allowedOptions
+    });
+    if (gemRaw?.discoveryReason) {
+      mappedTrack.discoveryReason = String(gemRaw.discoveryReason).trim();
+    }
+    if (item.lyricsInstrumental && mappedTrack.vocalType !== 'Instrumental') {
+      mappedTrack.vocalType = 'Instrumental';
+      mappedTrack.vocals = '';
+      if (allowedOptions.language.includes('Instrumental')) mappedTrack.language = ['Instrumental'];
+    }
+
+    if (
+      mappedTrack.moodVerdict !== 'happy_wedding_safe' ||
+      mappedTrack.sadWarning === true ||
+      mappedTrack.cautionWarning === true
+    ) {
+      droppedSadCount += 1;
+      continue;
+    }
+
+    const row = buildDiscoveryQueueRow({
+      todayUtc,
+      resolvedTitle: item.resolvedTitle,
+      resolvedArtist: item.resolvedArtist,
+      spMatch: item.spMatch,
+      ytVerified: item.ytVerified,
+      resolvedReleaseDate: item.resolvedReleaseDate,
+      enrichRes: {
+        confidence: item.spotifyMatched && gemRaw ? 'verified' : 'spot_check',
+        tierUsed: gemRaw ? geminiTierUsed : 'free',
+        estimatedCostInr: perTrackCostInr,
+        track: mappedTrack
+      },
+      cand: item.cand
+    });
+
+    const insertRes = await supabaseRest(supabaseUrl, serviceKey, 'discovery_queue', {
+      method: 'POST',
+      body: row,
+      prefer: 'resolution=ignore-duplicates,return=representation'
+    });
+    if (!insertRes.ok) {
+      failedCount += 1;
+      if (!firstInsertError) {
+        firstInsertError = insertRes.data?.message || insertRes.rawText || `Insert HTTP ${insertRes.status}`;
+      }
+      continue;
+    }
+    const savedRow = Array.isArray(insertRes.data) ? insertRes.data[0] : null;
+    if (savedRow) {
+      insertedRows.push({
+        ...savedRow,
+        spotify_url: savedRow.spotify_url || null,
+        spotifyMatched: Boolean(savedRow.spotify_url)
+      });
+    } else {
+      skippedDuplicateCount += 1;
+    }
   }
 
   const elapsedMs = Date.now() - startedAt;
@@ -1191,7 +1607,9 @@ async function handleDiscoveryRun(request) {
   const funnel = {
     proposed: proposedTotalCount,
     dup: skippedDuplicateCount,
-    spotifyMiss: skippedUnverifiedSpotifyCount,
+    spotify429,
+    spotifyError,
+    spotifyMiss,
     tooOld: skippedStaleCount,
     youtubeMiss,
     oembedFail,
@@ -1205,8 +1623,9 @@ async function handleDiscoveryRun(request) {
     return jsonResponse(
       {
         ok: false,
-        error: `Daily Discovery enrichment/insert failed: ${firstInsertError}`,
+        error: `Daily Discovery insert failed: ${firstInsertError}`,
         timedOut,
+        sources: sourceStats,
         ...funnel,
         funnel,
         timings: stageTimings,
@@ -1223,13 +1642,12 @@ async function handleDiscoveryRun(request) {
     batchDate: todayUtc,
     elapsedMs,
     elapsedSec: Math.round((elapsedMs / 1000) * 100) / 100,
-    rotatedLanes: rotatedLanes.map((l) => l.label),
+    sources: sourceStats,
     proposedCount: proposedTotalCount,
-    ranSecondPass,
     insertedCount: insertedRows.length,
     droppedSadCount,
     skippedStaleCount,
-    skippedUnverifiedSpotifyCount,
+    skippedUnverifiedSpotifyCount: spotifyMiss,
     skippedUnverifiedYoutubeCount,
     skippedDuplicateCount,
     failedCount,

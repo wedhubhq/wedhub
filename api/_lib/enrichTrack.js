@@ -228,7 +228,12 @@ export function clearEnrichmentCachesForTesting() {
   deezerSearchCache.clear();
   lrclibCache.clear();
   enrichmentResultCache.clear();
+  musicBrainzCache.clear();
+  filmYearCache.clear();
   itunesRequestTimestamps.length = 0;
+  musicBrainzCooldownUntil = 0;
+  spotifyCooldownUntil = 0;
+  spotifyTokenCache = { token: '', expiresAt: 0 };
 }
 
 export function formatDurationMs(ms) {
@@ -995,7 +1000,7 @@ export async function fetchYouTubeWatchContext(ytId, { fastMode = false } = {}) 
   };
 }
 
-async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
+export async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
   const useAbortTimeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function';
   const controller = useAbortTimeout ? null : new AbortController();
   const timer = useAbortTimeout ? null : setTimeout(() => controller.abort(), timeoutMs);
@@ -1005,6 +1010,8 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
       ...options,
       signal
     });
+    const retryRaw = Number(res.headers?.get?.('retry-after') || 0);
+    const retryAfterSec = Number.isFinite(retryRaw) && retryRaw > 0 ? Math.min(60, Math.max(5, Math.ceil(retryRaw))) : 0;
     const text = await res.text();
     let json = null;
     try {
@@ -1012,9 +1019,9 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 6000) {
     } catch {
       json = null;
     }
-    return { ok: res.ok, status: res.status, data: json, rawText: text };
+    return { ok: res.ok, status: res.status, retryAfterSec, data: json, rawText: text };
   } catch (err) {
-    return { ok: false, status: 0, data: null, error: err?.message || 'Network error' };
+    return { ok: false, status: 0, retryAfterSec: 0, data: null, error: err?.message || 'Network error' };
   } finally {
     if (timer) clearTimeout(timer);
   }
@@ -1494,14 +1501,26 @@ export function resolveEarliestReleaseDate({
 }
 
 let spotifyTokenCache = { token: '', expiresAt: 0 };
+let spotifyCooldownUntil = 0;
 
-async function getSpotifyAppAccessToken() {
+export async function getSpotifyAppAccessTokenWithStatus() {
   const clientId = String(process.env.SPOTIFY_CLIENT_ID || '').trim();
   const clientSecret = String(process.env.SPOTIFY_CLIENT_SECRET || '').trim();
-  if (!clientId || !clientSecret) return '';
+  if (!clientId || !clientSecret) {
+    return { token: '', status: 'auth_error', httpStatus: 0, retryAfterSec: 0 };
+  }
+
+  if (Date.now() < spotifyCooldownUntil) {
+    return {
+      token: '',
+      status: 'rate_limited_429',
+      httpStatus: 429,
+      retryAfterSec: Math.max(1, Math.ceil((spotifyCooldownUntil - Date.now()) / 1000))
+    };
+  }
 
   if (spotifyTokenCache.token && Date.now() < spotifyTokenCache.expiresAt - 60_000) {
-    return spotifyTokenCache.token;
+    return { token: spotifyTokenCache.token, status: 'ok', httpStatus: 200, retryAfterSec: 0 };
   }
 
   const creds = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
@@ -1515,8 +1534,20 @@ async function getSpotifyAppAccessToken() {
       },
       body: 'grant_type=client_credentials'
     },
-    4500
+    3500
   );
+  if (res.status === 429) {
+    const retrySec = res.retryAfterSec || 30;
+    spotifyCooldownUntil = Date.now() + retrySec * 1000;
+    return { token: '', status: 'rate_limited_429', httpStatus: 429, retryAfterSec: retrySec };
+  }
+  if (res.status === 400 || res.status === 401 || res.status === 403) {
+    spotifyTokenCache = { token: '', expiresAt: 0 };
+    return { token: '', status: 'auth_error', httpStatus: res.status, retryAfterSec: 0 };
+  }
+  if (res.status === 0) {
+    return { token: '', status: 'timeout', httpStatus: 0, retryAfterSec: 0 };
+  }
   const accessToken = res.data?.access_token || '';
   const expiresInSec = Number(res.data?.expires_in || 3600);
   if (res.ok && accessToken) {
@@ -1524,9 +1555,42 @@ async function getSpotifyAppAccessToken() {
       token: accessToken,
       expiresAt: Date.now() + expiresInSec * 1000
     };
-    return accessToken;
+    return { token: accessToken, status: 'ok', httpStatus: 200, retryAfterSec: 0 };
   }
-  return '';
+  return { token: '', status: 'http_error', httpStatus: res.status || 500, retryAfterSec: 0 };
+}
+
+async function getSpotifyAppAccessToken() {
+  const res = await getSpotifyAppAccessTokenWithStatus();
+  return res.token || '';
+}
+
+export async function spotifyApiGet(url, { timeoutMs = 3500 } = {}) {
+  const tok = await getSpotifyAppAccessTokenWithStatus();
+  if (!tok.token) {
+    return { ok: false, status: tok.status, httpStatus: tok.httpStatus, retryAfterSec: tok.retryAfterSec, data: null };
+  }
+  const res = await fetchJsonWithTimeout(
+    url,
+    { headers: { Authorization: `Bearer ${tok.token}`, Accept: 'application/json' } },
+    timeoutMs
+  );
+  if (res.status === 429) {
+    const retrySec = res.retryAfterSec || 30;
+    spotifyCooldownUntil = Date.now() + retrySec * 1000;
+    return { ok: false, status: 'rate_limited_429', httpStatus: 429, retryAfterSec: retrySec, data: res.data };
+  }
+  if (res.status === 401 || res.status === 403) {
+    spotifyTokenCache = { token: '', expiresAt: 0 };
+    return { ok: false, status: 'auth_error', httpStatus: res.status, retryAfterSec: 0, data: res.data };
+  }
+  if (res.status === 0) {
+    return { ok: false, status: 'timeout', httpStatus: 0, retryAfterSec: 0, data: null };
+  }
+  if (!res.ok) {
+    return { ok: false, status: 'http_error', httpStatus: res.status, retryAfterSec: 0, data: res.data };
+  }
+  return { ok: true, status: 'ok', httpStatus: res.status, retryAfterSec: 0, data: res.data };
 }
 
 async function verifySpotifyTrackOembed(candidateUrl, expectedTitle = '') {
@@ -1854,16 +1918,25 @@ async function resolveSpotifyViaGeminiSearch({ title = '', artist = '', apiKey =
  * Queries Spotify Web API first (by URL track ID or search) so we obtain official track.name,
  * track.artists array, release_date, duration_ms, and external_urls.spotify before Gemini runs.
  */
-export async function lookupSpotifyTrackDirect({
+export async function lookupSpotifyTrackWithStatus({
   title = '',
   artist = '',
   primaryArtist = '',
   targetDurationSec = 0,
   spotifyUrl = '',
-  requireStrongMatch = false
-}) {
-  const spToken = await getSpotifyAppAccessToken();
-  if (!spToken) return null;
+  requireStrongMatch = false,
+  maxQueries = 4
+} = {}) {
+  const tokInfo = await getSpotifyAppAccessTokenWithStatus();
+  if (!tokInfo.token) {
+    return {
+      ok: false,
+      status: tokInfo.status,
+      httpStatus: tokInfo.httpStatus,
+      retryAfterSec: tokInfo.retryAfterSec,
+      match: null
+    };
+  }
 
   const canonicalizeSpotifyTrackUrl = (u = '') => {
     const m = String(u || '').match(/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
@@ -1900,20 +1973,24 @@ export async function lookupSpotifyTrackDirect({
   // Direct track ID lookup if user pasted a Spotify track URL
   const directMatch = String(spotifyUrl || '').match(/open\.spotify\.com\/track\/([A-Za-z0-9]{15,30})/i);
   if (directMatch) {
-    const idRes = await fetchJsonWithTimeout(
+    const idRes = await spotifyApiGet(
       `https://api.spotify.com/v1/tracks/${encodeURIComponent(directMatch[1])}`,
-      { headers: { Authorization: `Bearer ${spToken}`, Accept: 'application/json' } },
-      4000
+      { timeoutMs: 3200 }
     );
+    if (!idRes.ok && (idRes.status === 'rate_limited_429' || idRes.status === 'auth_error')) {
+      return { ok: false, status: idRes.status, httpStatus: idRes.httpStatus, retryAfterSec: idRes.retryAfterSec, match: null };
+    }
     if (idRes.ok && idRes.data?.name) {
-      return mapSpotifyItem(idRes.data);
+      return { ok: true, status: 'ok', httpStatus: 200, retryAfterSec: 0, match: mapSpotifyItem(idRes.data) };
     }
   }
 
   const cleanTitle = String(title || '').trim();
   const cleanArtist = String(artist || '').trim();
   const searchArtist = String(primaryArtist || cleanArtist.split(' | ')[0] || '').trim();
-  if (!cleanTitle) return null;
+  if (!cleanTitle) {
+    return { ok: false, status: 'not_found', httpStatus: 0, retryAfterSec: 0, match: null };
+  }
 
   const queries = [];
   const allArtistsList = cleanArtist.split(/\s*\|\s*/).map((s) => s.trim()).filter(Boolean);
@@ -1928,21 +2005,35 @@ export async function lookupSpotifyTrackDirect({
       queries.push({ q: `track:${cleanTitle} artist:${allArtistsList[1]}`, market: 'IN' });
     }
   }
-  // Fallback when track title or indie credits differ on Spotify (scored strictly below)
   queries.push({ q: `track:${cleanTitle}`, market: 'IN' });
   queries.push({ q: cleanTitle, market: '' });
 
   const candidateItems = [];
   const seenIds = new Set();
-  for (const entry of queries) {
+  let lastErrorStatus = '';
+  let lastHttpStatus = 200;
+  let sawOkResponse = false;
+
+  for (const entry of queries.slice(0, maxQueries)) {
     const urlParams = new URLSearchParams({ q: entry.q, type: 'track', limit: '5' });
     if (entry.market) urlParams.set('market', entry.market);
-    const spRes = await fetchJsonWithTimeout(
-      `https://api.spotify.com/v1/search?${urlParams.toString()}`,
-      { headers: { Authorization: `Bearer ${spToken}`, Accept: 'application/json' } },
-      4500
-    );
-    const items = spRes.ok && Array.isArray(spRes.data?.tracks?.items) ? spRes.data.tracks.items : [];
+    const spRes = await spotifyApiGet(`https://api.spotify.com/v1/search?${urlParams.toString()}`, { timeoutMs: 3200 });
+    if (!spRes.ok) {
+      lastErrorStatus = spRes.status;
+      lastHttpStatus = spRes.httpStatus;
+      if (spRes.status === 'rate_limited_429' || spRes.status === 'auth_error') {
+        return {
+          ok: false,
+          status: spRes.status,
+          httpStatus: spRes.httpStatus,
+          retryAfterSec: spRes.retryAfterSec,
+          match: null
+        };
+      }
+      continue;
+    }
+    sawOkResponse = true;
+    const items = Array.isArray(spRes.data?.tracks?.items) ? spRes.data.tracks.items : [];
     for (const it of items) {
       if (it?.id && !seenIds.has(it.id)) {
         seenIds.add(it.id);
@@ -1950,7 +2041,6 @@ export async function lookupSpotifyTrackDirect({
       }
     }
     if (items.length) {
-      // Stop once we have strong matches; otherwise try global/broad fallback
       const hasStrong = items.some((item) => {
         const fakeHit = {
           trackName: cleanSpotifyTrackTitle(item?.name || ''),
@@ -2025,7 +2115,15 @@ export async function lookupSpotifyTrackDirect({
     }
   }
 
-  if (!bestItem) return null;
+  if (!bestItem) {
+    return {
+      ok: false,
+      status: sawOkResponse ? 'not_found' : lastErrorStatus || 'not_found',
+      httpStatus: sawOkResponse ? 200 : lastHttpStatus,
+      retryAfterSec: 0,
+      match: null
+    };
+  }
 
   const mappedBest = mapSpotifyItem(bestItem);
   const minEarliestScore = Math.max(40, bestScore - 15);
@@ -2050,7 +2148,12 @@ export async function lookupSpotifyTrackDirect({
     const withPrev = scoredMatches.find((entry) => entry.score >= minEarliestScore && entry.item?.preview_url);
     if (withPrev) mappedBest.previewUrl = String(withPrev.item.preview_url).trim();
   }
-  return mappedBest;
+  return { ok: true, status: 'ok', httpStatus: 200, retryAfterSec: 0, match: mappedBest };
+}
+
+export async function lookupSpotifyTrackDirect(opts = {}) {
+  const res = await lookupSpotifyTrackWithStatus(opts);
+  return res?.match || null;
 }
 
 async function resolveSpotifyTrackUrl({
@@ -3116,21 +3219,25 @@ export async function enrichTrackMetadata(
     !targetDurationSec &&
     Boolean(oembed?.rawAuthorName && isGenericChannelArtist(oembed.rawAuthorName));
 
-  // Layer 1a-Spotify: Query Spotify FIRST when credentials exist (unless preResolved.spotifyMatch is provided)
+  // Layer 1a-Spotify: Query Spotify FIRST when credentials exist (preserving status diagnostics)
   const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || ytWatch?.spotifyUrl || '';
-  let spotifyMatch = preResolved?.spotifyMatch
-    ? preResolved.spotifyMatch
-    : title && !unresolvedGenericTopic
-    ? await timeCall('spotifyMs', () =>
-        lookupSpotifyTrackDirect({
-          title,
-          artist,
-          primaryArtist: initialPrimaryArtist,
-          targetDurationSec,
-          spotifyUrl: seedSpotifyUrl
-        }).catch(() => null)
-      )
-    : null;
+  let spotifyStatus = preResolved?.spotifyStatus || (preResolved?.spotifyMatch ? 'ok' : '');
+  let spotifyMatch = preResolved?.spotifyMatch || null;
+  if (!spotifyMatch && !preResolved?.spotifyStatus && title && !unresolvedGenericTopic) {
+    const spLookup = await timeCall('spotifyMs', () =>
+      lookupSpotifyTrackWithStatus({
+        title,
+        artist,
+        primaryArtist: initialPrimaryArtist,
+        targetDurationSec,
+        spotifyUrl: seedSpotifyUrl
+      }).catch(() => ({ ok: false, status: 'http_error', match: null }))
+    );
+    spotifyStatus = spLookup?.status || 'not_found';
+    spotifyMatch = spLookup?.match || null;
+  } else if (!spotifyStatus) {
+    spotifyStatus = spotifyMatch ? 'ok' : 'not_found';
+  }
 
   if (spotifyMatch?.durationMs && !targetDurationSec) {
     targetDurationSec = Math.round(spotifyMatch.durationMs / 1000);
@@ -3293,28 +3400,35 @@ export async function enrichTrackMetadata(
     spotifyUrl: spotifyMatch?.spotifyUrl || seedSpotifyUrl
   };
 
-  // Run Layer 1c (platform link resolution) and Layer 2 (Gemini analysis) concurrently
+  // Run Layer 1c (platform link resolution) and Layer 2 (Gemini analysis) concurrently.
+  // Only enable Google Search grounding when lyrics OR rich artist/release context is missing (eliminating 10-15s grounding lag when context already exists).
+  const hasLyricsContext = Boolean(layer1.lyrics || layer1.lyricsInstrumental);
+  const hasRichTrackContext = Boolean(spotifyMatch?.spotifyUrl || (layer1.artist && layer1.releaseDate));
+  const shouldUseGrounding = tierUsed === 'paid' && !(hasLyricsContext && hasRichTrackContext);
+
   const allowed = mergeAllowedOptions(allowedOptions || input.allowedOptions || {});
   const [linksSettled, layer2Settled] = await Promise.allSettled([
-    resolveMissingPlatformLinks({
-      url: rawUrl,
-      youtubeUrl: seedYoutubeUrl,
-      spotifyUrl: seedSpotifyUrl,
-      preMatchedSpotifyUrl: spotifyMatch?.spotifyUrl || '',
-      title: finalTitle,
-      artist: finalArtist,
-      primaryArtist: primarySearchArtist,
-      targetDurationSec,
-      descriptionSpotifyUrl: ytWatch?.spotifyUrl || '',
-      tierUsed,
-      apiKey
-    }),
+    preResolved
+      ? Promise.resolve({ youtubeUrl: seedYoutubeUrl, spotifyUrl: layer1.spotifyUrl || seedSpotifyUrl, usage: {} })
+      : resolveMissingPlatformLinks({
+          url: rawUrl,
+          youtubeUrl: seedYoutubeUrl,
+          spotifyUrl: seedSpotifyUrl,
+          preMatchedSpotifyUrl: spotifyMatch?.spotifyUrl || '',
+          title: finalTitle,
+          artist: finalArtist,
+          primaryArtist: primarySearchArtist,
+          targetDurationSec,
+          descriptionSpotifyUrl: ytWatch?.spotifyUrl || '',
+          tierUsed,
+          apiKey
+        }),
     timeCall('geminiMs', () =>
       runLayer2GeminiAnalysis({
         layer1,
         allowed,
         apiKey,
-        useGrounding: tierUsed === 'paid',
+        useGrounding: shouldUseGrounding,
         tierUsed
       })
     )
@@ -3403,6 +3517,8 @@ export async function enrichTrackMetadata(
     ok: true,
     tierRequested: requestedTier,
     tierUsed,
+    groundingUsed: shouldUseGrounding,
+    spotifyStatus,
     deepReleaseDateCheck: useDeepDateCheck,
     timings,
     enrichedBy: layer2.usedGemini ? 'gemini_3_layer' : 'layer1_metadata_only',
