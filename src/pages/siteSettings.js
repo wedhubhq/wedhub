@@ -207,8 +207,7 @@ function renderGeneralTab() {
           </div>
         </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap;">
-          <button type="button" class="btn-pill-outline btn-sm" id="reset-workspace-btn" style="color:var(--danger);">Reset All Data</button>
+        <div style="display:flex;justify-content:flex-end;align-items:center;gap:12px;margin-top:8px;flex-wrap:wrap;">
           <button type="submit" class="btn-pill-dark">Save Site Settings</button>
         </div>
       </form>
@@ -713,17 +712,5 @@ export function bindSiteSettingsEvents() {
         store.toast(res.error);
       }
     });
-  });
-
-  document.getElementById('reset-workspace-btn')?.addEventListener('click', async () => {
-    const confirmation = window.prompt(
-      'PLATFORM ADMIN ONLY: Type CONFIRM_RESET_ALL_DATA to wipe all studio workspaces, clients, couples, playlists, and usage logs (curated tracks & site settings are preserved):'
-    );
-    if (confirmation !== 'CONFIRM_RESET_ALL_DATA') {
-      if (confirmation !== null) store.toast('Reset cancelled — confirmation did not match.');
-      return;
-    }
-    draftLogoUrl = '';
-    await store.resetAllData(confirmation);
   });
 }

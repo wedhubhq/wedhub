@@ -1112,25 +1112,6 @@ class WedHubStore {
     setTimeout(() => el.remove(), 3200);
   }
 
-  async resetAllData(confirmToken = '') {
-    if (this.userId && confirmToken === 'CONFIRM_RESET_ALL_DATA') {
-      const { data, error } = await invokeAuthedFunction('admin-reset', {
-        confirm: confirmToken
-      });
-      if (error || data?.error) {
-        const msg = await readEdgeError(error, data, 'Reset failed on server.');
-        this.toast(msg);
-        return { error: msg };
-      }
-      this.toast('Server workspace data reset cleanly.');
-    } else {
-      this.toast('Local session cleared.');
-    }
-    supabase.auth.signOut().catch(() => {});
-    this.resetToPublicLanding();
-    return { ok: true };
-  }
-
   getAllPlans() {
     return buildPlans(this.state.siteConfig.freeLimits);
   }
