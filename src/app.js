@@ -46,7 +46,7 @@ import { bindStudioEvents, renderStudioPage } from './pages/studio.js';
 import { SEO_LANDING_DESCRIPTION, SEO_LANDING_TITLE } from './data/seed.js';
 import { store } from './services/store.js';
 import { renderUserAvatar } from './utils/avatars.js';
-import { brandLogo, icons } from './utils/icons.js';
+import { brandLogo, icons, renderThemeToggleBtn } from './utils/icons.js';
 import { getActiveTheme, initThemeListener, toggleTheme } from './utils/theme.js';
 
 let profileMenuOpen = false;

@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Send to WedHub",
+  "version": "1.2",
+  "description": "1-click quick add current track to WedHub Music",
+  "homepage_url": "https://music.wedhubhq.com",
+  "permissions": ["activeTab"],
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Send to WedHub",
+    "default_icon": {
+      "16": "icon.png",
+      "48": "icon.png",
+      "128": "icon.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+W",
+        "mac": "Alt+Shift+W"
+      },
+      "description": "Send current tab to WedHub"
+    }
+  }
+}
