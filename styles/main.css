@@ -3832,6 +3832,42 @@ select:not([multiple])::-ms-expand {
   border: 1px dashed var(--line-soft);
 }
 
+.discovery-run-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.discovery-run-banner.is-success {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.34);
+  color: #065f46;
+}
+
+.discovery-run-banner.is-empty {
+  background: rgba(100, 116, 139, 0.08);
+  border-color: rgba(100, 116, 139, 0.28);
+  color: var(--ink);
+}
+
+.discovery-run-banner.is-timeout {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(217, 119, 6, 0.36);
+  color: #92400e;
+}
+
+.discovery-run-banner.is-error {
+  background: rgba(220, 38, 38, 0.1);
+  border-color: rgba(220, 38, 38, 0.35);
+  color: #991b1b;
+}
+
 .discovery-card-list {
   display: flex;
   flex-direction: column;
@@ -3959,6 +3995,30 @@ select:not([multiple])::-ms-expand {
   background: rgba(239, 68, 68, 0.18) !important;
   color: #fca5a5 !important;
   border-color: rgba(248, 113, 113, 0.38);
+}
+
+:root[data-theme='dark'] .discovery-run-banner.is-success {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.34);
+  color: #6ee7b7;
+}
+
+:root[data-theme='dark'] .discovery-run-banner.is-empty {
+  background: #232426;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #e3e3e3;
+}
+
+:root[data-theme='dark'] .discovery-run-banner.is-timeout {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.36);
+  color: #fcd34d;
+}
+
+:root[data-theme='dark'] .discovery-run-banner.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.36);
+  color: #fca5a5;
 }
 
 :root[data-theme='dark'] .tagline-pill {

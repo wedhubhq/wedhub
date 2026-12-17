@@ -28,8 +28,10 @@ export const maxDuration = 300;
 const TARGET_QUEUE_COUNT = 10;
 const SECOND_PASS_THRESHOLD = 6;
 const MAX_CANDIDATES_TO_PROCESS = 28;
-const ENRICH_CONCURRENCY = 4;
-const FRESH_WINDOW_DAYS = 24; // ~3 weeks recent release window + slight indexing margin
+const ENRICH_CONCURRENCY = 3;
+const FRESH_WINDOW_DAYS = 60; // ~2 months window balances true freshness with distributor/Spotify/YT indexing lag
+const HARD_BUDGET_MS = 160_000; // Leave generous buffer before Vercel 300s / client 240s limits
+const SECOND_PASS_BUDGET_MS = 85_000;
 
 const LONGING_OR_SAD_REGEX = /\b(?:heartbreak|breakup|broken\s*heart|longing|missing\s+you|miss\s+you|lost\s+love|unrequited|sorrow|melanchol(?:y|ic)|grief|betrayal|separation|tears|lonely|loneliness|farewell\s+to\s+love|pain\s+of\s+love|sad\s+song|bewafa|judai|dard|tanhai|alvida|yaad\s+aati)\b/i;
 
@@ -86,11 +88,13 @@ export function doesYouTubeOembedTitleMatchTrack(oembedTitle = '', oembedAuthor 
   return matched / titleTokens.length >= 0.75 && (titleTokens.length >= 2 || artistOk);
 }
 
-async function fetchJsonBrief(url, options = {}, timeoutMs = 4000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+async function fetchJsonBrief(url, options = {}, timeoutMs = 2800) {
+  const useAbortTimeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function';
+  const controller = useAbortTimeout ? null : new AbortController();
+  const timer = useAbortTimeout ? null : setTimeout(() => controller.abort(), timeoutMs);
+  const signal = useAbortTimeout ? AbortSignal.timeout(timeoutMs) : controller.signal;
   try {
-    const res = await fetch(url, { ...options, signal: controller.signal });
+    const res = await fetch(url, { ...options, signal });
     const rawText = await res.text().catch(() => '');
     let data = null;
     try {
@@ -102,44 +106,67 @@ async function fetchJsonBrief(url, options = {}, timeoutMs = 4000) {
   } catch {
     return { ok: false, status: 0, data: null, rawText: '' };
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }
 
-export async function verifyYouTubeWatchOembed(
+export async function verifyYouTubeWatchOembedDetailed(
   videoId = '',
   trackTitle = '',
   primaryArtist = '',
   { checkDuration = true } = {}
 ) {
   const cleanId = String(videoId || '').trim();
-  if (!/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return null;
+  if (!/^[A-Za-z0-9_-]{11}$/.test(cleanId)) return { ok: false, reason: 'youtube_miss' };
   const watchUrl = `https://www.youtube.com/watch?v=${cleanId}`;
   const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(watchUrl)}&format=json`;
-  const [res, ytCtx] = await Promise.all([
-    fetchJsonBrief(oembedUrl, { headers: { Accept: 'application/json' } }, 3500),
-    checkDuration ? fetchYouTubeWatchContext(cleanId).catch(() => null) : Promise.resolve(null)
-  ]);
-  if (!res.ok || !res.data?.title) return null;
+  const res = await fetchJsonBrief(oembedUrl, { headers: { Accept: 'application/json' } }, 2500);
+  if (!res.ok || !res.data?.title) return { ok: false, reason: 'oembed_fail', youtubeUrl: watchUrl };
+
   const oembedTitle = String(res.data.title || '').trim();
-  const durationSec = Number(ytCtx?.targetDurationSec || 0);
-  const clipCheck = isShortOrClipVideo({ url: watchUrl, title: oembedTitle, durationSec });
-  if (clipCheck.rejected) return null;
-  if (!doesYouTubeOembedTitleMatchTrack(oembedTitle, res.data.author_name || '', trackTitle, primaryArtist)) {
-    return null;
+  const preClipCheck = isShortOrClipVideo({ url: watchUrl, title: oembedTitle, durationSec: 0 });
+  if (preClipCheck.rejected) {
+    return { ok: false, reason: 'clip_short', youtubeUrl: watchUrl, oembedTitle };
   }
+  if (!doesYouTubeOembedTitleMatchTrack(oembedTitle, res.data.author_name || '', trackTitle, primaryArtist)) {
+    return { ok: false, reason: 'oembed_fail', youtubeUrl: watchUrl, oembedTitle };
+  }
+
+  let durationSec = 0;
+  let ytWatch = null;
+  if (checkDuration) {
+    ytWatch = await fetchYouTubeWatchContext(cleanId, { fastMode: true }).catch(() => null);
+    durationSec = Number(ytWatch?.targetDurationSec || 0);
+    const clipCheck = isShortOrClipVideo({ url: watchUrl, title: oembedTitle, durationSec });
+    if (clipCheck.rejected) {
+      return { ok: false, reason: 'clip_short', youtubeUrl: watchUrl, oembedTitle, durationSec };
+    }
+  }
+
   return {
+    ok: true,
     youtubeUrl: watchUrl,
     oembedTitle,
     oembedAuthor: String(res.data.author_name || '').trim(),
-    durationSec
+    durationSec,
+    ytWatch
   };
+}
+
+export async function verifyYouTubeWatchOembed(
+  videoId = '',
+  trackTitle = '',
+  primaryArtist = '',
+  opts = {}
+) {
+  const res = await verifyYouTubeWatchOembedDetailed(videoId, trackTitle, primaryArtist, opts);
+  return res?.ok ? res : null;
 }
 
 async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primaryArtist = '', apiKey = '' }) {
   const cleanTitle = String(title || '').trim();
   const leadArtist = String(primaryArtist || String(artist || '').split(' | ')[0] || '').trim();
-  if (!cleanTitle) return null;
+  if (!cleanTitle) return { ok: false, reason: 'youtube_miss' };
 
   const candidateIds = [];
   const seenIds = new Set();
@@ -159,7 +186,7 @@ async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primary
     const ytApiRes = await fetchJsonBrief(
       `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&videoEmbeddable=true&maxResults=5&q=${encodeURIComponent(q)}&key=${encodeURIComponent(process.env.YOUTUBE_API_KEY)}`,
       {},
-      4000
+      2800
     );
     const items = Array.isArray(ytApiRes.data?.items) ? ytApiRes.data.items : [];
     for (const it of items) {
@@ -190,26 +217,29 @@ async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primary
         }
       })
     },
-    3800
+    2800
   );
   if (innertubeRes.ok && innertubeRes.rawText) {
-    // Strip explicit reel/shorts renderer sections so we don't pick YouTube Shorts IDs
     const sanitizedText = innertubeRes.rawText.replace(/"reelWatchEndpoint":\{[^}]*\}/g, '');
     for (const m of sanitizedText.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)) {
       pushCandidateUrlOrId(m[1]);
-      if (candidateIds.length >= 6) break;
+      if (candidateIds.length >= 5) break;
     }
   }
 
-  // 3. Existing shared helper fallback if empty so far
+  // 3. Shared helper fallback if empty so far
   if (!candidateIds.length) {
     const fallbackYt = await searchYouTubeVideoUrl(cleanTitle, leadArtist).catch(() => '');
     pushCandidateUrlOrId(fallbackYt);
   }
 
+  let sawShort = false;
+  let sawOembedFail = false;
   for (const vid of candidateIds) {
-    const verified = await verifyYouTubeWatchOembed(vid, cleanTitle, leadArtist);
-    if (verified) return verified;
+    const verified = await verifyYouTubeWatchOembedDetailed(vid, cleanTitle, leadArtist);
+    if (verified?.ok) return verified;
+    if (verified?.reason === 'clip_short') sawShort = true;
+    else if (verified?.reason === 'oembed_fail') sawOembedFail = true;
   }
 
   // 4. Last-resort Gemini Google Search restricted strictly to site:youtube.com/watch?v=
@@ -233,7 +263,7 @@ async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primary
           generationConfig: { temperature: 0.1 }
         })
       },
-      7500
+      6500
     );
     const gemIds = [];
     const txt = gemRes.data?.candidates?.[0]?.content?.parts?.map((p) => p?.text || '').join(' ') || '';
@@ -245,13 +275,18 @@ async function resolveVerifiedYouTubeWatchUrl({ title = '', artist = '', primary
         gemIds.push(m[1]);
       }
     }
-    for (const vid of gemIds) {
-      const verified = await verifyYouTubeWatchOembed(vid, cleanTitle, leadArtist);
-      if (verified) return verified;
+    for (const vid of gemIds.slice(0, 4)) {
+      const verified = await verifyYouTubeWatchOembedDetailed(vid, cleanTitle, leadArtist);
+      if (verified?.ok) return verified;
+      if (verified?.reason === 'clip_short') sawShort = true;
+      else if (verified?.reason === 'oembed_fail') sawOembedFail = true;
     }
   }
 
-  return null;
+  return {
+    ok: false,
+    reason: sawShort ? 'clip_short' : sawOembedFail ? 'oembed_fail' : 'youtube_miss'
+  };
 }
 
 export function isWithinFreshnessWindow(releaseDate = '', precision = '', now = new Date()) {
@@ -593,11 +628,11 @@ async function proposeFreshDiscoveryCandidates({
 }) {
   const leadLane = rotatedLanes[0];
   const windowEnd = now.toISOString().slice(0, 10);
-  const windowStart = new Date(now.getTime() - 21 * 86_400_000).toISOString().slice(0, 10);
-  const sevenDayStart = new Date(now.getTime() - 7 * 86_400_000).toISOString().slice(0, 10);
+  const windowStart = new Date(now.getTime() - FRESH_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const recentWindowStart = new Date(now.getTime() - 21 * 86_400_000).toISOString().slice(0, 10);
   const curYear = now.getUTCFullYear();
   const prompt = [
-    `You are a music curator discovering fresh wedding-appropriate songs released in the PAST 1–3 WEEKS (prioritizing ${sevenDayStart}..${windowEnd}, and extending cleanly across ${windowStart}..${windowEnd} / late ${curYear}).`,
+    `You are a music curator discovering fresh wedding-appropriate songs released in the PAST 2–6 WEEKS (prioritizing ${recentWindowStart}..${windowEnd}, and extending up to ${windowStart}..${windowEnd} across late ${curYear}).`,
     `Today's date: ${windowEnd}. Lead spotlight lane: ${leadLane.label} (${leadLane.focus}).`,
     `Use Google Search grounding to find brand-new singles, soundtrack songs, and independent releases across these 4 lanes (propose ${countHint} candidates total, balancing ~8–10 from lead lane and ~5–6 from each other lane):`,
     ...rotatedLanes.map((l, idx) => `${idx + 1}. ${l.label}: ${l.focus}`),
@@ -812,6 +847,30 @@ async function handleDiscoveryRun(request) {
     groundingCalls: proposal.groundingCalls
   });
 
+  const insertedRows = [];
+  let pendingInsertSlots = 0;
+  let droppedSadCount = 0;
+  let skippedDuplicateCount = 0;
+  let skippedStaleCount = 0;
+  let skippedUnverifiedSpotifyCount = 0;
+  let youtubeMiss = 0;
+  let oembedFail = 0;
+  let clipShort = 0;
+  let failedCount = 0;
+  let timedOut = false;
+  let firstInsertError = '';
+  const stageTimings = {
+    ytMs: 0,
+    spotifyMs: 0,
+    itunesMs: 0,
+    mbMs: 0,
+    wikiMs: 0,
+    lyricsMs: 0,
+    geminiMs: 0,
+    totalMs: 0
+  };
+
+  const proposedBatchKeys = new Set();
   const deduplicateProposalBatch = (candidatesList = []) => {
     const out = [];
     for (const item of candidatesList) {
@@ -821,8 +880,11 @@ async function handleDiscoveryRun(request) {
       if (!t || !a) continue;
       if (!existingTitlesSample.includes(t)) existingTitlesSample.push(t);
       const key = normTitleArtistKey(t, a);
-      if (key && seenTitleArtist.has(key)) continue;
-      if (key) seenTitleArtist.add(key);
+      if (key && (seenTitleArtist.has(key) || proposedBatchKeys.has(key))) {
+        skippedDuplicateCount += 1;
+        continue;
+      }
+      if (key) proposedBatchKeys.add(key);
       out.push({
         title: t,
         artist: a,
@@ -839,18 +901,14 @@ async function handleDiscoveryRun(request) {
   let proposedTotalCount = proposal.candidates.length;
   const uniqueProposals = deduplicateProposalBatch(proposal.candidates);
 
-  const insertedRows = [];
-  let pendingInsertSlots = 0;
-  let droppedSadCount = 0;
-  let skippedDuplicateCount = 0;
-  let skippedStaleCount = 0;
-  let skippedUnverifiedSpotifyCount = 0;
-  let skippedUnverifiedYoutubeCount = 0;
-  let failedCount = 0;
-  let firstInsertError = '';
+  const isOverBudget = () => Date.now() - startedAt >= HARD_BUDGET_MS;
 
   const processAndInsertCandidate = async (cand) => {
     if (!cand || insertedRows.length + pendingInsertSlots >= TARGET_QUEUE_COUNT) return;
+    if (isOverBudget()) {
+      timedOut = true;
+      return;
+    }
     try {
       // Pre-enrichment longing/sad screen before hitting Spotify/Gemini
       if (isSadOrLongingCandidate(cand)) {
@@ -866,19 +924,27 @@ async function handleDiscoveryRun(request) {
       }
 
       // 1. Verify on Spotify first (require high-confidence title + artist match; discard unverified LLM tracks)
+      const spT0 = Date.now();
       const spMatch = await lookupSpotifyTrackDirect({
         title: cand.title,
         artist: cand.artist,
         primaryArtist: cand.primaryArtist,
         requireStrongMatch: true
       }).catch(() => null);
+      stageTimings.spotifyMs += Date.now() - spT0;
 
       if (!spMatch || !spMatch.spotifyUrl || !spMatch.trackName) {
         skippedUnverifiedSpotifyCount += 1;
         return;
       }
 
-      // 2. Verify multi-source earliest release freshness BEFORE YouTube resolution / Gemini enrichment
+      // 2a. Check Spotify primary release date FIRST; skip iTunes/MB/Wiki if already stale
+      const primaryOk = isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now);
+      if (!primaryOk) {
+        skippedStaleCount += 1;
+        return;
+      }
+
       const spId = extractSpotifyTrackId(spMatch.spotifyUrl);
       const resolvedTitle = spMatch.trackName;
       const resolvedArtist = spMatch.formattedArtist || formatArtistsPipe(cand.artist);
@@ -886,27 +952,47 @@ async function handleDiscoveryRun(request) {
       const variantKind = detectTrackVariantKind(resolvedTitle);
       const filmCtx = extractFilmContextFromAlbumOrHint({ album: spMatch.album || '', title: resolvedTitle });
 
-      const lookupTimeout = new Promise((resolve) => setTimeout(() => resolve([null, '', '']), 4500));
-      const [itunesCheck, mbDate, filmYear] = await Promise.race([
-        Promise.all([
-          searchItunesSong(resolvedTitle, resolvedPrimaryArtist, {
-            targetDurationSec: spMatch.durationMs ? Math.round(spMatch.durationMs / 1000) : 0,
-            timeoutMs: 3600
-          }).catch(() => null),
+      const itT0 = Date.now();
+      const itunesCheck = await searchItunesSong(resolvedTitle, resolvedPrimaryArtist, {
+        targetDurationSec: spMatch.durationMs ? Math.round(spMatch.durationMs / 1000) : 0,
+        timeoutMs: 2600,
+        fastMode: true
+      }).catch(() => null);
+      stageTimings.itunesMs += Date.now() - itT0;
+
+      const itunesDate = itunesCheck?.earliestReleaseDate || itunesCheck?.releaseDate || '';
+      if (itunesDate && !isWithinFreshnessWindow(itunesDate, '', now)) {
+        skippedStaleCount += 1;
+        return;
+      }
+
+      // 2b. Gate deep MusicBrainz + Wikipedia lookups ONLY when Spotify + iTunes look recent enough to survive freshness
+      let mbDate = '';
+      let filmYear = '';
+      const mbWikiT0 = Date.now();
+      const [mbSettled, wikiSettled] = await Promise.race([
+        Promise.allSettled([
           lookupMusicBrainzEarliestRelease(resolvedTitle, resolvedPrimaryArtist, {
             variantKind,
-            timeoutMs: 3200
-          }).catch(() => ''),
+            timeoutMs: 2400
+          }),
           !variantKind && filmCtx.filmName
             ? lookupSoundtrackFilmReleaseYear(filmCtx.filmName, {
                 artistContext: [resolvedArtist, resolvedPrimaryArtist],
                 explicitSoundtrack: filmCtx.explicitSoundtrack,
-                timeoutMs: 3200
-              }).catch(() => '')
+                timeoutMs: 2400
+              })
             : Promise.resolve('')
         ]),
-        lookupTimeout
+        new Promise((resolve) =>
+          setTimeout(() => resolve([{ status: 'fulfilled', value: '' }, { status: 'fulfilled', value: '' }]), 3000)
+        )
       ]);
+      const mbWikiElapsed = Date.now() - mbWikiT0;
+      stageTimings.mbMs += mbWikiElapsed;
+      if (!variantKind && filmCtx.filmName) stageTimings.wikiMs += mbWikiElapsed;
+      mbDate = mbSettled?.status === 'fulfilled' ? mbSettled.value || '' : '';
+      filmYear = wikiSettled?.status === 'fulfilled' ? wikiSettled.value || '' : '';
 
       const resolvedReleaseDate =
         resolveEarliestReleaseDate({
@@ -918,11 +1004,10 @@ async function handleDiscoveryRun(request) {
         }) ||
         (/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/.test(candReportedDate) ? candReportedDate : '');
 
-      const primaryOk = isWithinFreshnessWindow(spMatch.releaseDate, spMatch.releaseDatePrecision, now);
       const earliestOk = resolvedReleaseDate
         ? isWithinFreshnessWindow(resolvedReleaseDate, '', now)
         : primaryOk;
-      if (!primaryOk || !earliestOk) {
+      if (!earliestOk) {
         skippedStaleCount += 1;
         return;
       }
@@ -934,15 +1019,19 @@ async function handleDiscoveryRun(request) {
       }
 
       // 3. Resolve & oEmbed-verify real YouTube watch URL (no /shorts/, <90s rejected, 200 OK + title match)
+      const ytT0 = Date.now();
       const ytVerified = await resolveVerifiedYouTubeWatchUrl({
         title: resolvedTitle,
         artist: resolvedArtist,
         primaryArtist: resolvedPrimaryArtist,
         apiKey: paidApiKey
-      }).catch(() => null);
+      }).catch(() => ({ ok: false, reason: 'youtube_miss' }));
+      stageTimings.ytMs += Date.now() - ytT0;
 
-      if (!ytVerified || !ytVerified.youtubeUrl) {
-        skippedUnverifiedYoutubeCount += 1;
+      if (!ytVerified || !ytVerified.ok || !ytVerified.youtubeUrl) {
+        if (ytVerified?.reason === 'clip_short') clipShort += 1;
+        else if (ytVerified?.reason === 'oembed_fail') oembedFail += 1;
+        else youtubeMiss += 1;
         return;
       }
 
@@ -955,6 +1044,12 @@ async function handleDiscoveryRun(request) {
       if (ytId) seenYoutubeIds.add(ytId);
       if (resolvedKey) seenTitleArtist.add(resolvedKey);
 
+      if (isOverBudget()) {
+        timedOut = true;
+        return;
+      }
+
+      // Pass preResolved Spotify/iTunes/releaseDate/ytWatch so enrichTrackMetadata skips duplicate fetches
       const enrichRes = await enrichTrackMetadata(
         {
           url: ytVerified.youtubeUrl,
@@ -968,10 +1063,21 @@ async function handleDiscoveryRun(request) {
         {
           allowedOptions,
           bypassCache: true,
+          deepReleaseDateCheck: false,
+          preResolved: {
+            spotifyMatch: spMatch,
+            itunes: itunesCheck,
+            releaseDate: resolvedReleaseDate,
+            ytWatch: ytVerified.ytWatch || null
+          },
           tier: 'paid'
         }
       );
 
+      if (enrichRes?.timings) {
+        stageTimings.lyricsMs += Number(enrichRes.timings.lyricsMs || 0);
+        stageTimings.geminiMs += Number(enrichRes.timings.geminiMs || 0);
+      }
       totalCostInr += Number(enrichRes?.estimatedCostInr || 0);
 
       // Automatically drop any sad / breakup / pleading / conflict-heavy song from entering the queue
@@ -1037,13 +1143,17 @@ async function handleDiscoveryRun(request) {
   };
 
   for (let start = 0; start < uniqueProposals.length && insertedRows.length < TARGET_QUEUE_COUNT; start += ENRICH_CONCURRENCY) {
+    if (isOverBudget()) {
+      timedOut = true;
+      break;
+    }
     const wave = uniqueProposals.slice(start, start + ENRICH_CONCURRENCY);
     await Promise.allSettled(wave.map((cand) => processAndInsertCandidate(cand)));
   }
 
-  // Second pass if Pass 1 left fewer than 8 queued tracks after filtering/deduplication
+  // Second pass if Pass 1 left fewer than SECOND_PASS_THRESHOLD queued tracks and within elapsed budget
   let ranSecondPass = false;
-  if (insertedRows.length < SECOND_PASS_THRESHOLD && Date.now() - startedAt < 110_000) {
+  if (insertedRows.length < SECOND_PASS_THRESHOLD && Date.now() - startedAt < SECOND_PASS_BUDGET_MS) {
     ranSecondPass = true;
     const secondPass = await proposeFreshDiscoveryCandidates({
       apiKey: paidApiKey,
@@ -1051,7 +1161,7 @@ async function handleDiscoveryRun(request) {
       existingTitlesSample,
       now,
       countHint: 22,
-      passNote: `First pass yielded only ${insertedRows.length} track(s). Find additional verified late-${now.getUTCFullYear()} singles & indie/soundtrack releases from the past 1–3 weeks across regional Hindi indie, Marathi, English indie, and Tamil/Telugu/Malayalam.`
+      passNote: `First pass yielded only ${insertedRows.length} track(s). Find additional verified late-${now.getUTCFullYear()} singles & indie/soundtrack releases from the past 2–6 weeks across regional Hindi indie, Marathi, English indie, and Tamil/Telugu/Malayalam.`
     });
     if (secondPass.ok && Array.isArray(secondPass.candidates) && secondPass.candidates.length) {
       proposedTotalCount += secondPass.candidates.length;
@@ -1063,18 +1173,43 @@ async function handleDiscoveryRun(request) {
       });
       const secondBatch = deduplicateProposalBatch(secondPass.candidates);
       for (let start = 0; start < secondBatch.length && insertedRows.length < TARGET_QUEUE_COUNT; start += ENRICH_CONCURRENCY) {
+        if (isOverBudget()) {
+          timedOut = true;
+          break;
+        }
         const wave = secondBatch.slice(start, start + ENRICH_CONCURRENCY);
         await Promise.allSettled(wave.map((cand) => processAndInsertCandidate(cand)));
       }
     }
+  } else if (insertedRows.length < TARGET_QUEUE_COUNT && isOverBudget()) {
+    timedOut = true;
   }
 
   const elapsedMs = Date.now() - startedAt;
+  stageTimings.totalMs = elapsedMs;
+  const skippedUnverifiedYoutubeCount = youtubeMiss + oembedFail + clipShort;
+  const funnel = {
+    proposed: proposedTotalCount,
+    dup: skippedDuplicateCount,
+    spotifyMiss: skippedUnverifiedSpotifyCount,
+    tooOld: skippedStaleCount,
+    youtubeMiss,
+    oembedFail,
+    clipShort,
+    moodRejected: droppedSadCount,
+    enrichError: failedCount,
+    queued: insertedRows.length
+  };
+
   if (insertedRows.length === 0 && firstInsertError) {
     return jsonResponse(
       {
         ok: false,
         error: `Daily Discovery enrichment/insert failed: ${firstInsertError}`,
+        timedOut,
+        ...funnel,
+        funnel,
+        timings: stageTimings,
         elapsedMs,
         elapsedSec: Math.round((elapsedMs / 1000) * 100) / 100
       },
@@ -1098,6 +1233,11 @@ async function handleDiscoveryRun(request) {
     skippedUnverifiedYoutubeCount,
     skippedDuplicateCount,
     failedCount,
+    timedOut,
+    error: null,
+    ...funnel,
+    funnel,
+    timings: stageTimings,
     totalEstimatedCostInr: Math.round(totalCostInr * 100) / 100,
     items: insertedRows
   });

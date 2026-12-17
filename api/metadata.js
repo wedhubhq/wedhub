@@ -50,13 +50,15 @@ function parseTitleAndArtist(rawTitle = '', authorName = '') {
   };
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+async function fetchJsonWithTimeout(url, timeoutMs = 3000) {
+  const useAbortTimeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function';
+  const controller = useAbortTimeout ? null : new AbortController();
+  const timer = useAbortTimeout ? null : setTimeout(() => controller.abort(), timeoutMs);
+  const signal = useAbortTimeout ? AbortSignal.timeout(timeoutMs) : controller.signal;
   try {
     const res = await fetch(url, {
       method: 'GET',
-      signal: controller.signal,
+      signal,
       headers: {
         Accept: 'application/json',
         'User-Agent': 'WedHubMetadata/1.0 (+https://music.wedhubhq.com)'
@@ -67,7 +69,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = 4500) {
   } catch {
     return null;
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }
 

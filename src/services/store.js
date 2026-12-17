@@ -3361,13 +3361,25 @@ class WedHubStore {
       const data = await res.json().catch(() => null);
       await this.fetchDiscoveryQueue().catch(() => {});
       if (!res.ok || !data?.ok) {
-        return { error: data?.error || `Daily discovery failed (HTTP ${res.status}).` };
+        const fallbackErr =
+          res.status === 504
+            ? 'Daily Discovery timed out on the server (HTTP 504) — try again to continue.'
+            : `Daily discovery failed (HTTP ${res.status}).`;
+        return {
+          ...(data && typeof data === 'object' ? data : {}),
+          ok: false,
+          status: res.status,
+          timedOut: Boolean(data?.timedOut || res.status === 504),
+          error: data?.error || fallbackErr
+        };
       }
       return data;
     } catch (err) {
       await this.fetchDiscoveryQueue().catch(() => {});
       const isAbort = err?.name === 'AbortError' || /abort/i.test(err?.message || '');
       return {
+        ok: false,
+        timedOut: isAbort,
         error: isAbort
           ? 'Discovery request timed out after 240s — any tracks already saved were refreshed in your queue.'
           : err?.message || 'Could not reach Daily Discovery service.'

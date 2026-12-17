@@ -4,7 +4,7 @@ import { escapeHtml } from '../components/trackRow.js';
 import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { buildDiscoveryPlayerTrack } from '../utils/discoveryPlayer.js';
+import { buildDiscoveryPlayerTrack, formatDiscoveryRunSummary } from '../utils/discoveryPlayer.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 import {
   buildSampleCsvTemplate,
@@ -79,6 +79,7 @@ let enrichTier = 'free'; // 'free' | 'paid'
 let isDiscoveryRunning = false;
 let isDismissingAllDiscovery = false;
 let activeDiscoveryActionId = '';
+let lastDiscoveryRunResult = null;
 
 function formatEnrichToastText(enrichRes = {}, fallbackPrefix = 'Enriched') {
   const tierLabel = enrichRes?.tierUsed === 'paid' ? 'Paid' : 'Free';
@@ -2429,6 +2430,20 @@ function renderDailyDiscoveryTab(tax) {
         </div>
       </div>
 
+      ${(() => {
+        const summary = formatDiscoveryRunSummary(lastDiscoveryRunResult);
+        if (!summary) return '';
+        return `
+          <div class="discovery-run-banner is-${escapeHtml(summary.tone)}" id="discovery-run-banner" role="status">
+            <div style="min-width:0;flex:1;">
+              <div style="font-weight:700;font-size:12.5px;">${escapeHtml(summary.headline)}</div>
+              ${summary.detail ? `<div style="font-size:12px;margin-top:2px;opacity:0.92;">${escapeHtml(summary.detail)}</div>` : ''}
+            </div>
+            <button type="button" class="btn-pill-outline btn-xs" data-action="dismiss-discovery-run-banner" title="Dismiss status" aria-label="Dismiss status">×</button>
+          </div>
+        `;
+      })()}
+
       ${
         queue.length === 0
           ? `<div class="discovery-empty-state">
@@ -3922,23 +3937,32 @@ export function bindAdminEvents() {
     });
   });
 
+  document.querySelector('[data-action="dismiss-discovery-run-banner"]')?.addEventListener('click', () => {
+    lastDiscoveryRunResult = null;
+    store.notify();
+  });
+
   document.getElementById('run-discovery-now-btn')?.addEventListener('click', async () => {
     if (isDiscoveryRunning) return;
     isDiscoveryRunning = true;
+    lastDiscoveryRunResult = null;
     store.notify();
     store.toast('Running Daily Discovery (scanning & enriching positive tracks)...');
     try {
       const res = await store.runDailyDiscoveryNow({ force: true });
-      if (res?.error) {
-        store.toast(res.error);
-      } else {
-        const costTxt = Number(res?.totalEstimatedCostInr || 0) > 0
-          ? ` · ~₹${Number(res.totalEstimatedCostInr).toFixed(2)}`
-          : '';
-        store.toast(`Added ${res?.insertedCount || 0} track(s) to Daily Discovery${costTxt}.`);
+      lastDiscoveryRunResult = res || { ok: false, error: 'Empty response from Daily Discovery.' };
+      const summary = formatDiscoveryRunSummary(lastDiscoveryRunResult);
+      if (lastDiscoveryRunResult?.error) {
+        store.toast(lastDiscoveryRunResult.error);
+      } else if (summary) {
+        store.toast(summary.headline);
       }
     } catch (err) {
-      store.toast(err?.message || 'Could not run Daily Discovery.');
+      lastDiscoveryRunResult = {
+        ok: false,
+        error: err?.message || 'Could not run Daily Discovery.'
+      };
+      store.toast(lastDiscoveryRunResult.error);
     } finally {
       isDiscoveryRunning = false;
       store.notify();

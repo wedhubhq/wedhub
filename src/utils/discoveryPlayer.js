@@ -78,3 +78,81 @@ export function buildDiscoveryPlayerTrack(item) {
     notes: String(item.discovery_reason || item.notes || '').trim()
   };
 }
+
+/**
+ * Formats a structured Run Discovery Now response (success, 0 queued breakdown, timeout, or error)
+ * into banner copy so clicking Run Discovery Now never resets silently.
+ */
+export function formatDiscoveryRunSummary(runResult) {
+  if (!runResult || typeof runResult !== 'object') return null;
+
+  const f = runResult.funnel || {};
+  const proposed = Number(f.proposed ?? runResult.proposed ?? runResult.proposedCount ?? 0);
+  const queued = Number(f.queued ?? runResult.queued ?? runResult.insertedCount ?? 0);
+  const dup = Number(f.dup ?? runResult.dup ?? runResult.skippedDuplicateCount ?? 0);
+  const spotifyMiss = Number(f.spotifyMiss ?? runResult.spotifyMiss ?? runResult.skippedUnverifiedSpotifyCount ?? 0);
+  const tooOld = Number(f.tooOld ?? runResult.tooOld ?? runResult.skippedStaleCount ?? 0);
+  const youtubeMiss = Number(f.youtubeMiss ?? runResult.youtubeMiss ?? 0);
+  const oembedFail = Number(f.oembedFail ?? runResult.oembedFail ?? 0);
+  const clipShort = Number(f.clipShort ?? runResult.clipShort ?? 0);
+  const moodRejected = Number(f.moodRejected ?? runResult.moodRejected ?? runResult.droppedSadCount ?? 0);
+  const enrichError = Number(f.enrichError ?? runResult.enrichError ?? runResult.failedCount ?? 0);
+
+  const dropParts = [
+    spotifyMiss > 0 ? `${spotifyMiss} missed Spotify` : '',
+    tooOld > 0 ? `${tooOld} too old` : '',
+    dup > 0 ? `${dup} duplicate` : '',
+    youtubeMiss > 0 ? `${youtubeMiss} missed YouTube` : '',
+    oembedFail > 0 ? `${oembedFail} oEmbed fail` : '',
+    clipShort > 0 ? `${clipShort} short/Shorts clip` : '',
+    moodRejected > 0 ? `${moodRejected} mood-rejected` : '',
+    enrichError > 0 ? `${enrichError} enrich error` : ''
+  ].filter(Boolean);
+
+  const funnelLine =
+    proposed > 0
+      ? `${proposed} proposed → ${dropParts.length ? dropParts.join(', ') : `${queued} passed all checks`}`
+      : dropParts.join(', ');
+
+  const elapsedSec = Number(runResult.elapsedSec || 0);
+  const costVal = Number(runResult.totalEstimatedCostInr || 0);
+  const metaTail = [
+    elapsedSec > 0 ? `${elapsedSec.toFixed(1)}s` : '',
+    costVal > 0 ? `~₹${costVal.toFixed(2)}` : ''
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  if (runResult.error || runResult.ok === false) {
+    const tone = runResult.timedOut ? 'timeout' : 'error';
+    const headline = runResult.timedOut
+      ? 'Daily Discovery hit the time budget before finishing.'
+      : 'Daily Discovery failed';
+    const parts = [String(runResult.error || 'Unknown discovery error.'), funnelLine, metaTail].filter(Boolean);
+    return {
+      tone,
+      headline,
+      detail: parts.join(' · ')
+    };
+  }
+
+  if (queued === 0) {
+    return {
+      tone: 'empty',
+      headline: runResult.timedOut
+        ? '0 tracks queued (time budget reached)'
+        : '0 new tracks queued from this run',
+      detail: [funnelLine || 'No new candidates survived freshness, verification, and mood checks.', metaTail]
+        .filter(Boolean)
+        .join(' · ')
+    };
+  }
+
+  return {
+    tone: runResult.timedOut ? 'timeout' : 'success',
+    headline: runResult.timedOut
+      ? `Queued ${queued} track${queued === 1 ? '' : 's'} before time budget limit`
+      : `Queued ${queued} fresh track${queued === 1 ? '' : 's'} for review`,
+    detail: [funnelLine, metaTail].filter(Boolean).join(' · ')
+  };
+}

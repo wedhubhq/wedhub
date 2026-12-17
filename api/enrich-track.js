@@ -65,7 +65,8 @@ async function handleEnrichRequest(payload = {}) {
       {
         allowedOptions: payload.allowedOptions || null,
         bypassCache: Boolean(payload.bypassCache),
-        tier: payload.tier === 'paid' ? 'paid' : 'free'
+        tier: payload.tier === 'paid' ? 'paid' : 'free',
+        deepReleaseDateCheck: Boolean(payload.deepReleaseDateCheck)
       }
     );
     return jsonResponse(enriched, 200);

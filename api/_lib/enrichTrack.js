@@ -186,7 +186,8 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForItunesSlot() {
+async function waitForItunesSlot({ maxWaitMs = 2000 } = {}) {
+  let acquired = true;
   const run = async () => {
     const now = Date.now();
     while (itunesRequestTimestamps.length && now - itunesRequestTimestamps[0] >= ITUNES_WINDOW_MS) {
@@ -194,6 +195,10 @@ async function waitForItunesSlot() {
     }
     if (itunesRequestTimestamps.length >= ITUNES_MAX_RPM) {
       const waitMs = Math.max(250, ITUNES_WINDOW_MS - (now - itunesRequestTimestamps[0]) + 150);
+      if (waitMs > maxWaitMs) {
+        acquired = false;
+        return;
+      }
       await sleep(waitMs);
       const after = Date.now();
       while (itunesRequestTimestamps.length && after - itunesRequestTimestamps[0] >= ITUNES_WINDOW_MS) {
@@ -202,14 +207,20 @@ async function waitForItunesSlot() {
     } else if (itunesRequestTimestamps.length > 0) {
       const sinceLast = now - itunesRequestTimestamps[itunesRequestTimestamps.length - 1];
       if (sinceLast < ITUNES_MIN_GAP_MS) {
-        await sleep(ITUNES_MIN_GAP_MS - sinceLast);
+        const waitGap = ITUNES_MIN_GAP_MS - sinceLast;
+        if (waitGap > maxWaitMs) {
+          acquired = false;
+          return;
+        }
+        await sleep(waitGap);
       }
     }
     itunesRequestTimestamps.push(Date.now());
   };
 
   itunesQueue = itunesQueue.then(run, run);
-  return itunesQueue;
+  await itunesQueue;
+  return acquired;
 }
 
 export function clearEnrichmentCachesForTesting() {
@@ -845,7 +856,7 @@ async function fetchYouTubePlayerApiContext(ytId, clientConfig) {
         context: { client: clientConfig }
       })
     },
-    3200
+    2500
   );
   const vd = res.ok ? res.data?.videoDetails : null;
   if (!vd || (!vd.shortDescription && !vd.lengthSeconds && !vd.title)) return null;
@@ -859,7 +870,7 @@ async function fetchYouTubePlayerApiContext(ytId, clientConfig) {
   };
 }
 
-export async function fetchYouTubeWatchContext(ytId) {
+export async function fetchYouTubeWatchContext(ytId, { fastMode = false } = {}) {
   if (!ytId) return null;
 
   // 1. Official YouTube Data API v3 when YOUTUBE_API_KEY is available
@@ -867,7 +878,7 @@ export async function fetchYouTubeWatchContext(ytId) {
     const apiRes = await fetchJsonWithTimeout(
       `https://www.googleapis.com/youtube/v3/videos?part=snippet,contentDetails&id=${encodeURIComponent(ytId)}&key=${encodeURIComponent(process.env.YOUTUBE_API_KEY)}`,
       { headers: { Accept: 'application/json' } },
-      3000
+      2500
     );
     const item = apiRes.ok ? apiRes.data?.items?.[0] : null;
     if (item?.snippet) {
@@ -894,7 +905,7 @@ export async function fetchYouTubeWatchContext(ytId) {
     hl: 'en',
     gl: 'US'
   });
-  if (!videoDetails?.shortDescription) {
+  if (!fastMode && !videoDetails?.shortDescription) {
     const embedDetails = await fetchYouTubePlayerApiContext(ytId, {
       clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
       clientVersion: '2.0',
@@ -914,10 +925,10 @@ export async function fetchYouTubeWatchContext(ytId) {
     }
   }
 
-  // 3. Last-resort watch HTML scrape with CONSENT bypass cookie
-  if (!videoDetails?.shortDescription) {
+  // 3. Last-resort watch HTML scrape with CONSENT bypass cookie (skipped in fastMode)
+  if (!fastMode && !videoDetails?.shortDescription) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3200);
+    const timer = setTimeout(() => controller.abort(), 2500);
     try {
       const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(ytId)}&bpctr=9999999999&has_verified=1`, {
         headers: {
@@ -1014,7 +1025,9 @@ async function fetchOembedTitleArtist(rawUrl = '') {
   if (ytId) {
     const canonical = `https://www.youtube.com/watch?v=${ytId}`;
     const ytRes = await fetchJsonWithTimeout(
-      `https://www.youtube.com/oembed?url=${encodeURIComponent(canonical)}&format=json`
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(canonical)}&format=json`,
+      {},
+      2500
     );
     if (ytRes.ok && ytRes.data?.title) {
       return {
@@ -1028,7 +1041,9 @@ async function fetchOembedTitleArtist(rawUrl = '') {
 
   if (/open\.spotify\.com/i.test(rawUrl)) {
     const spRes = await fetchJsonWithTimeout(
-      `https://open.spotify.com/oembed?url=${encodeURIComponent(rawUrl)}`
+      `https://open.spotify.com/oembed?url=${encodeURIComponent(rawUrl)}`,
+      {},
+      2500
     );
     if (spRes.ok && spRes.data?.title) {
       return {
@@ -1040,7 +1055,9 @@ async function fetchOembedTitleArtist(rawUrl = '') {
   }
 
   const noRes = await fetchJsonWithTimeout(
-    `https://noembed.com/embed?url=${encodeURIComponent(rawUrl)}`
+    `https://noembed.com/embed?url=${encodeURIComponent(rawUrl)}`,
+    {},
+    2500
   );
   if (noRes.ok && noRes.data?.title && !noRes.data.error) {
     return {
@@ -1126,7 +1143,11 @@ function scoreItunesCandidate(hit, targetTitle, targetArtist, targetDurationSec 
   return score;
 }
 
-export async function searchItunesSong(title, artist = '', { targetDurationSec = 0, country = 'IN', timeoutMs = 3800 } = {}) {
+export async function searchItunesSong(
+  title,
+  artist = '',
+  { targetDurationSec = 0, country = 'IN', timeoutMs = 2800, fastMode = false } = {}
+) {
   const cleaned = cleanRawTrackTitleAndArtist(title, artist);
   const cleanTitle = cleaned.title || String(title || '').trim();
   const cleanArtist = cleaned.artist || formatArtistsPipe(artist);
@@ -1135,13 +1156,17 @@ export async function searchItunesSong(title, artist = '', { targetDurationSec =
   const targetVariant = detectTrackVariantKind(cleanTitle);
   const searchArtist = cleanArtist.split(' | ')[0] || '';
   const term = searchArtist ? `${cleanTitle} ${searchArtist}` : cleanTitle;
-  const cacheKey = `${country}::${term.toLowerCase()}::${targetDurationSec ? Math.round(targetDurationSec / 5) : 0}`;
+  const cacheKey = `${country}::${fastMode ? '1' : '0'}::${term.toLowerCase()}::${targetDurationSec ? Math.round(targetDurationSec / 5) : 0}`;
   const cached = getCached(itunesSearchCache, cacheKey);
   if (cached !== null) return cached;
 
   let transientError = false;
   const queryTerm = async (q, ctry = 'IN') => {
-    await waitForItunesSlot();
+    const okSlot = await waitForItunesSlot({ maxWaitMs: fastMode ? 800 : 2000 });
+    if (!okSlot) {
+      transientError = true;
+      return [];
+    }
     const countryParam = ctry ? `&country=${encodeURIComponent(ctry)}` : '';
     const res = await fetchJsonWithTimeout(
       `https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song${countryParam}&limit=10`,
@@ -1168,16 +1193,16 @@ export async function searchItunesSong(title, artist = '', { targetDurationSec =
   let scored = evaluateResults(results);
   let best = scored[0] || null;
 
-  // Retry global US store if India store missed (e.g., Western indie tracks)
-  if ((!best || best.score < 32) && country) {
+  // Retry global US store only if India store had no valid match (and skip in fastMode when IN already responded)
+  if ((!best || best.score < 28) && country && !transientError && !(fastMode && results.length > 0)) {
     const globalRes = await queryTerm(term, '');
     const merged = [...results, ...globalRes];
     scored = evaluateResults(merged);
     best = scored[0] || null;
   }
 
-  // Retry title-only when artist spelling / duo credit differs
-  if ((!best || best.score < 28) && searchArtist) {
+  // Retry title-only when artist spelling / duo credit differs (skip in fastMode if IN already gave a match)
+  if ((!best || best.score < 28) && searchArtist && !transientError && !(fastMode && results.length > 0)) {
     const titleOnlyRes = await queryTerm(cleanTitle, country);
     const merged = [...results, ...titleOnlyRes];
     scored = evaluateResults(merged);
@@ -1228,7 +1253,7 @@ let musicBrainzCooldownUntil = 0;
 export async function lookupMusicBrainzEarliestRelease(
   title = '',
   primaryArtist = '',
-  { variantKind = '', timeoutMs = 3500 } = {}
+  { variantKind = '', timeoutMs = 2500 } = {}
 ) {
   const cleanTitle = String(title || '').trim();
   const cleanArtist = String(primaryArtist || '').split(' | ')[0].trim();
@@ -1321,7 +1346,7 @@ export function extractFilmNameFromAlbumOrHint(opts = {}) {
 
 export async function lookupSoundtrackFilmReleaseYear(
   filmName = '',
-  { languageHint = '', artistContext = [], explicitSoundtrack = false, timeoutMs = 3500 } = {}
+  { languageHint = '', artistContext = [], explicitSoundtrack = false, timeoutMs = 2500 } = {}
 ) {
   const cleanFilm = String(filmName || '').replace(/\s*\(.*?\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
   if (!cleanFilm || cleanFilm.length < 2) return '';
@@ -1597,7 +1622,7 @@ export async function fetchLrclibLyrics(title, artist = '', { targetDurationSec 
     const getRes = await fetchJsonWithTimeout(
       `https://lrclib.net/api/get?${getParams.toString()}`,
       { headers: lrcHeaders },
-      3500
+      2500
     );
     if (getRes.ok && getRes.data && (getRes.data.trackName || getRes.data.plainLyrics || getRes.data.syncedLyrics || typeof getRes.data.instrumental === 'boolean')) {
       const dur = Number(getRes.data.duration || 0);
@@ -1613,7 +1638,7 @@ export async function fetchLrclibLyrics(title, artist = '', { targetDurationSec 
     const searchRes = await fetchJsonWithTimeout(
       `https://lrclib.net/api/search?${searchParams.toString()}`,
       { headers: lrcHeaders },
-      3800
+      2500
     );
     const list = searchRes.ok && Array.isArray(searchRes.data) ? searchRes.data : [];
     let bestScore = -1;
@@ -1665,7 +1690,7 @@ export async function fetchDeezerTrackMeta(title, artist = '', { targetDurationS
     const res = await fetchJsonWithTimeout(
       `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=5`,
       { headers: { Accept: 'application/json' } },
-      3500
+      2500
     );
     return res.ok && Array.isArray(res.data?.data) ? res.data.data : [];
   };
@@ -1702,7 +1727,7 @@ export async function fetchDeezerTrackMeta(title, artist = '', { targetDurationS
     const detailRes = await fetchJsonWithTimeout(
       `https://api.deezer.com/track/${encodeURIComponent(String(bestHit.id))}`,
       { headers: { Accept: 'application/json' } },
-      3000
+      2500
     );
     const detail = detailRes.ok && detailRes.data ? detailRes.data : {};
     const bpmNum = Number(detail.bpm || bestHit.bpm || 0);
@@ -2969,7 +2994,18 @@ export function mapEnrichmentToCuratorValues({ layer1, geminiRaw, allowed }) {
 /**
  * Main 3-layer metadata enrichment entrypoint.
  */
-export async function enrichTrackMetadata(input = {}, { allowedOptions = null, bypassCache = false, tier = 'free' } = {}) {
+export async function enrichTrackMetadata(
+  input = {},
+  {
+    allowedOptions = null,
+    bypassCache = false,
+    tier = 'free',
+    deepReleaseDateCheck = false,
+    preResolved = null
+  } = {}
+) {
+  const enrichStartedAt = Date.now();
+  const useDeepDateCheck = Boolean(deepReleaseDateCheck);
   const requestedTier = tier === 'paid' ? 'paid' : 'free';
   let rawUrl = String(input.url || input.youtubeUrl || input.spotifyUrl || '').trim();
   const rawYtId = extractYouTubeId(rawUrl);
@@ -2987,19 +3023,53 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     url: rawUrl,
     title: title.toLowerCase(),
     artist: artist.toLowerCase(),
-    tier: requestedTier
+    tier: requestedTier,
+    deep: useDeepDateCheck ? 1 : 0
   });
 
-  if (!bypassCache) {
+  if (!bypassCache && !preResolved) {
     const cached = getCached(enrichmentResultCache, cacheKey);
     if (cached) return { ...cached, cached: true };
   }
 
-  // Layer 1a: Resolve oEmbed + YouTube watch page context in parallel
-  const [oembed, ytWatch] = await Promise.all([
-    rawUrl ? fetchOembedTitleArtist(rawUrl) : Promise.resolve(null),
-    rawYtId ? fetchYouTubeWatchContext(rawYtId) : Promise.resolve(null)
+  const timings = {
+    ytMs: 0,
+    spotifyMs: 0,
+    itunesMs: 0,
+    mbMs: 0,
+    wikiMs: 0,
+    lyricsMs: 0,
+    geminiMs: 0,
+    totalMs: 0
+  };
+  const timeCall = async (key, fn) => {
+    const t0 = Date.now();
+    try {
+      return await fn();
+    } finally {
+      timings[key] = Math.max(timings[key], Date.now() - t0);
+    }
+  };
+
+  // Layer 1a: Resolve oEmbed + YouTube watch page context in parallel (or reuse preResolved ytWatch)
+  const ytStartedAt = Date.now();
+  const [oembedSettled, ytWatchSettled] = await Promise.allSettled([
+    preResolved?.oembed
+      ? Promise.resolve(preResolved.oembed)
+      : rawUrl
+      ? fetchOembedTitleArtist(rawUrl)
+      : Promise.resolve(null),
+    preResolved?.ytWatch
+      ? Promise.resolve(preResolved.ytWatch)
+      : rawYtId
+      ? fetchYouTubeWatchContext(rawYtId, { fastMode: !useDeepDateCheck })
+      : Promise.resolve(null)
   ]);
+  const oembed = oembedSettled.status === 'fulfilled' ? oembedSettled.value : null;
+  const ytWatch = ytWatchSettled.status === 'fulfilled' ? ytWatchSettled.value : null;
+  if (!preResolved?.ytWatch && (rawUrl || rawYtId)) {
+    timings.ytMs = Date.now() - ytStartedAt;
+  }
 
   const rawYoutubeTitle = ytWatch?.title || oembed?.rawTitle || oembed?.title || '';
   const youtubeChannel = ytWatch?.author || oembed?.rawAuthorName || '';
@@ -3046,16 +3116,20 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
     !targetDurationSec &&
     Boolean(oembed?.rawAuthorName && isGenericChannelArtist(oembed.rawAuthorName));
 
-  // Layer 1a-Spotify: Query Spotify FIRST when credentials exist so we get exact artists array & clean track name
+  // Layer 1a-Spotify: Query Spotify FIRST when credentials exist (unless preResolved.spotifyMatch is provided)
   const seedSpotifyUrl = input.spotifyUrl || oembed?.spotifyUrl || ytWatch?.spotifyUrl || '';
-  let spotifyMatch = title && !unresolvedGenericTopic
-    ? await lookupSpotifyTrackDirect({
-        title,
-        artist,
-        primaryArtist: initialPrimaryArtist,
-        targetDurationSec,
-        spotifyUrl: seedSpotifyUrl
-      }).catch(() => null)
+  let spotifyMatch = preResolved?.spotifyMatch
+    ? preResolved.spotifyMatch
+    : title && !unresolvedGenericTopic
+    ? await timeCall('spotifyMs', () =>
+        lookupSpotifyTrackDirect({
+          title,
+          artist,
+          primaryArtist: initialPrimaryArtist,
+          targetDurationSec,
+          spotifyUrl: seedSpotifyUrl
+        }).catch(() => null)
+      )
     : null;
 
   if (spotifyMatch?.durationMs && !targetDurationSec) {
@@ -3087,36 +3161,68 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
   const preFilmName = preFilmCtx.filmName;
   const preFilmLangHint = ytCleaned?.filmLanguageHint || cleaned.filmLanguageHint || '';
 
-  // Layer 1b: Query iTunes Search API + LRCLIB + Deezer + MusicBrainz + optional Soundtrack Film Year in parallel
-  const [itunes, lrclib, deezer, musicbrainzDate, preFilmYear] = queryTitle && !unresolvedGenericTopic
-    ? await Promise.all([
-        searchItunesSong(queryTitle, primarySearchArtist, { targetDurationSec }),
-        fetchLrclibLyrics(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null),
-        fetchDeezerTrackMeta(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null),
-        lookupMusicBrainzEarliestRelease(queryTitle, primarySearchArtist, { variantKind }).catch(() => ''),
-        !variantKind && preFilmName
-          ? lookupSoundtrackFilmReleaseYear(preFilmName, {
-              languageHint: preFilmLangHint,
-              artistContext: [queryArtist, spotifyMatch?.formattedArtist || ''],
-              explicitSoundtrack: preFilmCtx.explicitSoundtrack
-            }).catch(() => '')
-          : Promise.resolve('')
-      ])
-    : [null, null, null, '', ''];
+  // Layer 1b: Query iTunes + LRCLIB + Deezer (+ MusicBrainz + Wiki ONLY when deepReleaseDateCheck is enabled) in parallel
+  const hasPreItunes = Boolean(preResolved && Object.prototype.hasOwnProperty.call(preResolved, 'itunes'));
+  const hasPreRelease = Boolean(preResolved?.releaseDate);
+  const [itunesSettled, lrclibSettled, deezerSettled, mbSettled, preFilmYearSettled] =
+    queryTitle && !unresolvedGenericTopic
+      ? await Promise.allSettled([
+          hasPreItunes
+            ? Promise.resolve(preResolved.itunes)
+            : timeCall('itunesMs', () =>
+                searchItunesSong(queryTitle, primarySearchArtist, {
+                  targetDurationSec,
+                  fastMode: !useDeepDateCheck
+                }).catch(() => null)
+              ),
+          timeCall('lyricsMs', () =>
+            fetchLrclibLyrics(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null)
+          ),
+          fetchDeezerTrackMeta(queryTitle, primarySearchArtist, { targetDurationSec }).catch(() => null),
+          useDeepDateCheck && !hasPreRelease
+            ? timeCall('mbMs', () =>
+                lookupMusicBrainzEarliestRelease(queryTitle, primarySearchArtist, { variantKind }).catch(() => '')
+              )
+            : Promise.resolve(''),
+          useDeepDateCheck && !hasPreRelease && !variantKind && preFilmName
+            ? timeCall('wikiMs', () =>
+                lookupSoundtrackFilmReleaseYear(preFilmName, {
+                  languageHint: preFilmLangHint,
+                  artistContext: [queryArtist, spotifyMatch?.formattedArtist || ''],
+                  explicitSoundtrack: preFilmCtx.explicitSoundtrack
+                }).catch(() => '')
+              )
+            : Promise.resolve('')
+        ])
+      : [
+          { status: 'fulfilled', value: null },
+          { status: 'fulfilled', value: null },
+          { status: 'fulfilled', value: null },
+          { status: 'fulfilled', value: '' },
+          { status: 'fulfilled', value: '' }
+        ];
 
-  // If film name only became visible inside iTunes album ("Jogwa (Original Motion Picture Soundtrack)"), check Wikipedia film year once
+  const itunes = itunesSettled.status === 'fulfilled' ? itunesSettled.value : null;
+  const lrclib = lrclibSettled.status === 'fulfilled' ? lrclibSettled.value : null;
+  const deezer = deezerSettled.status === 'fulfilled' ? deezerSettled.value : null;
+  const musicbrainzDate = mbSettled.status === 'fulfilled' ? mbSettled.value : '';
+  const preFilmYear = preFilmYearSettled.status === 'fulfilled' ? preFilmYearSettled.value : '';
+
+  // If film name only became visible inside iTunes album ("Jogwa (Original Motion Picture Soundtrack)"), check Wikipedia film year only in deep mode
   let filmYear = preFilmYear || '';
-  if (!filmYear && !variantKind && itunes?.collectionName) {
+  if (useDeepDateCheck && !hasPreRelease && !filmYear && !variantKind && itunes?.collectionName) {
     const itFilmCtx = extractFilmContextFromAlbumOrHint({
       album: itunes.collectionName,
       title: itunes.trackName || ''
     });
     if (itFilmCtx.filmName && (itFilmCtx.explicitSoundtrack || itFilmCtx.filmName.toLowerCase() !== preFilmName.toLowerCase())) {
-      filmYear = await lookupSoundtrackFilmReleaseYear(itFilmCtx.filmName, {
-        languageHint: preFilmLangHint,
-        artistContext: [queryArtist, itunes?.artistName || ''],
-        explicitSoundtrack: itFilmCtx.explicitSoundtrack
-      }).catch(() => '');
+      filmYear = await timeCall('wikiMs', () =>
+        lookupSoundtrackFilmReleaseYear(itFilmCtx.filmName, {
+          languageHint: preFilmLangHint,
+          artistContext: [queryArtist, itunes?.artistName || ''],
+          explicitSoundtrack: itFilmCtx.explicitSoundtrack
+        }).catch(() => '')
+      );
     }
   }
 
@@ -3139,16 +3245,18 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       input.duration ||
       ''
   ).trim();
-  let releaseDate = resolveEarliestReleaseDate({
-    spotify: spotifyMatch,
-    itunes,
-    deezer,
-    musicbrainzDate,
-    filmYear,
-    ytTopicDate: ytWatch?.releaseDate || '',
-    ytPublishDate: ytWatch?.ytPublishDate || '',
-    variantKind
-  });
+  let releaseDate =
+    preResolved?.releaseDate ||
+    resolveEarliestReleaseDate({
+      spotify: spotifyMatch,
+      itunes,
+      deezer,
+      musicbrainzDate,
+      filmYear,
+      ytTopicDate: ytWatch?.releaseDate || '',
+      ytPublishDate: ytWatch?.ytPublishDate || '',
+      variantKind
+    });
   let era =
     eraFromReleaseDate(releaseDate) ||
     spotifyMatch?.era ||
@@ -3187,7 +3295,7 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
 
   // Run Layer 1c (platform link resolution) and Layer 2 (Gemini analysis) concurrently
   const allowed = mergeAllowedOptions(allowedOptions || input.allowedOptions || {});
-  const [links, layer2] = await Promise.all([
+  const [linksSettled, layer2Settled] = await Promise.allSettled([
     resolveMissingPlatformLinks({
       url: rawUrl,
       youtubeUrl: seedYoutubeUrl,
@@ -3201,14 +3309,18 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       tierUsed,
       apiKey
     }),
-    runLayer2GeminiAnalysis({
-      layer1,
-      allowed,
-      apiKey,
-      useGrounding: tierUsed === 'paid',
-      tierUsed
-    })
+    timeCall('geminiMs', () =>
+      runLayer2GeminiAnalysis({
+        layer1,
+        allowed,
+        apiKey,
+        useGrounding: tierUsed === 'paid',
+        tierUsed
+      })
+    )
   ]);
+  const links = linksSettled.status === 'fulfilled' ? linksSettled.value : { youtubeUrl: seedYoutubeUrl, spotifyUrl: seedSpotifyUrl, usage: {} };
+  const layer2 = layer2Settled.status === 'fulfilled' ? layer2Settled.value : { usedGemini: false, raw: null, inputTokens: 0, outputTokens: 0, groundingCalls: 0 };
 
   layer1.youtubeUrl = links.youtubeUrl || seedYoutubeUrl || '';
   layer1.spotifyUrl = links.spotifyUrl || seedSpotifyUrl || '';
@@ -3285,10 +3397,14 @@ export async function enrichTrackMetadata(input = {}, { allowedOptions = null, b
       ? 'verified'
       : 'spot_check';
 
+  timings.totalMs = Date.now() - enrichStartedAt;
+
   const result = {
     ok: true,
     tierRequested: requestedTier,
     tierUsed,
+    deepReleaseDateCheck: useDeepDateCheck,
+    timings,
     enrichedBy: layer2.usedGemini ? 'gemini_3_layer' : 'layer1_metadata_only',
     modelUsed: layer2.usedGemini ? layer2.modelUsed : null,
     inputTokens: totalInputTokens,

@@ -602,7 +602,7 @@ async function runCase(c, { dedupCorpus, liveCatalogLoaded, allowPaidNow }) {
   if (!tier1Only && hasGeminiFree) {
     const enrichFree = await enrichTrackMetadata(
       { url: c.url },
-      { tier: 'free', bypassCache: true }
+      { tier: 'free', bypassCache: true, deepReleaseDateCheck: true }
     ).catch((err) => ({ ok: false, error: err?.message || 'error' }));
     if (enrichFree?.ok && enrichFree.enrichedBy === 'gemini_3_layer') {
       tier2Mood = `${enrichFree.moodVerdict}`;
@@ -622,7 +622,7 @@ async function runCase(c, { dedupCorpus, liveCatalogLoaded, allowPaidNow }) {
   if (allowPaidNow && hasGeminiPaid) {
     const enrichPaid = await enrichTrackMetadata(
       { url: c.url },
-      { tier: 'paid', bypassCache: true }
+      { tier: 'paid', bypassCache: true, deepReleaseDateCheck: true }
     ).catch(() => null);
     if (enrichPaid?.ok && enrichPaid.enrichedBy === 'gemini_3_layer') {
       tier2Mood = `${tier2Mood} / Paid:${enrichPaid.moodVerdict}`;
