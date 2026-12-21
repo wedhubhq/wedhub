@@ -2,7 +2,18 @@ import { openAccountModal, openPrebuiltPlaylistModal } from '../components/modal
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { matchesTrackSearch, normalizeEventLabel, parseSearchQuery } from '../utils/searchMatcher.js';
+import {
+  buildShuffleSignature,
+  createRepeatVisitSeedManager,
+  matchesTrackSearch,
+  normalizeEventLabel,
+  parseSearchQuery,
+  sortTracksWithTieredShuffle
+} from '../utils/searchMatcher.js';
+
+const homeSearchSeedManager = createRepeatVisitSeedManager({
+  storageKey: 'wedhub_home_search_shuffle_seeds_v1'
+});
 
 function matchesFocus(itemStyle, userFocus) {
   if (userFocus === 'both') return true;
@@ -73,8 +84,15 @@ export function renderHomePage() {
     const searchPool = (tracks || []).filter(
       (t) => t.contentType === 'sfx' || matchesFocus(t.catalogStyle, focus)
     );
-    const searchResults = searchPool.filter((t) =>
-      matchesTrackSearch(t, parsedQ, { titleArtistOnly: isFreeSearchOnly })
+    const searchSig = buildShuffleSignature('home-search', { focus, query: q });
+    const searchSeed = homeSearchSeedManager.getSeedForSignature(searchSig);
+    const searchResults = sortTracksWithTieredShuffle(
+      searchPool.filter((t) => matchesTrackSearch(t, parsedQ, { titleArtistOnly: isFreeSearchOnly })),
+      {
+        seed: searchSeed,
+        parsedQuery: parsedQ,
+        titleArtistOnly: isFreeSearchOnly
+      }
     );
     return `
       <div>

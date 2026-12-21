@@ -4,6 +4,9 @@ import { store } from '../services/store.js';
 import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
 import {
+  buildShuffleSignature,
+  createRepeatVisitSeedManager,
+  getLanguageMatchScore as sharedGetLanguageMatchScore,
   getReleaseYearBuckets,
   getTrackLengthBucket,
   matchesReleaseYearBucket,
@@ -13,6 +16,8 @@ import {
   normalizeLengthBucketLabel,
   normalizeVocalTypeValue,
   parseSearchQuery,
+  seededRank as sharedSeededRank,
+  sortTracksWithTieredShuffle,
   splitMultiValue
 } from '../utils/searchMatcher.js';
 
@@ -20,34 +25,25 @@ let exploreVisibleLimit = 20;
 let exploreLangMenuOpen = false;
 let outsideFilterLangClickBound = false;
 
-function createRandomExploreSeed() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-let currentExploreSeed = createRandomExploreSeed();
+const exploreSeedManager = createRepeatVisitSeedManager({
+  storageKey: 'wedhub_explore_shuffle_seeds_v1'
+});
 
 export function resetExplorePagination() {
   exploreVisibleLimit = 20;
 }
 
 export function reseedExploreOrder() {
-  currentExploreSeed = createRandomExploreSeed();
+  exploreSeedManager.reseedActive();
   exploreVisibleLimit = 20;
 }
 
 export function getExploreSessionSeed() {
-  return currentExploreSeed;
+  return exploreSeedManager.getActiveSeed();
 }
 
-// Deterministic FNV-1a hash per track ID + per-session seed so View More pagination never shifts, skips, or duplicates.
 export function seededRank(seed, trackId) {
-  const input = `${seed}:${trackId}`;
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i++) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
+  return sharedSeededRank(seed, trackId);
 }
 
 function matchesFocusFilter(track, focus) {
@@ -175,17 +171,7 @@ export function buildExploreFilterOptions(
 }
 
 export function getLanguageMatchScore(track, selectedLanguages) {
-  const selected = normalizeLanguages(selectedLanguages).map((v) => v.toLowerCase());
-  if (selected.length < 2) return 0;
-  const selectedSet = new Set(selected);
-  const trackLangs = normalizeLanguages(track?.languages?.length ? track.languages : track?.language).map((v) =>
-    v.toLowerCase()
-  );
-  let hits = 0;
-  trackLangs.forEach((l) => {
-    if (selectedSet.has(l)) hits += 1;
-  });
-  return hits;
+  return sharedGetLanguageMatchScore(track, selectedLanguages);
 }
 
 export function filterExploreTracks(
@@ -331,9 +317,16 @@ export function renderExplorePage() {
   const isSfxView = contentType === 'sfx';
   const activeCount = store.countActiveFilters(filters, contentType);
   const q = searchQuery.trim().toLowerCase();
+  const parsedQ = q ? parseSearchQuery(q) : null;
   const focus = store.getDiscoveryFocus();
   const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
-  const sessionSeed = getExploreSessionSeed();
+  const viewSignature = buildShuffleSignature('explore', {
+    contentType,
+    focus: isSfxView ? 'both' : focus,
+    filters,
+    query: q
+  });
+  const sessionSeed = exploreSeedManager.getSeedForSignature(viewSignature);
 
   const allOfContentType = (tracks || []).filter((t) =>
     isSfxView ? t.contentType === 'sfx' : (t.contentType || 'music') !== 'sfx'
@@ -351,13 +344,13 @@ export function renderExplorePage() {
     visibleFilterKeys
   });
 
-  // Multi-language OR boost (2+ selected boosts best matches first), then deterministic session shuffle
+  // Search ranks highest relevance tiers first, then shuffles within equal tiers; filters shuffle per repeat visit with a stable active seed.
   const selectedLangFilter = filters?.language;
-  const sequenced = filtered.slice().sort((a, b) => {
-    const scoreDiff =
-      getLanguageMatchScore(b, selectedLangFilter) - getLanguageMatchScore(a, selectedLangFilter);
-    if (scoreDiff !== 0) return scoreDiff;
-    return seededRank(sessionSeed, a.id) - seededRank(sessionSeed, b.id);
+  const sequenced = sortTracksWithTieredShuffle(filtered, {
+    seed: sessionSeed,
+    parsedQuery: parsedQ,
+    titleArtistOnly: isFreeSearchOnly,
+    selectedLanguages: selectedLangFilter
   });
 
   const remaining = Math.max(0, sequenced.length - exploreVisibleLimit);

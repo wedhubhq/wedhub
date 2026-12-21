@@ -20,13 +20,20 @@ import { getAppOrigin } from '../services/supabaseClient.js';
 import { brandLogo, icons, renderThemeToggleBtn } from '../utils/icons.js';
 import { fetchTrackMetadata, getEmbedHtml } from '../utils/metadataFetcher.js';
 import {
+  buildShuffleSignature,
+  createRepeatVisitSeedManager,
+  parseSearchQuery,
+  sortTracksWithTieredShuffle
+} from '../utils/searchMatcher.js';
+import {
   buildExploreFilterOptions,
   filterExploreTracks,
-  getExploreSessionSeed,
-  getLanguageMatchScore,
-  renderExploreFilterGridHtml,
-  seededRank
+  renderExploreFilterGridHtml
 } from './explore.js';
+
+const coupleCatalogSeedManager = createRepeatVisitSeedManager({
+  storageKey: 'wedhub_couple_shuffle_seeds_v1'
+});
 
 let couplePendingMeta = null;
 let playingInlineId = null;
@@ -835,8 +842,14 @@ export function renderCoupleViewPage() {
   // Default catalog matches portal.catalogStyle when search & filters are empty; search accesses all Music tracks (never SFX)
   const portalStyle = portal.catalogStyle || 'western';
   const q = coupleSearchText.trim().toLowerCase();
+  const parsedQ = q ? parseSearchQuery(q) : null;
   const activeCount = countCoupleActiveFilters();
-  const seed = getExploreSessionSeed();
+  const coupleSig = buildShuffleSignature('couple', {
+    focus: portalStyle,
+    filters: coupleFilters,
+    query: `${portal.slug || ''}:${q}`
+  });
+  const seed = coupleCatalogSeedManager.getSeedForSignature(coupleSig);
 
   const portalMusicTracks = (tracks || []).filter((t) => (t.contentType || 'music') !== 'sfx');
   const styleBaseTracks = q ? portalMusicTracks : portalMusicTracks.filter((t) => matchesStyle(t.catalogStyle, portalStyle));
@@ -848,14 +861,14 @@ export function renderCoupleViewPage() {
     { catalogFocus: portalStyle }
   );
   const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
-  const filteredCatalog = filterExploreTracks(styleBaseTracks, coupleFilters, q, [], { visibleFilterKeys })
-    .slice()
-    .sort((a, b) => {
-      const scoreDiff =
-        getLanguageMatchScore(b, coupleFilters.language) - getLanguageMatchScore(a, coupleFilters.language);
-      if (scoreDiff !== 0) return scoreDiff;
-      return seededRank(seed, a.id) - seededRank(seed, b.id);
-    });
+  const filteredCatalog = sortTracksWithTieredShuffle(
+    filterExploreTracks(styleBaseTracks, coupleFilters, q, [], { visibleFilterKeys }),
+    {
+      seed,
+      parsedQuery: parsedQ,
+      selectedLanguages: coupleFilters.language
+    }
+  );
 
   const visibleCatalog = filteredCatalog.slice(0, coupleCatalogVisible);
   const remainingCount = Math.max(0, filteredCatalog.length - coupleCatalogVisible);
