@@ -267,3 +267,109 @@ test('Release Year dynamic buckets partition cleanly with stable keys across yea
     assert.equal(hits.length, 1, `Year ${y} matched ${hits.length} buckets in 2027`);
   }
 });
+
+test('curator backfill API route enforces 405/401, dryRun skips PATCH, and live PATCH strictly updates only the 10 year columns', async () => {
+  process.env.SUPABASE_URL = 'https://fake.supabase.test';
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'fake-pub';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-svc';
+  process.env.SPOTIFY_CLIENT_ID = 'fake-sp-id';
+  process.env.SPOTIFY_CLIENT_SECRET = 'fake-sp-secret';
+  process.env.GEMINI_API_KEY_PAID = 'fake-gem';
+
+  const { GET: bfGet, POST: bfPost } = await import('../../api/curator/backfill-release-years.js');
+
+  const getRes = await bfGet(new Request('https://wedhub.test/api/curator/backfill-release-years'));
+  assert.equal(getRes.status, 405);
+
+  const unauthRes = await bfPost(
+    new Request('https://wedhub.test/api/curator/backfill-release-years', { method: 'POST', body: '{}' })
+  );
+  assert.equal(unauthRes.status, 401);
+
+  const patchBodies = [];
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url);
+    if (u.endsWith('/auth/v1/user')) return json({ id: 'u-curator', email: 'c@wedhub.test' });
+    if (u.includes('/rest/v1/profiles')) return json([{ role: 'wedhub_admin' }]);
+    if (u.includes('/rest/v1/platform_admins')) return json([]);
+    if (u.includes('/rest/v1/rpc/api_rate_limit_hit')) return json({ allowed: true, retry_after_seconds: 60 });
+    if (u.includes('/rest/v1/tracks') && (opts.method || 'GET').toUpperCase() === 'GET') {
+      return json([
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          title: 'Kesariya',
+          artist: 'Arijit Singh',
+          url: 'https://open.spotify.com/track/6VBhH7CyP56Pqp8P5E5a6M',
+          spotify_url: 'https://open.spotify.com/track/6VBhH7CyP56Pqp8P5E5a6M',
+          youtube_url: '',
+          content_type: 'music',
+          release_year: null,
+          year_status: 'missing'
+        }
+      ]);
+    }
+    if (u.includes('/rest/v1/tracks') && (opts.method || 'GET').toUpperCase() === 'PATCH') {
+      patchBodies.push({ url: u, body: JSON.parse(opts.body || '{}') });
+      return new Response(null, { status: 204 });
+    }
+    if (u.includes('accounts.spotify.com/api/token')) return json({ access_token: 'sp-tok', expires_in: 3600 });
+    if (u.includes('api.spotify.com/v1/tracks/')) {
+      return json({
+        name: 'Kesariya',
+        artists: [{ name: 'Arijit Singh' }],
+        album: { name: 'Brahmastra', album_type: 'single', release_date: '2022-07-17' },
+        external_ids: { isrc: 'INS182201234' }
+      });
+    }
+    if (u.includes('musicbrainz.org/ws/2/isrc/')) {
+      return json({ recordings: [{ title: 'Kesariya', 'first-release-date': '2022-07-17' }] });
+    }
+    return json({ error: `Unmocked ${u}` }, 500);
+  };
+
+  // dryRun = true -> 0 PATCH calls
+  const dryRes = await bfPost(
+    new Request('https://wedhub.test/api/curator/backfill-release-years', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer curator-tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: 5, dryRun: true, useGemini: false })
+    })
+  );
+  assert.equal(dryRes.status, 200);
+  const dryData = await dryRes.json();
+  assert.equal(dryData.ok, true);
+  assert.equal(dryData.dryRun, true);
+  assert.equal(dryData.processed, 1);
+  assert.equal(dryData.hasMore, false);
+  assert.equal(patchBodies.length, 0);
+
+  // dryRun = false -> PATCH strictly updates ONLY the 10 allowed columns on non-SFX rows
+  const liveRes = await bfPost(
+    new Request('https://wedhub.test/api/curator/backfill-release-years', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer curator-tok', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ limit: 1, dryRun: false, useGemini: false })
+    })
+  );
+  assert.equal(liveRes.status, 200);
+  const liveData = await liveRes.json();
+  assert.equal(liveData.ok, true);
+  assert.equal(liveData.hasMore, true);
+  assert.equal(liveData.nextCursor, '11111111-1111-4111-8111-111111111111');
+  assert.equal(liveData.stats.verifiedSpotify, 1);
+  assert.equal(patchBodies.length, 1);
+  assert.match(patchBodies[0].url, /content_type=neq\.sfx/);
+  assert.deepEqual(Object.keys(patchBodies[0].body).sort(), [
+    'gemini_reason',
+    'gemini_source_url',
+    'gemini_suggested_year',
+    'itunes_year',
+    'musicbrainz_year',
+    'release_year',
+    'release_year_source',
+    'spotify_album_type',
+    'spotify_year',
+    'year_status'
+  ]);
+});
+
