@@ -21,6 +21,7 @@ import {
   normalizeEventLabel,
   normalizeLanguages,
   normalizeVocalTypeValue,
+  parseCommaTags,
   parseReleaseYearInt,
   splitMultiValue,
   yearToEraBucket
@@ -3495,12 +3496,7 @@ class WedHubStore {
       contentType: isSfx ? 'sfx' : 'music',
       sfxCategory: isSfx ? String(trackData.sfxCategory || SFX_CATEGORIES[0] || '').trim() : '',
       customFilters: cleanCustomFilters,
-      hiddenTags: Array.isArray(trackData.hiddenTags)
-        ? trackData.hiddenTags.map((s) => String(s).trim()).filter(Boolean)
-        : String(trackData.hiddenTags || '')
-            .split(',')
-            .map((s) => s.trim())
-            .filter(Boolean)
+      hiddenTags: parseCommaTags(trackData.hiddenTags)
     };
     const prevTracks = this.state.tracks;
     this.state.tracks = [track, ...prevTracks];
@@ -3551,6 +3547,9 @@ class WedHubStore {
         const nextGenres = splitMultiValue(patch.genres !== undefined ? patch.genres : patch.genre);
         merged.genres = nextGenres;
         merged.genre = nextGenres.join(', ');
+      }
+      if (patch.hiddenTags !== undefined) {
+        merged.hiddenTags = parseCommaTags(patch.hiddenTags);
       }
       if (merged.contentType === 'sfx') {
         merged.language = [];

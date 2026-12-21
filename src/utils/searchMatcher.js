@@ -31,12 +31,41 @@ export function normalizeCatalogStyleInput(raw = '') {
 }
 
 export function splitMultiValue(val) {
-  if (Array.isArray(val)) {
-    return Array.from(new Set(val.map((v) => String(v ?? '').trim()).filter(Boolean)));
+  const items = Array.isArray(val) ? val : val === null || val === undefined ? [] : [val];
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    for (const part of String(item ?? '').split(',')) {
+      const clean = part.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
   }
-  const clean = String(val ?? '').trim();
-  if (!clean) return [];
-  return Array.from(new Set(clean.split(/[,;|]+/).map((v) => v.trim()).filter(Boolean)));
+  return out;
+}
+
+export function parseCommaTags(val) {
+  const items = Array.isArray(val) ? val : val === null || val === undefined ? [] : [val];
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    for (const part of String(item ?? '').split(',')) {
+      const clean = part.trim().replace(/\s+/g, ' ').toLowerCase();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
+export function matchesExactTag(rawTags, targetTag) {
+  const target = String(targetTag ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!target) return true;
+  return parseCommaTags(rawTags).includes(target);
 }
 
 export function normalizeLanguages(val) {
@@ -235,7 +264,6 @@ export function buildTrackSearchHaystack(track, { titleArtistOnly = false } = {}
     );
   }
 
-  const hidden = Array.isArray(track.hiddenTags) ? track.hiddenTags.join(' ') : track.hiddenTags || '';
   const events = Array.isArray(track.events) ? track.events.join(' ') : track.event || '';
   const feels = Array.isArray(track.feels) ? track.feels.join(' ') : track.feel || '';
   const normalizedEra = normalizeEraValue(track.era || '');
@@ -259,7 +287,6 @@ export function buildTrackSearchHaystack(track, { titleArtistOnly = false } = {}
     events,
     focusSearchTerms(track.catalogStyle),
     track.notes || '',
-    hidden,
     track.sfxCategory || '',
     track.vocalType || '',
     track.source || '',
@@ -334,12 +361,79 @@ export function matchesTrackSearch(track, parsedOrRawQuery, { titleArtistOnly = 
       : parseSearchQuery(parsedOrRawQuery || '');
 
   if (!parsed.tokenGroups.length) return true;
-  const haystack = buildTrackSearchHaystack(track, { titleArtistOnly });
-  if (!haystack) return false;
+  if (titleArtistOnly) {
+    const haystack = buildTrackSearchHaystack(track, { titleArtistOnly: true });
+    if (!haystack) return false;
+    return parsed.tokenGroups.every((candidates) =>
+      candidates.some((cand) => haystack.includes(cand))
+    );
+  }
 
-  return parsed.tokenGroups.every((candidates) =>
-    candidates.some((cand) => haystack.includes(cand))
-  );
+  const nonTagHaystack = buildTrackSearchHaystack(track, { titleArtistOnly: false });
+  const exactTags = parseCommaTags(track?.hiddenTags);
+
+  if (typeof parsedOrRawQuery === 'string') {
+    const rawTagQuery = parsedOrRawQuery.trim().replace(/\s+/g, ' ').toLowerCase();
+    if (rawTagQuery && exactTags.includes(rawTagQuery)) return true;
+  }
+
+  const exactTagSet = new Set();
+  const exactTagTokenLists = [];
+  for (const tag of exactTags) {
+    const normTag = normalizeSearchText(tag);
+    if (!normTag) continue;
+    exactTagSet.add(normTag);
+    const parts = normTag.split(' ').filter(Boolean);
+    if (parts.length) exactTagTokenLists.push(parts);
+  }
+
+  if (exactTagSet.has(parsed.normalized)) return true;
+
+  const rawTokens = parsed.normalized.split(' ').filter(Boolean);
+  const skipStopWords = rawTokens.some((tok) => !SEARCH_STOP_WORDS.has(tok));
+  const memo = new Map();
+
+  function canMatch(idx) {
+    if (idx === rawTokens.length) return true;
+    if (memo.has(idx)) return memo.get(idx);
+
+    let matched = false;
+
+    // Option A: Exact contiguous match against a complete comma-separated tag entry.
+    for (const tagTokens of exactTagTokenLists) {
+      if (idx + tagTokens.length > rawTokens.length) continue;
+      let allEqual = true;
+      for (let k = 0; k < tagTokens.length; k++) {
+        if (rawTokens[idx + k] !== tagTokens[k]) {
+          allEqual = false;
+          break;
+        }
+      }
+      if (allEqual && canMatch(idx + tagTokens.length)) {
+        matched = true;
+        break;
+      }
+    }
+
+    // Option B: Match a single token against non-tag metadata/title/artist haystack (or skip stop words).
+    if (!matched) {
+      const tok = rawTokens[idx];
+      if (skipStopWords && SEARCH_STOP_WORDS.has(tok)) {
+        matched = canMatch(idx + 1);
+      } else if (nonTagHaystack) {
+        const syns = TOKEN_SYNONYM_MAP[tok];
+        const candidates = syns ? Array.from(new Set([tok, ...syns])) : [tok];
+        if (candidates.some((cand) => nonTagHaystack.includes(cand))) {
+          matched = canMatch(idx + 1);
+        }
+      }
+    }
+
+    memo.set(idx, matched);
+    return matched;
+  }
+
+  return canMatch(0);
 }
 
 // Deterministic FNV-1a 32-bit hash per track ID + seed so pagination never shifts, skips, or duplicates.

@@ -9,6 +9,7 @@ import {
   getLanguageMatchScore as sharedGetLanguageMatchScore,
   getReleaseYearBuckets,
   getTrackLengthBucket,
+  matchesExactTag,
   matchesReleaseYearBucket,
   matchesTrackSearch,
   normalizeEventLabel,
@@ -76,11 +77,11 @@ const LEGACY_GENRE_SYNONYMS = {
 
 function matchesMultiFilterValue(rawVal, targetVal, synonymMap = null, valueNormalizer = null) {
   const targetClean = valueNormalizer ? valueNormalizer(targetVal) : targetVal;
-  const targetLower = String(targetClean ?? '').trim().toLowerCase();
+  const targetLower = String(targetClean ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
   if (!targetLower) return true;
   return splitMultiValue(rawVal).some((v) => {
     const cleanV = valueNormalizer ? valueNormalizer(v) : v;
-    const lowerV = cleanV.toLowerCase();
+    const lowerV = String(cleanV ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
     if (lowerV === targetLower) return true;
     return Boolean(synonymMap && synonymMap[lowerV] === targetLower);
   });
@@ -88,6 +89,9 @@ function matchesMultiFilterValue(rawVal, targetVal, synonymMap = null, valueNorm
 
 const BUILTIN_FILTER_MATCHERS = {
   sfxCategory: (t, val) => t.sfxCategory === val,
+  hiddenTags: (t, val) => matchesExactTag(t.hiddenTags, val),
+  tags: (t, val) => matchesExactTag(t.hiddenTags, val),
+  keywords: (t, val) => matchesExactTag(t.hiddenTags, val),
   event: (t, val) => matchesMultiFilterValue(t.events?.length ? t.events : t.event, val, null, normalizeEventLabel),
   feel: (t, val) => matchesMultiFilterValue(t.feels?.length ? t.feels : t.feel, val, LEGACY_FEEL_SYNONYMS),
   language: (t, val) => {

@@ -6,6 +6,7 @@ import {
   normalizeEventLabel,
   normalizeLanguages,
   normalizeVocalTypeValue,
+  parseCommaTags,
   splitMultiValue,
   yearToEraBucket
 } from './searchMatcher.js';
@@ -734,10 +735,7 @@ export function parseCsvTracks(csvText = '') {
         releaseYear: iReleaseYear >= 0 && cols[iReleaseYear] ? Number(String(cols[iReleaseYear]).match(/\b((?:19|20)\d{2})\b/)?.[1] || '') || null : null,
         catalogStyle,
         notes: (iNotes >= 0 && cols[iNotes]) || '',
-        hiddenTags:
-          iTags >= 0 && cols[iTags]
-            ? cols[iTags].split(/[,;|]/).map((s) => s.trim()).filter(Boolean)
-            : [],
+        hiddenTags: iTags >= 0 && cols[iTags] ? parseCommaTags(cols[iTags]) : [],
         customFilters,
         csvInstruments: parsedInstruments
       };

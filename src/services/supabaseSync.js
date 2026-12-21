@@ -7,6 +7,7 @@ import {
   normalizeEventLabel,
   normalizeLanguages,
   normalizeVocalTypeValue,
+  parseCommaTags,
   parseReleaseYearInt,
   splitMultiValue,
   yearToEraBucket
@@ -72,7 +73,7 @@ export function dbToTrack(row) {
     notes: row.notes || '',
     trending: row.trending !== false,
     catalogStyle: row.catalog_style || '',
-    hiddenTags: Array.isArray(row.hidden_tags) ? row.hidden_tags : [],
+    hiddenTags: parseCommaTags(row.hidden_tags),
     contentType: row.content_type === 'sfx' ? 'sfx' : 'music',
     sfxCategory: row.sfx_category || '',
     customFilters: cleanCustomFilters
@@ -126,7 +127,7 @@ export function trackToDb(track, userId = null) {
     notes: track.notes || '',
     trending: track.trending !== false,
     catalog_style: isSfx ? 'both' : track.catalogStyle || 'both',
-    hidden_tags: Array.isArray(track.hiddenTags) ? track.hiddenTags : [],
+    hidden_tags: parseCommaTags(track.hiddenTags),
     content_type: isSfx ? 'sfx' : 'music',
     sfx_category: isSfx ? track.sfxCategory || '' : null,
     custom_filters: cleanCustomFilters
