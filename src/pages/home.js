@@ -56,7 +56,8 @@ export function renderHomePage() {
     seenEventNames.add(lower);
     return true;
   });
-  const focusTracks = (tracks || []).filter((t) => t.contentType === 'sfx' || matchesFocus(t.catalogStyle, focus));
+  const musicTracks = (tracks || []).filter((t) => t.contentType !== 'sfx');
+  const focusTracks = musicTracks.filter((t) => matchesFocus(t.catalogStyle, focus));
 
   const visiblePrebuilt = showAllPrebuilt ? focusPrebuilt : focusPrebuilt.slice(0, limitCount);
   const visibleEvents = showAllEvents ? focusEvents : focusEvents.slice(0, limitCount);
@@ -129,20 +130,20 @@ export function renderHomePage() {
       <section class="section-block">
         <div class="section-header">
           <h2 class="section-title">Recently Added Songs</h2>
-          ${tracks.length > 0 ? `<button class="see-all-link" id="home-see-all-tracks">explore all →</button>` : ''}
+          ${musicTracks.length > 0 ? `<button class="see-all-link" id="home-see-all-tracks">explore all →</button>` : ''}
         </div>
         ${
           focusTracks.length === 0
             ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                 <span>${
-                  tracks.length > 0 && focus !== 'both'
+                  musicTracks.length > 0 && focus !== 'both'
                     ? `No ${escapeHtml(focusLabel)} tracks available yet.`
                     : store.isCurator()
                     ? 'Catalogue is empty. Add tracks in Curator Console.'
                     : 'No tracks available yet.'
                 }</span>
                 ${
-                  tracks.length > 0 && focus !== 'both'
+                  musicTracks.length > 0 && focus !== 'both'
                     ? `<button type="button" class="btn-pill-dark btn-sm home-search-all-btn">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
                     : ''
                 }

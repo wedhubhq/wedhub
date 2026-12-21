@@ -5,6 +5,7 @@ import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import { buildDiscoveryPlayerTrack, formatDiscoveryRunSummary } from '../utils/discoveryPlayer.js';
+import { pickNextAfterBulkRemoval, pickNextBatchPreviewItem } from '../utils/curatorPreviewQueue.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 import {
   buildSampleCsvTemplate,
@@ -943,6 +944,18 @@ function buildDraftPreviewTrack(raw = {}, previewId) {
     soundcloudUrl,
     youtubeUrl
   };
+}
+
+function buildBatchCardPreview(item, idx, isSfxBatch) {
+  if (!item) return null;
+  const uidKey = item._draftUid || `csv_${idx}`;
+  return buildDraftPreviewTrack(
+    {
+      ...item,
+      contentType: isSfxBatch ? 'sfx' : 'music'
+    },
+    `__preview_batch_${uidKey}`
+  );
 }
 
 export function syncDraftPreviewButtons() {
@@ -4454,6 +4467,25 @@ export function bindAdminEvents() {
       }
 
       const uid = item._draftUid || `csv_${idx}`;
+      const expectedPreviewId = `__preview_batch_${uid}`;
+      const wasActivePreview = store.state.nowPlayingTrackId === expectedPreviewId;
+      const prevPreviewTrack =
+        wasActivePreview && store.state.nowPlayingPreviewTrack
+          ? { ...store.state.nowPlayingPreviewTrack }
+          : null;
+      const prevPaused = Boolean(store.state.nowPlayingPaused);
+      const nextPreviewMatch = wasActivePreview
+        ? pickNextBatchPreviewItem(activeList, idx, (cand, nextIdx) =>
+            buildBatchCardPreview(cand, nextIdx, isSfxBatch)
+          )
+        : null;
+
+      // Switch & start next preview synchronously inside the click user-gesture before await
+      // so YouTube/SoundCloud/Spotify autoplay is not blocked by browsers after the network round-trip.
+      if (wasActivePreview && nextPreviewMatch?.preview) {
+        store.togglePreviewTrack(nextPreviewMatch.preview);
+      }
+
       publishingBatchUid = uid;
       btn.disabled = true;
       btn.textContent = 'Publishing...';
@@ -4470,6 +4502,15 @@ export function bindAdminEvents() {
       }
 
       if (res?.error) {
+        if (
+          wasActivePreview &&
+          nextPreviewMatch?.preview &&
+          prevPreviewTrack &&
+          store.state.nowPlayingTrackId === nextPreviewMatch.preview.id
+        ) {
+          store.togglePreviewTrack(prevPreviewTrack);
+          if (prevPaused) store.setNowPlayingPaused(true);
+        }
         const listRef = isCsv ? csvItems : batchItems;
         const errIdx = listRef.findIndex((it) => (it._draftUid || '') === uid || it === item);
         if (errIdx >= 0) {
@@ -4481,12 +4522,16 @@ export function bindAdminEvents() {
         return;
       }
 
-      if (store.state.nowPlayingTrackId === `__preview_batch_${uid}`) {
-        store.closeNowPlaying();
-      }
       const publishedTitle = item.title;
       const listRef = isCsv ? csvItems : batchItems;
       const removeIdx = listRef.findIndex((it) => (it._draftUid || '') === uid || it === item);
+      const stillOnPublishedPreview = store.state.nowPlayingTrackId === expectedPreviewId;
+      const postNext =
+        stillOnPublishedPreview && removeIdx >= 0
+          ? pickNextBatchPreviewItem(listRef, removeIdx, (cand, nextIdx) =>
+              buildBatchCardPreview(cand, nextIdx, isSfxBatch)
+            )
+          : null;
       if (removeIdx >= 0) {
         listRef.splice(removeIdx, 1);
       }
@@ -4505,6 +4550,13 @@ export function bindAdminEvents() {
       }
       store.toast(`Published: ${publishedTitle}`);
       store.notify();
+      if (stillOnPublishedPreview) {
+        if (postNext?.preview) {
+          store.togglePreviewTrack(postNext.preview);
+        } else {
+          store.closeNowPlaying();
+        }
+      }
     });
   });
 
@@ -4734,12 +4786,51 @@ export function bindAdminEvents() {
     let failed = 0;
     let lastError = '';
     const remaining = [];
+    const remainingEntries = [];
+    const activePreviewIdBefore = String(store.state.nowPlayingTrackId || '');
+    const prevPreviewTrack = store.state.nowPlayingPreviewTrack
+      ? { ...store.state.nowPlayingPreviewTrack }
+      : null;
+    const prevPaused = Boolean(store.state.nowPlayingPaused);
+    let publishedActiveOrigIdx = -1;
+
+    // Pre-switch synchronously inside the click user-gesture if the active preview card is
+    // selected & valid for publish and there is a surviving unselected preview card.
+    const activeOrigIdx = activePreviewIdBefore
+      ? currentList.findIndex(
+          (it, i) => `__preview_batch_${it._draftUid || `csv_${i}`}` === activePreviewIdBefore
+        )
+      : -1;
+    let optimisticNextMatch = null;
+    if (activeOrigIdx >= 0 && currentList[activeOrigIdx]?.selected !== false) {
+      const activePayload = buildBatchTrackPayload(currentList[activeOrigIdx], isSfxBatch);
+      if (validateTrackForPublish(activePayload, isSfxBatch).valid) {
+        const unselectedEntries = [];
+        for (let i = 0; i < currentList.length; i++) {
+          if (currentList[i].selected === false) {
+            unselectedEntries.push({ item: currentList[i], origIdx: i });
+          }
+        }
+        optimisticNextMatch = pickNextAfterBulkRemoval(
+          unselectedEntries,
+          activeOrigIdx,
+          (cand, nextIdx) => buildBatchCardPreview(cand, nextIdx, isSfxBatch)
+        );
+        if (optimisticNextMatch?.preview) {
+          store.togglePreviewTrack(optimisticNextMatch.preview);
+        }
+      }
+    }
+
     if (batchBtn) batchBtn.disabled = true;
 
     try {
-      for (const item of currentList) {
+      for (let origIdx = 0; origIdx < currentList.length; origIdx++) {
+        const item = currentList[origIdx];
         if (item.selected === false) {
-          remaining.push({ ...item, publishError: '', invalidKeys: [] });
+          const kept = { ...item, publishError: '', invalidKeys: [] };
+          remaining.push(kept);
+          remainingEntries.push({ item: kept, origIdx });
           continue;
         }
         const payload = buildBatchTrackPayload(item, isSfxBatch);
@@ -4747,11 +4838,13 @@ export function bindAdminEvents() {
         if (!validation.valid) {
           failed++;
           lastError = validation.message;
-          remaining.push({
+          const kept = {
             ...item,
             invalidKeys: validation.missingKeys,
             publishError: validation.message
-          });
+          };
+          remaining.push(kept);
+          remainingEntries.push({ item: kept, origIdx });
           continue;
         }
 
@@ -4759,17 +4852,45 @@ export function bindAdminEvents() {
         if (res?.error) {
           failed++;
           lastError = res.error;
-          remaining.push({ ...item, publishError: res.error });
+          const kept = { ...item, publishError: res.error };
+          remaining.push(kept);
+          remainingEntries.push({ item: kept, origIdx });
         } else {
           added++;
-          if (store.state.nowPlayingTrackId === `__preview_batch_${item._draftUid}`) {
-            store.closeNowPlaying();
+          const uidKey = item._draftUid || `csv_${origIdx}`;
+          if (activePreviewIdBefore && activePreviewIdBefore === `__preview_batch_${uidKey}`) {
+            publishedActiveOrigIdx = origIdx;
           }
         }
       }
     } finally {
       if (batchBtn && batchBtn.isConnected) batchBtn.disabled = false;
     }
+
+    const advanceBulkPreview = () => {
+      if (publishedActiveOrigIdx < 0) {
+        if (
+          optimisticNextMatch?.preview &&
+          prevPreviewTrack &&
+          store.state.nowPlayingTrackId === optimisticNextMatch.preview.id
+        ) {
+          store.togglePreviewTrack(prevPreviewTrack);
+          if (prevPaused) store.setNowPlayingPaused(true);
+        }
+        return;
+      }
+      if (store.state.nowPlayingTrackId !== activePreviewIdBefore) return;
+      const nextPreviewMatch = pickNextAfterBulkRemoval(
+        remainingEntries,
+        publishedActiveOrigIdx,
+        (cand, nextIdx) => buildBatchCardPreview(cand, nextIdx, isSfxBatch)
+      );
+      if (nextPreviewMatch?.preview) {
+        store.togglePreviewTrack(nextPreviewMatch.preview);
+      } else {
+        store.closeNowPlaying();
+      }
+    };
 
     if (isCsv) {
       if (added > 0 && failed === 0 && remaining.length === 0) {
@@ -4787,6 +4908,7 @@ export function bindAdminEvents() {
         }
       }
       store.notify();
+      advanceBulkPreview();
       return;
     }
 
@@ -4808,6 +4930,7 @@ export function bindAdminEvents() {
     }
     writeStoredAdminDrafts();
     store.notify();
+    advanceBulkPreview();
   });
 
   bindAdminTrackRowButtons();
