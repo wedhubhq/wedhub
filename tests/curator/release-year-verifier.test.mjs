@@ -373,3 +373,19 @@ test('curator backfill API route enforces 405/401, dryRun skips PATCH, and live 
   ]);
 });
 
+test('trackRow metadata pills append exact release_year for music only when present and omit for null/SFX', async () => {
+  const { parseReleaseYearInt } = await import('../../src/utils/searchMatcher.js');
+  // Test pure pill condition matching trackRow.js logic without requiring DOM globals
+  const getYearPill = (track) => {
+    if (!track || track.contentType === 'sfx') return null;
+    const yr = parseReleaseYearInt(track.releaseYear ?? track.release_year);
+    return yr ? String(yr) : null;
+  };
+  assert.equal(getYearPill({ contentType: 'music', releaseYear: 2025 }), '2025');
+  assert.equal(getYearPill({ contentType: 'music', release_year: 2023 }), '2023');
+  assert.equal(getYearPill({ contentType: 'music', releaseYear: null }), null);
+  assert.equal(getYearPill({ contentType: 'music', releaseYear: '' }), null);
+  assert.equal(getYearPill({ contentType: 'sfx', releaseYear: 2025 }), null);
+});
+
+

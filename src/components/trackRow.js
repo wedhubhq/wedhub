@@ -1,6 +1,6 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
-import { normalizeLanguages, normalizeVocalTypeValue, splitMultiValue } from '../utils/searchMatcher.js';
+import { normalizeLanguages, normalizeVocalTypeValue, parseReleaseYearInt, splitMultiValue } from '../utils/searchMatcher.js';
 
 function extractCompactMetaValue(val) {
   return splitMultiValue(val)[0] || '';
@@ -62,10 +62,12 @@ export function getTrackMetadataPillItems(track, { activeLanguages = null } = {}
   }
 
   const tempoText = extractCompactMetaValue(track.pace);
+  const releaseYearInt = parseReleaseYearInt(track.releaseYear ?? track.release_year);
   const items = [];
   if (langPill) items.push(langPill);
   if (vocalsText) items.push({ text: vocalsText, title: vocalsText, fullList: '' });
   if (tempoText) items.push({ text: tempoText, title: tempoText, fullList: '' });
+  if (releaseYearInt) items.push({ text: String(releaseYearInt), title: `Released ${releaseYearInt}`, fullList: '' });
   return items;
 }
 
