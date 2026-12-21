@@ -93,7 +93,18 @@ const TOKEN_SYNONYM_MAP = {
   fresh: MODERN_ERA_SYNONYMS
 };
 
-export const RELEASE_YEAR_BUCKETS = ['2026', '2024–2025', '2020–2023', '2010–2019', 'Pre-2010'];
+export function getReleaseYearBuckets(currentYear = new Date().getFullYear()) {
+  const Y = Number(currentYear) || new Date().getFullYear();
+  return [
+    { key: 'current', label: `${Y}`, min: Y, max: Y },
+    { key: 'prev_2y', label: `${Y - 2}–${Y - 1}`, min: Y - 2, max: Y - 1 },
+    { key: 'prev_3_to_5y', label: `${Y - 5}–${Y - 3}`, min: Y - 5, max: Y - 3 },
+    { key: 'from_2010', label: `2010–${Y - 6}`, min: 2010, max: Y - 6 },
+    { key: 'pre_2010', label: 'Pre-2010', min: null, max: 2009 }
+  ];
+}
+
+export const RELEASE_YEAR_BUCKETS = getReleaseYearBuckets().map((b) => b.label);
 
 export function parseReleaseYearInt(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
@@ -105,28 +116,39 @@ export function parseReleaseYearInt(raw) {
   return y;
 }
 
-export function releaseYearToBucket(raw) {
+export function releaseYearToBucketKey(raw, currentYear = new Date().getFullYear()) {
   const y = parseReleaseYearInt(raw);
   if (y === null) return '';
-  if (y >= 2026) return '2026';
-  if (y >= 2024) return '2024–2025';
-  if (y >= 2020) return '2020–2023';
-  if (y >= 2010) return '2010–2019';
-  return 'Pre-2010';
+  const match = getReleaseYearBuckets(currentYear).find(
+    (b) => (b.min === null || y >= b.min) && (b.max === null || y <= b.max)
+  );
+  return match ? match.key : '';
 }
 
-export function matchesReleaseYearBucket(releaseYear, bucket) {
-  const b = String(bucket || '').trim();
-  if (!b) return true;
+export function releaseYearToBucket(raw, currentYear = new Date().getFullYear()) {
+  const y = parseReleaseYearInt(raw);
+  if (y === null) return '';
+  const match = getReleaseYearBuckets(currentYear).find(
+    (b) => (b.min === null || y >= b.min) && (b.max === null || y <= b.max)
+  );
+  return match ? match.label : '';
+}
+
+export function matchesReleaseYearBucket(
+  releaseYear,
+  bucketKeyOrLabel,
+  currentYear = new Date().getFullYear()
+) {
+  const clean = String(bucketKeyOrLabel || '').trim();
+  if (!clean) return true;
   const y = parseReleaseYearInt(releaseYear);
   if (y === null) return false;
-  const norm = b.replace(/[-–—]/g, '–').toLowerCase();
-  if (norm === '2026') return y === 2026;
-  if (norm === '2024–2025') return y >= 2024 && y <= 2025;
-  if (norm === '2020–2023') return y >= 2020 && y <= 2023;
-  if (norm === '2010–2019') return y >= 2010 && y <= 2019;
-  if (norm === 'pre–2010' || norm === 'pre 2010') return y < 2010;
-  return releaseYearToBucket(y).toLowerCase() === norm;
+  const norm = clean.replace(/[-–—]/g, '–').toLowerCase();
+  const bucket = getReleaseYearBuckets(currentYear).find(
+    (b) => b.key === clean || b.label.replace(/[-–—]/g, '–').toLowerCase() === norm
+  );
+  if (!bucket) return false;
+  return (bucket.min === null || y >= bucket.min) && (bucket.max === null || y <= bucket.max);
 }
 
 export function yearToEraBucket(year) {

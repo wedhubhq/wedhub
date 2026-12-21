@@ -2,9 +2,10 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { verifyTrackReleaseYear } from '../../api/_lib/releaseYearVerifier.js';
 import {
-  RELEASE_YEAR_BUCKETS,
+  getReleaseYearBuckets,
   matchesReleaseYearBucket,
-  releaseYearToBucket
+  releaseYearToBucket,
+  releaseYearToBucketKey
 } from '../../src/utils/searchMatcher.js';
 
 const realFetch = globalThis.fetch;
@@ -221,19 +222,48 @@ test('SFX rows are skipped entirely with null release year fields', async () => 
   assert.deepEqual(res.layersRan, []);
 });
 
-test('Release Year bucket matching covers all 5 buckets cleanly', () => {
-  assert.deepEqual(RELEASE_YEAR_BUCKETS, ['2026', '2024–2025', '2020–2023', '2010–2019', 'Pre-2010']);
-  assert.equal(releaseYearToBucket(2026), '2026');
-  assert.equal(releaseYearToBucket(2025), '2024–2025');
-  assert.equal(releaseYearToBucket(2024), '2024–2025');
-  assert.equal(releaseYearToBucket(2020), '2020–2023');
-  assert.equal(releaseYearToBucket(2015), '2010–2019');
-  assert.equal(releaseYearToBucket(2009), 'Pre-2010');
-  assert.equal(matchesReleaseYearBucket(2026, '2026'), true);
-  assert.equal(matchesReleaseYearBucket(2025, '2024–2025'), true);
-  assert.equal(matchesReleaseYearBucket(2021, '2020-2023'), true);
-  assert.equal(matchesReleaseYearBucket(2011, '2010–2019'), true);
-  assert.equal(matchesReleaseYearBucket(1998, 'Pre-2010'), true);
-  assert.equal(matchesReleaseYearBucket(null, '2026'), false);
-  assert.equal(matchesReleaseYearBucket(2019, '2020–2023'), false);
+test('Release Year dynamic buckets partition cleanly with stable keys across year rollover', () => {
+  const b2026 = getReleaseYearBuckets(2026);
+  assert.deepEqual(b2026, [
+    { key: 'current', label: '2026', min: 2026, max: 2026 },
+    { key: 'prev_2y', label: '2024–2025', min: 2024, max: 2025 },
+    { key: 'prev_3_to_5y', label: '2021–2023', min: 2021, max: 2023 },
+    { key: 'from_2010', label: '2010–2020', min: 2010, max: 2020 },
+    { key: 'pre_2010', label: 'Pre-2010', min: null, max: 2009 }
+  ]);
+
+  // Every year in 1950..2026 matches exactly ONE bucket (zero gaps, zero overlaps).
+  for (let y = 1950; y <= 2026; y++) {
+    const hits = b2026.filter((b) => matchesReleaseYearBucket(y, b.key, 2026));
+    assert.equal(hits.length, 1, `Year ${y} matched ${hits.length} buckets in 2026`);
+  }
+
+  assert.equal(releaseYearToBucketKey(2026, 2026), 'current');
+  assert.equal(releaseYearToBucketKey(2025, 2026), 'prev_2y');
+  assert.equal(releaseYearToBucketKey(2021, 2026), 'prev_3_to_5y');
+  assert.equal(releaseYearToBucketKey(2020, 2026), 'from_2010');
+  assert.equal(releaseYearToBucketKey(2009, 2026), 'pre_2010');
+  assert.equal(releaseYearToBucket(2021, 2026), '2021–2023');
+  assert.equal(releaseYearToBucket(2020, 2026), '2010–2020');
+
+  // Supports both stable key and label matching.
+  assert.equal(matchesReleaseYearBucket(2021, 'prev_3_to_5y', 2026), true);
+  assert.equal(matchesReleaseYearBucket(2021, '2021-2023', 2026), true);
+  assert.equal(matchesReleaseYearBucket(2020, 'prev_3_to_5y', 2026), false);
+  assert.equal(matchesReleaseYearBucket(null, 'current', 2026), false);
+
+  // Calendar year rollover to 2027 preserves keys & shifts labels cleanly with zero gaps/overlaps.
+  const b2027 = getReleaseYearBuckets(2027);
+  assert.deepEqual(
+    b2027.map((b) => b.key),
+    ['current', 'prev_2y', 'prev_3_to_5y', 'from_2010', 'pre_2010']
+  );
+  assert.deepEqual(
+    b2027.map((b) => b.label),
+    ['2027', '2025–2026', '2022–2024', '2010–2021', 'Pre-2010']
+  );
+  for (let y = 1950; y <= 2027; y++) {
+    const hits = b2027.filter((b) => matchesReleaseYearBucket(y, b.key, 2027));
+    assert.equal(hits.length, 1, `Year ${y} matched ${hits.length} buckets in 2027`);
+  }
 });

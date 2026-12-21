@@ -1,3 +1,5 @@
+import { RELEASE_YEAR_BUCKETS } from '../utils/searchMatcher.js';
+
 export const FONT_OPTIONS = [
   { id: "'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", label: 'Plus Jakarta Sans (Default)' },
   { id: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", label: 'Inter' },
@@ -297,7 +299,7 @@ export const DEFAULT_TAXONOMIES = {
   videoTypes: ['Teaser / Trailer', 'Highlight Film', 'Same-Day Edit', 'Reel / Vertical', 'Full Documentary'],
   paces: ['Slow / Ballad', 'Mid-Tempo', 'Fast / High-Energy', 'Build-Up / Drop'],
   eras: ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'],
-  releaseYearBuckets: ['2026', '2024–2025', '2020–2023', '2010–2019', 'Pre-2010'],
+  releaseYearBuckets: [...RELEASE_YEAR_BUCKETS],
   vocalTypes: [...LYRICS_INSTRUMENTAL_OPTIONS],
   vocalGenders: [...VOCAL_GENDER_OPTIONS],
   lengthBuckets: ['Under 3:00', '3:00 - 3:45', '3:45 - 4:15', '4:15+']

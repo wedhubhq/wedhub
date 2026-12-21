@@ -4,7 +4,7 @@ import { store } from '../services/store.js';
 import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
 import {
-  RELEASE_YEAR_BUCKETS,
+  getReleaseYearBuckets,
   getTrackLengthBucket,
   matchesReleaseYearBucket,
   matchesTrackSearch,
@@ -166,7 +166,7 @@ export function buildExploreFilterOptions(
       }
       byKey[sec.key] = deduped;
     } else if (sec.key === 'releaseYear' && contentType === 'music') {
-      byKey[sec.key] = [...RELEASE_YEAR_BUCKETS];
+      byKey[sec.key] = getReleaseYearBuckets();
     } else {
       byKey[sec.key] = cleanOpts;
     }
@@ -295,7 +295,11 @@ export function renderExploreFilterGridHtml(
               <select class="filter-select ${currentVal ? 'has-selection' : ''}" id="${idPrefix}-${escapeHtml(sec.key)}" data-filter-key="${escapeHtml(sec.key)}" ${disabled ? 'disabled' : ''}>
                 <option value="">All</option>
                 ${vals
-                  .map((val) => `<option value="${escapeHtml(val)}" ${currentVal === val ? 'selected' : ''}>${escapeHtml(val)}</option>`)
+                  .map((val) => {
+                    const optVal = typeof val === 'object' && val !== null ? val.key : val;
+                    const optLabel = typeof val === 'object' && val !== null ? val.label : val;
+                    return `<option value="${escapeHtml(optVal)}" ${currentVal === optVal ? 'selected' : ''}>${escapeHtml(optLabel)}</option>`;
+                  })
                   .join('')}
               </select>
             </div>
