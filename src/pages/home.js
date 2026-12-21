@@ -64,14 +64,58 @@ export function renderHomePage() {
 
   const q = searchQuery.trim().toLowerCase();
   const parsedQ = q ? parseSearchQuery(q) : null;
+  const isSearchActive = Boolean(parsedQ && parsedQ.tokenGroups.length > 0);
   const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !store.isCurator());
   const eventCardsLocked = Boolean(!limits.homeEventCards && !store.isCurator());
-  const recentTracks = focusTracks
-    .filter((t) => {
-      if (!parsedQ || !parsedQ.tokenGroups.length) return true;
-      return matchesTrackSearch(t, parsedQ, { titleArtistOnly: isFreeSearchOnly });
-    })
-    .slice(0, 10);
+  const recentTracks = focusTracks.slice(0, 10);
+
+  if (isSearchActive) {
+    const searchPool = (tracks || []).filter(
+      (t) => t.contentType === 'sfx' || matchesFocus(t.catalogStyle, focus)
+    );
+    const searchResults = searchPool.filter((t) =>
+      matchesTrackSearch(t, parsedQ, { titleArtistOnly: isFreeSearchOnly })
+    );
+    return `
+      <div>
+        <section class="section-block">
+          <div class="section-header" style="flex-wrap:wrap;gap:10px;">
+            <h2 class="section-title">Search Results (${searchResults.length})</h2>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn-pill-outline btn-sm home-clear-search-btn">Clear search</button>
+              <button type="button" class="see-all-link" id="home-open-explore-search">Open in Explore →</button>
+            </div>
+          </div>
+          ${
+            isFreeSearchOnly
+              ? `
+            <div class="alert-banner alert-banner--info" style="margin-bottom:12px;padding:9px 14px;font-size:12.5px;">
+              <div><strong>Free Search:</strong> Matching by Song Title &amp; Artist only. Upgrade to Pro to search tags, events &amp; moods.</div>
+              <button type="button" class="btn-pill-dark btn-sm" id="home-upgrade-search-btn">Upgrade</button>
+            </div>`
+              : ''
+          }
+          <div class="track-list">
+            ${
+              searchResults.length
+                ? searchResults.map((t) => renderTrackRow(t)).join('')
+                : `<div class="card-surface" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <span>No tracks match "${escapeHtml(searchQuery)}".</span>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      ${
+                        focus !== 'both'
+                          ? `<button type="button" class="btn-pill-dark btn-sm home-search-all-btn">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
+                          : ''
+                      }
+                      <button type="button" class="btn-pill-outline btn-sm home-clear-search-btn">Clear search</button>
+                    </div>
+                  </div>`
+            }
+          </div>
+        </section>
+      </div>
+    `;
+  }
 
   return `
     <div>
@@ -150,18 +194,7 @@ export function renderHomePage() {
               </div>`
             : `
           <div class="track-list">
-            ${
-              recentTracks.length
-                ? recentTracks.map((t) => renderTrackRow(t)).join('')
-                : `<div class="card-surface" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                    <span>No tracks match "${escapeHtml(searchQuery)}".</span>
-                    ${
-                      focus !== 'both'
-                        ? `<button type="button" class="btn-pill-dark btn-sm home-search-all-btn">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
-                        : ''
-                    }
-                  </div>`
-            }
+            ${recentTracks.map((t) => renderTrackRow(t)).join('')}
           </div>`
         }
       </section>
@@ -180,6 +213,20 @@ export function bindHomeEvents() {
 
   document.getElementById('home-see-all-tracks')?.addEventListener('click', () => {
     store.navigate('explore');
+  });
+
+  document.getElementById('home-open-explore-search')?.addEventListener('click', () => {
+    store.navigate('explore');
+  });
+
+  document.querySelectorAll('.home-clear-search-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.setSearchQuery('');
+    });
+  });
+
+  document.getElementById('home-upgrade-search-btn')?.addEventListener('click', () => {
+    openAccountModal('billing');
   });
 
   document.querySelectorAll('.home-search-all-btn').forEach((btn) => {
