@@ -93,6 +93,42 @@ const TOKEN_SYNONYM_MAP = {
   fresh: MODERN_ERA_SYNONYMS
 };
 
+export const RELEASE_YEAR_BUCKETS = ['2026', '2024–2025', '2020–2023', '2010–2019', 'Pre-2010'];
+
+export function parseReleaseYearInt(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const m = String(raw).trim().match(/\b((?:19|20)\d{2})\b/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const maxYear = new Date().getFullYear() + 1;
+  if (!Number.isInteger(y) || y < 1900 || y > maxYear) return null;
+  return y;
+}
+
+export function releaseYearToBucket(raw) {
+  const y = parseReleaseYearInt(raw);
+  if (y === null) return '';
+  if (y >= 2026) return '2026';
+  if (y >= 2024) return '2024–2025';
+  if (y >= 2020) return '2020–2023';
+  if (y >= 2010) return '2010–2019';
+  return 'Pre-2010';
+}
+
+export function matchesReleaseYearBucket(releaseYear, bucket) {
+  const b = String(bucket || '').trim();
+  if (!b) return true;
+  const y = parseReleaseYearInt(releaseYear);
+  if (y === null) return false;
+  const norm = b.replace(/[-–—]/g, '–').toLowerCase();
+  if (norm === '2026') return y === 2026;
+  if (norm === '2024–2025') return y >= 2024 && y <= 2025;
+  if (norm === '2020–2023') return y >= 2020 && y <= 2023;
+  if (norm === '2010–2019') return y >= 2010 && y <= 2019;
+  if (norm === 'pre–2010' || norm === 'pre 2010') return y < 2010;
+  return releaseYearToBucket(y).toLowerCase() === norm;
+}
+
 export function yearToEraBucket(year) {
   const y = Number(String(year || '').trim().slice(0, 4));
   if (!y || Number.isNaN(y) || y < 1920 || y > new Date().getFullYear() + 2) return '';
@@ -181,6 +217,8 @@ export function buildTrackSearchHaystack(track, { titleArtistOnly = false } = {}
   const events = Array.isArray(track.events) ? track.events.join(' ') : track.event || '';
   const feels = Array.isArray(track.feels) ? track.feels.join(' ') : track.feel || '';
   const normalizedEra = normalizeEraValue(track.era || '');
+  const releaseYearInt = parseReleaseYearInt(track.releaseYear);
+  const releaseYearBucket = releaseYearInt ? releaseYearToBucket(releaseYearInt) : '';
   const customVals = flattenCustomFilterValues(track.customFilters);
 
   const languagesStr = normalizeLanguages(track.languages?.length ? track.languages : track.language).join(' ');
@@ -189,6 +227,8 @@ export function buildTrackSearchHaystack(track, { titleArtistOnly = false } = {}
     track.title || '',
     track.artist || '',
     languagesStr,
+    releaseYearInt ? String(releaseYearInt) : '',
+    releaseYearBucket,
     track.era || '',
     normalizedEra,
     feels,

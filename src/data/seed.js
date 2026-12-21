@@ -297,6 +297,7 @@ export const DEFAULT_TAXONOMIES = {
   videoTypes: ['Teaser / Trailer', 'Highlight Film', 'Same-Day Edit', 'Reel / Vertical', 'Full Documentary'],
   paces: ['Slow / Ballad', 'Mid-Tempo', 'Fast / High-Energy', 'Build-Up / Drop'],
   eras: ['Classic / Retro', '90s & 2000s', '2010s', 'Modern'],
+  releaseYearBuckets: ['2026', '2024–2025', '2020–2023', '2010–2019', 'Pre-2010'],
   vocalTypes: [...LYRICS_INSTRUMENTAL_OPTIONS],
   vocalGenders: [...VOCAL_GENDER_OPTIONS],
   lengthBuckets: ['Under 3:00', '3:00 - 3:45', '3:45 - 4:15', '4:15+']
@@ -308,7 +309,7 @@ export const DEFAULT_FILTER_SECTIONS = [
   { key: 'genre', label: 'Genre', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 3, options: [...GENRE_OPTIONS] },
   { key: 'language', label: 'Language', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 4, options: [...DEFAULT_TAXONOMIES.languages] },
   { key: 'pace', label: 'Pace / Tempo', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 5, options: [...DEFAULT_TAXONOMIES.paces] },
-  { key: 'era', label: 'Era', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 6, options: [...DEFAULT_TAXONOMIES.eras] },
+  { key: 'releaseYear', label: 'Release Year', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 6, options: [...DEFAULT_TAXONOMIES.releaseYearBuckets] },
   { key: 'vocalType', label: 'Lyrics / Instrumental', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 7, options: [...LYRICS_INSTRUMENTAL_OPTIONS] },
   { key: 'custom_vocal_gender', label: 'Vocals', contentType: 'music', isVisible: true, isBuiltin: false, sortOrder: 8, options: [...VOCAL_GENDER_OPTIONS] },
   { key: 'lengthBucket', label: 'Track Length', contentType: 'music', isVisible: true, isBuiltin: true, sortOrder: 9, options: [...DEFAULT_TAXONOMIES.lengthBuckets] },

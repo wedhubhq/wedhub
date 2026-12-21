@@ -4,9 +4,10 @@ import { store } from '../services/store.js';
 import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
 import {
+  RELEASE_YEAR_BUCKETS,
   getTrackLengthBucket,
+  matchesReleaseYearBucket,
   matchesTrackSearch,
-  normalizeEraValue,
   normalizeEventLabel,
   normalizeLanguages,
   normalizeLengthBucketLabel,
@@ -100,7 +101,7 @@ const BUILTIN_FILTER_MATCHERS = {
     return selected.some((sel) => trackLangs.includes(sel));
   },
   source: (t, val) => t.source === val,
-  era: (t, val) => normalizeEraValue(t.era || '') === val,
+  releaseYear: (t, val) => t.contentType !== 'sfx' && matchesReleaseYearBucket(t.releaseYear, val),
   genre: (t, val) => matchesMultiFilterValue(t.genres?.length ? t.genres : t.genre, val, LEGACY_GENRE_SYNONYMS),
   pace: (t, val) => t.pace === val,
   vocalType: (t, val) => normalizeVocalTypeValue(t.vocalType || '') === normalizeVocalTypeValue(val),
@@ -164,6 +165,8 @@ export function buildExploreFilterOptions(
         });
       }
       byKey[sec.key] = deduped;
+    } else if (sec.key === 'releaseYear' && contentType === 'music') {
+      byKey[sec.key] = [...RELEASE_YEAR_BUCKETS];
     } else {
       byKey[sec.key] = cleanOpts;
     }

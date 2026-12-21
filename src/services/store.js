@@ -21,7 +21,9 @@ import {
   normalizeEventLabel,
   normalizeLanguages,
   normalizeVocalTypeValue,
-  splitMultiValue
+  parseReleaseYearInt,
+  splitMultiValue,
+  yearToEraBucket
 } from '../utils/searchMatcher.js';
 import { getAppOrigin, isSupabaseConfigured, supabase } from './supabaseClient.js';
 import {
@@ -206,7 +208,7 @@ export function emptyFilters() {
     feel: '',
     language: [],
     source: '',
-    era: '',
+    releaseYear: '',
     genre: '',
     pace: '',
     vocalType: '',
@@ -3442,14 +3444,31 @@ class WedHubStore {
       delete cleanCustomFilters.custom_vocal_gender;
     }
     const resolvedDuration = String(trackData.duration ?? '').trim() || (isSfx ? '0:12' : '3:30');
+    const resolvedReleaseYear = isSfx ? null : parseReleaseYearInt(trackData.releaseYear ?? trackData.release_year);
+    const resolvedYearSource = isSfx
+      ? null
+      : (trackData.releaseYearSource ?? trackData.release_year_source ?? (resolvedReleaseYear ? 'manual' : null));
+    const resolvedYearStatus = isSfx
+      ? null
+      : (trackData.yearStatus ?? trackData.year_status ?? (resolvedReleaseYear ? 'needs_review' : 'missing'));
     const track = {
       id: genUuid(),
       title: normalizedObj.title,
       artist: (trackData.artist || '').trim(),
       duration: resolvedDuration,
       lengthBucket: durationToLengthBucket(resolvedDuration) || trackData.lengthBucket || '',
-      year: Number(trackData.year) || 2026,
-      era: isSfx ? '' : normalizeEraValue(trackData.era || ''),
+      year: resolvedReleaseYear || Number(trackData.year) || 2026,
+      era: isSfx ? '' : (resolvedReleaseYear ? yearToEraBucket(resolvedReleaseYear) : normalizeEraValue(trackData.era || '')),
+      releaseYear: resolvedReleaseYear,
+      releaseYearSource: resolvedYearSource,
+      yearStatus: resolvedYearStatus,
+      spotifyYear: isSfx ? null : parseReleaseYearInt(trackData.spotifyYear ?? trackData.spotify_year),
+      spotifyAlbumType: isSfx ? null : (trackData.spotifyAlbumType ?? trackData.spotify_album_type ?? null),
+      musicbrainzYear: isSfx ? null : parseReleaseYearInt(trackData.musicbrainzYear ?? trackData.musicbrainz_year),
+      itunesYear: isSfx ? null : parseReleaseYearInt(trackData.itunesYear ?? trackData.itunes_year),
+      geminiSuggestedYear: isSfx ? null : parseReleaseYearInt(trackData.geminiSuggestedYear ?? trackData.gemini_suggested_year),
+      geminiSourceUrl: isSfx ? null : (trackData.geminiSourceUrl ?? trackData.gemini_source_url ?? null),
+      geminiReason: isSfx ? null : (trackData.geminiReason ?? trackData.gemini_reason ?? null),
       genre: isSfx ? '' : cleanGenres.join(', '),
       genres: isSfx ? [] : cleanGenres,
       culture: '',
@@ -3545,6 +3564,15 @@ class WedHubStore {
           delete cf.custom_vocal_gender;
         }
         merged.customFilters = cf;
+        if (patch.releaseYear !== undefined) {
+          const parsedYr = parseReleaseYearInt(patch.releaseYear);
+          merged.releaseYear = parsedYr;
+          if (parsedYr) merged.era = yearToEraBucket(parsedYr) || merged.era;
+        }
+      } else {
+        merged.releaseYear = null;
+        merged.releaseYearSource = null;
+        merged.yearStatus = null;
       }
       updatedTrack = merged;
       return updatedTrack;
@@ -3587,6 +3615,69 @@ class WedHubStore {
     }
     this.toast(`Updated "${patch.title || 'track'}" across catalogue.`);
     return { ok: true };
+  }
+
+  async saveManualReleaseYear(trackId, rawYear) {
+    const parsedYear = parseReleaseYearInt(rawYear);
+    if (!parsedYear) {
+      const msg = 'Enter a valid 4-digit release year (1900–2027).';
+      this.toast(msg);
+      return { error: msg };
+    }
+    const target = this.state.tracks.find((t) => t.id === trackId);
+    if (!target || target.contentType === 'sfx') {
+      return { error: 'Music track not found.' };
+    }
+    const prevTracks = this.state.tracks;
+    const derivedEra = yearToEraBucket(parsedYear) || target.era || '';
+    this.state.tracks = prevTracks.map((t) =>
+      t.id === trackId
+        ? {
+            ...t,
+            releaseYear: parsedYear,
+            releaseYearSource: 'manual',
+            yearStatus: 'verified',
+            era: derivedEra
+          }
+        : t
+    );
+    this.notify();
+
+    if (isSupabaseConfigured && this.userId) {
+      const sessionCheck = await ensureFreshSession();
+      if (!sessionCheck.ok) {
+        this.state.tracks = prevTracks;
+        const msg = 'Session expired — please sign in again.';
+        this.markSessionExpired(msg);
+        this.toast(msg);
+        return { error: msg, authExpired: true };
+      }
+      this.session = sessionCheck.session;
+      const patch = {
+        release_year: parsedYear,
+        release_year_source: 'manual',
+        year_status: 'verified',
+        era: derivedEra
+      };
+      let { error } = await supabase.from('tracks').update(patch).eq('id', trackId);
+      if (error && isAuthExpiredError(error)) {
+        const retried = await ensureFreshSession({ forceRefresh: true });
+        if (retried.ok) {
+          this.session = retried.session;
+          ({ error } = await supabase.from('tracks').update(patch).eq('id', trackId));
+        }
+      }
+      if (error) {
+        this.state.tracks = prevTracks;
+        this.notify();
+        const errMsg = error.message || 'Could not save release year.';
+        this.toast(errMsg);
+        return { error: errMsg };
+      }
+      this.broadcastRealtimePulse('catalog_updated', { trackId });
+    }
+    this.toast(`Verified release year: ${parsedYear}`);
+    return { ok: true, releaseYear: parsedYear };
   }
 
   removeTrack(trackId) {
@@ -3821,6 +3912,7 @@ class WedHubStore {
         genre: 'genre',
         culture: 'culture',
         pace: 'pace',
+        releaseYear: 'releaseYear',
         era: 'era',
         vocalType: 'vocalType',
         lengthBucket: 'lengthBucket',

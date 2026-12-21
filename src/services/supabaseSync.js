@@ -1,12 +1,15 @@
 import { DEFAULT_FILTER_SECTIONS, DEFAULT_SITE_CONFIG, DEFAULT_TAXONOMIES, FEEL_OPTIONS, GENRE_OPTIONS, LYRICS_INSTRUMENTAL_OPTIONS, SFX_CATEGORIES, VOCAL_GENDER_OPTIONS } from '../data/seed.js';
 import {
   ERA_BUCKETS,
+  RELEASE_YEAR_BUCKETS,
   durationToLengthBucket,
   normalizeEraValue,
   normalizeEventLabel,
   normalizeLanguages,
   normalizeVocalTypeValue,
-  splitMultiValue
+  parseReleaseYearInt,
+  splitMultiValue,
+  yearToEraBucket
 } from '../utils/searchMatcher.js';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
@@ -53,6 +56,16 @@ export function dbToTrack(row) {
     pace: row.pace || '',
     vocalType: rawVocalType,
     era: normalizeEraValue(row.era || ''),
+    releaseYear: row.content_type === 'sfx' ? null : parseReleaseYearInt(row.release_year),
+    releaseYearSource: row.content_type === 'sfx' ? null : (row.release_year_source || null),
+    yearStatus: row.content_type === 'sfx' ? null : (row.year_status || 'missing'),
+    spotifyYear: row.content_type === 'sfx' ? null : parseReleaseYearInt(row.spotify_year),
+    spotifyAlbumType: row.content_type === 'sfx' ? null : (row.spotify_album_type || null),
+    musicbrainzYear: row.content_type === 'sfx' ? null : parseReleaseYearInt(row.musicbrainz_year),
+    itunesYear: row.content_type === 'sfx' ? null : parseReleaseYearInt(row.itunes_year),
+    geminiSuggestedYear: row.content_type === 'sfx' ? null : parseReleaseYearInt(row.gemini_suggested_year),
+    geminiSourceUrl: row.content_type === 'sfx' ? null : (row.gemini_source_url || null),
+    geminiReason: row.content_type === 'sfx' ? null : (row.gemini_reason || null),
     events,
     feels: Array.isArray(row.feels) ? row.feels.filter(Boolean) : [],
     videoTypes: Array.isArray(row.video_types) ? row.video_types : [],
@@ -78,7 +91,9 @@ export function trackToDb(track, userId = null) {
   if (!isSfx && (cleanVocalType === 'Instrumental' || /^n\/?a$/i.test(String(cleanCustomFilters.custom_vocal_gender || '')))) {
     delete cleanCustomFilters.custom_vocal_gender;
   }
-  const row = {
+    const releaseYear = isSfx ? null : parseReleaseYearInt(track.releaseYear ?? track.release_year);
+    const derivedEra = isSfx ? '' : (releaseYear ? yearToEraBucket(releaseYear) : normalizeEraValue(track.era || ''));
+    const row = {
     id: track.id,
     title: track.title,
     artist: track.artist,
@@ -94,7 +109,17 @@ export function trackToDb(track, userId = null) {
     culture: track.culture || '',
     pace: isSfx ? '' : track.pace || '',
     vocal_type: cleanVocalType,
-    era: isSfx ? '' : normalizeEraValue(track.era || ''),
+    era: derivedEra,
+    release_year: releaseYear,
+    release_year_source: isSfx ? null : (track.releaseYearSource ?? track.release_year_source ?? null),
+    year_status: isSfx ? null : (track.yearStatus ?? track.year_status ?? (releaseYear ? 'needs_review' : 'missing')),
+    spotify_year: isSfx ? null : parseReleaseYearInt(track.spotifyYear ?? track.spotify_year),
+    spotify_album_type: isSfx ? null : (track.spotifyAlbumType ?? track.spotify_album_type ?? null),
+    musicbrainz_year: isSfx ? null : parseReleaseYearInt(track.musicbrainzYear ?? track.musicbrainz_year),
+    itunes_year: isSfx ? null : parseReleaseYearInt(track.itunesYear ?? track.itunes_year),
+    gemini_suggested_year: isSfx ? null : parseReleaseYearInt(track.geminiSuggestedYear ?? track.gemini_suggested_year),
+    gemini_source_url: isSfx ? null : (track.geminiSourceUrl ?? track.gemini_source_url ?? null),
+    gemini_reason: isSfx ? null : (track.geminiReason ?? track.gemini_reason ?? null),
     events: isSfx ? [] : cleanEvents,
     feels: isSfx ? [] : cleanFeels,
     video_types: Array.isArray(track.videoTypes) ? track.videoTypes : [],
@@ -269,7 +294,7 @@ export const BUILTIN_TAX_KEY_MAP = {
     genre: 'genres',
     language: 'languages',
     pace: 'paces',
-    era: 'eras',
+    releaseYear: 'releaseYearBuckets',
     vocalType: 'vocalTypes',
     lengthBucket: 'lengthBuckets',
     source: 'sources'
@@ -307,14 +332,10 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
       if (/^event$/i.test(next.label)) next.label = 'Suggested Event';
       next.options = Array.from(new Set(next.options.map(normalizeEventLabel).filter(Boolean)));
     }
-    if (next.contentType === 'music' && next.key === 'era') {
-      const hasLegacyYearOpts = next.options.some((opt) => /^(?:19\d\d|20[012]\d)$/.test(opt));
-      if (/^year$/i.test(next.label) || hasLegacyYearOpts) {
-        next.label = 'Era';
-        if (hasLegacyYearOpts || !next.options.length) {
-          next.options = [...ERA_BUCKETS];
-        }
-      }
+    if (next.contentType === 'music' && (next.key === 'era' || next.key === 'releaseYear')) {
+      next.key = 'releaseYear';
+      next.label = 'Release Year';
+      next.options = [...RELEASE_YEAR_BUCKETS];
     }
     if (next.contentType === 'music' && next.key === 'vocalType') {
       if (/^vocal\s*\/?\s*instrumental$/i.test(next.label)) {
@@ -345,7 +366,9 @@ export function normalizeFilterSections(rawRows = [], taxonomies = DEFAULT_TAXON
     if (!byComposite.has(composite)) {
       let opts = def.options;
       const taxKey = BUILTIN_TAX_KEY_MAP[def.contentType]?.[def.key];
-      if (def.key === 'era') {
+      if (def.key === 'releaseYear') {
+        opts = [...RELEASE_YEAR_BUCKETS];
+      } else if (def.key === 'era') {
         opts = [...ERA_BUCKETS];
       } else if (taxKey === 'events' && Array.isArray(taxonomies?.events)) {
         opts = Array.from(new Set(taxonomies.events.map((e) => normalizeEventLabel(e.id)).filter(Boolean)));

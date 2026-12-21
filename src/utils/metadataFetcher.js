@@ -678,7 +678,8 @@ export function parseCsvTracks(csvText = '') {
   const iPace = idx(['pace', 'tempo', 'pace / tempo']);
   const iVocal = idx(['lyrics / instrumental', 'vocal / instrumental', 'vocal type', 'vocal']);
   const iVocalsGender = idx(['vocals', 'vocal gender', 'custom_vocal_gender']);
-  const iEra = idx(['era', 'year']);
+  const iEra = idx(['era']);
+  const iReleaseYear = idx(['release year', 'year']);
   const iStyle = idx(['type of wedding', 'wedding focus', 'catalog style', 'style']);
   const iNotes = idx(['notes', 'note', 'cue note']);
   const iTags = idx(['tags', 'hidden keywords', 'hidden tags', 'keywords']);
@@ -730,6 +731,7 @@ export function parseCsvTracks(csvText = '') {
         pace: (iPace >= 0 && cols[iPace]) || '',
         vocalType: rawVocal,
         era: normalizeEraValue((iEra >= 0 && cols[iEra]) || ''),
+        releaseYear: iReleaseYear >= 0 && cols[iReleaseYear] ? Number(String(cols[iReleaseYear]).match(/\b((?:19|20)\d{2})\b/)?.[1] || '') || null : null,
         catalogStyle,
         notes: (iNotes >= 0 && cols[iNotes]) || '',
         hiddenTags:

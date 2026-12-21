@@ -22,7 +22,9 @@ import {
   normalizeEventLabel,
   normalizeLanguages,
   normalizeVocalTypeValue,
-  splitMultiValue
+  parseReleaseYearInt,
+  splitMultiValue,
+  yearToEraBucket
 } from '../utils/searchMatcher.js';
 
 function getUniqueEventOptions(tax) {
@@ -59,6 +61,7 @@ let csvItems = [];
 let csvTitle = '';
 let singleDraft = null;
 let adminTrackQuery = '';
+let adminTrackFilterMode = 'all'; // all | needs_year_review
 let quickAddBootUrl = '';
 let quickAddFetching = false;
 let quickAddPublished = null;
@@ -303,6 +306,16 @@ function applyEnrichmentToDraft(
     (touched.has('era') || baseDraft._eraTouched || Boolean(baseDraft.era && baseDraft.era !== baseDraft._autoEra));
   const nextEra = preserveManualEra ? baseDraft.era : fetchedEra || baseDraft.era || '';
 
+  const fetchedReleaseYear = parseReleaseYearInt(enrichRes?.releaseYear ?? t.releaseYear);
+  const preserveManualYear = !forceOverwrite && Boolean(baseDraft._yearTouched && parseReleaseYearInt(baseDraft.releaseYear));
+  const nextReleaseYear = preserveManualYear ? parseReleaseYearInt(baseDraft.releaseYear) : (fetchedReleaseYear ?? parseReleaseYearInt(baseDraft.releaseYear));
+  const nextReleaseYearSource = preserveManualYear
+    ? 'manual'
+    : (enrichRes?.releaseYearSource ?? t.releaseYearSource ?? baseDraft.releaseYearSource ?? null);
+  const nextYearStatus = preserveManualYear
+    ? 'verified'
+    : (enrichRes?.yearStatus ?? t.yearStatus ?? baseDraft.yearStatus ?? (nextReleaseYear ? 'needs_review' : 'missing'));
+
   const fetchedHidden = Array.isArray(t.hiddenKeywords) ? t.hiddenKeywords : [];
   const preserveManualHidden =
     !forceOverwrite &&
@@ -382,6 +395,14 @@ function applyEnrichmentToDraft(
     era: nextEra,
     _autoEra: fetchedEra || baseDraft._autoEra || '',
     _eraTouched: preserveManualEra,
+    releaseYear: nextReleaseYear,
+    releaseYearSource: nextReleaseYearSource,
+    yearStatus: nextYearStatus,
+    spotifyYear: parseReleaseYearInt(enrichRes?.spotifyYear ?? t.spotifyYear ?? baseDraft.spotifyYear),
+    spotifyAlbumType: enrichRes?.spotifyAlbumType ?? t.spotifyAlbumType ?? baseDraft.spotifyAlbumType ?? null,
+    musicbrainzYear: parseReleaseYearInt(enrichRes?.musicbrainzYear ?? t.musicbrainzYear ?? baseDraft.musicbrainzYear),
+    itunesYear: parseReleaseYearInt(enrichRes?.itunesYear ?? t.itunesYear ?? baseDraft.itunesYear),
+    _yearTouched: preserveManualYear,
     vocalType: nextVocalType,
     language: nextLanguage,
     pace: keepIfTouched('pace', baseDraft.pace || '', t.pace || baseDraft.pace || ''),
@@ -525,6 +546,7 @@ function createEmptyBulkFillDraft() {
     genres: [],
     pace: '',
     era: '',
+    releaseYear: '',
     vocalType: '',
     sfxCategory: '',
     customFilters: {},
@@ -729,6 +751,13 @@ function buildBatchTrackPayload(item, isSfxBatch) {
         pace: '',
         vocalType: '',
         era: '',
+        releaseYear: null,
+        releaseYearSource: null,
+        yearStatus: null,
+        spotifyYear: null,
+        spotifyAlbumType: null,
+        musicbrainzYear: null,
+        itunesYear: null,
         videoTypes: [],
         notes: (item.notes || '').trim(),
         catalogStyle: 'both',
@@ -755,7 +784,18 @@ function buildBatchTrackPayload(item, isSfxBatch) {
         culture: '',
         pace: item.pace || '',
         vocalType: cleanVocalType,
-        era: normalizeEraValue(item.era || ''),
+        era: item.releaseYear ? yearToEraBucket(item.releaseYear) : normalizeEraValue(item.era || ''),
+        releaseYear: parseReleaseYearInt(item.releaseYear),
+        releaseYearSource: item._yearTouched && parseReleaseYearInt(item.releaseYear)
+          ? 'manual'
+          : (item.releaseYearSource || (parseReleaseYearInt(item.releaseYear) ? 'manual' : null)),
+        yearStatus: item._yearTouched && parseReleaseYearInt(item.releaseYear)
+          ? 'verified'
+          : (item.yearStatus || (parseReleaseYearInt(item.releaseYear) ? 'needs_review' : 'missing')),
+        spotifyYear: parseReleaseYearInt(item.spotifyYear),
+        spotifyAlbumType: item.spotifyAlbumType || null,
+        musicbrainzYear: parseReleaseYearInt(item.musicbrainzYear),
+        itunesYear: parseReleaseYearInt(item.itunesYear),
         videoTypes: [],
         notes: (item.notes || '').trim(),
         catalogStyle: ['western', 'south_asian', 'both'].includes(item.catalogStyle) ? item.catalogStyle : '',
@@ -811,7 +851,6 @@ function validateTrackForPublish(payload, isSfx) {
       { key: 'feel', fallbackLabel: 'Feel / Mood', ok: () => splitMultiValue(payload.feels).length > 0 },
       { key: 'genre', fallbackLabel: 'Genre', ok: () => splitMultiValue(payload.genres?.length ? payload.genres : payload.genre).length > 0 },
       { key: 'pace', fallbackLabel: 'Pace / Tempo', ok: () => Boolean(String(payload.pace || '').trim()) },
-      { key: 'era', fallbackLabel: 'Era', ok: () => Boolean(normalizeEraValue(payload.era || '')) },
       { key: 'vocalType', fallbackLabel: 'Lyrics / Instrumental', ok: () => Boolean(normalizeVocalTypeValue(payload.vocalType || '')) }
     ];
     requiredMusicCheckers.forEach(({ key, fallbackLabel, ok }) => {
@@ -848,10 +887,66 @@ function validateTrackForPublish(payload, isSfx) {
   };
 }
 
+function formatYearStatusBadgeHtml(obj = {}) {
+  const yr = parseReleaseYearInt(obj.releaseYear);
+  const status = obj.yearStatus || (yr ? 'needs_review' : 'missing');
+  const src = obj.releaseYearSource ? String(obj.releaseYearSource) : '';
+  const srcLabel =
+    src === 'spotify'
+      ? 'Spotify'
+      : src === 'musicbrainz'
+      ? 'MusicBrainz'
+      : src === 'itunes'
+      ? 'iTunes'
+      : src === 'youtube'
+      ? 'YouTube'
+      : src === 'gemini'
+      ? 'Gemini'
+      : src === 'manual'
+      ? 'Manual'
+      : '';
+  if (status === 'verified' && yr) {
+    return `<span class="enrich-confidence-badge is-verified" style="margin-left:6px;font-size:10px;padding:1px 6px;">Verified${srcLabel ? ` · ${escapeHtml(srcLabel)}` : ''}</span>`;
+  }
+  if (status === 'needs_review' && yr) {
+    return `<span class="enrich-confidence-badge is-spot-check" style="margin-left:6px;font-size:10px;padding:1px 6px;">Needs review${srcLabel ? ` · ${escapeHtml(srcLabel)}` : ''}</span>`;
+  }
+  return '';
+}
+
+function isTrackNeedsYearReview(t) {
+  if (!t || t.contentType === 'sfx') return false;
+  return t.yearStatus === 'needs_review' || t.yearStatus === 'missing' || !parseReleaseYearInt(t.releaseYear);
+}
+
 function bindAdminTrackRowButtons() {
   document.querySelectorAll('[data-action="play-admin-track"]').forEach((btn) => {
     btn.addEventListener('click', () => {
       store.togglePlayPauseTrack(btn.dataset.trackId);
+    });
+  });
+
+  document.querySelectorAll('[data-action="accept-suggested-year"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const trackId = btn.dataset.trackId;
+      const year = Number(btn.dataset.year);
+      if (!trackId || !year) return;
+      btn.disabled = true;
+      await store.saveManualReleaseYear(trackId, year);
+      refreshAdminTracksInPlace();
+    });
+  });
+
+  document.querySelectorAll('[data-action="save-custom-year"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const trackId = btn.dataset.trackId;
+      const wrap = btn.closest('.year-review-custom-wrap');
+      const input = wrap?.querySelector('.year-review-custom-input');
+      const rawVal = input?.value?.trim() || '';
+      if (!trackId) return;
+      btn.disabled = true;
+      await store.saveManualReleaseYear(trackId, rawVal);
+      refreshAdminTracksInPlace();
     });
   });
 
@@ -892,10 +987,24 @@ export function refreshAdminTracksInPlace() {
   if (tabBtn) {
     tabBtn.textContent = `Tracks (${allTracks.length})`;
   }
+  const reviewCount = allTracks.filter(isTrackNeedsYearReview).length;
+  const allPill = document.getElementById('admin-filter-all-btn');
+  if (allPill) {
+    allPill.textContent = `All Tracks (${allTracks.length})`;
+    allPill.classList.toggle('is-active', adminTrackFilterMode === 'all');
+  }
+  const reviewPill = document.getElementById('admin-filter-year-review-btn');
+  if (reviewPill) {
+    reviewPill.textContent = `Needs Year Review (${reviewCount})`;
+    reviewPill.classList.toggle('is-active', adminTrackFilterMode === 'needs_year_review');
+  }
   const filteredCount = getFilteredAdminTracks(allTracks).length;
   const heading = document.getElementById('admin-tracks-heading');
   if (heading) {
-    heading.textContent = `Manage & Edit Catalogue Tracks (${filteredCount}${adminTrackQuery.trim() ? ` of ${allTracks.length}` : ''})`;
+    heading.textContent =
+      adminTrackFilterMode === 'needs_year_review'
+        ? `Needs Year Review (${filteredCount}${adminTrackQuery.trim() ? ` of ${reviewCount}` : ''})`
+        : `Manage & Edit Catalogue Tracks (${filteredCount}${adminTrackQuery.trim() ? ` of ${allTracks.length}` : ''})`;
   }
   const listEl = document.getElementById('admin-tracks-list');
   if (listEl) {
@@ -1393,10 +1502,10 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
       selectedVal: bulkFillDraft.vocalType || '',
       fallbackOpts: tax.vocalTypes || []
     },
-    era: {
-      domId: 'bf-era',
-      selectedVal: normalizeEraValue(bulkFillDraft.era || ''),
-      fallbackOpts: tax.eras || []
+    releaseYear: {
+      domId: 'bf-release-year',
+      isNumber: true,
+      val: bulkFillDraft.releaseYear || ''
     },
     sfxCategory: {
       domId: 'bf-sfx-category',
@@ -1427,6 +1536,13 @@ function renderBulkFillPanelHtml(isSfxBatch, tax) {
             fieldKey: sec.key
           })
         );
+      } else if (cfg.isNumber) {
+        fieldsHtml.push(`
+          <div class="field-group">
+            <label class="field-label">${escapeHtml(sec.label)}</label>
+            <input type="number" min="1900" max="2099" class="field-input" id="${cfg.domId}" value="${escapeHtml(String(cfg.val || ''))}" placeholder="e.g. 2024 (Leave as-is)" />
+          </div>
+        `);
       } else {
         fieldsHtml.push(`
           <div class="field-group">
@@ -1611,11 +1727,12 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                 isSelected: (val) => normalizeVocalTypeValue(item.vocalType || '') === normalizeVocalTypeValue(val),
                 fallbackOpts: tax.vocalTypes || []
               },
-              era: {
-                cls: 'b-era',
-                isSelected: (val) => normEra === val,
-                fallbackOpts: tax.eras || [],
-                touched: Boolean(item._eraTouched)
+              releaseYear: {
+                cls: 'b-release-year',
+                isNumber: true,
+                val: parseReleaseYearInt(item.releaseYear) || '',
+                touched: Boolean(item._yearTouched),
+                badgeHtml: formatYearStatusBadgeHtml(item)
               },
               sfxCategory: {
                 cls: 'b-sfx-category',
@@ -1649,6 +1766,13 @@ function renderBatchCardsSectionHtml({ mode, items, title, isSfxBatch, tax }) {
                       invalid: invalidSet.has(sec.key)
                     })
                   );
+                } else if (cfg.isNumber) {
+                  dynamicFields.push(`
+                    <div class="field-group">
+                      <label class="field-label" style="display:flex;align-items:center;flex-wrap:wrap;"><span>${escapeHtml(sec.label)}</span>${cfg.badgeHtml || ''}</label>
+                      <input type="number" min="1900" max="2099" class="field-input ${cfg.cls} ${invalidSet.has(sec.key) ? 'field-invalid' : ''}" data-idx="${idx}" data-field-key="${escapeHtml(sec.key)}" ${cfg.touched ? 'data-touched="1"' : ''} value="${escapeHtml(String(cfg.val || ''))}" placeholder="e.g. 2024" />
+                    </div>
+                  `);
                 } else {
                   dynamicFields.push(`
                     <div class="field-group">
@@ -1863,9 +1987,81 @@ function renderBatchTable(tax) {
 }
 
 function getFilteredAdminTracks(tracks) {
+  const pool =
+    adminTrackFilterMode === 'needs_year_review'
+      ? tracks.filter(isTrackNeedsYearReview)
+      : tracks;
   const q = adminTrackQuery.trim();
-  if (!q) return tracks;
-  return tracks.filter((t) => matchesTrackSearch(t, q, { titleArtistOnly: false }));
+  if (!q) return pool;
+  return pool.filter((t) => matchesTrackSearch(t, q, { titleArtistOnly: false }));
+}
+
+function renderYearReviewDetailsHtml(t) {
+  const albumTypeLabel = t.spotifyAlbumType
+    ? ` (${String(t.spotifyAlbumType).charAt(0).toUpperCase()}${String(t.spotifyAlbumType).slice(1)})`
+    : '';
+  const chips = [];
+  if (t.spotifyYear) {
+    chips.push(
+      `<span class="year-source-chip" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:11.5px;">
+        <span><strong>Spotify:</strong> ${t.spotifyYear}${escapeHtml(albumTypeLabel)}</span>
+        <button type="button" class="btn-pill-outline btn-sm" style="padding:1px 7px;font-size:10.5px;" data-action="accept-suggested-year" data-track-id="${t.id}" data-year="${t.spotifyYear}">Use ${t.spotifyYear}</button>
+      </span>`
+    );
+  }
+  if (t.musicbrainzYear) {
+    chips.push(
+      `<span class="year-source-chip" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:11.5px;">
+        <span><strong>MusicBrainz:</strong> ${t.musicbrainzYear}</span>
+        <button type="button" class="btn-pill-outline btn-sm" style="padding:1px 7px;font-size:10.5px;" data-action="accept-suggested-year" data-track-id="${t.id}" data-year="${t.musicbrainzYear}">Use ${t.musicbrainzYear}</button>
+      </span>`
+    );
+  }
+  if (t.itunesYear) {
+    chips.push(
+      `<span class="year-source-chip" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:11.5px;">
+        <span><strong>iTunes:</strong> ${t.itunesYear}</span>
+        <button type="button" class="btn-pill-outline btn-sm" style="padding:1px 7px;font-size:10.5px;" data-action="accept-suggested-year" data-track-id="${t.id}" data-year="${t.itunesYear}">Use ${t.itunesYear}</button>
+      </span>`
+    );
+  }
+  if (t.releaseYearSource === 'youtube' && t.releaseYear) {
+    chips.push(
+      `<span class="year-source-chip" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:11.5px;">
+        <span><strong>YouTube:</strong> ${t.releaseYear}</span>
+        <button type="button" class="btn-pill-outline btn-sm" style="padding:1px 7px;font-size:10.5px;" data-action="accept-suggested-year" data-track-id="${t.id}" data-year="${t.releaseYear}">Use ${t.releaseYear}</button>
+      </span>`
+    );
+  }
+  if (t.geminiSuggestedYear) {
+    const safeUrl = /^https?:\/\//i.test(String(t.geminiSourceUrl || '').trim())
+      ? String(t.geminiSourceUrl).trim()
+      : '';
+    chips.push(
+      `<span class="year-source-chip" style="display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:11.5px;flex-wrap:wrap;">
+        <span><strong>Gemini:</strong> ${t.geminiSuggestedYear}</span>
+        <button type="button" class="btn-pill-outline btn-sm" style="padding:1px 7px;font-size:10.5px;" data-action="accept-suggested-year" data-track-id="${t.id}" data-year="${t.geminiSuggestedYear}">Use ${t.geminiSuggestedYear}</button>
+        ${safeUrl ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" style="font-size:11px;text-decoration:underline;color:var(--ink-soft);">Source ↗</a>` : ''}
+      </span>`
+    );
+  }
+
+  return `
+    <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line-soft);display:flex;flex-direction:column;gap:6px;">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        ${
+          chips.length
+            ? chips.join('')
+            : `<span style="font-size:11.5px;color:var(--ink-soft);">No automated year suggestions yet — run the backfill script or enter manually.</span>`
+        }
+        <span class="year-review-custom-wrap" style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;">
+          <input type="number" min="1900" max="2099" class="field-input year-review-custom-input" value="${t.releaseYear || ''}" placeholder="Year" style="width:78px;padding:3px 6px;font-size:11.5px;height:26px;" />
+          <button type="button" class="btn-pill-dark btn-sm" style="padding:3px 9px;font-size:11px;" data-action="save-custom-year" data-track-id="${t.id}">Save</button>
+        </span>
+      </div>
+      ${t.geminiReason ? `<div style="font-size:11px;color:var(--ink-soft);line-height:1.35;"><strong>Gemini note:</strong> ${escapeHtml(t.geminiReason)}</div>` : ''}
+    </div>
+  `;
 }
 
 function renderAdminTrackRowsHtml(tracks) {
@@ -1874,11 +2070,15 @@ function renderAdminTrackRowsHtml(tracks) {
   }
   const filtered = getFilteredAdminTracks(tracks);
   if (filtered.length === 0) {
-    return `<div style="font-size:13px;color:var(--ink-soft);padding:10px 0;">No tracks match "${escapeHtml(adminTrackQuery)}".</div>`;
+    return `<div style="font-size:13px;color:var(--ink-soft);padding:10px 0;">${
+      adminTrackFilterMode === 'needs_year_review' && !adminTrackQuery.trim()
+        ? 'All music tracks have verified release years!'
+        : `No tracks match "${escapeHtml(adminTrackQuery)}".`
+    }</div>`;
   }
   const visible = filtered.slice(0, adminTracksVisibleLimit);
   return `
-    <div style="display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;">
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:${adminTrackFilterMode === 'needs_year_review' ? '620px' : '420px'};overflow-y:auto;">
       ${visible
         .map(
           (t) => {
@@ -1888,24 +2088,33 @@ function renderAdminTrackRowsHtml(tracks) {
               : [t.artist, (t.events || []).join(', '), t.genre || ''].filter(Boolean);
             const isRowTrack = store.state.nowPlayingTrackId === t.id;
             const isRowPlaying = isRowTrack && !store.state.nowPlayingPaused;
+            const yearPill = !isSfxRow
+              ? t.releaseYear
+                ? `<span class="mini-tag" title="${escapeHtml(`${t.yearStatus || 'needs_review'}${t.releaseYearSource ? ` · ${t.releaseYearSource}` : ''}`)}">${t.releaseYear}${t.yearStatus === 'verified' ? ' ✓' : '?'}</span>`
+                : `<span class="mini-tag" style="opacity:0.7;">No year</span>`
+              : '';
             return `
-        <div class="admin-track-row ${isRowTrack ? 'is-playing' : ''}" data-track-id="${t.id}" style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 12px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
-          <div style="min-width:0;">
-            <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span>${escapeHtml(t.title)}</span>
-              ${isSfxRow ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : ''}
-              <span class="mini-tag">${escapeHtml(t.source)}</span>
-              <span class="mini-tag">${escapeHtml(t.duration)}</span>
+        <div class="admin-track-row ${isRowTrack ? 'is-playing' : ''}" data-track-id="${t.id}" style="padding:9px 12px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div style="min-width:0;">
+              <div style="font-weight:700;font-size:13.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span>${escapeHtml(t.title)}</span>
+                ${isSfxRow ? '<span class="mini-tag mini-tag--sfx">SFX</span>' : ''}
+                ${yearPill}
+                <span class="mini-tag">${escapeHtml(t.source)}</span>
+                <span class="mini-tag">${escapeHtml(t.duration)}</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(subParts.join(' · '))}</div>
             </div>
-            <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(subParts.join(' · '))}</div>
+            <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn-pill-outline btn-sm admin-track-play-btn ${isRowPlaying ? 'is-playing' : ''}" data-action="play-admin-track" data-track-id="${t.id}" aria-pressed="${isRowPlaying ? 'true' : 'false'}" title="${isRowPlaying ? 'Pause' : 'Play in Now Playing'}">
+                ${isRowPlaying ? icons.pause : icons.play} <span>${isRowPlaying ? 'Pause' : 'Play'}</span>
+              </button>
+              <button type="button" class="btn-pill-outline btn-sm edit-track-btn" data-track-id="${t.id}">${icons.edit} Edit</button>
+              <button type="button" class="btn-pill-outline btn-sm remove-track-btn" data-track-id="${t.id}" style="color:var(--danger);">Remove</button>
+            </div>
           </div>
-          <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;flex-wrap:wrap;">
-            <button type="button" class="btn-pill-outline btn-sm admin-track-play-btn ${isRowPlaying ? 'is-playing' : ''}" data-action="play-admin-track" data-track-id="${t.id}" aria-pressed="${isRowPlaying ? 'true' : 'false'}" title="${isRowPlaying ? 'Pause' : 'Play in Now Playing'}">
-              ${isRowPlaying ? icons.pause : icons.play} <span>${isRowPlaying ? 'Pause' : 'Play'}</span>
-            </button>
-            <button type="button" class="btn-pill-outline btn-sm edit-track-btn" data-track-id="${t.id}">${icons.edit} Edit</button>
-            <button type="button" class="btn-pill-outline btn-sm remove-track-btn" data-track-id="${t.id}" style="color:var(--danger);">Remove</button>
-          </div>
+          ${adminTrackFilterMode === 'needs_year_review' && !isSfxRow ? renderYearReviewDetailsHtml(t) : ''}
         </div>
       `;
           }
@@ -1953,6 +2162,7 @@ function syncBulkFillFromDom() {
     genres: hasEl('bf-genre') ? readSingleChecklistValues('bf-genre') : bulkFillDraft.genres,
     pace: hasEl('bf-pace') ? val('bf-pace') : bulkFillDraft.pace,
     era: hasEl('bf-era') ? normalizeEraValue(val('bf-era')) : bulkFillDraft.era,
+    releaseYear: hasEl('bf-release-year') ? (parseReleaseYearInt(val('bf-release-year')) || '') : bulkFillDraft.releaseYear,
     vocalType: hasEl('bf-vocal') ? val('bf-vocal') : bulkFillDraft.vocalType,
     sfxCategory: hasEl('bf-sfx-category') ? val('bf-sfx-category') : bulkFillDraft.sfxCategory,
     customFilters: collectCustomFiltersFromContainer(panel, {}),
@@ -1972,7 +2182,7 @@ function applyBulkFillToItems(items, isSfxBatch, targetAll) {
 
   const hasAnyScalar = Boolean(
     bf.source ||
-      (!isSfxBatch && (bf.pace || bf.era || bf.vocalType || bf.catalogStyle)) ||
+      (!isSfxBatch && (bf.pace || bf.era || bf.releaseYear || bf.vocalType || bf.catalogStyle)) ||
       (isSfxBatch && bf.sfxCategory) ||
       bfCustomKeys.length > 0 ||
       bfHiddenTags.length > 0 ||
@@ -2019,6 +2229,17 @@ function applyBulkFillToItems(items, isSfxBatch, targetAll) {
         next.era = bf.era;
         next._eraTouched = true;
         filledKeys.add('era');
+      }
+      if (bf.releaseYear) {
+        const parsedBfYear = parseReleaseYearInt(bf.releaseYear);
+        if (parsedBfYear) {
+          next.releaseYear = parsedBfYear;
+          next.era = yearToEraBucket(parsedBfYear) || next.era;
+          next.releaseYearSource = 'manual';
+          next.yearStatus = 'verified';
+          next._yearTouched = true;
+          filledKeys.add('releaseYear');
+        }
       }
       if (bf.vocalType) {
         const cleanBfVocal = normalizeVocalTypeValue(bf.vocalType);
@@ -2161,11 +2382,12 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
       isSelected: (val) => normalizeVocalTypeValue(draft.vocalType || '') === normalizeVocalTypeValue(val),
       fallbackOpts: tax.vocalTypes || []
     },
-    era: {
-      domId: 'cur-era',
-      isSelected: (val) => normDraftEra === val,
-      fallbackOpts: tax.eras || [],
-      touched: Boolean(draft._eraTouched)
+    releaseYear: {
+      domId: 'cur-release-year',
+      isNumber: true,
+      val: parseReleaseYearInt(draft.releaseYear) || '',
+      touched: Boolean(draft._yearTouched),
+      badgeHtml: formatYearStatusBadgeHtml(draft)
     },
     sfxCategory: {
       domId: 'cur-sfx-category',
@@ -2197,6 +2419,13 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             invalid: invalidSet.has(sec.key)
           })
         );
+      } else if (cfg.isNumber) {
+        dynamicFields.push(`
+          <div class="field-group">
+            <label class="field-label" style="display:flex;align-items:center;flex-wrap:wrap;"><span>${escapeHtml(sec.label)}</span>${cfg.badgeHtml || ''}</label>
+            <input type="number" min="1900" max="2099" class="field-input ${invalidSet.has(sec.key) ? 'field-invalid' : ''}" id="${cfg.domId}" data-field-key="${escapeHtml(sec.key)}" ${cfg.touched ? 'data-touched="1"' : ''} value="${escapeHtml(String(cfg.val || ''))}" placeholder="e.g. 2024" />
+          </div>
+        `);
       } else {
         dynamicFields.push(`
           <div class="field-group">
@@ -2607,9 +2836,19 @@ function renderTracksTab(editTrack, tracks, tax) {
 
       <div class="card-surface">
         <div class="section-header" style="margin-bottom:12px;flex-wrap:wrap;gap:10px;">
-          <h3 style="margin:0;font-size:15px;font-weight:700;" id="admin-tracks-heading">
-            Manage &amp; Edit Catalogue Tracks (${getFilteredAdminTracks(tracks).length}${adminTrackQuery.trim() ? ` of ${tracks.length}` : ''})
-          </h3>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h3 style="margin:0;font-size:15px;font-weight:700;" id="admin-tracks-heading">
+              ${
+                adminTrackFilterMode === 'needs_year_review'
+                  ? `Needs Year Review (${getFilteredAdminTracks(tracks).length}${adminTrackQuery.trim() ? ` of ${tracks.filter(isTrackNeedsYearReview).length}` : ''})`
+                  : `Manage &amp; Edit Catalogue Tracks (${getFilteredAdminTracks(tracks).length}${adminTrackQuery.trim() ? ` of ${tracks.length}` : ''})`
+              }
+            </h3>
+            <div class="segmented-tabs" style="transform:scale(0.92);transform-origin:left center;">
+              <button type="button" class="segmented-tab ${adminTrackFilterMode === 'all' ? 'is-active' : ''}" id="admin-filter-all-btn">All Tracks (${tracks.length})</button>
+              <button type="button" class="segmented-tab ${adminTrackFilterMode === 'needs_year_review' ? 'is-active' : ''}" id="admin-filter-year-review-btn">Needs Year Review (${tracks.filter(isTrackNeedsYearReview).length})</button>
+            </div>
+          </div>
           ${
             tracks.length > 0
               ? `
@@ -3035,6 +3274,7 @@ function syncBatchRowsFromDom() {
     const feelVals = readRowChecklistValues(row, 'feel');
     const genreVals = readRowChecklistValues(row, 'genre');
     const eraEl = row.querySelector('.b-era');
+    const yearEl = row.querySelector('.b-release-year');
     const hiddenEl = row.querySelector('.b-hidden-tags');
 
     const nextLanguages = langVals !== null ? langVals : normalizeLanguages(prev.language);
@@ -3069,6 +3309,14 @@ function syncBatchRowsFromDom() {
       vocalType: nextVocalType,
       era: eraEl ? normalizeEraValue(eraEl.value) : normalizeEraValue(prev.era || ''),
       _eraTouched: prev._eraTouched || eraEl?.dataset.touched === '1',
+      releaseYear: yearEl ? (parseReleaseYearInt(yearEl.value) || null) : parseReleaseYearInt(prev.releaseYear),
+      _yearTouched: prev._yearTouched || yearEl?.dataset.touched === '1',
+      releaseYearSource: prev.releaseYearSource || null,
+      yearStatus: prev.yearStatus || null,
+      spotifyYear: parseReleaseYearInt(prev.spotifyYear),
+      spotifyAlbumType: prev.spotifyAlbumType || null,
+      musicbrainzYear: parseReleaseYearInt(prev.musicbrainzYear),
+      itunesYear: parseReleaseYearInt(prev.itunesYear),
       sfxCategory: elOrPrev('.b-sfx-category', prev.sfxCategory || ''),
       notes: row.querySelector('.b-notes')?.value || '',
       catalogStyle: elOrPrev('.b-style', prev.catalogStyle || ''),
@@ -3138,6 +3386,14 @@ function snapshotSingleForm() {
     era: hasEl('cur-era') ? normalizeEraValue(val('cur-era')) : normalizeEraValue(fallback.era || ''),
     _eraTouched: Boolean(document.getElementById('cur-era')?.dataset.touched === '1' || fallback._eraTouched),
     _autoEra: fallback._autoEra || '',
+    releaseYear: hasEl('cur-release-year') ? (parseReleaseYearInt(val('cur-release-year')) || null) : parseReleaseYearInt(fallback.releaseYear),
+    _yearTouched: Boolean(document.getElementById('cur-release-year')?.dataset.touched === '1' || fallback._yearTouched),
+    releaseYearSource: fallback.releaseYearSource || null,
+    yearStatus: fallback.yearStatus || null,
+    spotifyYear: parseReleaseYearInt(fallback.spotifyYear),
+    spotifyAlbumType: fallback.spotifyAlbumType || null,
+    musicbrainzYear: parseReleaseYearInt(fallback.musicbrainzYear),
+    itunesYear: parseReleaseYearInt(fallback.itunesYear),
     notes: val('cur-notes'),
     catalogStyle: hasEl('cur-catalog-style') ? val('cur-catalog-style') : fallback.catalogStyle || '',
     customFilters: nextCustomFilters,
@@ -3216,6 +3472,7 @@ function syncSingleTrackDomControlsFromDraft(draft = {}) {
     setFieldVal('#cur-spotify', draft.spotifyUrl || '');
     setFieldVal('#cur-soundcloud', draft.soundcloudUrl || '');
     setFieldVal('#cur-era', draft.era || '');
+    setFieldVal('#cur-release-year', parseReleaseYearInt(draft.releaseYear) || '');
     setFieldVal('#cur-vocal', draft.vocalType || '');
     setFieldVal('#cur-pace', draft.pace || '');
     setFieldVal('#cur-catalog-style', draft.catalogStyle || '');
@@ -3272,6 +3529,14 @@ function buildResetSingleDraft(nextFetchUrl = '', contentType = 'music') {
     era: '',
     _eraTouched: false,
     _autoEra: '',
+    releaseYear: null,
+    _yearTouched: false,
+    releaseYearSource: null,
+    yearStatus: null,
+    spotifyYear: null,
+    spotifyAlbumType: null,
+    musicbrainzYear: null,
+    itunesYear: null,
     notes: '',
     catalogStyle: '',
     customFilters: {},
@@ -3305,6 +3570,8 @@ function resetSingleFormStateForUrl(nextFetchUrl = '') {
 
   const eraEl = document.getElementById('cur-era');
   if (eraEl) delete eraEl.dataset.touched;
+  const yearEl = document.getElementById('cur-release-year');
+  if (yearEl) delete yearEl.dataset.touched;
   const hiddenEl = document.getElementById('cur-hidden-tags');
   if (hiddenEl) delete hiddenEl.dataset.touched;
 
@@ -3583,6 +3850,9 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
   document.getElementById('cur-era')?.addEventListener('change', (e) => {
     e.currentTarget.dataset.touched = '1';
   });
+  document.getElementById('cur-release-year')?.addEventListener('input', (e) => {
+    e.currentTarget.dataset.touched = '1';
+  });
 
   document.getElementById('preview-single-btn')?.addEventListener('click', () => {
     const snap = snapshotSingleForm();
@@ -3664,6 +3934,13 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
           pace: '',
           vocalType: '',
           era: '',
+          releaseYear: null,
+          releaseYearSource: null,
+          yearStatus: null,
+          spotifyYear: null,
+          spotifyAlbumType: null,
+          musicbrainzYear: null,
+          itunesYear: null,
           videoTypes: [],
           notes: valOrFallback('cur-notes', '').trim(),
           catalogStyle: 'both',
@@ -3692,7 +3969,31 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
           culture: '',
           pace: valOrFallback('cur-pace', baseData.pace || ''),
           vocalType: normalizeVocalTypeValue(valOrFallback('cur-vocal', baseData.vocalType || '')),
-          era: normalizeEraValue(valOrFallback('cur-era', baseData.era || '')),
+          era: (() => {
+            const ry = document.getElementById('cur-release-year')
+              ? parseReleaseYearInt(valOrFallback('cur-release-year', ''))
+              : parseReleaseYearInt(baseData.releaseYear);
+            return ry ? yearToEraBucket(ry) : normalizeEraValue(valOrFallback('cur-era', baseData.era || ''));
+          })(),
+          ...(() => {
+            const yearEl = document.getElementById('cur-release-year');
+            const rawYr = yearEl ? yearEl.value.trim() : String(baseData.releaseYear || '');
+            const parsedYr = parseReleaseYearInt(rawYr);
+            const manualTouch = Boolean(yearEl?.dataset.touched === '1' || snap._yearTouched);
+            return {
+              releaseYear: parsedYr,
+              releaseYearSource: manualTouch && parsedYr
+                ? 'manual'
+                : (baseData.releaseYearSource || (parsedYr ? 'manual' : null)),
+              yearStatus: manualTouch && parsedYr
+                ? 'verified'
+                : (baseData.yearStatus || (parsedYr ? 'needs_review' : 'missing')),
+              spotifyYear: parseReleaseYearInt(baseData.spotifyYear),
+              spotifyAlbumType: baseData.spotifyAlbumType || null,
+              musicbrainzYear: parseReleaseYearInt(baseData.musicbrainzYear),
+              itunesYear: parseReleaseYearInt(baseData.itunesYear)
+            };
+          })(),
           videoTypes: [],
           notes: valOrFallback('cur-notes', '').trim(),
           catalogStyle: valOrFallback('cur-catalog-style', baseData.catalogStyle || ''),
@@ -4579,6 +4880,11 @@ export function bindAdminEvents() {
       el.dataset.touched = '1';
     });
   });
+  document.querySelectorAll('.album-batch-row .b-release-year').forEach((el) => {
+    el.addEventListener('input', () => {
+      el.dataset.touched = '1';
+    });
+  });
 
   document.querySelectorAll('.album-batch-row .b-hidden-tags').forEach((el) => {
     el.addEventListener('input', () => {
@@ -4934,6 +5240,18 @@ export function bindAdminEvents() {
   });
 
   bindAdminTrackRowButtons();
+
+  document.getElementById('admin-filter-all-btn')?.addEventListener('click', () => {
+    adminTrackFilterMode = 'all';
+    adminTracksVisibleLimit = 100;
+    refreshAdminTracksInPlace();
+  });
+
+  document.getElementById('admin-filter-year-review-btn')?.addEventListener('click', () => {
+    adminTrackFilterMode = 'needs_year_review';
+    adminTracksVisibleLimit = 100;
+    refreshAdminTracksInPlace();
+  });
 
   document.getElementById('admin-track-search')?.addEventListener('input', (e) => {
     adminTrackQuery = e.target.value;

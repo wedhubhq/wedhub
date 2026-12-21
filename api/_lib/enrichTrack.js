@@ -4,6 +4,8 @@
  * outputs to exact Curator Console dropdown options.
  */
 
+import { extractYearInt, verifyTrackReleaseYear } from './releaseYearVerifier.js';
+
 export const GEMINI_PRIMARY_MODEL = 'gemini-3.8-flash';
 export const GEMINI_FALLBACK_MODEL = 'gemini-3.5-flash-lite';
 
@@ -1959,6 +1961,8 @@ export async function lookupSpotifyTrackWithStatus({
       formattedArtist: formattedArtists,
       primaryArtist: firstArtist,
       album: String(item?.album?.name || '').trim(),
+      albumType: String(item?.album?.album_type || '').trim().toLowerCase() || null,
+      isrc: String(item?.external_ids?.isrc || '').trim(),
       releaseDate,
       releaseDatePrecision: String(item?.album?.release_date_precision || '').trim(),
       earliestReleaseDate: releaseDate,
@@ -3511,6 +3515,56 @@ export async function enrichTrackMetadata(
       ? 'verified'
       : 'spot_check';
 
+  // Run Layer 1 (Spotify + MusicBrainz) & Layer 2 (iTunes) release year verification without redundant Spotify/iTunes calls.
+  const preYearResolved = {};
+  const spYr = extractYearInt(spotifyMatch?.releaseDate);
+  if (spYr) preYearResolved.spotifyYear = spYr;
+  if (spotifyMatch?.albumType) preYearResolved.spotifyAlbumType = spotifyMatch.albumType;
+  if (spotifyMatch?.isrc) preYearResolved.isrc = spotifyMatch.isrc;
+  if (spotifyMatch?.album) preYearResolved.albumName = spotifyMatch.album;
+  const itYr = extractYearInt(itunes?.releaseDate);
+  if (itYr) preYearResolved.itunesYear = itYr;
+  const mbYr = extractYearInt(musicbrainzDate);
+  if (mbYr) preYearResolved.musicbrainzYear = mbYr;
+  const ytYr = extractYearInt(ytWatch?.ytPublishDate);
+  if (ytYr) preYearResolved.youtubeYear = ytYr;
+
+  const yearVerification = await verifyTrackReleaseYear(
+    {
+      title: finalTitle,
+      artist: finalArtist,
+      url: seedYoutubeUrl || seedSpotifyUrl || '',
+      spotifyUrl: spotifyMatch?.spotifyUrl || seedSpotifyUrl || '',
+      youtubeUrl: seedYoutubeUrl || '',
+      contentType: 'music'
+    },
+    {
+      useGemini: false,
+      mbTimeoutMs: 2500,
+      itunesTimeoutMs: 2500,
+      preResolved: preYearResolved
+    }
+  ).catch(() => ({
+    release_year: extractYearInt(layer1.earliestReleaseDate || layer1.releaseDate),
+    release_year_source: spotifyMatch ? 'spotify' : itunes ? 'itunes' : null,
+    year_status: extractYearInt(layer1.earliestReleaseDate || layer1.releaseDate) ? 'needs_review' : 'missing',
+    spotify_year: spYr,
+    spotify_album_type: spotifyMatch?.albumType || null,
+    musicbrainz_year: mbYr,
+    itunes_year: itYr
+  }));
+
+  track.releaseYear = yearVerification.release_year;
+  track.releaseYearSource = yearVerification.release_year_source;
+  track.yearStatus = yearVerification.year_status;
+  track.spotifyYear = yearVerification.spotify_year;
+  track.spotifyAlbumType = yearVerification.spotify_album_type;
+  track.musicbrainzYear = yearVerification.musicbrainz_year;
+  track.itunesYear = yearVerification.itunes_year;
+  if (yearVerification.release_year) {
+    track.era = eraFromReleaseDate(String(yearVerification.release_year)) || track.era;
+  }
+
   timings.totalMs = Date.now() - enrichStartedAt;
 
   const result = {
@@ -3540,6 +3594,13 @@ export async function enrichTrackMetadata(
     fallbackError: layer2.usedGemini ? null : layer2.fallbackError || null,
     releaseDate: layer1.releaseDate || '',
     earliestReleaseDate: layer1.earliestReleaseDate || layer1.releaseDate || '',
+    releaseYear: yearVerification.release_year,
+    releaseYearSource: yearVerification.release_year_source,
+    yearStatus: yearVerification.year_status,
+    spotifyYear: yearVerification.spotify_year,
+    spotifyAlbumType: yearVerification.spotify_album_type,
+    musicbrainzYear: yearVerification.musicbrainz_year,
+    itunesYear: yearVerification.itunes_year,
     moodVerdict: track.moodVerdict,
     moodWarningReason: track.moodWarningReason,
     cautionWarning: track.cautionWarning,
