@@ -11,7 +11,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { verifyTrackReleaseYear } from '../api/_lib/releaseYearVerifier.js';
-import { yearToEraBucket } from '../src/utils/searchMatcher.js';
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -235,10 +234,6 @@ async function main() {
         gemini_source_url: result.gemini_source_url,
         gemini_reason: result.gemini_reason
       };
-      if (result.release_year) {
-        const era = yearToEraBucket(result.release_year);
-        if (era) patch.era = era;
-      }
 
       if (!dryRun) {
         await patchTrack(tr.id, patch);
