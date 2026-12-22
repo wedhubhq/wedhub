@@ -104,7 +104,7 @@ function renderGeneralTab() {
           <div class="field-group">
             <label class="field-label">Light Mode Logo (Max 100 KB · SVG, PNG, WebP)</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-              <div style="padding:10px 14px;border-radius:9px;background:#f4f6fa;border:1px solid var(--line-soft);">
+              <div style="padding:10px 14px;border-radius:8px;background:#faf8f4;border:1px solid #e8e2d7;">
                 <img src="${escapeHtml(activeLogo)}" alt="Light mode logo" style="height:26px;width:auto;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
@@ -123,7 +123,7 @@ function renderGeneralTab() {
           <div class="field-group">
             <label class="field-label">Dark Mode Logo (Optional · Max 100 KB)</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-              <div style="padding:10px 14px;border-radius:9px;background:#0f1115;border:1px solid #2a2f3a;">
+              <div style="padding:10px 14px;border-radius:8px;background:#141414;border:1px solid #262626;">
                 <img src="${escapeHtml(activeDarkLogo)}" alt="Dark mode logo" class="${!hasCustomDarkLogo ? 'brand-mark-img--auto-invert' : ''}" style="height:26px;width:auto;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
@@ -144,7 +144,7 @@ function renderGeneralTab() {
           <div class="field-group">
             <label class="field-label">Browser Tab Favicon (Max 100 KB · PNG, SVG, ICO, WebP)</label>
             <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-              <div style="padding:10px;border-radius:9px;background:var(--surface-strong);border:1px solid var(--line-soft);">
+              <div style="padding:10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);">
                 <img src="${escapeHtml(activeFavicon)}" alt="Favicon preview" style="height:24px;width:24px;object-fit:contain;display:block;" />
               </div>
               <label class="btn-pill-outline btn-sm" style="cursor:pointer;">
@@ -265,7 +265,7 @@ function renderUsersTab() {
                     <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(u.email)}</div>
                   </td>
                   <td style="white-space:nowrap;">
-                    <span class="mini-tag" style="background:${isDeleted ? 'var(--danger-bg)' : 'var(--success-bg)'};color:${isDeleted ? 'var(--danger)' : 'var(--success)'};">
+                    <span class="mini-tag ${isDeleted ? 'mini-tag--status-danger' : 'mini-tag--status-success'}">
                       ${isDeleted ? 'Deleted' : 'Active'}
                     </span>
                     ${isDeleted && u.deleted_at ? `<div style="font-size:10.5px;color:var(--ink-muted);margin-top:3px;font-variant-numeric:tabular-nums;">${escapeHtml(String(u.deleted_at).slice(0, 10))}</div>` : ''}
@@ -273,12 +273,12 @@ function renderUsersTab() {
                   <td style="font-variant-numeric:tabular-nums;">${escapeHtml(u.phone || '—')}</td>
                   <td style="font-variant-numeric:tabular-nums;white-space:nowrap;">${escapeHtml(String(u.created_at || '').slice(0, 10))}</td>
                   <td>
-                    <span class="mini-tag">${escapeHtml(u.role === 'studio_admin' ? 'Studio Manager' : u.role)}</span>
-                    <div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(u.plan)} · ${escapeHtml(u.wedding_focus === 'south_asian' ? 'Indian' : 'Western')}</div>
+                    <div class="inline-meta-muted" style="font-weight:600;color:var(--text);">${escapeHtml(u.role === 'studio_admin' ? 'Studio Manager' : u.role)}</div>
+                    <div class="inline-meta-muted" style="margin-top:2px;">${escapeHtml(u.plan)} · ${escapeHtml(u.wedding_focus === 'south_asian' ? 'Indian' : 'Western')}</div>
                     ${
                       !isDeleted && u.pending_manual_refund
                         ? `<div style="margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                             <span class="mini-tag" style="background:var(--warn-bg);color:var(--warn-amber);">Pending Manual Refund</span>
+                             <span class="mini-tag mini-tag--status-warn">Pending Manual Refund</span>
                              <button type="button" class="btn-pill-outline btn-sm resolve-refund-btn" data-user-id="${u.id}" style="padding:2px 8px;font-size:10.5px;">Mark Resolved</button>
                            </div>`
                         : ''
@@ -412,29 +412,28 @@ function renderCouponsTab() {
         ${
           betaStats.coupons.length === 0
             ? `<div style="font-size:13px;color:var(--ink-soft);">No coupons created yet.</div>`
-            : `<div style="display:flex;flex-direction:column;gap:10px;">
+            : `<div style="display:flex;flex-direction:column;">
                 ${betaStats.coupons
                   .map((c) => {
                     const redemptions = Array.isArray(c.redemptions) ? c.redemptions : [];
                     const durationLabel = formatCouponDurationLabel(c.duration_days);
                     return `
-                  <div style="padding:11px 13px;border-radius:9px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
+                  <div class="open-list-row" style="display:block;padding:12px 6px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
                       <div>
                         <div style="font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                           <span>${escapeHtml(c.code)}</span>
-                          <span class="mini-tag">${c.plan_unlocked === 'studio_paid' ? 'Studio Pro' : 'Individual Pro'}</span>
-                          <span class="mini-tag">${escapeHtml(durationLabel)}</span>
-                          <span class="mini-tag" style="color:${c.active ? 'var(--success)' : 'var(--ink-muted)'};">${c.active ? 'Active' : 'Paused'}</span>
+                          <span class="inline-meta-muted">· ${c.plan_unlocked === 'studio_paid' ? 'Studio Pro' : 'Individual Pro'} · ${escapeHtml(durationLabel)}</span>
+                          <span class="mini-tag ${c.active ? 'mini-tag--status-success' : ''}">${c.active ? 'Active' : 'Paused'}</span>
                         </div>
-                        <div style="font-size:11.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;margin-top:3px;">
+                        <div class="inline-meta-muted" style="font-variant-numeric:tabular-nums;margin-top:3px;">
                           ${Number(c.used_count || 0)} / ${Number(c.max_uses || 0)} redeemed${c.label ? ` · ${escapeHtml(c.label)}` : ''}
                         </div>
                       </div>
                       <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                        <button type="button" class="btn-pill-dark btn-sm copy-cpn-code-btn" data-code="${escapeHtml(c.code)}">${icons.copy} Copy Code</button>
-                        <button type="button" class="btn-pill-outline btn-sm toggle-cpn-btn" data-id="${c.id}" data-next-active="${c.active ? '0' : '1'}">${c.active ? 'Pause' : 'Activate'}</button>
-                        <button type="button" class="btn-pill-outline btn-sm delete-cpn-btn" data-id="${c.id}" style="color:var(--danger);">Remove</button>
+                        <button type="button" class="btn-pill-outline btn-sm copy-cpn-code-btn" data-code="${escapeHtml(c.code)}">${icons.copy} Copy Code</button>
+                        <button type="button" class="btn-ghost-action toggle-cpn-btn" data-id="${c.id}" data-next-active="${c.active ? '0' : '1'}">${c.active ? 'Pause' : 'Activate'}</button>
+                        <button type="button" class="btn-ghost-action btn-ghost-danger delete-cpn-btn" data-id="${c.id}">Remove</button>
                       </div>
                     </div>
                     ${

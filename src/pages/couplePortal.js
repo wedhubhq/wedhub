@@ -151,10 +151,10 @@ function renderCoupleStatusPanelHtml(portal, activeTab, { pending, declined, sho
         : pending
             .map(
               (p) => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:var(--surface-strong);">
+            <div class="open-list-row" style="font-size:12px;padding:7px 4px;">
               <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
-              <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
-                <span class="mini-tag">Pending</span>
+              <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;">
+                <span class="inline-meta-muted">Pending</span>
                 <button type="button" class="icon-action-btn editor-rem-proposal" data-portal-id="${portal.id}" data-track-id="${p.trackId}" title="Withdraw proposal" style="width:22px;height:22px;">✕</button>
               </div>
             </div>`
@@ -172,10 +172,10 @@ function renderCoupleStatusPanelHtml(portal, activeTab, { pending, declined, sho
                 const metaSummary = m ? [m.artist, m.duration, m.genre, m.year].filter(Boolean).join(' · ') : '';
                 const isOpen = playingInlineId === cl.id;
                 return `
-                  <div style="padding:7px 9px;border-radius:8px;background:var(--surface-strong);font-size:12px;">
+                  <div class="open-list-row" style="display:block;font-size:12px;padding:8px 4px;">
                     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                       <strong style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cl.title)}</strong>
-                      <span class="mini-tag">${escapeHtml(cl.event)}</span>
+                      <span class="inline-meta-muted">${escapeHtml(cl.event)}</span>
                     </div>
                     <div style="font-size:11px;color:var(--ink-soft);margin-top:2px;">
                       <span>${escapeHtml(entry.sourceNote)}</span>${metaSummary ? ` · ${escapeHtml(metaSummary)}` : ''}${cl.note ? ` · "${escapeHtml(cl.note)}"` : ''}
@@ -194,10 +194,10 @@ function renderCoupleStatusPanelHtml(portal, activeTab, { pending, declined, sho
 
               const t = entry.track;
               return `
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:var(--surface-strong);">
+                <div class="open-list-row" style="font-size:12px;padding:7px 4px;">
                   <div style="min-width:0;">
-                    <div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.title)}</div>
-                    <div style="font-size:11px;color:var(--ink-soft);"><span>${escapeHtml(entry.sourceNote)}</span>${entry.note ? ` · "${escapeHtml(entry.note)}"` : ''}</div>
+                    <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(t.title)}</div>
+                    <div class="inline-meta-muted"><span>${escapeHtml(entry.sourceNote)}</span>${entry.note ? ` · "${escapeHtml(entry.note)}"` : ''}</div>
                   </div>
                   <div style="display:flex;gap:4px;flex-shrink:0;">
                     <button type="button" class="btn-pill-outline btn-sm editor-cp-play" data-track-id="${t.id}" style="padding:4px 8px;">${icons.play}</button>
@@ -213,16 +213,16 @@ function renderCoupleStatusPanelHtml(portal, activeTab, { pending, declined, sho
         : declined
             .map(
               (p) => `
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:12px;padding:6px 8px;border-radius:7px;background:var(--danger-bg);">
+            <div class="open-list-row" style="font-size:12px;padding:7px 4px;">
               <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(p.track.title)}</span>
-              <span class="mini-tag" style="color:var(--danger);">Declined</span>
+              <span class="mini-tag mini-tag--status-danger">Declined</span>
             </div>`
             )
             .join('');
   }
 
   return `
-    <div style="margin-top:10px;padding:10px;border-radius:9px;background:var(--surface-subtle);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:6px;">
+    <div style="margin-top:8px;padding-top:6px;border-top:1px solid var(--border-subtle);display:flex;flex-direction:column;">
       ${listContent}
     </div>
   `;
@@ -311,13 +311,13 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks) {
     : '';
   const hasVisiblePin = Boolean(portal?.pin && portal.pin !== '****');
 
+  const metaLine = [dateLabel, styleLabel].filter(Boolean).join(' · ');
   return `
-    <div style="padding:12px 14px;border-radius:10px;background:var(--surface-card);border:1px solid var(--border-card);" data-couple-card="${couple.id}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+    <div style="padding:12px 2px;border-bottom:1px solid var(--border-subtle);" data-couple-card="${couple.id}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;">
           <strong style="font-size:15px;">${escapeHtml(couple.names)}</strong>
-          ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
-          ${styleLabel ? `<span class="mini-tag">${escapeHtml(styleLabel)}</span>` : ''}
+          ${metaLine ? `<span class="inline-meta-muted">${escapeHtml(metaLine)}</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           ${
@@ -325,8 +325,8 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks) {
               ? `<button type="button" class="btn-pill-outline btn-sm copy-portal-pin-btn" data-pin="${escapeHtml(portal.pin)}" data-default-label="PIN: ${escapeHtml(portal.pin)}" title="Copy PIN">PIN: ${escapeHtml(portal.pin)}</button>`
               : `<button type="button" class="btn-pill-outline btn-sm" disabled>PIN: Protected</button>`
           }
-          <button type="button" class="btn-pill-dark btn-sm copy-portal-link-btn" data-slug="${escapeHtml(portal.slug)}" data-default-label="Copy Link">${icons.copy} <span>Copy Link</span></button>
-          <button type="button" class="btn-pill-outline btn-sm edit-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" data-portal-id="${portal.id}">Edit</button>
+          <button type="button" class="btn-pill-outline btn-sm copy-portal-link-btn" data-slug="${escapeHtml(portal.slug)}" data-default-label="Copy Link">${icons.copy} <span>Copy Link</span></button>
+          <button type="button" class="btn-ghost-action edit-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" data-portal-id="${portal.id}">Edit</button>
         </div>
       </div>
       ${renderCouplePortalBodyHtml(portal, tracks)}
@@ -480,13 +480,13 @@ export function renderCouplePortalManagerPage() {
         <div class="card-surface" style="padding:16px;margin-bottom:14px;" data-client-card="${client.id}">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:${showList ? '12px' : '0'};">
             <button type="button" class="cp-client-toggle" data-toggle-client-id="${client.id}" aria-expanded="${isExpanded ? 'true' : 'false'}">
-              <h3 style="margin:0;font-size:16.5px;font-weight:700;">${escapeHtml(client.name)}</h3>
-              <span class="mini-tag">${entries.length} ${entries.length === 1 ? 'Portal' : 'Portals'}</span>
+              <h3 style="margin:0;font-size:16px;font-weight:700;">${escapeHtml(client.name)}</h3>
+              <span class="inline-meta-muted">· ${entries.length} ${entries.length === 1 ? 'Portal' : 'Portals'}</span>
             </button>
           </div>
           ${
             showList
-              ? `<div style="display:flex;flex-direction:column;gap:10px;">
+              ? `<div style="display:flex;flex-direction:column;border-top:1px solid var(--border-subtle);">
                   ${entries
                     .map(({ couple, portal }) => renderCoupleRowCardHtml(client, couple, portal, tracks))
                     .join('')}
@@ -501,13 +501,12 @@ export function renderCouplePortalManagerPage() {
   const readyToCreateHtml = visibleReadyCouples
     .map(({ client, couple }) => {
       const dateLabel = [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ');
+      const metaLine = [client.name, dateLabel, 'Not Created Yet'].filter(Boolean).join(' · ');
       return `
-        <div class="card-surface" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;" data-ready-couple-id="${couple.id}">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+        <div class="open-list-row" style="padding:12px 8px;" data-ready-couple-id="${couple.id}">
+          <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;">
             <strong style="font-size:14.5px;">${escapeHtml(couple.names)}</strong>
-            <span style="font-size:12.5px;color:var(--ink-soft);">· ${escapeHtml(client.name)}</span>
-            ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
-            <span class="mini-tag">Not Created Yet</span>
+            <span class="inline-meta-muted">${escapeHtml(metaLine)}</span>
           </div>
           <button
             type="button"

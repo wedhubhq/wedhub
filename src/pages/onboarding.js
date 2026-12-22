@@ -79,13 +79,13 @@ export function renderOnboardingPage() {
 
           <div class="grid-2" style="gap:14px;margin-bottom:18px;">
             <button type="button" class="card-surface ob-choice-card ${draft.workspaceType === 'individual' ? 'is-selected' : ''}" data-ws="individual" style="text-align:left;">
-              <span class="mini-tag">INDIVIDUAL · FREE</span>
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);">Individual · Free</div>
               <h3 style="margin:10px 0 4px;font-size:17px;font-weight:700;">Solo / Individual Editor</h3>
               <p style="margin:0;font-size:12.5px;color:var(--ink-soft);line-height:1.5;">For freelance editors &amp; solo filmmakers organizing tracks and playlists.</p>
             </button>
 
             <button type="button" class="card-surface ob-choice-card ${draft.workspaceType === 'studio' ? 'is-selected' : ''}" data-ws="studio" style="text-align:left;">
-              <span class="mini-tag">STUDIO · 14-DAY TRIAL</span>
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent-text);">Studio · 14-Day Trial</div>
               <h3 style="margin:10px 0 4px;font-size:17px;font-weight:700;">Wedding Studio / Team</h3>
               <p style="margin:0;font-size:12.5px;color:var(--ink-soft);line-height:1.5;">For studios sharing playlists across editors, clients, and couple portals.</p>
             </button>
@@ -97,21 +97,21 @@ export function renderOnboardingPage() {
               <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'south_asian' ? 'is-selected' : ''}" data-focus="south_asian" aria-pressed="${draft.weddingFocus === 'south_asian' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <div style="font-weight:700;font-size:13.5px;">Indian Weddings</div>
-                  ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
+                  ${draft.weddingFocus === 'south_asian' ? '<span class="mini-tag mini-tag--repeat">Selected ✓</span>' : ''}
                 </div>
                 <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Indian ceremonies, sangeet, haldi &amp; multi-day celebrations</div>
               </button>
               <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'western' ? 'is-selected' : ''}" data-focus="western" aria-pressed="${draft.weddingFocus === 'western' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <div style="font-weight:700;font-size:13.5px;">Western Weddings</div>
-                  ${draft.weddingFocus === 'western' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
+                  ${draft.weddingFocus === 'western' ? '<span class="mini-tag mini-tag--repeat">Selected ✓</span>' : ''}
                 </div>
                 <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">US, UK, Europe, Australia, NZ &amp; Christian ceremonies</div>
               </button>
               <button type="button" class="card-surface ob-focus-card ${draft.weddingFocus === 'both' ? 'is-selected' : ''}" data-focus="both" aria-pressed="${draft.weddingFocus === 'both' ? 'true' : 'false'}" style="padding:12px 14px;text-align:left;">
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
                   <div style="font-weight:700;font-size:13.5px;">Both (All)</div>
-                  ${draft.weddingFocus === 'both' ? '<span class="mini-tag" style="background:var(--btn-dark-bg);color:var(--btn-dark-ink);border-color:var(--btn-dark-bg);">Selected ✓</span>' : ''}
+                  ${draft.weddingFocus === 'both' ? '<span class="mini-tag mini-tag--repeat">Selected ✓</span>' : ''}
                 </div>
                 <div style="font-size:11.5px;color:var(--ink-soft);margin-top:4px;">Show both Indian &amp; Western catalogs side by side</div>
               </button>

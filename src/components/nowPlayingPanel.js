@@ -302,7 +302,7 @@ export function renderNowPlayingEmbedBoxHtml(track, ctx, nowPlayingPaused) {
 export function renderNowPlayingCueNoteHtml(track, { couplePortal = null } = {}) {
   if (!track.notes) return '';
   return `
-    <div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:var(--surface-elevated);border:1px solid var(--line-soft);font-size:12px;line-height:1.45;color:var(--ink);">
+    <div class="np-cue-note">
       <strong style="display:block;font-size:10.5px;text-transform:uppercase;letter-spacing:0.05em;color:var(--ink-soft);margin-bottom:2px;">${couplePortal ? 'Note' : 'Editor Cue Note'}</strong>
       ${escapeHtml(track.notes)}
     </div>`;
@@ -415,7 +415,7 @@ export function renderNowPlayingPanelHtml({ couplePortal = null } = {}) {
             <div style="font-size:10px;font-weight:800;letter-spacing:0.07em;text-transform:uppercase;color:var(--ink-soft);">HANDCRAFTED PLAYLIST</div>
             <div style="font-weight:800;font-size:14px;color:var(--ink);margin-top:2px;">${escapeHtml(queuePl.title)}</div>
           </div>
-          <span class="mini-tag">${queueTracks.length} tracks</span>
+          <span class="inline-meta-muted">${queueTracks.length} tracks</span>
         </div>
         <div class="np-queue-list" id="np-queue-list">
           ${

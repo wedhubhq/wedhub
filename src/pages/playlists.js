@@ -71,7 +71,7 @@ export function renderPlaylistsPage() {
         <button class="see-all-link" id="back-to-playlists" style="margin-bottom:12px;">← Back to Playlists</button>
         <div class="card-surface" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
           <div style="flex:1;min-width:220px;">
-            <span class="mini-tag">${escapeHtml(activePlaylist.type)} PLAYLIST</span>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);">${escapeHtml(activePlaylist.type)} Playlist</div>
             ${
               renamingPlaylist && canManage
                 ? `
@@ -205,22 +205,20 @@ export function renderPlaylistsPage() {
   const renderCustomRowCard = (row) => {
     const canManageRow = store.canManageSharedPlaylist(row.pl);
     return `
-      <div class="card-surface" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div class="open-list-row" style="padding:12px 8px;">
         <div style="min-width:0;flex:1;">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
             <strong style="font-size:14.5px;">${escapeHtml(row.title)}</strong>
-            ${showOriginBadge ? `<span class="mini-tag">${row.badge}</span>` : ''}
-            <span style="font-size:11.5px;color:var(--ink-muted);font-variant-numeric:tabular-nums;">${row.trackIds.length} tracks</span>
+            <span class="inline-meta-muted">${showOriginBadge ? `${escapeHtml(row.badge)} · ` : ''}${row.trackIds.length} tracks · ${escapeHtml(row.sub)}</span>
           </div>
-          <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(row.sub)}</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
           ${
             canManageRow
-              ? `<button type="button" class="btn-pill-outline btn-sm delete-row-pl-btn" data-pl-id="${row.id}" style="color:var(--danger);">Delete</button>`
+              ? `<button type="button" class="btn-ghost-action btn-ghost-danger delete-row-pl-btn" data-pl-id="${row.id}">Delete</button>`
               : ''
           }
-          <button type="button" class="btn-pill-dark btn-sm open-pl-btn" data-pl-id="${row.id}">Open →</button>
+          <button type="button" class="btn-pill-outline btn-sm open-pl-btn" data-pl-id="${row.id}">Open →</button>
         </div>
       </div>
     `;

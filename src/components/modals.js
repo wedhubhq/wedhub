@@ -1154,10 +1154,10 @@ export function openAddToPlaylistModal(trackId) {
             .map((pl) => {
               const added = pl.trackIds.includes(track.id);
               return `
-                <button type="button" class="card-surface add-pl-pick" data-kind="user" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.name)}" style="padding:11px 14px;display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;">
+                <button type="button" class="open-list-row open-list-row--btn add-pl-pick" data-kind="user" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.name)}" style="padding:10px 8px;">
                   <div>
-                    <div style="font-weight:700;font-size:13.5px;">${escapeHtml(pl.name)}</div>
-                    <div style="font-size:11.5px;color:var(--ink-soft);text-transform:uppercase;">${pl.type} · ${pl.trackIds.length} tracks</div>
+                    <div style="font-weight:600;font-size:13.5px;">${escapeHtml(pl.name)}</div>
+                    <div class="inline-meta-muted">${escapeHtml(pl.type)} · ${pl.trackIds.length} tracks</div>
                   </div>
                   <span class="mini-tag ${added ? 'mini-tag--repeat' : ''}">${added ? 'Added' : '+ Add'}</span>
                 </button>
@@ -1182,10 +1182,10 @@ export function openAddToPlaylistModal(trackId) {
                       const added = pl.trackIds.includes(track.id);
                       const focusLbl = pl.catalogStyle === 'south_asian' ? 'Indian' : pl.catalogStyle === 'western' ? 'Western' : 'Both';
                       return `
-                        <button type="button" class="card-surface add-pl-pick" data-kind="prebuilt" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.title)}" style="padding:11px 14px;display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;">
+                        <button type="button" class="open-list-row open-list-row--btn add-pl-pick" data-kind="prebuilt" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.title)}" style="padding:10px 8px;">
                           <div>
-                            <div style="font-weight:700;font-size:13.5px;">${escapeHtml(pl.title)}</div>
-                            <div style="font-size:11.5px;color:var(--ink-soft);">HANDCRAFTED · ${focusLbl} · ${pl.trackIds.length} tracks</div>
+                            <div style="font-weight:600;font-size:13.5px;">${escapeHtml(pl.title)}</div>
+                            <div class="inline-meta-muted">Handcrafted · ${focusLbl} · ${pl.trackIds.length} tracks</div>
                           </div>
                           <span class="mini-tag ${added ? 'mini-tag--repeat' : ''}">${added ? 'Added' : '+ Add'}</span>
                         </button>
@@ -1314,10 +1314,10 @@ export function openAddToCoupleListModal(trackId) {
                 cp.wishlistTrackIds.includes(track.id) ||
                 (cp.proposedTracks || []).some((p) => p.trackId === track.id);
               return `
-                <button type="button" class="card-surface add-cp-pick" data-cp-id="${cp.id}" style="padding:12px 14px;display:flex;justify-content:space-between;align-items:center;text-align:left;width:100%;">
+                <button type="button" class="open-list-row open-list-row--btn add-cp-pick" data-cp-id="${cp.id}" style="padding:10px 8px;">
                   <div>
-                    <div style="font-weight:700;font-size:14px;">${escapeHtml(cp.coupleNames)}</div>
-                    <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(cp.clientName)} · PIN ${escapeHtml(cp.pin)}</div>
+                    <div style="font-weight:600;font-size:14px;">${escapeHtml(cp.coupleNames)}</div>
+                    <div class="inline-meta-muted">${escapeHtml(cp.clientName)} · PIN ${escapeHtml(cp.pin)}</div>
                   </div>
                   <span class="mini-tag ${inList ? 'mini-tag--repeat' : ''}">${inList ? 'Already Shared' : '+ Send'}</span>
                 </button>
@@ -1709,11 +1709,10 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
     const identityBlockHtml =
       isRowMode && activeClient && activeCouple
         ? `
-        <div id="ccl-locked-summary" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;margin-bottom:14px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
-          <div style="font-size:14px;font-weight:700;">
-            ${escapeHtml(activeClient.name)} <span style="color:var(--ink-soft);font-weight:500;">·</span> ${escapeHtml(activeCouple.names)}
+        <div id="ccl-locked-summary" style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:0 0 12px;margin-bottom:14px;border-bottom:1px solid var(--border-subtle);">
+          <div style="font-size:14px;font-weight:600;">
+            ${escapeHtml(activeClient.name)} <span class="inline-meta-muted">·</span> ${escapeHtml(activeCouple.names)}${savedDateLabel ? ` <span class="inline-meta-muted">· ${escapeHtml(savedDateLabel)}</span>` : ''}
           </div>
-          ${savedDateLabel ? `<span class="mini-tag">${escapeHtml(savedDateLabel)}</span>` : ''}
         </div>`
         : `
         <div class="grid-2" style="gap:12px;align-items:start;">
@@ -1739,7 +1738,7 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
             ${
               addingClient
                 ? `
-              <div style="margin-top:8px;padding:10px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:8px;">
+              <div style="margin-top:8px;padding:10px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:8px;">
                 <input class="field-input" id="ccl-inline-client-name" value="${escapeHtml(inlineClientName)}" placeholder="Client / Photographer / Studio name" ${savingClient ? 'disabled' : ''} />
                 <input class="field-input" id="ccl-inline-client-email" type="email" value="${escapeHtml(inlineClientEmail)}" placeholder="Email address (optional)" ${savingClient ? 'disabled' : ''} />
                 <div style="display:flex;justify-content:flex-end;gap:6px;">
@@ -1775,7 +1774,7 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
             ${
               addingCouple && selectedClientId
                 ? `
-              <div style="margin-top:8px;padding:10px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:8px;">
+              <div style="margin-top:8px;padding:10px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--border-subtle);display:flex;flex-direction:column;gap:8px;">
                 <input class="field-input" id="ccl-inline-couple-name" value="${escapeHtml(inlineCoupleName)}" placeholder="e.g. Aarav &amp; Meera" ${savingCouple ? 'disabled' : ''} />
                 <div style="display:flex;justify-content:flex-end;gap:6px;">
                   <button type="button" class="btn-pill-outline btn-sm" id="ccl-inline-couple-cancel" ${savingCouple ? 'disabled' : ''}>Cancel</button>
@@ -2377,23 +2376,23 @@ export function openPrebuiltPlaylistModal(playlistId) {
     mountModal(
       `
       <div style="display:flex;align-items:center;gap:16px;margin-bottom:18px;padding-right:28px;">
-        <div style="width:76px;height:76px;border-radius:14px;background:${current.gradient};overflow:hidden;flex-shrink:0;">
+        <div style="width:76px;height:76px;border-radius:8px;background:${current.gradient};overflow:hidden;flex-shrink:0;">
           ${current.thumbnail ? `<img src="${escapeHtml(current.thumbnail)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover;" />` : ''}
         </div>
         <div>
-          <span class="mini-tag">${escapeHtml(current.tag)}</span>
-          <h2 style="margin:6px 0 2px;font-size:20px;font-weight:700;">${escapeHtml(current.title)}</h2>
-          <div style="font-size:12.5px;color:var(--ink-soft);">${tracks.length} track(s)</div>
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);">${escapeHtml(current.tag)}</div>
+          <h2 style="margin:4px 0 2px;font-size:20px;font-weight:700;">${escapeHtml(current.title)}</h2>
+          <div class="inline-meta-muted">${tracks.length} track(s)</div>
         </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:8px;">
+      <div style="display:flex;flex-direction:column;">
         ${
           tracks.length === 0
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No tracks in this playlist yet.${isCurator ? ' Add songs from Explore Tracks using the + button.' : ''}</div>`
+            ? `<div style="font-size:13px;color:var(--ink-soft);padding:14px 0;">No tracks in this playlist yet.${isCurator ? ' Add songs from Explore Tracks using the + button.' : ''}</div>`
             : tracks
                 .map(
                   (t) => `
-              <div class="card-surface" style="padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <div class="open-list-row" style="padding:10px 6px;">
                 <div>
                   <div style="font-weight:700;font-size:13.5px;">${escapeHtml(t.title)}</div>
                   <div style="font-size:12px;color:var(--ink-soft);">${escapeHtml(t.artist)} · ${escapeHtml(t.duration)}</div>

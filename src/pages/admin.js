@@ -3017,7 +3017,7 @@ function renderTaxonomiesTab(tax) {
                       editingEventKey.id === ev.id &&
                       editingEventKey.catalogStyle === evStyle;
                     return `
-            <div class="dnd-item dnd-event-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" data-dnd-event-style="${escapeHtml(evStyle)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 11px;border-radius:10px;background:var(--surface-subtle);border:1px solid ${isEditingThis ? 'var(--ink)' : 'var(--line-soft)'};">
+            <div class="dnd-item dnd-event-row open-list-row" draggable="true" data-dnd-event-id="${escapeHtml(ev.id)}" data-dnd-event-style="${escapeHtml(evStyle)}" style="padding:8px 8px;${isEditingThis ? 'background:var(--accent-soft);border-radius:6px;' : ''}">
               <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">
                 <span class="dnd-grip" title="Drag to reorder" aria-hidden="true">⋮⋮</span>
                 <img src="${escapeHtml(ev.thumbnail || '/assets/thumbnails/ev-teaser.jpg')}" alt="" loading="lazy" decoding="async" style="width:32px;height:32px;border-radius:6px;object-fit:cover;flex-shrink:0;" />
@@ -3141,7 +3141,7 @@ function renderTaxonomiesTab(tax) {
                             const isEditingOpt = editingOptionKey === optComposite;
                             const isEvent = sec.contentType === 'music' && sec.key === 'event';
                             return `
-                    <div class="dnd-item dnd-tax-row" ${isEvent ? '' : 'draggable="true"'} data-dnd-sec-type="${escapeHtml(sec.contentType)}" data-dnd-tax-key="${escapeHtml(sec.key)}" data-dnd-tax-idx="${idx}" style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 10px;border-radius:10px;background:var(--surface-subtle);border:1px solid var(--line-soft);font-size:12.5px;">
+                    <div class="dnd-item dnd-tax-row open-list-row" ${isEvent ? '' : 'draggable="true"'} data-dnd-sec-type="${escapeHtml(sec.contentType)}" data-dnd-tax-key="${escapeHtml(sec.key)}" data-dnd-tax-idx="${idx}" style="padding:6px 8px;font-size:12.5px;">
                       ${
                         isEditingOpt
                           ? `
@@ -3202,19 +3202,18 @@ function renderTeamTab(curatorTeam, isAdmin) {
         ${curatorTeam
           .map(
             (m) => `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:var(--surface-subtle);border:1px solid var(--line-soft);">
+          <div class="open-list-row" style="padding:10px 6px;">
             <div>
-              <div style="font-weight:700;font-size:13.5px;">${escapeHtml(m.name)} <span class="mini-tag">${escapeHtml(m.status || 'Active')}</span></div>
-              <div style="font-size:12px;color:var(--ink-soft);">${escapeHtml(m.email)}</div>
+              <div style="font-weight:600;font-size:13.5px;">${escapeHtml(m.name)} <span class="inline-meta-muted">· ${m.role === 'wedhub_admin' ? 'WedHub Admin' : 'WedHub Team'}</span></div>
+              <div class="inline-meta-muted">${escapeHtml(m.email)}</div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span class="mini-tag">${m.role === 'wedhub_admin' ? 'WedHub Admin' : 'WedHub Team'}</span>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               ${
                 m.status === 'Active'
-                  ? `<span class="mini-tag" style="color:var(--success);">Joined</span>`
+                  ? `<span class="mini-tag mini-tag--status-success">Joined</span>`
                   : isAdmin
                   ? `<button type="button" class="btn-pill-outline btn-sm copy-cur-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>`
-                  : `<span class="mini-tag">Pending</span>`
+                  : `<span class="mini-tag mini-tag--status-warn">Pending</span>`
               }
               ${
                 isAdmin && curatorTeam.length > 1

@@ -27,21 +27,21 @@ function renderCoupleRowHtml(client, couple, portal, { canManageClients }) {
     : [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ');
 
   return `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--surface-card);border:1px solid var(--border-card);" data-studio-couple-row="${couple.id}">
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+    <div class="open-list-row" data-studio-couple-row="${couple.id}">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">
         <strong style="font-size:14px;">${escapeHtml(couple.names)}</strong>
-        ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
+        ${dateLabel ? `<span class="inline-meta-muted">· ${escapeHtml(dateLabel)}</span>` : ''}
         ${
           portal
-            ? `<button type="button" class="mini-tag studio-open-portal-btn" style="cursor:pointer;" title="Open in Couple Music Portal">Portal Active →</button>`
+            ? `<span class="inline-meta-muted" aria-hidden="true">·</span><button type="button" class="open-inline-link studio-open-portal-btn" title="Open in Couple Music Portal">Portal Active →</button>`
             : ''
         }
       </div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+      <div style="display:flex;gap:4px;flex-wrap:wrap;align-items:center;">
         ${
           canManageClients
-            ? `<button type="button" class="btn-pill-outline btn-sm studio-edit-couple-btn" data-client-id="${client.id}" data-couple-id="${couple.id}">Edit</button>
-               <button type="button" class="btn-pill-outline btn-sm studio-delete-couple-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" style="color:var(--danger);">Delete</button>`
+            ? `<button type="button" class="btn-ghost-action studio-edit-couple-btn" data-client-id="${client.id}" data-couple-id="${couple.id}">Edit</button>
+               <button type="button" class="btn-ghost-action btn-ghost-danger studio-delete-couple-btn" data-client-id="${client.id}" data-couple-id="${couple.id}">Delete</button>`
             : ''
         }
       </div>
@@ -141,22 +141,22 @@ function renderClientsSectionHtml() {
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:${showCouplesList ? '12px' : '0'};">
                   <button type="button" class="cp-client-toggle" data-studio-toggle-client="${client.id}" aria-expanded="${isExpanded ? 'true' : 'false'}">
                     <h3 style="margin:0;font-size:16px;font-weight:700;">${escapeHtml(client.name)}</h3>
-                    ${client.contact ? `<span style="font-size:12px;color:var(--ink-soft);">${escapeHtml(client.contact)}</span>` : ''}
-                    <span class="mini-tag">${totalClientCouples} ${totalClientCouples === 1 ? 'Couple' : 'Couples'}</span>
+                    ${client.contact ? `<span class="inline-meta-muted">· ${escapeHtml(client.contact)}</span>` : ''}
+                    <span class="inline-meta-muted">· ${totalClientCouples} ${totalClientCouples === 1 ? 'Couple' : 'Couples'}</span>
                   </button>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                    <button type="button" class="btn-pill-dark btn-sm studio-add-couple-btn" data-client-id="${client.id}">+ Add Couple</button>
+                    <button type="button" class="btn-pill-outline btn-sm studio-add-couple-btn" data-client-id="${client.id}">+ Add Couple</button>
                     ${
                       canManageClients
-                        ? `<button type="button" class="btn-pill-outline btn-sm studio-edit-client-btn" data-client-id="${client.id}">Edit</button>
-                           <button type="button" class="btn-pill-outline btn-sm studio-delete-client-btn" data-client-id="${client.id}" style="color:var(--danger);">Delete</button>`
+                        ? `<button type="button" class="btn-ghost-action studio-edit-client-btn" data-client-id="${client.id}">Edit</button>
+                           <button type="button" class="btn-ghost-action btn-ghost-danger studio-delete-client-btn" data-client-id="${client.id}">Delete</button>`
                         : ''
                     }
                   </div>
                 </div>
                 ${
                   showCouplesList
-                    ? `<div style="display:flex;flex-direction:column;gap:8px;">
+                    ? `<div style="display:flex;flex-direction:column;border-top:1px solid var(--border-subtle);padding-top:4px;">
                         ${couples
                           .map((cp) =>
                             renderCoupleRowHtml(client, cp, portalByCoupleId.get(cp.id) || null, { canManageClients })
@@ -226,25 +226,24 @@ function renderTeamSectionHtml() {
           ${
             team.length === 0
               ? `<div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">No studio editors added yet.</div>`
-              : `<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:16px;">
+              : `<div style="display:flex;flex-direction:column;margin-bottom:16px;">
                   ${team
                     .map(
                       (m) => `
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:9px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
+                    <div class="open-list-row">
                       <div>
-                        <div style="font-weight:700;font-size:13px;">${escapeHtml(m.name)} <span class="mini-tag">${escapeHtml(m.status || 'Active')}</span></div>
-                        <div style="font-size:11.5px;color:var(--ink-soft);">${escapeHtml(m.email)}</div>
+                        <div style="font-weight:600;font-size:13.5px;">${escapeHtml(m.name)} <span class="inline-meta-muted">· ${escapeHtml(m.role === 'Studio Admin' ? 'Studio Manager' : m.role)}</span></div>
+                        <div class="inline-meta-muted">${escapeHtml(m.email)}</div>
                       </div>
-                      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                        <span class="mini-tag">${escapeHtml(m.role === 'Studio Admin' ? 'Studio Manager' : m.role)}</span>
+                      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                         ${
                           m.status === 'Active'
-                            ? `<span class="mini-tag" style="color:var(--success);">Joined</span>`
+                            ? `<span class="mini-tag mini-tag--status-success">Joined</span>`
                             : isStudioAdmin
                             ? `<button type="button" class="btn-pill-outline btn-sm copy-tm-invite-btn" data-email="${escapeHtml(m.email)}" data-role="${escapeHtml(m.role)}">${icons.copy} Invite Link</button>`
-                            : `<span class="mini-tag">Pending</span>`
+                            : `<span class="mini-tag mini-tag--status-warn">Pending</span>`
                         }
-                        ${isStudioAdmin ? `<button type="button" class="btn-pill-outline btn-sm remove-tm-btn" data-id="${m.id}" style="color:var(--danger);">Remove</button>` : ''}
+                        ${isStudioAdmin ? `<button type="button" class="btn-ghost-action btn-ghost-danger remove-tm-btn" data-id="${m.id}">Remove</button>` : ''}
                       </div>
                     </div>
                   `
