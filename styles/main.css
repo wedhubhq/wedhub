@@ -4175,6 +4175,7 @@ body:not(.review-body) {
 }
 
 /* Topbar & Sidebar */
+:root[data-theme='dark'] body:not(.review-body) .topbar,
 body:not(.review-body) .topbar {
   background: var(--bg);
   border-bottom: 1px solid var(--border-subtle);
@@ -4182,6 +4183,7 @@ body:not(.review-body) .topbar {
   -webkit-backdrop-filter: none;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .sidebar,
 body:not(.review-body) .sidebar {
   background: var(--bg);
   border-right: 1px solid var(--border-subtle);
@@ -4195,16 +4197,24 @@ body:not(.review-body) .nav-item {
   padding: 10px 12px;
 }
 
-body:not(.review-body) .nav-item:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
-
+:root[data-theme='dark'] body:not(.review-body) .nav-item.is-active,
+:root[data-theme='light'] body:not(.review-body) .nav-item.is-active,
 body:not(.review-body) .nav-item.is-active {
   background: var(--accent-soft);
   border-color: transparent;
   color: var(--accent-text);
   font-weight: 700;
+}
+
+:root[data-theme='dark'] body:not(.review-body) .nav-item:hover,
+body:not(.review-body) .nav-item:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+:root[data-theme='dark'] body:not(.review-body) .nav-item,
+body:not(.review-body) .nav-item {
+  color: var(--text-muted);
 }
 
 body:not(.review-body) .sidebar-quota-card {
@@ -4238,6 +4248,21 @@ body:not(.review-body) .btn-pill-outline {
   font-size: 12.5px;
   padding: 9px 16px;
   box-shadow: none;
+}
+
+body:not(.review-body) .shuffle-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+
+body:not(.review-body) .shuffle-icon-btn:hover {
+  color: var(--text);
 }
 
 body:not(.review-body) .btn-pill-dark.btn-sm,
@@ -4450,6 +4475,7 @@ body:not(.review-body) .multi-checklist-trigger.has-selection {
 }
 
 /* Segmented Tabs, Master Switch & Filter Toggle (--accent-soft fills) */
+:root[data-theme='dark'] body:not(.review-body) .segmented-tabs,
 body:not(.review-body) .segmented-tabs {
   border-radius: 8px;
   padding: 3px;
@@ -4458,6 +4484,7 @@ body:not(.review-body) .segmented-tabs {
   background: var(--surface);
 }
 
+:root[data-theme='dark'] body:not(.review-body) .segmented-tab,
 body:not(.review-body) .segmented-tab {
   border-radius: 6px;
   padding: 6px 12px;
@@ -4469,11 +4496,14 @@ body:not(.review-body) .segmented-tab {
   background: transparent;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .segmented-tab:hover,
 body:not(.review-body) .segmented-tab:hover {
   color: var(--text);
   background: var(--surface-hover);
 }
 
+:root[data-theme='dark'] body:not(.review-body) .segmented-tab.is-active,
+:root[data-theme='light'] body:not(.review-body) .segmented-tab.is-active,
 body:not(.review-body) .segmented-tab.is-active {
   background: var(--accent-soft) !important;
   border: 1px solid transparent !important;
@@ -4481,6 +4511,7 @@ body:not(.review-body) .segmented-tab.is-active {
   font-weight: 700;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .master-focus-switch,
 body:not(.review-body) .master-focus-switch {
   border-radius: 8px;
   padding: 3px;
@@ -4489,6 +4520,7 @@ body:not(.review-body) .master-focus-switch {
   border: 1px solid var(--border);
 }
 
+:root[data-theme='dark'] body:not(.review-body) .master-focus-btn,
 body:not(.review-body) .master-focus-btn {
   border-radius: 6px;
   padding: 5px 10px;
@@ -4496,10 +4528,13 @@ body:not(.review-body) .master-focus-btn {
   border: 1px solid transparent;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .master-focus-btn:hover,
 body:not(.review-body) .master-focus-btn:hover {
   color: var(--text);
 }
 
+:root[data-theme='dark'] body:not(.review-body) .master-focus-btn.is-active,
+:root[data-theme='light'] body:not(.review-body) .master-focus-btn.is-active,
 body:not(.review-body) .master-focus-btn.is-active {
   background: var(--accent-soft);
   border-color: transparent;
@@ -4508,6 +4543,14 @@ body:not(.review-body) .master-focus-btn.is-active {
   box-shadow: none;
 }
 
+:root[data-theme='dark'] body:not(.review-body) #toggle-explore-filters.btn-pill-dark,
+:root[data-theme='dark'] body:not(.review-body) #toggle-cv-filters.btn-pill-dark,
+:root[data-theme='dark'] body:not(.review-body) .np-mode-btn.is-active,
+:root[data-theme='dark'] body:not(.review-body) .cp-status-pill.is-active,
+:root[data-theme='light'] body:not(.review-body) #toggle-explore-filters.btn-pill-dark,
+:root[data-theme='light'] body:not(.review-body) #toggle-cv-filters.btn-pill-dark,
+:root[data-theme='light'] body:not(.review-body) .np-mode-btn.is-active,
+:root[data-theme='light'] body:not(.review-body) .cp-status-pill.is-active,
 body:not(.review-body) #toggle-explore-filters.btn-pill-dark,
 body:not(.review-body) #toggle-cv-filters.btn-pill-dark,
 body:not(.review-body) .np-mode-btn.is-active,
@@ -4518,6 +4561,8 @@ body:not(.review-body) .cp-status-pill.is-active {
   font-weight: 700;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .np-mode-btn,
+:root[data-theme='dark'] body:not(.review-body) .cp-status-pill,
 body:not(.review-body) .np-mode-btn,
 body:not(.review-body) .cp-status-pill {
   border-radius: 6px;
@@ -4528,6 +4573,8 @@ body:not(.review-body) .cp-status-pill {
   font-weight: 600;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .np-mode-btn:hover,
+:root[data-theme='dark'] body:not(.review-body) .cp-status-pill:hover,
 body:not(.review-body) .np-mode-btn:hover,
 body:not(.review-body) .cp-status-pill:hover {
   background: var(--surface-hover);
@@ -4540,6 +4587,19 @@ body:not(.review-body) .filter-panel {
   background: var(--surface);
   border: 1px solid var(--border);
   padding: 14px 16px;
+  overflow: visible;
+}
+
+body:not(.review-body) .filter-groups {
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+}
+
+body:not(.review-body) .filter-groups > *,
+body:not(.review-body) .filter-lang-dropdown,
+body:not(.review-body) .filter-select,
+body:not(.review-body) .filter-lang-trigger {
+  min-width: 0;
+  max-width: 100%;
 }
 
 body:not(.review-body) .card-surface {
@@ -4707,6 +4767,7 @@ body:not(.review-body) .tlh-actions {
   flex-shrink: 0;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .track-row,
 body:not(.review-body) .track-row {
   padding: 10px 12px 10px 8px;
   border: none;
@@ -4717,17 +4778,21 @@ body:not(.review-body) .track-row {
   transition: background 0.14s ease, border-radius 0.14s ease;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .track-row:last-child,
+:root[data-theme='dark'] body:not(.review-body) .track-list > div:last-child .track-row,
 body:not(.review-body) .track-row:last-child,
 body:not(.review-body) .track-list > div:last-child .track-row {
   border-bottom: none;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .track-row:hover,
 body:not(.review-body) .track-row:hover {
   background: var(--surface-hover);
   border-bottom-color: transparent;
   border-radius: 6px;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .track-row.is-playing,
 body:not(.review-body) .track-row.is-playing {
   background: var(--accent-soft);
   border-bottom-color: transparent;
@@ -4735,10 +4800,12 @@ body:not(.review-body) .track-row.is-playing {
   box-shadow: none;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .track-row.is-playing .track-title,
 body:not(.review-body) .track-row.is-playing .track-title {
   color: var(--accent-text);
 }
 
+:root[data-theme='dark'] body:not(.review-body) .play-circle-btn,
 body:not(.review-body) .play-circle-btn {
   width: 34px;
   height: 34px;
@@ -4748,6 +4815,10 @@ body:not(.review-body) .play-circle-btn {
   color: var(--text);
 }
 
+:root[data-theme='dark'] body:not(.review-body) .track-row .play-circle-btn:hover,
+:root[data-theme='dark'] body:not(.review-body) .track-row.is-playing .play-circle-btn,
+:root[data-theme='dark'] body:not(.review-body) .album-batch-row.is-playing .album-preview-play-btn,
+:root[data-theme='dark'] body:not(.review-body) .admin-track-play-btn.is-playing,
 body:not(.review-body) .track-row .play-circle-btn:hover,
 body:not(.review-body) .track-row.is-playing .play-circle-btn,
 body:not(.review-body) .album-batch-row.is-playing .album-preview-play-btn,
