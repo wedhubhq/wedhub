@@ -37,7 +37,7 @@ export async function fetchWorkspaceReviewBundle() {
   if (projectIds.length) {
     const { data: verRows } = await supabase
       .from('review_versions')
-      .select('project_id, version_number, version_label, status')
+      .select('project_id, version_number, version_label, video_label, status')
       .in('project_id', projectIds)
       .order('version_number', { ascending: false });
     for (const v of verRows || []) {
@@ -60,7 +60,9 @@ export async function createReviewProject(payload) {
   const { data, error } = await supabase
     .from('review_projects')
     .insert(payload)
-    .select('id, slug, title, status, pin_mode, pin, client_id, couple_id, couple_portal_id, created_at, updated_at')
+    .select(
+      'id, slug, title, status, pin_mode, pin, share_role, plan_tier, expires_at, max_voice_note_seconds, client_id, couple_id, couple_portal_id, created_at, updated_at'
+    )
     .single();
   if (error) return { error: error.message };
   return { project: data };
@@ -91,10 +93,36 @@ export async function fetchProjectDetail(projectId) {
   const project = (projectsRes.data || []).find((p) => p.id === projectId) || null;
   if (!project) return { error: 'Project not found or not accessible in your workspace.' };
 
+  let comments = Array.isArray(commentsRes.data) ? commentsRes.data : [];
+  const voicePaths = [
+    ...new Set(
+      comments
+        .map((c) => String(c?.voice_note_url || '').trim())
+        .filter((p) => p && !p.startsWith('/') && !p.includes('..') && !/^https?:/i.test(p))
+    )
+  ];
+  if (voicePaths.length && supabase.storage?.from) {
+    try {
+      const { data: signedList } = await supabase.storage.from('review-voice-notes').createSignedUrls(voicePaths, 3600);
+      if (Array.isArray(signedList)) {
+        const signedMap = new Map(
+          signedList.filter((item) => item?.path && item?.signedUrl).map((item) => [item.path, item.signedUrl])
+        );
+        comments = comments.map((c) => {
+          const p = String(c?.voice_note_url || '').trim();
+          const signedUrl = p ? signedMap.get(p) || '' : '';
+          return signedUrl ? { ...c, voice_note_signed_url: signedUrl } : c;
+        });
+      }
+    } catch {
+      // Gracefully keep comments readable even if signing fails
+    }
+  }
+
   return {
     project,
     versions: Array.isArray(versionsRes.data) ? versionsRes.data : [],
-    comments: Array.isArray(commentsRes.data) ? commentsRes.data : []
+    comments
   };
 }
 
@@ -169,6 +197,41 @@ export function postPublicComment(payload) {
 
 export function submitPublicApproval(payload) {
   return postPublic({ action: 'approve', ...payload });
+}
+
+// ---- Voice Note Upload & Transcription API (/api/review/voice-note) ----
+
+export async function uploadStudioVoiceNote(formData) {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch('/api/review/voice-note', {
+    method: 'POST',
+    headers: authHeaders,
+    body: formData
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+  return { status: res.status, ...data };
+}
+
+export async function uploadPublicVoiceNote(formData) {
+  const res = await fetch('/api/review/voice-note', {
+    method: 'POST',
+    body: formData
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+  return { status: res.status, ...data };
+}
+
+// ---- Two-Way NLE Marker Sync API (/api/review/markers) ----
+
+export async function syncReviewMarkers(payload) {
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch('/api/review/markers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+  return { status: res.status, ...data };
 }
 
 // ---- Protected Review Admin API (/api/review/admin) ----

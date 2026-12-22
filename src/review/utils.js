@@ -102,7 +102,7 @@ export function matchesExactQuery(fields = [], query = '') {
 
 export function parseStreamVideoUrl(rawUrl = '') {
   const trimmed = String(rawUrl || '').trim();
-  if (!trimmed) return { ok: false, error: 'Please paste a YouTube, Vimeo, or Google Drive link.' };
+  if (!trimmed) return { ok: false, error: 'Please paste a Dropbox, YouTube, Vimeo, Google Drive, or direct MP4 link.' };
 
   let url;
   try {
@@ -115,6 +115,34 @@ export function parseStreamVideoUrl(rawUrl = '') {
   }
 
   const host = url.hostname.toLowerCase().replace(/^www\./, '');
+
+  // Dropbox (supports /scl/fi/..., /s/..., /sh/... single-file links; normalizes ?raw=1 while keeping rlkey/st)
+  if (host === 'dropbox.com' || host.endsWith('.dropbox.com') || host === 'dl.dropboxusercontent.com') {
+    if (url.pathname.startsWith('/scl/fo/')) {
+      return { ok: false, error: 'Dropbox folder links cannot be played directly. Share a single video file link instead.' };
+    }
+    const isFileLink =
+      host === 'dl.dropboxusercontent.com' ||
+      host === 'dl.dropbox.com' ||
+      /^\/(?:scl\/fi|s|sh)\//.test(url.pathname);
+    if (!isFileLink) {
+      return { ok: false, error: 'Paste a Dropbox video file share link (/scl/fi/... or /s/...).' };
+    }
+    const normalized = new URL(url.toString());
+    normalized.searchParams.delete('dl');
+    normalized.searchParams.set('raw', '1');
+    const finalUrl = normalized.toString();
+    return {
+      ok: true,
+      provider: 'dropbox',
+      videoId: url.pathname.split('/').filter(Boolean).pop() || '',
+      hash: '',
+      canonicalUrl: finalUrl,
+      embedUrl: finalUrl,
+      supportsTimeSync: true,
+      useHtml5Video: true
+    };
+  }
 
   // YouTube (supports unlisted & standard watch, youtu.be, shorts, live, embed)
   if (host === 'youtu.be' || host.endsWith('youtube.com') || host === 'youtube-nocookie.com') {
@@ -137,7 +165,8 @@ export function parseStreamVideoUrl(rawUrl = '') {
       hash: '',
       canonicalUrl: `https://www.youtube.com/watch?v=${videoId}`,
       embedUrl: `https://www.youtube-nocookie.com/embed/${videoId}?enablejsapi=1&rel=0&modestbranding=1`,
-      supportsTimeSync: true
+      supportsTimeSync: true,
+      useHtml5Video: false
     };
   }
 
@@ -171,7 +200,8 @@ export function parseStreamVideoUrl(rawUrl = '') {
       hash: safeHash,
       canonicalUrl: safeHash ? `https://vimeo.com/${videoId}/${safeHash}` : `https://vimeo.com/${videoId}`,
       embedUrl: `https://player.vimeo.com/video/${videoId}?${embedParams.toString()}`,
-      supportsTimeSync: true
+      supportsTimeSync: true,
+      useHtml5Video: false
     };
   }
 
@@ -194,11 +224,27 @@ export function parseStreamVideoUrl(rawUrl = '') {
       hash: '',
       canonicalUrl: `https://drive.google.com/file/d/${fileId}/view`,
       embedUrl: `https://drive.google.com/file/d/${fileId}/preview`,
-      supportsTimeSync: false
+      supportsTimeSync: false,
+      useHtml5Video: false
     };
   }
 
-  return { ok: false, error: 'Supported links: unlisted YouTube, Vimeo, or Google Drive video URLs.' };
+  // Direct MP4 / M4V / MOV / WebM link
+  if (/\.(mp4|m4v|mov|webm)$/i.test(url.pathname)) {
+    const finalUrl = url.toString();
+    return {
+      ok: true,
+      provider: 'direct_mp4',
+      videoId: url.pathname.split('/').filter(Boolean).pop() || '',
+      hash: '',
+      canonicalUrl: finalUrl,
+      embedUrl: finalUrl,
+      supportsTimeSync: true,
+      useHtml5Video: true
+    };
+  }
+
+  return { ok: false, error: 'Supported links: Dropbox, unlisted YouTube, Vimeo, Google Drive, or direct MP4/MOV/WebM URLs.' };
 }
 
 export function formatStatusLabel(status = '') {
@@ -218,9 +264,29 @@ export function formatProviderLabel(provider = '') {
     youtube: 'YouTube',
     vimeo: 'Vimeo',
     google_drive: 'Google Drive',
+    dropbox: 'Dropbox',
+    direct_mp4: 'Direct Video',
     cloudflare_r2: 'Cloudflare R2',
     cloudflare_stream: 'Cloudflare Stream',
     other: 'External Link'
   };
   return map[provider] || 'Stream Link';
+}
+
+export function formatShareRoleLabel(shareRole = 'client_view') {
+  return shareRole === 'team_view' ? 'Team Link' : 'Client Link';
+}
+
+export function formatExpiryInfo(expiresAt, nowMs = Date.now()) {
+  if (!expiresAt) return { isExpired: false, daysLeft: null, label: 'No expiry' };
+  const expMs = new Date(expiresAt).getTime();
+  if (!Number.isFinite(expMs)) return { isExpired: false, daysLeft: null, label: '' };
+  const diffMs = expMs - nowMs;
+  if (diffMs < 0) return { isExpired: true, daysLeft: 0, label: 'Expired' };
+  const daysLeft = Math.max(0, Math.ceil(diffMs / 86400000));
+  return {
+    isExpired: false,
+    daysLeft,
+    label: daysLeft === 0 ? 'Expires today' : `Expires in ${daysLeft}d`
+  };
 }

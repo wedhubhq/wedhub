@@ -9,9 +9,26 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service';
 const { POST: publicPost, GET: publicGet } = await import('../../api/review/public.js');
 const { POST: adminPost, GET: adminGet } = await import('../../api/review/admin.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
-const { escapeHtml, formatTimecode, matchesExactQuery, parseStreamVideoUrl, parseTimecodeInput, safeHttpUrl } = await import(
-  '../../src/review/utils.js'
-);
+const {
+  escapeHtml,
+  formatExpiryInfo,
+  formatShareRoleLabel,
+  formatTimecode,
+  matchesExactQuery,
+  parseStreamVideoUrl,
+  parseTimecodeInput,
+  safeHttpUrl
+} = await import('../../src/review/utils.js');
+const {
+  classifyPinDot,
+  computeScrubberPercent,
+  isEditableElement,
+  renderVideoPlayerHtml
+} = await import('../../src/review/player.js');
+const { createHtml5Adapter } = await import('../../src/review/playerAdapters/html5Adapter.js');
+const { createYouTubeAdapter } = await import('../../src/review/playerAdapters/youtubeAdapter.js');
+const { createVimeoAdapter } = await import('../../src/review/playerAdapters/vimeoAdapter.js');
+const { createDriveAdapter } = await import('../../src/review/playerAdapters/driveAdapter.js');
 
 const PROJ_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
 const VER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1';
@@ -35,7 +52,10 @@ beforeEach(() => {
   resetMemoryRateLimitsForTesting();
   calls = [];
   world = {
-    pinVerdict: { ok: true, project_id: PROJ_ID, pin_mode: 'custom' },
+    pinVerdict: { ok: true, project_id: PROJ_ID, pin_mode: 'custom', share_role: 'client_view' },
+    shareRole: 'client_view',
+    expiresAt: new Date(Date.now() + 86400000 * 30).toISOString(),
+    comments: [],
     manuallyEdited: false,
     users: {
       'admin-ok': { id: 'u1', email: 'wedhubhq@gmail.com' },
@@ -93,6 +113,10 @@ beforeEach(() => {
           description: '',
           status: 'in_review',
           pin_mode: 'custom',
+          share_role: world.shareRole,
+          plan_tier: 'free',
+          expires_at: world.expiresAt,
+          max_voice_note_seconds: 60,
           allow_downloads: false,
           client_id: 'c1',
           couple_id: 'cp1'
@@ -104,13 +128,38 @@ beforeEach(() => {
     if (u.includes('/rest/v1/review_versions?')) {
       if ((opts.method || 'GET') === 'PATCH') {
         const p = JSON.parse(opts.body);
-        return json([{ id: VER_ID, project_id: PROJ_ID, version_label: 'v1', ...p }]);
+        return json([{ id: VER_ID, project_id: PROJ_ID, version_label: 'v1', video_label: 'Highlight', ...p }]);
       }
-      return json([{ id: VER_ID, project_id: PROJ_ID, version_number: 1, version_label: 'v1', source_type: 'stream_link', source_provider: 'vimeo', source_url: 'https://vimeo.com/123456' }]);
+      return json([
+        {
+          id: VER_ID,
+          project_id: PROJ_ID,
+          version_number: 1,
+          version_label: 'v1',
+          video_label: 'Highlight',
+          default_fps: 23.976,
+          timeline_start_tc: '01:00:00:00',
+          source_type: 'stream_link',
+          source_provider: 'vimeo',
+          source_url: 'https://vimeo.com/123456'
+        }
+      ]);
+    }
+    if (u.includes('/storage/v1/object/sign/review-voice-notes/')) {
+      const encoded = u.split('/storage/v1/object/sign/review-voice-notes/')[1];
+      return json({ signedURL: `/object/sign/review-voice-notes/${encoded}?token=signed123` });
     }
     if (u.includes('/rest/v1/review_comments')) {
-      if ((opts.method || 'GET') === 'POST') return json([{ id: 'cm1', ...JSON.parse(opts.body) }], 201);
-      return json([]);
+      if ((opts.method || 'GET') === 'POST') return json([{ id: 'cm1', short_code: 'c1', ...JSON.parse(opts.body) }], 201);
+      if (/[?&]id=eq\./.test(u)) {
+        const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
+        const found = world.comments.find((c) => c.id === id);
+        return json(found ? [found] : []);
+      }
+      if (u.includes('visibility=eq.public')) {
+        return json(world.comments.filter((c) => c.visibility !== 'team_only'));
+      }
+      return json(world.comments);
     }
     if (opts.method === 'HEAD') return new Response(null, { status: 200, headers: { 'content-range': '0-0/3' } });
 
@@ -134,6 +183,27 @@ test('src/review/utils.js: stream URL parsing, timecodes, exact matching, XSS es
   assert.equal(drive.ok, true);
   assert.equal(drive.provider, 'google_drive');
   assert.equal(drive.supportsTimeSync, false);
+
+  const dbx = parseStreamVideoUrl('https://www.dropbox.com/scl/fi/abc123/film.mp4?rlkey=xyz987&dl=0');
+  assert.equal(dbx.ok, true);
+  assert.equal(dbx.provider, 'dropbox');
+  assert.equal(dbx.supportsTimeSync, true);
+  assert.equal(dbx.useHtml5Video, true);
+  assert.ok(dbx.canonicalUrl.includes('raw=1'));
+  assert.ok(dbx.canonicalUrl.includes('rlkey=xyz987'));
+  assert.equal(dbx.canonicalUrl.includes('dl=0'), false);
+
+  assert.equal(parseStreamVideoUrl('https://www.dropbox.com/scl/fo/folder123/abc?rlkey=xyz').ok, false);
+
+  const mp4 = parseStreamVideoUrl('https://cdn.example.com/weddings/highlight.mp4');
+  assert.equal(mp4.ok, true);
+  assert.equal(mp4.provider, 'direct_mp4');
+  assert.equal(mp4.useHtml5Video, true);
+
+  assert.equal(formatShareRoleLabel('team_view'), 'Team Link');
+  assert.equal(formatShareRoleLabel('client_view'), 'Client Link');
+  assert.equal(formatExpiryInfo(new Date(Date.now() - 10000).toISOString()).isExpired, true);
+  assert.equal(formatExpiryInfo(new Date(Date.now() + 86400000 * 10).toISOString()).label, 'Expires in 10d');
 
   assert.equal(parseStreamVideoUrl('javascript:alert(1)').ok, false);
   assert.equal(safeHttpUrl('javascript:alert(1)'), '');
@@ -184,6 +254,121 @@ test('api/review/public: header 200/404, unlock 200/401/429, comment, approve', 
   );
   assert.equal(appr.status, 200);
   assert.equal((await appr.json()).version.status, 'approved');
+});
+
+test('api/review/public V1: expired 410, client_view hides team_only & does not sign its voice note, team_view allows it', async () => {
+  const TEAM_CMT_ID = 'dddddddd-dddd-4ddd-8ddd-ddddddddddd1';
+  world.comments = [
+    {
+      id: 'cccccccc-cccc-4ccc-8ccc-ccccccccccc9',
+      version_id: VER_ID,
+      project_id: PROJ_ID,
+      short_code: 'c1',
+      timecode_seconds: 12,
+      author_name: 'Asha',
+      visibility: 'public',
+      body: 'Client note',
+      voice_note_url: `${WS_ID}/${PROJ_ID}/pub.webm`
+    },
+    {
+      id: TEAM_CMT_ID,
+      version_id: VER_ID,
+      project_id: PROJ_ID,
+      short_code: 'c2',
+      timecode_seconds: null,
+      author_name: 'Lead Editor',
+      visibility: 'team_only',
+      body: 'Internal grade note',
+      voice_note_url: `${WS_ID}/${PROJ_ID}/team.webm`
+    }
+  ];
+
+  // Expired link returns 410 on GET header and POST unlock
+  world.expiresAt = new Date(Date.now() - 60000).toISOString();
+  const expGet = await publicGet(req('GET', 'https://r.test/api/review/public?slug=asha-dev'));
+  assert.equal(expGet.status, 410);
+  assert.equal((await expGet.json()).expired, true);
+
+  world.pinVerdict = { ok: false, expired: true, error: 'This review link has expired.' };
+  const expPost = await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } }));
+  assert.equal(expPost.status, 410);
+
+  // Restore active link for client_view isolation check
+  world.expiresAt = new Date(Date.now() + 86400000 * 30).toISOString();
+  world.pinVerdict = { ok: true, project_id: PROJ_ID, pin_mode: 'custom', share_role: 'client_view' };
+  world.shareRole = 'client_view';
+  calls = [];
+  const clientUnlock = await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } }));
+  assert.equal(clientUnlock.status, 200);
+  const clientJson = await clientUnlock.json();
+  assert.equal(clientJson.project.shareRole, 'client_view');
+  assert.equal(clientJson.comments.length, 1);
+  assert.equal(clientJson.comments[0].short_code, 'c1');
+  assert.ok(clientJson.comments[0].voice_note_signed_url.includes('pub.webm'));
+  assert.equal(calls.some((c) => c.url.includes('team.webm')), false, 'must NOT sign team_only voice note in client_view');
+
+  // client_view cannot post team_only comment (forced public) and cannot reply to team_only parent (404)
+  const forcedPub = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: {
+        action: 'comment',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: VER_ID,
+        authorName: 'Asha',
+        guestEmail: 'asha@example.com',
+        visibility: 'team_only',
+        timecodeSeconds: null,
+        body: 'General note'
+      }
+    })
+  );
+  assert.equal(forcedPub.status, 201);
+  const forcedRow = (await forcedPub.json()).comment;
+  assert.equal(forcedRow.visibility, 'public');
+  assert.equal(forcedRow.guest_email, 'asha@example.com');
+  assert.equal(forcedRow.author_type, 'guest');
+  assert.equal(forcedRow.timecode_seconds, null);
+
+  const blockedReply = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: {
+        action: 'comment',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: VER_ID,
+        parentId: TEAM_CMT_ID,
+        authorName: 'Asha',
+        body: 'Sneak reply'
+      }
+    })
+  );
+  assert.equal(blockedReply.status, 404);
+
+  // team_view sees both comments, signs both voice notes, and accepts team_only notes
+  world.shareRole = 'team_view';
+  world.pinVerdict = { ok: true, project_id: PROJ_ID, pin_mode: 'custom', share_role: 'team_view' };
+  const teamUnlock = await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } }));
+  assert.equal(teamUnlock.status, 200);
+  const teamJson = await teamUnlock.json();
+  assert.equal(teamJson.comments.length, 2);
+  assert.ok(teamJson.comments[1].voice_note_signed_url.includes('team.webm'));
+
+  const teamCmt = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: {
+        action: 'comment',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: VER_ID,
+        authorName: 'Second Shooter',
+        visibility: 'team_only',
+        body: 'Fix horizon line'
+      }
+    })
+  );
+  assert.equal(teamCmt.status, 201);
+  assert.equal((await teamCmt.json()).comment.visibility, 'team_only');
 });
 
 test('api/review/admin: auth guards, dryRun, manual lock 409, URL validation, bulk batching of 20', async () => {
@@ -247,4 +432,48 @@ test('api/review/admin: auth guards, dryRun, manual lock 409, URL validation, bu
   const runBody = await bulkRun.json();
   assert.equal(runBody.processedCount, 25);
   assert.equal(calls.filter((c) => c.method === 'PATCH').length, 2);
+});
+
+test('src/review/player.js & adapters: safe Node imports, shell markup, pin dots, scrubber math, editable guard', () => {
+  const html5 = createHtml5Adapter({ provider: 'dropbox', embedUrl: 'https://www.dropbox.com/scl/fi/a/b.mp4?raw=1' });
+  const yt = createYouTubeAdapter({ provider: 'youtube', videoId: 'dQw4w9WgXcQ' });
+  const vm = createVimeoAdapter({ provider: 'vimeo', videoId: '123456', hash: 'abc123' });
+  const gd = createDriveAdapter({ provider: 'google_drive', embedUrl: 'https://drive.google.com/file/d/1234567890ab/preview' });
+
+  for (const adapter of [html5, yt, vm, gd]) {
+    for (const fn of ['mount', 'play', 'pause', 'seekTo', 'setRate', 'setVolume', 'getCurrentTime', 'getDuration', 'destroy']) {
+      assert.equal(typeof adapter[fn], 'function', `${adapter.provider}.${fn} must be a function`);
+    }
+    adapter.destroy();
+  }
+  assert.equal(html5.capabilities.customChrome, true);
+  assert.equal(yt.capabilities.customChrome, true);
+  assert.equal(vm.capabilities.customChrome, true);
+  assert.equal(gd.capabilities.customChrome, false);
+  assert.equal(gd.capabilities.timeSync, false);
+
+  assert.ok(renderVideoPlayerHtml(null).includes('No video version yet'));
+  assert.ok(renderVideoPlayerHtml({ source_type: 'direct_upload', storage_key: '<script>x</script>' }).includes('&lt;script&gt;x&lt;/script&gt;'));
+  const dbxHtml = renderVideoPlayerHtml({ source_type: 'stream_link', source_url: 'https://www.dropbox.com/scl/fi/a/b.mp4?dl=0' });
+  assert.ok(dbxHtml.includes('id="review-player-shell"'));
+  assert.ok(dbxHtml.includes('data-provider="dropbox"'));
+  assert.ok(renderVideoPlayerHtml({ source_type: 'stream_link', source_url: 'https://youtu.be/dQw4w9WgXcQ' }).includes('data-provider="youtube"'));
+  assert.ok(renderVideoPlayerHtml({ source_type: 'stream_link', source_url: 'https://vimeo.com/123456/abcdef' }).includes('data-provider="vimeo"'));
+  assert.ok(renderVideoPlayerHtml({ source_type: 'stream_link', source_url: 'https://drive.google.com/file/d/1aBcDeFgHiJkLmNoPqR/view' }).includes('data-provider="google_drive"'));
+
+  assert.equal(classifyPinDot({ resolved: true, visibility: 'team_only' }), 'resolved');
+  assert.equal(classifyPinDot({ resolved: false, visibility: 'team_only' }), 'team');
+  assert.equal(classifyPinDot({ resolved: false, visibility: 'public' }), 'public');
+
+  assert.equal(computeScrubberPercent(30, 120), 25);
+  assert.equal(computeScrubberPercent(200, 120), 100);
+  assert.equal(computeScrubberPercent(-5, 120), 0);
+  assert.equal(computeScrubberPercent(30, 0), 0);
+
+  assert.equal(isEditableElement({ tagName: 'INPUT' }), true);
+  assert.equal(isEditableElement({ tagName: 'TEXTAREA' }), true);
+  assert.equal(isEditableElement({ tagName: 'SELECT' }), true);
+  assert.equal(isEditableElement({ tagName: 'DIV', isContentEditable: true }), true);
+  assert.equal(isEditableElement({ tagName: 'BUTTON', isContentEditable: false }), false);
+  assert.equal(isEditableElement(null), false);
 });

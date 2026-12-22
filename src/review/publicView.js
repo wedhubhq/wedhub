@@ -1,19 +1,74 @@
-import { postPublicComment, submitPublicApproval, unlockPublicProject } from './api.js';
+import { postPublicComment, submitPublicApproval, unlockPublicProject, uploadPublicVoiceNote } from './api.js';
 import { renderPinGateCard, renderStatusBadge, showToast } from './components.js';
 import { createPlayerController, renderVideoPlayerHtml } from './player.js';
 import {
   escapeHtml,
   formatProviderLabel,
+  formatShareRoleLabel,
   formatTimecode,
-  parseTimecodeInput
+  parseTimecodeInput,
+  safeHttpUrl
 } from './utils.js';
+import { createVoiceRecorder, formatCountdown } from './voiceRecorder.js';
 
 let publicPlayer = null;
+let pubRecorder = null;
 let selectedVersionId = '';
 let guestName = '';
+let guestEmail = '';
 let replyingToId = '';
+let pubGeneral = false;
+let pubVisibility = 'public';
+let pubLockedTimecode = null;
+let pubUserClearedLock = false;
+let pubLastVersionId = '';
+
+function destroyPubRecorder() {
+  if (pubRecorder) {
+    pubRecorder.destroy();
+    pubRecorder = null;
+  }
+}
+
+function resetPubLockState() {
+  pubLockedTimecode = null;
+  pubUserClearedLock = false;
+}
+
+function highlightPubComment(commentId) {
+  if (!commentId) return;
+  const el = document.querySelector(`[data-comment-id="${CSS.escape(commentId)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  el.classList.remove('is-highlighted');
+  void el.offsetWidth;
+  el.classList.add('is-highlighted');
+  setTimeout(() => el.classList.remove('is-highlighted'), 1800);
+}
+
+function renderPubLockRowHtml() {
+  if (pubLockedTimecode !== null) {
+    return `
+      <span class="review-lock-pill">
+        <span>Locked @ ${escapeHtml(formatTimecode(pubLockedTimecode))}</span>
+        <button type="button" class="review-lock-pill-clear" id="pub-clear-lock" title="Clear timestamp to post as General Comment" aria-label="Clear locked timestamp">×</button>
+      </span>
+    `;
+  }
+  if (pubUserClearedLock) {
+    return `
+      <span class="review-lock-pill review-lock-pill--general">General Comment (no timecode)</span>
+      <button type="button" class="review-btn review-btn--sm" id="pub-relock-tc">+ Lock @ current</button>
+    `;
+  }
+  return `
+    <span style="font-size:11.5px;color:#767676;">Auto-pauses &amp; locks timestamp on focus</span>
+    <button type="button" class="review-btn review-btn--sm" id="pub-relock-tc">+ Lock @ current</button>
+  `;
+}
 
 export function destroyPublicPlayer() {
+  destroyPubRecorder();
   if (publicPlayer) {
     publicPlayer.destroy();
     publicPlayer = null;
@@ -21,7 +76,7 @@ export function destroyPublicPlayer() {
 }
 
 export function renderPublicView({ state }) {
-  const { loading, error, locked, header, unlocked, data, settings } = state;
+  const { loading, error, locked, expired, header, unlocked, data, settings } = state;
 
   if (loading) {
     return `
@@ -29,6 +84,17 @@ export function renderPublicView({ state }) {
         <div class="pin-gate-card">
           <h1 style="margin:0 0 8px;font-size:20px;color:#f0f0f0;">Loading Review...</h1>
           <p style="margin:0;color:#9a9a9a;font-size:13px;">Preparing your screening link.</p>
+        </div>
+      </main>
+    `;
+  }
+
+  if (expired) {
+    return `
+      <main class="review-shell review-shell--narrow">
+        <div class="pin-gate-card">
+          <h1 style="margin:0 0 8px;font-size:22px;color:#f0f0f0;">Review Link Expired</h1>
+          <p style="margin:0;color:#9a9a9a;font-size:13px;">${escapeHtml(error || 'This review link has expired. Ask your filmmaker for an updated link.')}</p>
         </div>
       </main>
     `;
@@ -66,7 +132,11 @@ export function renderPublicView({ state }) {
 
   const { project, versions = [], comments = [] } = data;
   const activeVersion = versions.find((v) => v.id === selectedVersionId) || versions[0] || null;
-  if (activeVersion) selectedVersionId = activeVersion.id;
+  if (activeVersion) {
+    if (pubLastVersionId && pubLastVersionId !== activeVersion.id) resetPubLockState();
+    selectedVersionId = activeVersion.id;
+    pubLastVersionId = activeVersion.id;
+  }
 
   const verComments = activeVersion ? comments.filter((c) => c.version_id === activeVersion.id) : [];
   const topComments = verComments.filter((c) => !c.parent_id);
@@ -78,6 +148,7 @@ export function renderPublicView({ state }) {
   }
   const showApproval = settings?.visibility_toggles?.showGuestApprovalButton !== false;
   const isDrive = activeVersion?.source_provider === 'google_drive';
+  const isTeamView = project.shareRole === 'team_view';
 
   return `
     <main class="review-shell review-shell--theater">
@@ -85,6 +156,7 @@ export function renderPublicView({ state }) {
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
           <h1 style="margin:0;font-size:20px;font-weight:700;color:#f0f0f0;">${escapeHtml(project.title)}</h1>
           ${renderStatusBadge(activeVersion?.status || project.status)}
+          ${isTeamView ? `<span class="review-share-pill is-team">${escapeHtml(formatShareRoleLabel('team_view'))}</span>` : ''}
           ${project.coupleNames ? `<span style="font-size:12.5px;color:#9a9a9a;">${escapeHtml(project.coupleNames)}</span>` : ''}
         </div>
         ${
@@ -106,7 +178,7 @@ export function renderPublicView({ state }) {
             .map(
               (v) => `
             <button type="button" class="review-version-tab ${v.id === activeVersion?.id ? 'is-active' : ''}" data-pub-version="${escapeHtml(v.id)}">
-              <span>${escapeHtml(v.version_label)}</span>
+              <span>${escapeHtml(v.video_label ? `${v.video_label} · ${v.version_label}` : v.version_label)}</span>
               ${renderStatusBadge(v.status)}
             </button>`
             )
@@ -123,12 +195,12 @@ export function renderPublicView({ state }) {
               ? `
             <div class="review-player-meta">
               <div style="font-size:12.5px;color:#9a9a9a;">
-                <strong style="color:#e3e3e3;">${escapeHtml(activeVersion.version_label)}</strong>
+                <strong style="color:#e3e3e3;">${escapeHtml(activeVersion.video_label ? `${activeVersion.video_label} · ${activeVersion.version_label}` : activeVersion.version_label)}</strong>
                 · ${escapeHtml(formatProviderLabel(activeVersion.source_provider))}
                 ${activeVersion.notes ? ` · ${escapeHtml(activeVersion.notes)}` : ''}
               </div>
               <div style="font-size:12px;color:#767676;" id="pub-live-tc">
-                ${isDrive ? 'Enter mm:ss manually for Google Drive embeds' : 'Playhead: 00:00'}
+                ${isDrive ? 'Manual MM:SS timestamps for Google Drive' : 'Space / K play · J / L ±5s · ← / → seek'}
               </div>
             </div>`
               : ''
@@ -145,20 +217,40 @@ export function renderPublicView({ state }) {
                 ? topComments
                     .map((c) => {
                       const replies = repliesByParent.get(c.id) || [];
+                      const isGeneral = c.timecode_seconds === null || c.timecode_seconds === undefined;
+                      const voiceUrl = safeHttpUrl(c.voice_note_signed_url || '', { allowRelative: false });
+                      const hasVoice = Boolean(voiceUrl || c.voice_note_url);
+                      const showSeparateTranscript =
+                        Boolean(c.voice_note_transcript) &&
+                        String(c.voice_note_transcript).trim() !== String(c.body || '').trim();
+                      const durLabel =
+                        c.voice_note_duration_sec !== null && c.voice_note_duration_sec !== undefined
+                          ? `${Math.round(Number(c.voice_note_duration_sec))}s`
+                          : '';
                       return `
-                        <div class="review-comment-item ${c.resolved ? 'is-resolved' : ''}">
+                        <div class="review-comment-item ${c.resolved ? 'is-resolved' : ''}" data-comment-id="${escapeHtml(c.id)}">
                           <div class="review-comment-top">
-                            <div style="display:flex;align-items:center;gap:6px;">
+                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                              ${c.short_code ? `<span class="review-code-pill">#${escapeHtml(c.short_code)}</span>` : ''}
                               ${
-                                c.timecode_seconds !== null && c.timecode_seconds !== undefined
+                                !isGeneral
                                   ? `<button type="button" class="review-tc-chip" data-pub-seek="${escapeHtml(c.timecode_seconds)}">${escapeHtml(formatTimecode(c.timecode_seconds))}</button>`
-                                  : ''
+                                  : `<span class="review-general-pill">General</span>`
                               }
+                              ${isTeamView && c.visibility === 'team_only' ? `<span class="review-vis-pill--team">Team Only</span>` : ''}
                               <span class="review-comment-author">${escapeHtml(c.author_name)}</span>
                             </div>
                             ${c.resolved ? `<span class="review-status-pill review-status-pill--approved">Resolved</span>` : ''}
                           </div>
-                          <div class="review-comment-body">${escapeHtml(c.body)}</div>
+                          ${
+                            c.body
+                              ? `<div class="review-comment-body">${escapeHtml(c.body)}</div>`
+                              : hasVoice
+                                ? `<div class="review-voice-meta">Voice note (audio only${durLabel ? ` · ${escapeHtml(durLabel)}` : ''})</div>`
+                                : ''
+                          }
+                          ${voiceUrl ? `<audio class="review-voice-audio" controls preload="metadata" src="${escapeHtml(voiceUrl)}"></audio>` : ''}
+                          ${showSeparateTranscript ? `<div class="review-voice-transcript">${escapeHtml(c.voice_note_transcript)}</div>` : ''}
                           <div class="review-comment-actions">
                             <button type="button" class="review-link-btn" data-pub-reply="${escapeHtml(c.id)}">Reply</button>
                           </div>
@@ -167,7 +259,7 @@ export function renderPublicView({ state }) {
                               ? `<div class="review-reply-list">
                                   ${replies
                                     .map(
-                                      (r) => `<div class="review-reply-item"><strong style="color:#e3e3e3;">${escapeHtml(r.author_name)}</strong>: ${escapeHtml(r.body)}</div>`
+                                      (r) => `<div class="review-reply-item">${r.short_code ? `<span class="review-code-pill" style="margin-right:4px;">#${escapeHtml(r.short_code)}</span>` : ''}<strong style="color:#e3e3e3;">${escapeHtml(r.author_name)}</strong>${isTeamView && r.visibility === 'team_only' ? ` <span class="review-vis-pill--team">Team Only</span>` : ''}: ${escapeHtml(r.body)}</div>`
                                     )
                                     .join('')}
                                 </div>`
@@ -176,7 +268,7 @@ export function renderPublicView({ state }) {
                           ${
                             replyingToId === c.id
                               ? `
-                            <form class="pub-reply-form" data-parent-id="${escapeHtml(c.id)}" style="margin-top:8px;display:flex;gap:6px;">
+                            <form class="pub-reply-form" data-parent-id="${escapeHtml(c.id)}" data-parent-vis="${escapeHtml(c.visibility || 'public')}" style="margin-top:8px;display:flex;gap:6px;">
                               <input class="review-search-input" style="min-width:0;padding:6px 9px;font-size:12px;" placeholder="Write a reply..." required />
                               <button type="submit" class="review-btn review-btn--sm review-btn--primary">Send</button>
                             </form>`
@@ -195,11 +287,41 @@ export function renderPublicView({ state }) {
             <form class="review-composer" id="pub-comment-form">
               <div style="display:flex;gap:8px;">
                 <input class="review-search-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="min-width:0;padding:6px 8px;font-size:12px;" required />
-                <input class="review-search-input" id="pub-tc-input" placeholder="mm:ss" style="max-width:86px;min-width:0;padding:6px 8px;font-size:12px;font-variant-numeric:tabular-nums;" />
-                <button type="button" class="review-btn review-btn--sm" id="pub-capture-tc">Now</button>
+                <input class="review-search-input" type="email" id="pub-guest-email" placeholder="Email (optional)" value="${escapeHtml(guestEmail)}" style="min-width:0;padding:6px 8px;font-size:12px;" />
               </div>
-              <textarea class="review-textarea" id="pub-comment-body" placeholder="Add your note..." required></textarea>
-              <button type="submit" class="review-btn review-btn--primary" id="pub-comment-submit">Post Note</button>
+              ${
+                isDrive
+                  ? `
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <input class="review-search-input" id="pub-tc-input" placeholder="mm:ss" style="max-width:86px;min-width:0;padding:6px 8px;font-size:12px;font-variant-numeric:tabular-nums;" ${pubGeneral ? 'disabled' : ''} />
+                  <label class="review-composer-toggle">
+                    <input type="checkbox" id="pub-general-toggle" ${pubGeneral ? 'checked' : ''} />
+                    <span>General</span>
+                  </label>
+                </div>`
+                  : `<div class="review-lock-row" id="pub-lock-row">${renderPubLockRowHtml()}</div>`
+              }
+              ${
+                isTeamView
+                  ? `
+                <div class="review-composer-options">
+                  <span style="font-size:11px;color:#767676;">Visibility:</span>
+                  <select class="review-select" id="pub-comment-vis" style="padding:4px 8px;font-size:11.5px;">
+                    <option value="public" ${pubVisibility === 'public' ? 'selected' : ''}>Public</option>
+                    <option value="team_only" ${pubVisibility === 'team_only' ? 'selected' : ''}>Team Only</option>
+                  </select>
+                </div>`
+                  : ''
+              }
+              <textarea class="review-textarea" id="pub-comment-body" placeholder="${pubLockedTimecode === null && pubUserClearedLock ? 'Add a general note (no timecode)...' : 'Add your note...'}" required></textarea>
+              <div class="review-voice-panel" id="pub-voice-panel" hidden></div>
+              <div class="review-composer-actions">
+                <button type="button" class="review-btn review-btn--sm review-mic-btn" id="pub-mic-btn" title="Record voice note (max ${escapeHtml(project.maxVoiceNoteSeconds || 60)}s)">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                  <span>Voice Note</span>
+                </button>
+                <button type="submit" class="review-btn review-btn--primary" id="pub-comment-submit" style="flex:1;">Post Note</button>
+              </div>
             </form>`
               : ''
           }
@@ -221,7 +343,8 @@ export function bindPublicEvents({ slug, state, onStateChange }) {
         onStateChange({
           ...state,
           error: res.error || 'Incorrect PIN.',
-          locked: Boolean(res.locked)
+          locked: Boolean(res.locked),
+          expired: Boolean(res.expired || res.status === 410)
         });
         return;
       }
@@ -239,14 +362,204 @@ export function bindPublicEvents({ slug, state, onStateChange }) {
   }
 
   const versions = state.data?.versions || [];
+  const comments = state.data?.comments || [];
   const activeVersion = versions.find((v) => v.id === selectedVersionId) || versions[0] || null;
+  const verComments = activeVersion ? comments.filter((c) => c.version_id === activeVersion.id && !c.parent_id) : [];
+
   if (activeVersion) {
     publicPlayer = createPlayerController({
       version: activeVersion,
-      onTimeUpdate: (t) => {
-        const el = document.getElementById('pub-live-tc');
-        if (el) el.textContent = `Playhead: ${formatTimecode(t)}`;
+      comments: verComments,
+      onSelectComment: (commentId) => highlightPubComment(commentId),
+      onManualTimestampLock: (sec) => {
+        pubGeneral = false;
+        const toggle = document.getElementById('pub-general-toggle');
+        const input = document.getElementById('pub-tc-input');
+        if (toggle) toggle.checked = false;
+        if (input) {
+          input.disabled = false;
+          input.value = formatTimecode(sec);
+        }
+        document.getElementById('pub-comment-body')?.focus();
       }
+    });
+  }
+
+  const refreshPubLockRow = () => {
+    const row = document.getElementById('pub-lock-row');
+    const bodyEl = document.getElementById('pub-comment-body');
+    if (!row) return;
+    row.innerHTML = renderPubLockRowHtml();
+    if (bodyEl) {
+      bodyEl.placeholder =
+        pubLockedTimecode === null && pubUserClearedLock ? 'Add a general note (no timecode)...' : 'Add your note...';
+    }
+    row.querySelector('#pub-clear-lock')?.addEventListener('click', () => {
+      pubLockedTimecode = null;
+      pubUserClearedLock = true;
+      refreshPubLockRow();
+    });
+    row.querySelector('#pub-relock-tc')?.addEventListener('click', () => {
+      if (publicPlayer?.capabilities?.timeSync) {
+        publicPlayer.pause();
+        pubLockedTimecode = Number(publicPlayer.getCurrentTime().toFixed(3));
+        pubUserClearedLock = false;
+        refreshPubLockRow();
+      }
+    });
+  };
+  refreshPubLockRow();
+
+  const autoPauseAndLockPub = () => {
+    if (!publicPlayer?.capabilities?.timeSync) return;
+    if (pubLockedTimecode !== null || pubUserClearedLock) return;
+    publicPlayer.pause();
+    pubLockedTimecode = Number(publicPlayer.getCurrentTime().toFixed(3));
+    refreshPubLockRow();
+  };
+
+  const pubBodyTextarea = document.getElementById('pub-comment-body');
+  pubBodyTextarea?.addEventListener('focus', autoPauseAndLockPub);
+  pubBodyTextarea?.addEventListener('input', autoPauseAndLockPub);
+
+  if (activeVersion) {
+    const maxVoiceSec = Math.max(10, Math.min(300, Number(state.data?.project?.maxVoiceNoteSeconds) || 60));
+    const voicePanel = document.getElementById('pub-voice-panel');
+    const micBtn = document.getElementById('pub-mic-btn');
+    let submittingVoice = false;
+
+    const renderPubVoicePanel = (recState, extra = {}) => {
+      if (!voicePanel) return;
+      if (recState === 'idle') {
+        voicePanel.hidden = true;
+        voicePanel.innerHTML = '';
+        if (micBtn) micBtn.disabled = false;
+        return;
+      }
+      voicePanel.hidden = false;
+      if (micBtn) micBtn.disabled = recState === 'recording';
+
+      if (recState === 'recording') {
+        voicePanel.innerHTML = `
+          <div class="review-voice-header">
+            <span class="review-voice-status"><span class="review-voice-rec-dot"></span> Recording</span>
+            <span class="review-voice-duration" id="pub-voice-timer">${escapeHtml(formatCountdown(extra.elapsed || 0, maxVoiceSec))}</span>
+          </div>
+          <div class="review-voice-meter"><div class="review-voice-meter-fill" id="pub-voice-level"></div></div>
+          <div style="display:flex;justify-content:flex-end;gap:6px;">
+            <button type="button" class="review-btn review-btn--sm" id="pub-voice-cancel">Cancel</button>
+            <button type="button" class="review-btn review-btn--sm review-btn--warn" id="pub-voice-stop">Stop</button>
+          </div>
+        `;
+        voicePanel.querySelector('#pub-voice-cancel')?.addEventListener('click', () => pubRecorder?.discard());
+        voicePanel.querySelector('#pub-voice-stop')?.addEventListener('click', () => pubRecorder?.stop());
+        return;
+      }
+
+      if (recState === 'recorded' && extra.recording) {
+        const rec = extra.recording;
+        voicePanel.innerHTML = `
+          <div class="review-voice-header">
+            <span class="review-voice-status">Voice preview</span>
+            <span class="review-voice-duration">${escapeHtml(formatCountdown(rec.durationSec, maxVoiceSec))}</span>
+          </div>
+          <audio class="review-voice-audio" controls preload="metadata" src="${escapeHtml(rec.previewUrl)}"></audio>
+          <div style="display:flex;justify-content:flex-end;gap:6px;">
+            <button type="button" class="review-btn review-btn--sm" id="pub-voice-discard" ${submittingVoice ? 'disabled' : ''}>Discard / Re-record</button>
+            <button type="button" class="review-btn review-btn--sm review-btn--primary" id="pub-voice-send" ${submittingVoice ? 'disabled' : ''}>
+              ${submittingVoice ? 'Uploading & transcribing...' : 'Send Voice Note'}
+            </button>
+          </div>
+        `;
+        voicePanel.querySelector('#pub-voice-discard')?.addEventListener('click', () => pubRecorder?.discard());
+        voicePanel.querySelector('#pub-voice-send')?.addEventListener('click', async () => {
+          if (submittingVoice) return;
+          guestName = String(document.getElementById('pub-author-name')?.value || '').trim();
+          guestEmail = String(document.getElementById('pub-guest-email')?.value || '').trim();
+          if (!guestName) {
+            showToast('Please enter your name before sending a voice note.', 'error');
+            document.getElementById('pub-author-name')?.focus();
+            return;
+          }
+
+          let tcSec = null;
+          if (publicPlayer?.capabilities?.timeSync) {
+            tcSec = pubLockedTimecode;
+          } else {
+            const isGeneral = Boolean(document.getElementById('pub-general-toggle')?.checked);
+            const parsedTc = isGeneral ? null : parseTimecodeInput(document.getElementById('pub-tc-input')?.value || '');
+            if (!isGeneral && Number.isNaN(parsedTc)) {
+              showToast('Use mm:ss or hh:mm:ss for timecode.', 'error');
+              return;
+            }
+            tcSec = parsedTc;
+          }
+
+          submittingVoice = true;
+          renderPubVoicePanel('recorded', { recording: rec });
+
+          const visSelect = document.getElementById('pub-comment-vis');
+          const visibility = visSelect && visSelect.value === 'team_only' ? 'team_only' : 'public';
+          const caption = String(document.getElementById('pub-comment-body')?.value || '').trim();
+
+          const fd = new FormData();
+          fd.append('audio', rec.blob, 'voice-note.audio');
+          fd.append('mimeType', rec.mimeType);
+          fd.append('slug', slug);
+          fd.append('pin', state.pin || '');
+          fd.append('versionId', activeVersion.id);
+          fd.append('durationSec', String(rec.durationSec));
+          fd.append('authorName', guestName);
+          fd.append('authorRole', state.data?.project?.shareRole === 'team_view' ? 'guest' : 'couple');
+          fd.append('visibility', visibility);
+          if (guestEmail) fd.append('guestEmail', guestEmail);
+          if (tcSec !== null && tcSec !== undefined) fd.append('timecodeSeconds', String(tcSec));
+          if (caption) fd.append('caption', caption);
+
+          const res = await uploadPublicVoiceNote(fd);
+          submittingVoice = false;
+          if (!res.ok) {
+            renderPubVoicePanel('recorded', { recording: rec });
+            showToast(res.error || 'Could not upload voice note.', 'error');
+            return;
+          }
+          destroyPubRecorder();
+          resetPubLockState();
+          showToast(
+            res.transcriptionStatus === 'ok'
+              ? 'Voice note posted with transcript.'
+              : 'Voice note saved (audio only).',
+            'success'
+          );
+          onStateChange({
+            ...state,
+            data: { ...state.data, comments: [...(state.data.comments || []), res.comment] }
+          });
+        });
+      }
+    };
+
+    pubRecorder = createVoiceRecorder({
+      maxSeconds: maxVoiceSec,
+      onStateChange: (next) => {
+        if (next === 'idle') renderPubVoicePanel('idle');
+        if (next === 'recording') renderPubVoicePanel('recording', { elapsed: 0 });
+      },
+      onTick: (elapsed, limit) => {
+        const el = document.getElementById('pub-voice-timer');
+        if (el) el.textContent = formatCountdown(elapsed, limit);
+      },
+      onLevel: (level) => {
+        const fill = document.getElementById('pub-voice-level');
+        if (fill) fill.style.width = `${Math.round(level * 100)}%`;
+      },
+      onRecorded: (recording) => renderPubVoicePanel('recorded', { recording }),
+      onError: (msg) => showToast(msg, 'error')
+    });
+
+    micBtn?.addEventListener('click', () => {
+      autoPauseAndLockPub();
+      pubRecorder?.start();
     });
   }
 
@@ -254,6 +567,7 @@ export function bindPublicEvents({ slug, state, onStateChange }) {
     btn.addEventListener('click', () => {
       selectedVersionId = btn.dataset.pubVersion;
       replyingToId = '';
+      resetPubLockState();
       onStateChange({ ...state });
     });
   });
@@ -266,25 +580,41 @@ export function bindPublicEvents({ slug, state, onStateChange }) {
     });
   });
 
-  document.getElementById('pub-capture-tc')?.addEventListener('click', () => {
+  document.getElementById('pub-general-toggle')?.addEventListener('change', (e) => {
+    pubGeneral = Boolean(e.target.checked);
     const input = document.getElementById('pub-tc-input');
-    if (!input) return;
-    if (publicPlayer?.supportsTimeSync) input.value = formatTimecode(publicPlayer.getCurrentTime());
-    else {
-      showToast('Enter mm:ss manually for Google Drive embeds.');
-      input.focus();
+    const bodyEl = document.getElementById('pub-comment-body');
+    if (input) {
+      input.disabled = pubGeneral;
+      if (pubGeneral) input.value = '';
     }
+    if (bodyEl) {
+      bodyEl.placeholder = pubGeneral ? 'Add a general note (no timecode)...' : 'Add your note...';
+    }
+  });
+
+  document.getElementById('pub-comment-vis')?.addEventListener('change', (e) => {
+    pubVisibility = e.target.value === 'team_only' ? 'team_only' : 'public';
   });
 
   document.getElementById('pub-comment-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!activeVersion) return;
     guestName = String(document.getElementById('pub-author-name')?.value || '').trim();
-    const tcSec = parseTimecodeInput(document.getElementById('pub-tc-input')?.value || '');
-    if (Number.isNaN(tcSec)) {
-      showToast('Use mm:ss or hh:mm:ss for timecode.', 'error');
-      return;
+    guestEmail = String(document.getElementById('pub-guest-email')?.value || '').trim();
+    let tcSec = null;
+    if (publicPlayer?.capabilities?.timeSync) {
+      tcSec = pubLockedTimecode;
+    } else {
+      const isGeneral = Boolean(document.getElementById('pub-general-toggle')?.checked);
+      tcSec = isGeneral ? null : parseTimecodeInput(document.getElementById('pub-tc-input')?.value || '');
+      if (!isGeneral && Number.isNaN(tcSec)) {
+        showToast('Use mm:ss or hh:mm:ss for timecode.', 'error');
+        return;
+      }
     }
+    const visSelect = document.getElementById('pub-comment-vis');
+    const visibility = visSelect && visSelect.value === 'team_only' ? 'team_only' : 'public';
     const body = String(document.getElementById('pub-comment-body')?.value || '').trim();
     if (!guestName || !body) return;
 
@@ -295,7 +625,9 @@ export function bindPublicEvents({ slug, state, onStateChange }) {
       pin: state.pin || '',
       versionId: activeVersion.id,
       authorName: guestName,
-      authorRole: 'couple',
+      guestEmail,
+      authorRole: state.data?.project?.shareRole === 'team_view' ? 'guest' : 'couple',
+      visibility,
       timecodeSeconds: tcSec,
       body
     });
@@ -304,6 +636,7 @@ export function bindPublicEvents({ slug, state, onStateChange }) {
       showToast(res.error || 'Could not post note.', 'error');
       return;
     }
+    resetPubLockState();
     showToast('Note posted.', 'success');
     onStateChange({
       ...state,
@@ -325,13 +658,16 @@ export function bindPublicEvents({ slug, state, onStateChange }) {
       const name = guestName || String(document.getElementById('pub-author-name')?.value || '').trim() || 'Guest';
       const body = String(form.querySelector('input')?.value || '').trim();
       if (!body) return;
+      const parentVis = form.dataset.parentVis === 'team_only' ? 'team_only' : 'public';
       const res = await postPublicComment({
         slug,
         pin: state.pin || '',
         versionId: activeVersion.id,
         parentId: form.dataset.parentId,
         authorName: name,
-        authorRole: 'couple',
+        guestEmail,
+        authorRole: state.data?.project?.shareRole === 'team_view' ? 'guest' : 'couple',
+        visibility: parentVis,
         body
       });
       if (!res.ok) {

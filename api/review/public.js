@@ -2,8 +2,12 @@ import crypto from 'node:crypto';
 import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ALLOWED_GUEST_ROLES = new Set(['couple', 'client', 'guest']);
 const ALLOWED_APPROVAL_STATUSES = new Set(['approved', 'changes_requested']);
+const ALLOWED_VISIBILITIES = new Set(['public', 'team_only']);
+const VOICE_BUCKET = 'review-voice-notes';
+const VOICE_SIGN_TTL_SECONDS = 3600;
 
 function readConfig() {
   return {
@@ -87,16 +91,95 @@ function serializePublicProject(row, clientName = '', coupleNames = '') {
     description: row.description || '',
     status: row.status || 'in_review',
     pinMode: row.pin_mode || 'custom',
+    shareRole: row.share_role === 'team_view' ? 'team_view' : 'client_view',
+    planTier: row.plan_tier || 'free',
+    expiresAt: row.expires_at || null,
+    maxVoiceNoteSeconds: Number(row.max_voice_note_seconds) || 60,
     allowDownloads: Boolean(row.allow_downloads),
     clientName: clientName || '',
     coupleNames: coupleNames || ''
   };
 }
 
+function isProjectExpired(project) {
+  if (!project?.expires_at) return false;
+  const expMs = new Date(project.expires_at).getTime();
+  return Number.isFinite(expMs) && expMs < Date.now();
+}
+
+function expiredResponse(project, clientName = '', coupleNames = '') {
+  return jsonResponse(
+    {
+      ok: false,
+      expired: true,
+      error: 'This review link has expired.',
+      ...(project ? { project: serializePublicProject(project, clientName, coupleNames) } : {})
+    },
+    410
+  );
+}
+
+function encodeStoragePath(objectPath = '') {
+  return String(objectPath || '')
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/');
+}
+
+async function signVoiceNoteUrl(config, rawPath) {
+  const path = String(rawPath || '').trim();
+  if (!path || path.startsWith('/') || path.includes('..') || /^https?:/i.test(path)) return '';
+  try {
+    const res = await fetch(
+      `${config.supabaseUrl}/storage/v1/object/sign/${VOICE_BUCKET}/${encodeStoragePath(path)}`,
+      {
+        method: 'POST',
+        headers: adminHeaders(config.serviceKey, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ expiresIn: VOICE_SIGN_TTL_SECONDS })
+      }
+    );
+    if (!res.ok) return '';
+    const data = await res.json().catch(() => null);
+    const signed = data?.signedURL || data?.signedUrl || '';
+    if (!signed) return '';
+    if (/^https?:\/\//i.test(signed)) return signed;
+    const prefix = signed.startsWith('/storage/v1') ? '' : '/storage/v1';
+    return `${config.supabaseUrl}${prefix}${signed.startsWith('/') ? '' : '/'}${signed}`;
+  } catch {
+    return '';
+  }
+}
+
+async function attachSignedVoiceUrls(config, comments) {
+  const list = Array.isArray(comments) ? comments : [];
+  const uniquePaths = [
+    ...new Set(
+      list
+        .map((c) => String(c?.voice_note_url || '').trim())
+        .filter((p) => p && !p.startsWith('/') && !p.includes('..') && !/^https?:/i.test(p))
+    )
+  ];
+  if (!uniquePaths.length) return list;
+
+  const signedMap = new Map();
+  await Promise.all(
+    uniquePaths.map(async (p) => {
+      const signed = await signVoiceNoteUrl(config, p);
+      if (signed) signedMap.set(p, signed);
+    })
+  );
+
+  return list.map((c) => {
+    const p = String(c?.voice_note_url || '').trim();
+    const signed = p ? signedMap.get(p) || '' : '';
+    return signed ? { ...c, voice_note_signed_url: signed } : c;
+  });
+}
+
 async function loadProjectHeaderData(config, slug) {
   const projRes = await restGet(
     config,
-    `review_projects?slug=eq.${encodeURIComponent(slug)}&select=id,workspace_id,slug,title,description,status,pin_mode,allow_downloads,client_id,couple_id&limit=1`
+    `review_projects?slug=eq.${encodeURIComponent(slug)}&select=id,workspace_id,slug,title,description,status,pin_mode,share_role,plan_tier,expires_at,max_voice_note_seconds,allow_downloads,client_id,couple_id&limit=1`
   );
   if (!projRes.ok) return { error: 'Could not load review project.', status: 500 };
   const project = Array.isArray(projRes.data) ? projRes.data[0] : null;
@@ -130,6 +213,18 @@ async function verifyPinOrResponse(config, slug, pin, request) {
     return { response: jsonResponse({ ok: false, error: 'Could not verify PIN right now.' }, 500) };
   }
   const check = rpc.data;
+  if (check.expired) {
+    return {
+      response: jsonResponse(
+        {
+          ok: false,
+          expired: true,
+          error: check.error || 'This review link has expired.'
+        },
+        410
+      )
+    };
+  }
   if (check.locked) {
     return {
       response: jsonResponse(
@@ -199,6 +294,9 @@ export async function GET(request) {
   try {
     const loaded = await loadProjectHeaderData(config, slug);
     if (loaded.error) return jsonResponse({ ok: false, error: loaded.error }, loaded.status);
+    if (isProjectExpired(loaded.project)) {
+      return expiredResponse(loaded.project, loaded.clientName, loaded.coupleNames);
+    }
     return jsonResponse({
       ok: true,
       project: serializePublicProject(loaded.project, loaded.clientName, loaded.coupleNames),
@@ -238,6 +336,9 @@ export async function POST(request) {
     if (action === 'header') {
       const loaded = await loadProjectHeaderData(config, slug);
       if (loaded.error) return jsonResponse({ ok: false, error: loaded.error }, loaded.status);
+      if (isProjectExpired(loaded.project)) {
+        return expiredResponse(loaded.project, loaded.clientName, loaded.coupleNames);
+      }
       return jsonResponse({
         ok: true,
         project: serializePublicProject(loaded.project, loaded.clientName, loaded.coupleNames),
@@ -256,25 +357,36 @@ export async function POST(request) {
     if (loaded.error) return jsonResponse({ ok: false, error: loaded.error }, loaded.status);
     const { project, clientName, coupleNames, settings } = loaded;
 
+    if (isProjectExpired(project)) {
+      return expiredResponse(project, clientName, coupleNames);
+    }
+
+    const isTeamView = project.share_role === 'team_view';
+
     if (action === 'unlock') {
+      const visFilter = isTeamView ? '' : '&visibility=eq.public';
       const [verRes, cmtRes] = await Promise.all([
         restGet(
           config,
-          `review_versions?project_id=eq.${encodeURIComponent(project.id)}&select=id,project_id,version_number,version_label,source_type,source_provider,source_url,storage_key,thumbnail_url,duration_seconds,status,approved_at,approved_by_name,notes,created_at&order=version_number.desc`
+          `review_versions?project_id=eq.${encodeURIComponent(project.id)}&select=id,project_id,version_number,version_label,video_label,default_fps,timeline_start_tc,source_type,source_provider,source_url,storage_key,thumbnail_url,duration_seconds,status,approved_at,approved_by_name,notes,created_at&order=version_number.desc`
         ),
         restGet(
           config,
-          `review_comments?project_id=eq.${encodeURIComponent(project.id)}&select=id,version_id,project_id,parent_id,timecode_seconds,author_name,author_role,body,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
+          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,author_name,author_role,author_type,guest_name,guest_email,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
         )
       ]);
       if (!verRes.ok || !cmtRes.ok) {
         return jsonResponse({ ok: false, error: 'Could not load project versions or comments.' }, 500);
       }
+      const rawComments = Array.isArray(cmtRes.data) ? cmtRes.data : [];
+      const scopedComments = isTeamView ? rawComments : rawComments.filter((c) => c?.visibility !== 'team_only');
+      const comments = await attachSignedVoiceUrls(config, scopedComments);
+
       return jsonResponse({
         ok: true,
         project: serializePublicProject(project, clientName, coupleNames),
         versions: Array.isArray(verRes.data) ? verRes.data : [],
-        comments: Array.isArray(cmtRes.data) ? cmtRes.data : [],
+        comments,
         settings
       });
     }
@@ -283,8 +395,11 @@ export async function POST(request) {
       const versionId = String(body?.versionId || '').trim();
       const parentId = body?.parentId ? String(body.parentId).trim() : null;
       const authorName = String(body?.authorName || '').trim().slice(0, 120);
+      const guestEmail = String(body?.guestEmail || '').trim().slice(0, 200);
       const rawRole = String(body?.authorRole || 'couple').trim().toLowerCase();
       const authorRole = ALLOWED_GUEST_ROLES.has(rawRole) ? rawRole : 'couple';
+      const rawVis = String(body?.visibility || 'public').trim().toLowerCase();
+      let visibility = isTeamView && ALLOWED_VISIBILITIES.has(rawVis) ? rawVis : 'public';
       const commentBody = String(body?.body || '').trim().slice(0, 4000);
 
       let timecodeSeconds = null;
@@ -301,6 +416,9 @@ export async function POST(request) {
       }
       if (!authorName) {
         return jsonResponse({ ok: false, error: 'Please enter your name.' }, 400);
+      }
+      if (guestEmail && !EMAIL_RE.test(guestEmail)) {
+        return jsonResponse({ ok: false, error: 'Please enter a valid email address or leave it blank.' }, 400);
       }
       if (!commentBody) {
         return jsonResponse({ ok: false, error: 'Comment text cannot be empty.' }, 400);
@@ -320,10 +438,17 @@ export async function POST(request) {
         }
         const parentCheck = await restGet(
           config,
-          `review_comments?id=eq.${encodeURIComponent(parentId)}&version_id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id&limit=1`
+          `review_comments?id=eq.${encodeURIComponent(parentId)}&version_id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id,visibility&limit=1`
         );
-        if (!parentCheck.ok || !Array.isArray(parentCheck.data) || !parentCheck.data[0]) {
+        const parentRow = Array.isArray(parentCheck.data) ? parentCheck.data[0] : null;
+        if (!parentCheck.ok || !parentRow) {
           return jsonResponse({ ok: false, error: 'Parent comment not found.' }, 404);
+        }
+        if (!isTeamView && parentRow.visibility === 'team_only') {
+          return jsonResponse({ ok: false, error: 'Parent comment not found.' }, 404);
+        }
+        if (isTeamView && parentRow.visibility === 'team_only') {
+          visibility = 'team_only';
         }
       }
 
@@ -336,6 +461,10 @@ export async function POST(request) {
         author_user_id: null,
         author_name: authorName,
         author_role: authorRole,
+        author_type: 'guest',
+        guest_name: authorName,
+        guest_email: guestEmail,
+        visibility,
         body: commentBody
       });
       if (!ins.ok || !Array.isArray(ins.data) || !ins.data[0]) {

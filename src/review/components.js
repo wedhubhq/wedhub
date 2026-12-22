@@ -253,7 +253,7 @@ export function openReviewSignInModal({
 
 export function renderPinGateCard({
   title = 'Review Link',
-  subtitle = 'Enter your 4-digit PIN to watch and leave feedback.',
+  subtitle = 'Enter your 4–6 digit PIN to watch and leave feedback.',
   error = '',
   locked = false
 } = {}) {
@@ -272,9 +272,9 @@ export function renderPinGateCard({
           id="review-pin-input"
           type="password"
           inputmode="numeric"
-          maxlength="8"
+          maxlength="6"
           placeholder="••••"
-          style="text-align:center;font-size:22px;font-weight:700;letter-spacing:0.35em;max-width:190px;margin:0 auto 14px;background:#141414;border-color:#2f2f32;color:#f0f0f0;"
+          style="text-align:center;font-size:22px;font-weight:700;letter-spacing:0.35em;max-width:210px;margin:0 auto 14px;background:#141414;border-color:#2f2f32;color:#f0f0f0;"
           ${locked ? 'disabled' : 'required'}
         />
         <div>

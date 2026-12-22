@@ -24,7 +24,17 @@ const state = {
   settings: null,
   bundle: { projects: [], clients: [], couples: [], couplePortals: [], latestVersionByProject: new Map() },
   detail: null,
-  publicState: { loading: false, unlocked: false, pin: '', error: '', locked: false, header: null, data: null, settings: null },
+  publicState: {
+    loading: false,
+    unlocked: false,
+    pin: '',
+    error: '',
+    locked: false,
+    expired: false,
+    header: null,
+    data: null,
+    settings: null
+  },
   adminState: { loading: false, error: '', admin: null, settings: null, stats: null }
 };
 
@@ -311,13 +321,29 @@ async function loadProject(projectId) {
 
 async function loadPublic(slug) {
   destroyPublicPlayer();
-  state.publicState = { loading: true, unlocked: false, pin: '', error: '', locked: false, header: null, data: null, settings: state.settings };
+  state.publicState = {
+    loading: true,
+    unlocked: false,
+    pin: '',
+    error: '',
+    locked: false,
+    expired: false,
+    header: null,
+    data: null,
+    settings: state.settings
+  };
   state.loading = false;
   render();
 
   const res = await fetchPublicHeader(slug);
   if (!res.ok) {
-    state.publicState = { ...state.publicState, loading: false, error: res.error || 'Review link not found.' };
+    state.publicState = {
+      ...state.publicState,
+      loading: false,
+      expired: Boolean(res.expired || res.status === 410),
+      header: res.project || null,
+      error: res.error || 'Review link not found.'
+    };
     render();
     return;
   }
@@ -335,9 +361,25 @@ async function loadPublic(slug) {
         pin: '',
         error: '',
         locked: false,
+        expired: false,
         header: res.project,
         data: { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] },
         settings: unlocked.settings || state.settings
+      };
+      render();
+      return;
+    }
+    if (unlocked.expired || unlocked.status === 410) {
+      state.publicState = {
+        loading: false,
+        unlocked: false,
+        pin: '',
+        error: unlocked.error || 'This review link has expired.',
+        locked: false,
+        expired: true,
+        header: res.project,
+        data: null,
+        settings: res.settings || state.settings
       };
       render();
       return;
@@ -350,6 +392,7 @@ async function loadPublic(slug) {
     pin: '',
     error: '',
     locked: false,
+    expired: false,
     header: res.project,
     data: null,
     settings: res.settings || state.settings
