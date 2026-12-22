@@ -4733,14 +4733,35 @@ body:not(.review-body) :is(button, a):focus-visible {
 }
 
 :root[data-theme='dark'] body:not(.review-body) .filter-select.has-selection,
-:root[data-theme='dark'] body:not(.review-body) .multi-checklist-trigger.has-selection,
 :root[data-theme='light'] body:not(.review-body) .filter-select.has-selection,
-:root[data-theme='light'] body:not(.review-body) .multi-checklist-trigger.has-selection,
-body:not(.review-body) .filter-select.has-selection,
-body:not(.review-body) .multi-checklist-trigger.has-selection {
+body:not(.review-body) .filter-select.has-selection {
   background-color: var(--accent-soft);
   border-color: rgba(250, 199, 65, 0.42);
   color: var(--text);
+}
+
+/* Keep form/modal multi-select triggers calm & uniform (Quick Add, Curator Console, Edit modals) */
+:root[data-theme='dark'] body:not(.review-body) .multi-checklist-trigger.has-selection:not(.filter-lang-trigger),
+:root[data-theme='light'] body:not(.review-body) .multi-checklist-trigger.has-selection:not(.filter-lang-trigger),
+body:not(.review-body) .multi-checklist-trigger.has-selection:not(.filter-lang-trigger) {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+:root[data-theme='dark'] body:not(.review-body) .multi-checklist-trigger:not(.filter-lang-trigger):focus,
+:root[data-theme='dark'] body:not(.review-body) .multi-checklist-trigger:not(.filter-lang-trigger):focus-visible,
+:root[data-theme='dark'] body:not(.review-body) .multi-checklist-dropdown.is-open > .multi-checklist-trigger:not(.filter-lang-trigger),
+:root[data-theme='light'] body:not(.review-body) .multi-checklist-trigger:not(.filter-lang-trigger):focus,
+:root[data-theme='light'] body:not(.review-body) .multi-checklist-trigger:not(.filter-lang-trigger):focus-visible,
+:root[data-theme='light'] body:not(.review-body) .multi-checklist-dropdown.is-open > .multi-checklist-trigger:not(.filter-lang-trigger),
+body:not(.review-body) .multi-checklist-trigger:not(.filter-lang-trigger):focus,
+body:not(.review-body) .multi-checklist-trigger:not(.filter-lang-trigger):focus-visible,
+body:not(.review-body) .multi-checklist-dropdown.is-open > .multi-checklist-trigger:not(.filter-lang-trigger) {
+  background-color: var(--surface);
+  border-color: rgba(250, 199, 65, 0.55);
+  outline: none;
+  box-shadow: none;
 }
 
 /* Segmented Tabs, Master Switch & Filter Toggle (Underline / Soft Accent, No Boxed Outlines) */
