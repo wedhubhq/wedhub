@@ -4,7 +4,7 @@ import { createVimeoAdapter } from './playerAdapters/vimeoAdapter.js';
 import { createYouTubeAdapter } from './playerAdapters/youtubeAdapter.js';
 import { escapeHtml, formatTimecode, parseStreamVideoUrl } from './utils.js';
 
-const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+const PLAYBACK_RATES = [0.5, 1, 1.25, 1.5, 2];
 
 const ICONS = {
   play: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>`,
@@ -12,7 +12,8 @@ const ICONS = {
   volume: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`,
   muted: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`,
   fullscreen: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>`,
-  exitFullscreen: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>`
+  exitFullscreen: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/></svg>`,
+  more: `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`
 };
 
 export function classifyPinDot(comment) {
@@ -97,7 +98,8 @@ export function createPlayerController({
   comments = [],
   onTimeUpdate = null,
   onSelectComment = null,
-  onCapabilitiesChange = null
+  onCapabilitiesChange = null,
+  onOpenFileDetails = null
 } = {}) {
   const parsed =
     version?.source_type === 'stream_link'
@@ -117,6 +119,7 @@ export function createPlayerController({
       },
       getCurrentTime: () => 0,
       getDuration: () => 0,
+      getVideoInfo: () => ({ width: 0, height: 0, duration: 0, provider: '' }),
       updateComments() {},
       destroy() {}
     };
@@ -132,6 +135,8 @@ export function createPlayerController({
   let isMuted = false;
   let playbackRate = 1;
   let isScrubbing = false;
+  let timelineZoomed = false;
+  let moreMenuOpen = false;
   let destroyed = false;
 
   const shellEl = document.getElementById('review-player-shell');
@@ -175,9 +180,16 @@ export function createPlayerController({
     });
   };
 
+  const getVideoInfo = () => {
+    const videoEl = stageEl?.querySelector('video') || null;
+    const width = videoEl && Number(videoEl.videoWidth) > 0 ? Number(videoEl.videoWidth) : 0;
+    const height = videoEl && Number(videoEl.videoHeight) > 0 ? Number(videoEl.videoHeight) : 0;
+    return { width, height, duration, provider: adapter.provider };
+  };
+
   const renderRulerTicksHtml = () => {
     const ticks = [];
-    const total = 40;
+    const total = timelineZoomed ? 80 : 40;
     for (let i = 0; i <= total; i++) {
       const pct = (i / total) * 100;
       const isMajor = i % 5 === 0;
@@ -186,6 +198,32 @@ export function createPlayerController({
       );
     }
     return ticks.join('');
+  };
+
+  const closeMoreMenu = () => {
+    moreMenuOpen = false;
+    const menu = controlsRoot?.querySelector('#rev-more-menu');
+    const btn = controlsRoot?.querySelector('#rev-ctrl-more');
+    if (menu) menu.hidden = true;
+    if (btn) btn.setAttribute('aria-expanded', 'false');
+  };
+
+  const syncZoomUi = () => {
+    const scrollEl = controlsRoot?.querySelector('#rev-ruler-scroll');
+    const zoomBtn = controlsRoot?.querySelector('#rev-more-zoom');
+    const ticksEl = controlsRoot?.querySelector('.review-ruler-ticks');
+    if (scrollEl) scrollEl.classList.toggle('is-zoomed', timelineZoomed);
+    if (zoomBtn) {
+      zoomBtn.classList.toggle('is-active', timelineZoomed);
+      const stateSpan = zoomBtn.querySelector('[data-zoom-state]');
+      if (stateSpan) stateSpan.textContent = timelineZoomed ? 'On' : 'Off';
+    }
+    if (ticksEl) ticksEl.innerHTML = renderRulerTicksHtml();
+    if (timelineZoomed && scrollEl && duration > 0) {
+      const ratio = Math.max(0, Math.min(1, currentTime / duration));
+      const target = ratio * scrollEl.scrollWidth - scrollEl.clientWidth / 2;
+      scrollEl.scrollLeft = Math.max(0, target);
+    }
   };
 
   const syncTransportUi = () => {
@@ -216,11 +254,11 @@ export function createPlayerController({
     if (volSlider && document.activeElement !== volSlider) {
       volSlider.value = String(Math.round((isMuted ? 0 : volume) * 100));
     }
-    const rateSel = controlsRoot.querySelector('#rev-ctrl-rate');
-    if (rateSel) {
-      rateSel.disabled = !capabilities.playbackRate;
-      rateSel.value = String(playbackRate);
-    }
+    controlsRoot.querySelectorAll('[data-speed-val]').forEach((btn) => {
+      const r = Number(btn.dataset.speedVal);
+      btn.disabled = !capabilities.playbackRate;
+      btn.classList.toggle('is-active', Math.abs(r - playbackRate) < 0.01);
+    });
     const fsBtn = controlsRoot.querySelector('#rev-ctrl-fs');
     if (fsBtn) {
       const inFs = Boolean(document.fullscreenElement && document.fullscreenElement === shellEl);
@@ -234,7 +272,6 @@ export function createPlayerController({
 
     if (!capabilities.customChrome) {
       if (clickLayerEl) clickLayerEl.style.display = 'none';
-      // Zero bulky banners below iframe fallback
       controlsRoot.innerHTML = '';
       return;
     }
@@ -249,29 +286,47 @@ export function createPlayerController({
               <button type="button" class="review-ctrl-btn" id="rev-ctrl-mute" aria-label="Mute" title="Mute (M)">${ICONS.volume}</button>
               <input type="range" class="review-vol-slider" id="rev-ctrl-vol" min="0" max="100" value="100" aria-label="Volume" />
             </div>
+            <div class="review-bar-timecode">
+              <span class="review-tc-current" id="rev-ctrl-cur">${escapeHtml(formatTimecode(currentTime))}</span>
+              <span class="review-tc-sep">/</span>
+              <span class="review-tc-total" id="rev-ctrl-dur">${duration > 0 ? escapeHtml(formatTimecode(duration)) : '--:--'}</span>
+            </div>
           </div>
           <div class="review-transport-right">
-            <select class="review-ctrl-rate" id="rev-ctrl-rate" aria-label="Playback speed" title="Playback speed">
-              ${PLAYBACK_RATES.map((r) => `<option value="${r}" ${r === playbackRate ? 'selected' : ''}>${r}x</option>`).join('')}
-            </select>
             <button type="button" class="review-ctrl-btn" id="rev-ctrl-fs" aria-label="Fullscreen" title="Fullscreen (F)">${ICONS.fullscreen}</button>
+            <div class="review-more-wrap">
+              <button type="button" class="review-ctrl-btn" id="rev-ctrl-more" aria-label="More player options" aria-expanded="${moreMenuOpen ? 'true' : 'false'}" title="More options">${ICONS.more}</button>
+              <div class="review-more-menu" id="rev-more-menu" ${moreMenuOpen ? '' : 'hidden'}>
+                <div class="review-more-section">
+                  <div class="review-more-label">Speed</div>
+                  <div class="review-speed-row">
+                    ${PLAYBACK_RATES.map((r) => `<button type="button" class="review-speed-btn ${Math.abs(r - playbackRate) < 0.01 ? 'is-active' : ''}" data-speed-val="${r}">${r}x</button>`).join('')}
+                  </div>
+                </div>
+                <button type="button" class="review-more-item ${timelineZoomed ? 'is-active' : ''}" id="rev-more-zoom">
+                  <span>Zoom timeline</span>
+                  <span class="review-more-state" data-zoom-state>${timelineZoomed ? 'On' : 'Off'}</span>
+                </button>
+                <button type="button" class="review-more-item" id="rev-more-details">
+                  <span>File details</span>
+                  <span class="review-more-state">›</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
       <div class="review-ruler-deck">
-        <div class="review-ruler-timecode">
-          <span class="review-tc-current" id="rev-ctrl-cur">${escapeHtml(formatTimecode(currentTime))}</span>
-          <span class="review-tc-sep">/</span>
-          <span class="review-tc-total" id="rev-ctrl-dur">${duration > 0 ? escapeHtml(formatTimecode(duration)) : '--:--'}</span>
-        </div>
-        <div class="review-scrubber review-ruler" id="rev-scrubber" role="slider" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="${Math.round(duration)}" aria-valuenow="${Math.round(currentTime)}" tabindex="0">
-          <div class="review-ruler-ticks" aria-hidden="true">${renderRulerTicksHtml()}</div>
-          <div class="review-scrubber-track review-ruler-track">
-            <div class="review-scrubber-fill review-ruler-fill" id="rev-scrubber-fill"></div>
-            <div class="review-scrubber-pins" id="rev-scrubber-pins">${renderPinDotsHtml()}</div>
+        <div class="review-ruler-scroll ${timelineZoomed ? 'is-zoomed' : ''}" id="rev-ruler-scroll">
+          <div class="review-scrubber review-ruler" id="rev-scrubber" role="slider" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="${Math.round(duration)}" aria-valuenow="${Math.round(currentTime)}" tabindex="0">
+            <div class="review-ruler-ticks" aria-hidden="true">${renderRulerTicksHtml()}</div>
+            <div class="review-scrubber-track review-ruler-track">
+              <div class="review-scrubber-fill review-ruler-fill" id="rev-scrubber-fill"></div>
+              <div class="review-scrubber-pins" id="rev-scrubber-pins">${renderPinDotsHtml()}</div>
+            </div>
+            <div class="review-ruler-playhead" id="rev-scrubber-thumb"></div>
+            <div class="review-scrubber-tooltip" id="rev-scrubber-tooltip" hidden>00:00</div>
           </div>
-          <div class="review-ruler-playhead" id="rev-scrubber-thumb"></div>
-          <div class="review-scrubber-tooltip" id="rev-scrubber-tooltip" hidden>00:00</div>
         </div>
       </div>
     `;
@@ -329,11 +384,6 @@ export function createPlayerController({
     });
 
     controlsRoot.querySelector('#rev-ctrl-play')?.addEventListener('click', togglePlay);
-    controlsRoot.querySelector('#rev-ctrl-rate')?.addEventListener('change', (e) => {
-      const next = Number(e.target.value) || 1;
-      playbackRate = next;
-      adapter.setRate(next);
-    });
     controlsRoot.querySelector('#rev-ctrl-mute')?.addEventListener('click', toggleMute);
     controlsRoot.querySelector('#rev-ctrl-vol')?.addEventListener('input', (e) => {
       const v = Math.max(0, Math.min(1, Number(e.target.value) / 100));
@@ -343,6 +393,36 @@ export function createPlayerController({
       syncTransportUi();
     });
     controlsRoot.querySelector('#rev-ctrl-fs')?.addEventListener('click', toggleFullscreen);
+
+    controlsRoot.querySelector('#rev-ctrl-more')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      moreMenuOpen = !moreMenuOpen;
+      const menu = controlsRoot.querySelector('#rev-more-menu');
+      if (menu) menu.hidden = !moreMenuOpen;
+      e.currentTarget.setAttribute('aria-expanded', moreMenuOpen ? 'true' : 'false');
+    });
+
+    controlsRoot.querySelectorAll('[data-speed-val]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const next = Number(btn.dataset.speedVal) || 1;
+        playbackRate = next;
+        adapter.setRate(next);
+        syncTransportUi();
+      });
+    });
+
+    controlsRoot.querySelector('#rev-more-zoom')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      timelineZoomed = !timelineZoomed;
+      syncZoomUi();
+    });
+
+    controlsRoot.querySelector('#rev-more-details')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeMoreMenu();
+      if (typeof onOpenFileDetails === 'function') onOpenFileDetails(getVideoInfo());
+    });
 
     syncTransportUi();
   };
@@ -395,9 +475,17 @@ export function createPlayerController({
   }
 
   listen(document, 'fullscreenchange', syncTransportUi);
+  listen(document, 'click', (e) => {
+    if (!moreMenuOpen) return;
+    if (!e.target?.closest?.('.review-more-wrap')) closeMoreMenu();
+  });
 
   listen(window, 'keydown', (e) => {
     if (destroyed || !capabilities.customChrome) return;
+    if (e.key === 'Escape' && moreMenuOpen) {
+      closeMoreMenu();
+      return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
     const modalRoot = document.getElementById('review-modal-root');
@@ -490,6 +578,7 @@ export function createPlayerController({
     seekTo: (sec) => adapter.seekTo(sec),
     getCurrentTime: () => adapter.getCurrentTime?.() ?? currentTime,
     getDuration: () => duration,
+    getVideoInfo,
     updateComments(nextComments) {
       currentComments = Array.isArray(nextComments) ? nextComments : [];
       updatePinsOnly();

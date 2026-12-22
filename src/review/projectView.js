@@ -1,3 +1,4 @@
+import { supabase } from '../services/supabaseClient.js';
 import {
   createReviewComment,
   createReviewVersion,
@@ -28,15 +29,15 @@ let commentFilter = 'all'; // all | open | resolved
 let replyingToId = '';
 let editingCommentId = '';
 let confirmingDeleteId = '';
-let composerGeneral = false;
+let composerMode = 'timestamped'; // timestamped | general
+let livePlayheadSec = 0;
 let lockedTimecode = null;
-let userClearedLock = false;
 let lastBoundVersionId = '';
 let lastProjectId = '';
 let driveNoticeDismissedForVersionId = '';
 let attachedVoice = null; // { objectPath, durationSec, signedUrl, transcript, previewUrl }
 let isTranscribingVoice = false;
-let currentMiniAudio = null; // { audio, btn, fill, timeEl, duration }
+let currentMiniAudio = null;
 let fallbackManualMode = false;
 
 function stopMiniAudio() {
@@ -71,9 +72,9 @@ function resetComposerAttachments() {
   isTranscribingVoice = false;
 }
 
-function resetLockState() {
+function resetComposerModeState() {
   lockedTimecode = null;
-  userClearedLock = false;
+  composerMode = 'timestamped';
 }
 
 function getLatestVersion(versions = []) {
@@ -83,15 +84,15 @@ function getLatestVersion(versions = []) {
   );
 }
 
-function sortVersionsChronological(versions = []) {
-  return [...versions].sort((a, b) => (Number(a.version_number) || 0) - (Number(b.version_number) || 0));
+function sortVersionsDesc(versions = []) {
+  return [...versions].sort((a, b) => (Number(b.version_number) || 0) - (Number(a.version_number) || 0));
 }
 
 function formatShortDate(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 
 function formatMiniDuration(sec) {
@@ -101,9 +102,20 @@ function formatMiniDuration(sec) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+function countNotesByVersion(comments = [], versionId = '') {
+  return comments.filter((c) => c.version_id === versionId && !c.parent_id).length;
+}
+
+function getOpenResolvedCounts(verComments = []) {
+  const top = verComments.filter((c) => !c.parent_id);
+  const resolved = top.filter((c) => c.resolved).length;
+  return { total: top.length, open: top.length - resolved, resolved };
+}
+
 const MINI_PLAY_SVG = `<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>`;
 const MINI_PAUSE_SVG = `<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1"/><rect x="13.5" y="4" width="4.5" height="16" rx="1"/></svg>`;
 const MIC_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>`;
+const GEAR_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.41 1.09H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
 function highlightCommentById(commentId) {
   if (!commentId) return;
@@ -116,20 +128,8 @@ function highlightCommentById(commentId) {
   setTimeout(() => el.classList.remove('is-highlighted'), 1600);
 }
 
-function renderLockRowHtml() {
-  if (fallbackManualMode) return '';
-  if (lockedTimecode !== null) {
-    return `
-      <span class="review-lock-pill">
-        <span>@ ${escapeHtml(formatTimecode(lockedTimecode))}</span>
-        <button type="button" class="review-lock-pill-clear" id="rev-clear-lock" title="Switch to General note" aria-label="Clear locked timestamp">×</button>
-      </span>
-    `;
-  }
-  if (userClearedLock) {
-    return `<span class="review-lock-general-text">General note</span>`;
-  }
-  return '';
+function getDisplayedComposerSec() {
+  return lockedTimecode !== null ? lockedTimecode : livePlayheadSec;
 }
 
 function openShareModal({ project }) {
@@ -182,6 +182,188 @@ function openShareModal({ project }) {
   });
 }
 
+function openFileDetailsModal({ project, version, videoInfo }) {
+  const resolution =
+    videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '—';
+  const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '—';
+  const providerLabel = formatProviderLabel(version?.source_provider || videoInfo?.provider || '');
+
+  mountReviewModal(`
+    <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:#f0f0f0;">File details</h2>
+    <div class="review-details-grid">
+      <div class="review-details-col">
+        <div class="review-details-heading">File</div>
+        <div class="review-details-row">
+          <span class="review-details-key">Name</span>
+          <span class="review-details-val">${escapeHtml(project.title)}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">Source</span>
+          <span class="review-details-val">${escapeHtml(providerLabel)}</span>
+        </div>
+      </div>
+      <div class="review-details-col">
+        <div class="review-details-heading">Video</div>
+        <div class="review-details-row">
+          <span class="review-details-key">Resolution</span>
+          <span class="review-details-val">${escapeHtml(resolution)}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">Duration</span>
+          <span class="review-details-val">${escapeHtml(durationLabel)}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">Version</span>
+          <span class="review-details-val">${escapeHtml(version?.version_label || '—')}</span>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+      <button type="button" class="review-btn" id="rev-details-close-btn">Done</button>
+    </div>
+  `);
+
+  document.getElementById('rev-details-close-btn')?.addEventListener('click', closeReviewModal);
+}
+
+function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted }) {
+  const canManage = profile?.role !== 'studio_editor';
+  const currentStatus = activeVersion?.status || project.status || 'pending';
+  let confirmingDelete = false;
+  let busy = false;
+  let errMsg = '';
+
+  const renderModal = () => {
+    mountReviewModal(`
+      <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:#f0f0f0;">Deliverable Settings</h2>
+      ${errMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errMsg)}</div>` : ''}
+      <form id="rev-settings-form">
+        <div class="field-group">
+          <label class="field-label" style="color:#b5b5b5;">Name</label>
+          <input class="field-input" id="rst-proj-title" value="${escapeHtml(project.title)}" maxlength="180" ${canManage ? 'required' : 'disabled'} />
+        </div>
+        <div class="field-group">
+          <label class="field-label" style="color:#b5b5b5;">Status</label>
+          <select class="field-select" id="rst-proj-status">
+            <option value="pending" ${currentStatus === 'pending' ? 'selected' : ''}>Pending</option>
+            <option value="changes_requested" ${currentStatus === 'changes_requested' ? 'selected' : ''}>Changes Requested</option>
+            <option value="approved" ${currentStatus === 'approved' ? 'selected' : ''}>Approved</option>
+          </select>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+          <button type="button" class="review-btn" id="rst-cancel" ${busy ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="review-btn review-btn--primary" id="rst-save" ${busy ? 'disabled' : ''}>${busy ? 'Saving...' : 'Save'}</button>
+        </div>
+      </form>
+      ${
+        canManage
+          ? `
+        <div class="review-danger-zone">
+          <div class="review-danger-label">Danger zone</div>
+          ${
+            confirmingDelete
+              ? `
+            <div class="review-danger-confirm">
+              <span>Delete "${escapeHtml(project.title)}" and all cuts &amp; notes permanently?</span>
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
+                <button type="button" class="review-btn review-btn--sm" id="rst-del-cancel" ${busy ? 'disabled' : ''}>Cancel</button>
+                <button type="button" class="review-btn review-btn--sm review-btn--danger" id="rst-del-confirm" ${busy ? 'disabled' : ''}>${busy ? 'Deleting...' : 'Delete deliverable'}</button>
+              </div>
+            </div>`
+              : `<button type="button" class="review-danger-link" id="rst-del-trigger">Delete deliverable...</button>`
+          }
+        </div>`
+          : ''
+      }
+    `);
+
+    document.getElementById('rst-cancel')?.addEventListener('click', closeReviewModal);
+    document.getElementById('rst-del-trigger')?.addEventListener('click', () => {
+      confirmingDelete = true;
+      errMsg = '';
+      renderModal();
+    });
+    document.getElementById('rst-del-cancel')?.addEventListener('click', () => {
+      confirmingDelete = false;
+      renderModal();
+    });
+    document.getElementById('rst-del-confirm')?.addEventListener('click', async () => {
+      busy = true;
+      errMsg = '';
+      renderModal();
+      const { error } = await supabase.from('review_projects').delete().eq('id', project.id);
+      busy = false;
+      if (error) {
+        errMsg = error.message || 'Could not delete deliverable.';
+        renderModal();
+        return;
+      }
+      closeReviewModal();
+      showToast(`Deleted "${project.title}".`, 'success');
+      onDeleted?.();
+    });
+
+    document.getElementById('rev-settings-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nextTitle = canManage
+        ? String(document.getElementById('rst-proj-title')?.value || '').trim()
+        : project.title;
+      const nextStatus = String(document.getElementById('rst-proj-status')?.value || currentStatus);
+      if (canManage && !nextTitle) {
+        errMsg = 'Deliverable name cannot be empty.';
+        renderModal();
+        return;
+      }
+
+      busy = true;
+      errMsg = '';
+      renderModal();
+
+      if (canManage && nextTitle !== project.title) {
+        const { error } = await supabase.from('review_projects').update({ title: nextTitle }).eq('id', project.id);
+        if (error) {
+          busy = false;
+          errMsg = error.message || 'Could not rename deliverable.';
+          renderModal();
+          return;
+        }
+      }
+
+      if (nextStatus !== currentStatus) {
+        if (activeVersion) {
+          const vRes = await updateReviewVersionStatus(
+            activeVersion.id,
+            project.id,
+            nextStatus,
+            profile.name || profile.email
+          );
+          if (vRes.error) {
+            busy = false;
+            errMsg = vRes.error;
+            renderModal();
+            return;
+          }
+        } else {
+          const { error } = await supabase.from('review_projects').update({ status: nextStatus }).eq('id', project.id);
+          if (error) {
+            busy = false;
+            errMsg = error.message || 'Could not update status.';
+            renderModal();
+            return;
+          }
+        }
+      }
+
+      busy = false;
+      closeReviewModal();
+      showToast('Settings saved.', 'success');
+      onSaved?.({ title: nextTitle, status: nextStatus });
+    });
+  };
+
+  renderModal();
+}
+
 export function destroyProjectPlayer() {
   stopMiniAudio();
   destroyVoiceRecorder();
@@ -191,7 +373,7 @@ export function destroyProjectPlayer() {
   }
 }
 
-function openAddVersionModal({ project, versions, profile, onAdded }) {
+function openAddVersionModal({ project, versions, profile, onAdded, onCancelled }) {
   const latest = getLatestVersion(versions);
   const nextNum = (Number(latest?.version_number) || 0) + 1;
   const defaultLabel = `v${nextNum}`;
@@ -244,7 +426,10 @@ function openAddVersionModal({ project, versions, profile, onAdded }) {
     }
   });
 
-  document.getElementById('av-cancel')?.addEventListener('click', closeReviewModal);
+  document.getElementById('av-cancel')?.addEventListener('click', () => {
+    closeReviewModal();
+    onCancelled?.();
+  });
   document.getElementById('rev-add-version-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const errBox = document.getElementById('av-error');
@@ -288,7 +473,7 @@ function openAddVersionModal({ project, versions, profile, onAdded }) {
     closeReviewModal();
     selectedVersionId = res.version.id;
     showToast(`Added ${defaultLabel}.`, 'success');
-    if (typeof onAdded === 'function') onAdded(res.version);
+    onAdded?.(res.version);
   });
 }
 
@@ -444,6 +629,18 @@ function renderNotesSectionsHtml(verComments, { isReadOnly = false } = {}) {
   return parts.join('');
 }
 
+function renderVersionSelectOptions(versions = [], comments = [], activeVersionId = '') {
+  const ordered = sortVersionsDesc(versions);
+  const opts = ordered.map((v) => {
+    const dt = formatShortDate(v.created_at);
+    const n = countNotesByVersion(comments, v.id);
+    const label = [v.version_label, dt, `${n} ${n === 1 ? 'note' : 'notes'}`].filter(Boolean).join(' · ');
+    return `<option value="${escapeHtml(v.id)}" ${v.id === activeVersionId ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+  });
+  opts.push(`<option value="__add__">+ Add version...</option>`);
+  return opts.join('');
+}
+
 export function renderProjectView({ detail, backLabel = 'Projects' }) {
   const { project, versions = [], comments = [] } = detail;
   if (project.id !== lastProjectId) {
@@ -452,23 +649,23 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
     replyingToId = '';
     editingCommentId = '';
     confirmingDeleteId = '';
-    composerGeneral = false;
     commentFilter = 'all';
     fallbackManualMode = false;
-    resetLockState();
+    livePlayheadSec = 0;
+    resetComposerModeState();
     resetComposerAttachments();
   }
 
   const latestVersion = getLatestVersion(versions);
-  const chronoVersions = sortVersionsChronological(versions);
   const activeVersion = versions.find((v) => v.id === selectedVersionId) || latestVersion || versions[0] || null;
   if (activeVersion) {
     if (lastBoundVersionId && lastBoundVersionId !== activeVersion.id) {
-      resetLockState();
+      resetComposerModeState();
       resetComposerAttachments();
       editingCommentId = '';
       confirmingDeleteId = '';
       fallbackManualMode = false;
+      livePlayheadSec = 0;
     }
     selectedVersionId = activeVersion.id;
     lastBoundVersionId = activeVersion.id;
@@ -478,69 +675,44 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
   const isDrive = activeVersion?.source_provider === 'google_drive';
   const showDriveNotice = Boolean(isDrive && driveNoticeDismissedForVersionId !== activeVersion?.id);
   const verComments = activeVersion ? comments.filter((c) => c.version_id === activeVersion.id) : [];
-  const topCount = verComments.filter((c) => !c.parent_id).length;
+  const counts = getOpenResolvedCounts(verComments);
+  const displayTc = formatTimecode(getDisplayedComposerSec());
+  const isTimestampMode = composerMode === 'timestamped';
 
   return `
     <main class="review-shell review-shell--theater">
       <div class="review-theater-header">
         <div class="review-theater-header-left">
           <button type="button" class="review-back-btn" id="rev-back-dashboard">← ${escapeHtml(backLabel)}</button>
-          <h1 class="review-theater-title">${escapeHtml(project.title)}</h1>
+          <h1 class="review-theater-title" id="rev-theater-title">${escapeHtml(project.title)}</h1>
         </div>
         <div class="review-theater-header-right">
-          ${
-            activeVersion
-              ? `<select class="review-select review-status-select" id="rev-version-status" aria-label="Version status">
-                  <option value="pending" ${activeVersion.status === 'pending' ? 'selected' : ''}>Pending</option>
-                  <option value="changes_requested" ${activeVersion.status === 'changes_requested' ? 'selected' : ''}>Changes Requested</option>
-                  <option value="approved" ${activeVersion.status === 'approved' ? 'selected' : ''}>Approved</option>
-                </select>`
-              : ''
-          }
+          <div class="review-topbar-group">
+            <span class="review-topbar-kicker">Version</span>
+            <select class="review-select review-version-dropdown" id="rev-version-select" aria-label="Select version">
+              ${
+                versions.length
+                  ? renderVersionSelectOptions(versions, comments, activeVersion?.id)
+                  : `<option value="">No cuts yet</option><option value="__add__">+ Add version...</option>`
+              }
+            </select>
+          </div>
+          <div class="review-topbar-group">
+            <span class="review-topbar-kicker">Notes</span>
+            <span class="review-notes-counter" id="rev-notes-summary">
+              <span class="review-counter-open">● ${counts.open}</span>
+              <span class="review-counter-resolved">✓ ${counts.resolved}</span>
+            </span>
+          </div>
           ${activeVersion ? `<button type="button" class="review-btn review-btn--sm" id="rev-markers-btn">Export Notes</button>` : ''}
           <button type="button" class="review-btn review-btn--sm review-btn--primary" id="rev-share-btn">Share</button>
+          <button type="button" class="review-gear-btn" id="rev-settings-btn" title="Deliverable settings" aria-label="Deliverable settings">${GEAR_SVG}</button>
         </div>
       </div>
 
-      <div class="review-ver-track" role="navigation" aria-label="Version timeline">
-        ${chronoVersions
-          .map((v, idx) => {
-            const isActive = v.id === activeVersion?.id;
-            const isApproved = v.status === 'approved';
-            return `
-              ${idx > 0 ? `<span class="review-ver-line" aria-hidden="true"></span>` : ''}
-              <button
-                type="button"
-                class="review-ver-node ${isActive ? 'is-active' : ''} ${isApproved ? 'is-approved' : ''}"
-                data-select-version="${escapeHtml(v.id)}"
-              >
-                <span class="review-ver-dot" aria-hidden="true"></span>
-                <span>${escapeHtml(v.version_label)}</span>
-              </button>`;
-          })
-          .join('')}
-        <span class="review-ver-line review-ver-line--flex" aria-hidden="true"></span>
-        <button type="button" class="review-ver-add" id="rev-add-version-btn">+ version</button>
-      </div>
-
-      <div class="review-theater">
+      <div class="review-theater review-theater--editorial">
         <div class="review-player-col">
           ${renderVideoPlayerHtml(activeVersion)}
-        </div>
-
-        <aside class="review-notes-flat">
-          <div class="review-notes-head">
-            <span class="review-notes-title" id="rev-notes-count">Notes (${topCount})</span>
-            <div class="review-filter-links">
-              <button type="button" class="review-filter-link ${commentFilter === 'all' ? 'is-active' : ''}" data-cmt-filter="all">All</button>
-              <button type="button" class="review-filter-link ${commentFilter === 'open' ? 'is-active' : ''}" data-cmt-filter="open">Open</button>
-              <button type="button" class="review-filter-link ${commentFilter === 'resolved' ? 'is-active' : ''}" data-cmt-filter="resolved">Resolved</button>
-            </div>
-          </div>
-
-          <div class="review-notes-scroll" id="rev-notes-list">
-            ${renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion })}
-          </div>
 
           ${
             activeVersion
@@ -551,29 +723,55 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
                 <button type="button" class="review-readonly-link" id="rev-jump-latest-version">Add notes on ${escapeHtml(latestVersion.version_label)} →</button>
               </div>`
                 : `
-              <form class="review-composer-clean" id="rev-comment-form">
-                <div id="rev-manual-fallback-row" hidden>
-                  <div class="review-manual-row">
-                    <input class="review-drive-input" id="rev-tc-input" placeholder="mm:ss" ${composerGeneral ? 'disabled' : ''} />
-                    <label class="review-composer-toggle">
-                      <input type="checkbox" id="rev-general-toggle" ${composerGeneral ? 'checked' : ''} />
-                      <span>General</span>
-                    </label>
-                  </div>
-                </div>
-                <div class="review-lock-row" id="rev-lock-row" ${renderLockRowHtml() ? '' : 'hidden'}>${renderLockRowHtml()}</div>
-                <textarea class="review-textarea review-textarea--clean" id="rev-comment-body" placeholder="Write a note..."></textarea>
-                <div class="review-voice-panel" id="rev-voice-panel" hidden></div>
-                <div class="review-composer-audio-chip" id="rev-attached-audio" hidden></div>
-                <div class="review-composer-actions">
-                  <button type="button" class="review-mic-icon-btn" id="rev-mic-btn" title="Record voice note (auto-transcribes)" aria-label="Record voice note">
-                    ${MIC_SVG}
+              <form class="review-composer-deck" id="rev-comment-form">
+                <div class="review-composer-modes">
+                  <button type="button" class="review-mode-chip ${isTimestampMode ? 'is-active' : ''}" id="rev-mode-at-tc" ${fallbackManualMode ? 'hidden' : ''}>
+                    At <span id="rev-mode-tc-label">${escapeHtml(displayTc)}</span>
                   </button>
-                  <button type="submit" class="review-btn review-btn--primary review-post-btn" id="rev-comment-submit">Post</button>
+                  <input class="review-drive-input" id="rev-tc-input" placeholder="mm:ss" ${fallbackManualMode && isTimestampMode ? '' : 'hidden'} />
+                  <button type="button" class="review-mode-chip ${!isTimestampMode ? 'is-active' : ''}" id="rev-mode-general">General feedback</button>
+                </div>
+
+                <textarea
+                  class="review-textarea review-textarea--wide"
+                  id="rev-comment-body"
+                  placeholder="${isTimestampMode ? `Note at ${escapeHtml(displayTc)}...` : 'Leave general feedback...'}"
+                ></textarea>
+
+                <div class="review-voice-panel" id="rev-voice-panel" hidden></div>
+
+                <div class="review-composer-footer">
+                  <div class="review-composer-footer-left">
+                    <button type="button" class="review-voice-btn" id="rev-mic-btn" title="Record voice note (auto-transcribes)">
+                      ${MIC_SVG}
+                      <span>Voice</span>
+                    </button>
+                    <div class="review-composer-audio-chip" id="rev-attached-audio" hidden></div>
+                  </div>
+                  <button type="submit" class="review-add-note-btn" id="rev-comment-submit">+ Add note</button>
                 </div>
               </form>`
-              : ''
+              : `
+              <div class="review-readonly-bar">
+                <span>No video versions added yet.</span>
+                <button type="button" class="review-readonly-link" id="rev-empty-add-version">+ Add v1 →</button>
+              </div>`
           }
+        </div>
+
+        <aside class="review-notes-flat review-notes-flat--full">
+          <div class="review-notes-head">
+            <span class="review-notes-title" id="rev-notes-count">Notes (${counts.total})</span>
+            <div class="review-filter-links">
+              <button type="button" class="review-filter-link ${commentFilter === 'all' ? 'is-active' : ''}" data-cmt-filter="all">All</button>
+              <button type="button" class="review-filter-link ${commentFilter === 'open' ? 'is-active' : ''}" data-cmt-filter="open">Open</button>
+              <button type="button" class="review-filter-link ${commentFilter === 'resolved' ? 'is-active' : ''}" data-cmt-filter="resolved">Resolved</button>
+            </div>
+          </div>
+
+          <div class="review-notes-scroll" id="rev-notes-list">
+            ${renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion })}
+          </div>
         </aside>
       </div>
 
@@ -641,9 +839,7 @@ function bindMiniAudioPlayers(scopeEl) {
       }
       stopMiniAudio();
       currentMiniAudio = { audio: a, btn: playBtn, fill, timeEl, duration: declaredDur };
-      a.play().catch(() => {
-        showToast('Could not play voice note audio.', 'error');
-      });
+      a.play().catch(() => showToast('Could not play voice note audio.', 'error'));
     });
 
     bar.addEventListener('click', (e) => {
@@ -675,11 +871,29 @@ export function bindProjectEvents({
     ? comments.filter((c) => c.version_id === activeVersion.id && !c.parent_id)
     : [];
 
-  const syncManualFallbackRow = (supportsTimeSync) => {
-    fallbackManualMode = !supportsTimeSync;
-    const row = document.getElementById('rev-manual-fallback-row');
-    if (row) row.hidden = Boolean(supportsTimeSync);
-    refreshLockRow();
+  const syncComposerModeUi = () => {
+    const atBtn = document.getElementById('rev-mode-at-tc');
+    const tcLabel = document.getElementById('rev-mode-tc-label');
+    const tcInput = document.getElementById('rev-tc-input');
+    const genBtn = document.getElementById('rev-mode-general');
+    const bodyEl = document.getElementById('rev-comment-body');
+    const isTs = composerMode === 'timestamped';
+    const tcStr = formatTimecode(getDisplayedComposerSec());
+
+    if (atBtn) {
+      atBtn.hidden = fallbackManualMode;
+      atBtn.classList.toggle('is-active', isTs);
+    }
+    if (tcLabel) tcLabel.textContent = tcStr;
+    if (tcInput) tcInput.hidden = !(fallbackManualMode && isTs);
+    if (genBtn) genBtn.classList.toggle('is-active', !isTs);
+    if (bodyEl) {
+      bodyEl.placeholder = isTs
+        ? fallbackManualMode
+          ? 'Enter timestamp above & leave a note...'
+          : `Note at ${tcStr}...`
+        : 'Leave general feedback...';
+    }
   };
 
   destroyProjectPlayer();
@@ -687,27 +901,39 @@ export function bindProjectEvents({
     activePlayer = createPlayerController({
       version: activeVersion,
       comments: initialVerComments,
+      onTimeUpdate: (sec) => {
+        livePlayheadSec = sec;
+        if (composerMode === 'timestamped' && lockedTimecode === null && !fallbackManualMode) {
+          syncComposerModeUi();
+        }
+      },
       onSelectComment: (commentId) => highlightCommentById(commentId),
       onCapabilitiesChange: (caps) => {
-        syncManualFallbackRow(Boolean(caps?.timeSync));
+        fallbackManualMode = !caps?.timeSync;
+        syncComposerModeUi();
+      },
+      onOpenFileDetails: (videoInfo) => {
+        openFileDetailsModal({ project, version: activeVersion, videoInfo });
       }
     });
-    syncManualFallbackRow(Boolean(activePlayer.capabilities?.timeSync));
+    fallbackManualMode = !activePlayer.capabilities?.timeSync;
+    syncComposerModeUi();
   }
 
-  function refreshLockRow() {
-    const row = document.getElementById('rev-lock-row');
-    if (!row) return;
-    const html = renderLockRowHtml();
-    row.innerHTML = html;
-    row.hidden = !html.trim();
-    row.querySelector('#rev-clear-lock')?.addEventListener('click', () => {
-      lockedTimecode = null;
-      userClearedLock = true;
-      refreshLockRow();
-    });
-  }
-  refreshLockRow();
+  const refreshTopbarCountsAndVersions = () => {
+    const verComments = activeVersion ? detail.comments.filter((c) => c.version_id === activeVersion.id) : [];
+    const counts = getOpenResolvedCounts(verComments);
+    const sumEl = document.getElementById('rev-notes-summary');
+    if (sumEl) {
+      sumEl.innerHTML = `<span class="review-counter-open">● ${counts.open}</span><span class="review-counter-resolved">✓ ${counts.resolved}</span>`;
+    }
+    const countEl = document.getElementById('rev-notes-count');
+    if (countEl) countEl.textContent = `Notes (${counts.total})`;
+    const verSel = document.getElementById('rev-version-select');
+    if (verSel && detail.versions.length) {
+      verSel.innerHTML = renderVersionSelectOptions(detail.versions, detail.comments, activeVersion?.id);
+    }
+  };
 
   const renderAttachedAudioChip = () => {
     const chip = document.getElementById('rev-attached-audio');
@@ -761,13 +987,29 @@ export function bindProjectEvents({
 
   const autoPauseAndLock = () => {
     if (!activePlayer?.capabilities?.timeSync) return;
-    if (lockedTimecode !== null || userClearedLock) return;
-    if (activePlayer.isPlaying?.()) {
-      activePlayer.pause();
-    }
-    lockedTimecode = Number(activePlayer.getCurrentTime().toFixed(3));
-    refreshLockRow();
+    if (composerMode !== 'timestamped') return;
+    if (lockedTimecode !== null) return;
+    if (activePlayer.isPlaying?.()) activePlayer.pause();
+    const cur = activePlayer.getCurrentTime();
+    livePlayheadSec = cur;
+    lockedTimecode = Number(cur.toFixed(3));
+    syncComposerModeUi();
   };
+
+  document.getElementById('rev-mode-at-tc')?.addEventListener('click', () => {
+    composerMode = 'timestamped';
+    lockedTimecode = null;
+    if (activePlayer?.capabilities?.timeSync) {
+      livePlayheadSec = activePlayer.getCurrentTime();
+    }
+    syncComposerModeUi();
+  });
+
+  document.getElementById('rev-mode-general')?.addEventListener('click', () => {
+    composerMode = 'general';
+    lockedTimecode = null;
+    syncComposerModeUi();
+  });
 
   document.getElementById('rev-comment-body')?.addEventListener('focus', autoPauseAndLock);
 
@@ -941,21 +1183,19 @@ export function bindProjectEvents({
 
   function refreshNotesPanelOnly() {
     const listEl = document.getElementById('rev-notes-list');
-    const countEl = document.getElementById('rev-notes-count');
     const verComments = activeVersion ? detail.comments.filter((c) => c.version_id === activeVersion.id) : [];
     const topComments = verComments.filter((c) => !c.parent_id);
-    if (countEl) countEl.textContent = `Notes (${topComments.length})`;
     if (listEl) {
       stopMiniAudio();
       listEl.innerHTML = renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion });
       bindNotesListActions();
     }
+    refreshTopbarCountsAndVersions();
     activePlayer?.updateComments(topComments);
   }
 
   bindNotesListActions();
 
-  // Unified Voice Note recorder: Stop auto-uploads & transcribes into composer textarea + audio chip
   if (activeVersion && !isReadOnlyVersion) {
     const maxVoiceSec = Math.max(10, Math.min(300, Number(project.max_voice_note_seconds) || 60));
     const voicePanel = document.getElementById('rev-voice-panel');
@@ -1027,7 +1267,7 @@ export function bindProjectEvents({
         fd.append('projectId', project.id);
         fd.append('versionId', activeVersion.id);
         fd.append('durationSec', String(recording.durationSec));
-        if (lockedTimecode !== null && lockedTimecode !== undefined) {
+        if (composerMode === 'timestamped' && lockedTimecode !== null) {
           fd.append('timecodeSeconds', String(lockedTimecode));
         }
 
@@ -1060,7 +1300,7 @@ export function bindProjectEvents({
         renderAttachedAudioChip();
 
         if (res.transcriptionStatus === 'ok' && res.transcript) {
-          showToast('Transcribed. Review and click Post.', 'success');
+          showToast('Transcribed. Review and click + Add note.', 'success');
         } else {
           const reason = res.transcriptionError ? ` (${res.transcriptionError})` : '';
           showToast(`Audio attached — transcription unavailable${reason}.`, 'error');
@@ -1088,13 +1328,33 @@ export function bindProjectEvents({
   document.getElementById('rev-back-dashboard')?.addEventListener('click', (e) => {
     e.preventDefault();
     destroyProjectPlayer();
-    resetLockState();
+    resetComposerModeState();
     resetComposerAttachments();
     onBack();
   });
 
-  document.getElementById('rev-share-btn')?.addEventListener('click', () => {
-    openShareModal({ project });
+  document.getElementById('rev-share-btn')?.addEventListener('click', () => openShareModal({ project }));
+
+  document.getElementById('rev-settings-btn')?.addEventListener('click', () => {
+    openSettingsModal({
+      project,
+      activeVersion,
+      profile,
+      onSaved: ({ title, status }) => {
+        detail.project.title = title;
+        detail.project.status = status;
+        if (activeVersion) activeVersion.status = status;
+        const titleEl = document.getElementById('rev-theater-title');
+        if (titleEl) titleEl.textContent = title;
+        onDetailMutated?.(detail, { syncBundle: true });
+      },
+      onDeleted: () => {
+        destroyProjectPlayer();
+        resetComposerModeState();
+        resetComposerAttachments();
+        onBack();
+      }
+    });
   });
 
   document.getElementById('rev-markers-btn')?.addEventListener('click', () => {
@@ -1113,7 +1373,7 @@ export function bindProjectEvents({
     });
   });
 
-  document.getElementById('rev-add-version-btn')?.addEventListener('click', () => {
+  const openAddVer = () =>
     openAddVersionModal({
       project,
       versions: detail.versions,
@@ -1123,26 +1383,34 @@ export function bindProjectEvents({
           (a, b) => (Number(b.version_number) || 0) - (Number(a.version_number) || 0)
         );
         selectedVersionId = newVer.id;
-        resetLockState();
+        resetComposerModeState();
         resetComposerAttachments();
         onDetailMutated?.(detail, { syncBundle: true });
         onSwitchView?.();
+      },
+      onCancelled: () => {
+        const verSel = document.getElementById('rev-version-select');
+        if (verSel && activeVersion) verSel.value = activeVersion.id;
       }
     });
-  });
 
-  document.querySelectorAll('[data-select-version]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const nextId = btn.dataset.selectVersion || '';
-      if (!nextId || nextId === selectedVersionId) return;
-      selectedVersionId = nextId;
-      replyingToId = '';
-      editingCommentId = '';
-      confirmingDeleteId = '';
-      resetLockState();
-      resetComposerAttachments();
-      onSwitchView?.();
-    });
+  document.getElementById('rev-empty-add-version')?.addEventListener('click', openAddVer);
+
+  document.getElementById('rev-version-select')?.addEventListener('change', (e) => {
+    const val = e.target.value;
+    if (val === '__add__') {
+      e.target.value = activeVersion?.id || '';
+      openAddVer();
+      return;
+    }
+    if (!val || val === selectedVersionId) return;
+    selectedVersionId = val;
+    replyingToId = '';
+    editingCommentId = '';
+    confirmingDeleteId = '';
+    resetComposerModeState();
+    resetComposerAttachments();
+    onSwitchView?.();
   });
 
   document.getElementById('rev-jump-latest-version')?.addEventListener('click', () => {
@@ -1151,26 +1419,9 @@ export function bindProjectEvents({
     replyingToId = '';
     editingCommentId = '';
     confirmingDeleteId = '';
-    resetLockState();
+    resetComposerModeState();
     resetComposerAttachments();
     onSwitchView?.();
-  });
-
-  document.getElementById('rev-version-status')?.addEventListener('change', async (e) => {
-    if (!activeVersion) return;
-    const status = e.target.value;
-    const res = await updateReviewVersionStatus(activeVersion.id, project.id, status, profile.name || profile.email);
-    if (res.error) {
-      showToast(res.error, 'error');
-      e.target.value = activeVersion.status;
-      return;
-    }
-    activeVersion.status = status;
-    detail.project.status = status;
-    const activeNode = document.querySelector(`[data-select-version="${CSS.escape(activeVersion.id)}"]`);
-    if (activeNode) activeNode.classList.toggle('is-approved', status === 'approved');
-    onDetailMutated?.(detail, { syncBundle: true });
-    showToast(`Marked ${status.replace('_', ' ')}.`, 'success');
   });
 
   document.querySelectorAll('[data-cmt-filter]').forEach((btn) => {
@@ -1183,29 +1434,23 @@ export function bindProjectEvents({
     });
   });
 
-  document.getElementById('rev-general-toggle')?.addEventListener('change', (e) => {
-    composerGeneral = Boolean(e.target.checked);
-    const input = document.getElementById('rev-tc-input');
-    if (input) {
-      input.disabled = composerGeneral;
-      if (composerGeneral) input.value = '';
-    }
-  });
-
   document.getElementById('rev-comment-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!activeVersion || isReadOnlyVersion || isTranscribingVoice) return;
 
     let tcSec = null;
-    if (activePlayer?.capabilities?.timeSync) {
-      tcSec = lockedTimecode;
-    } else {
-      const isGeneral = Boolean(document.getElementById('rev-general-toggle')?.checked);
-      const tcRaw = isGeneral ? '' : document.getElementById('rev-tc-input')?.value || '';
-      tcSec = isGeneral ? null : parseTimecodeInput(tcRaw);
-      if (!isGeneral && Number.isNaN(tcSec)) {
-        showToast('Use mm:ss or hh:mm:ss for timecode.', 'error');
-        return;
+    if (composerMode === 'timestamped') {
+      if (activePlayer?.capabilities?.timeSync) {
+        const cur = lockedTimecode !== null ? lockedTimecode : activePlayer.getCurrentTime();
+        tcSec = Number(Math.max(0, cur).toFixed(3));
+      } else {
+        const tcRaw = document.getElementById('rev-tc-input')?.value || '';
+        const parsedTc = parseTimecodeInput(tcRaw);
+        if (Number.isNaN(parsedTc)) {
+          showToast('Use mm:ss or hh:mm:ss for timecode.', 'error');
+          return;
+        }
+        tcSec = parsedTc;
       }
     }
 
@@ -1252,10 +1497,10 @@ export function bindProjectEvents({
     if (bodyEl) bodyEl.value = '';
     const tcInput = document.getElementById('rev-tc-input');
     if (tcInput) tcInput.value = '';
-    resetLockState();
+    lockedTimecode = null;
     resetComposerAttachments();
-    refreshLockRow();
     renderAttachedAudioChip();
+    syncComposerModeUi();
     onDetailMutated?.(detail);
     refreshNotesPanelOnly();
   });
