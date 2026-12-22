@@ -4533,7 +4533,7 @@ body:not(.review-body) :is(
 ) {
   background: transparent !important;
   border: 1px solid #d4a017 !important;
-  color: #0a0805 !important;
+  color: #1f1a11 !important;
   font-weight: 600;
   box-shadow: none;
 }
@@ -4548,36 +4548,35 @@ body:not(.review-body) :is(
 ):hover {
   background: var(--accent-soft) !important;
   border-color: #fac741 !important;
-  color: #0a0805 !important;
+  color: #1f1a11 !important;
   box-shadow: none;
   transform: none;
 }
 
-/* Tier 3 — Quiet Neutral Utility Actions */
+/* Tier 3 — Warm Neutral Utility Actions */
 :root[data-theme='dark'] body:not(.review-body) :is(
   #sidebar-plan-btn,
   #cp-goto-studio-btn,
+  #empty-cp-goto-studio-btn,
+  #cp-locked-goto-studio-btn,
   .copy-portal-link-btn,
+  .copy-portal-pin-btn,
   #np-add-couple,
   #np-add-playlist
 ),
-:root[data-theme='light'] body:not(.review-body) :is(
+:root:not([data-theme='light']) body:not(.review-body) :is(
   #sidebar-plan-btn,
   #cp-goto-studio-btn,
+  #empty-cp-goto-studio-btn,
+  #cp-locked-goto-studio-btn,
   .copy-portal-link-btn,
-  #np-add-couple,
-  #np-add-playlist
-),
-body:not(.review-body) :is(
-  #sidebar-plan-btn,
-  #cp-goto-studio-btn,
-  .copy-portal-link-btn,
+  .copy-portal-pin-btn,
   #np-add-couple,
   #np-add-playlist
 ) {
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
+  background: rgba(250, 244, 230, 0.04);
+  border: 1px solid rgba(250, 244, 230, 0.14);
+  color: #d8d2c5;
   font-weight: 600;
   box-shadow: none;
 }
@@ -4585,19 +4584,62 @@ body:not(.review-body) :is(
 :root[data-theme='dark'] body:not(.review-body) :is(
   #sidebar-plan-btn,
   #cp-goto-studio-btn,
+  #empty-cp-goto-studio-btn,
+  #cp-locked-goto-studio-btn,
   .copy-portal-link-btn,
+  .copy-portal-pin-btn,
   #np-add-couple,
   #np-add-playlist
 ):hover,
-:root[data-theme='light'] body:not(.review-body) :is(
+:root:not([data-theme='light']) body:not(.review-body) :is(
   #sidebar-plan-btn,
   #cp-goto-studio-btn,
+  #empty-cp-goto-studio-btn,
+  #cp-locked-goto-studio-btn,
   .copy-portal-link-btn,
+  .copy-portal-pin-btn,
   #np-add-couple,
   #np-add-playlist
 ):hover {
-  background: var(--surface-hover);
-  border-color: var(--border-strong);
+  background: var(--accent-soft);
+  border-color: rgba(250, 199, 65, 0.55);
+  color: #fac741;
+  box-shadow: none;
+  transform: none;
+}
+
+:root[data-theme='light'] body:not(.review-body) :is(
+  #sidebar-plan-btn,
+  #cp-goto-studio-btn,
+  #empty-cp-goto-studio-btn,
+  #cp-locked-goto-studio-btn,
+  .copy-portal-link-btn,
+  .copy-portal-pin-btn,
+  #np-add-couple,
+  #np-add-playlist
+) {
+  background: transparent;
+  border: 1px solid #ddd5c7;
+  color: #5c564b;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+:root[data-theme='light'] body:not(.review-body) :is(
+  #sidebar-plan-btn,
+  #cp-goto-studio-btn,
+  #empty-cp-goto-studio-btn,
+  #cp-locked-goto-studio-btn,
+  .copy-portal-link-btn,
+  .copy-portal-pin-btn,
+  #np-add-couple,
+  #np-add-playlist
+):hover {
+  background: var(--accent-soft);
+  border-color: #d4a017;
+  color: #1f1a11;
+  box-shadow: none;
+  transform: none;
 }
 
 /* Playback progress bar & active indicators */
