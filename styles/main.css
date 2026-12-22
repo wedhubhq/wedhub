@@ -4476,28 +4476,26 @@ body:not(.review-body) :is(
   transform: none;
 }
 
-/* Tier 2 — Soft-Gold Tinted Action: Repeated row CTAs & Now Playing primary actions */
+/* Tier 2 — Outlined Brand Action: Repeated row CTAs, Now Playing primary action & active Filters */
 :root[data-theme='dark'] body:not(.review-body) :is(
   .create-couple-portal-btn,
   .use-track-btn,
   #np-use-track,
-  #np-couple-wishlist-btn[data-in-wish='0']
+  #np-couple-wishlist-btn[data-in-wish='0'],
+  #toggle-explore-filters.btn-pill-dark,
+  #toggle-cv-filters.btn-pill-dark
 ),
-:root[data-theme='light'] body:not(.review-body) :is(
+:root:not([data-theme='light']) body:not(.review-body) :is(
   .create-couple-portal-btn,
   .use-track-btn,
   #np-use-track,
-  #np-couple-wishlist-btn[data-in-wish='0']
-),
-body:not(.review-body) :is(
-  .create-couple-portal-btn,
-  .use-track-btn,
-  #np-use-track,
-  #np-couple-wishlist-btn[data-in-wish='0']
+  #np-couple-wishlist-btn[data-in-wish='0'],
+  #toggle-explore-filters.btn-pill-dark,
+  #toggle-cv-filters.btn-pill-dark
 ) {
-  background: var(--accent-soft) !important;
-  color: var(--accent-text) !important;
-  border: 1px solid rgba(250, 199, 65, 0.28) !important;
+  background: transparent !important;
+  border: 1px solid rgba(250, 199, 65, 0.55) !important;
+  color: #fac741 !important;
   font-weight: 600;
   box-shadow: none;
 }
@@ -4506,23 +4504,51 @@ body:not(.review-body) :is(
   .create-couple-portal-btn,
   .use-track-btn,
   #np-use-track,
-  #np-couple-wishlist-btn[data-in-wish='0']
+  #np-couple-wishlist-btn[data-in-wish='0'],
+  #toggle-explore-filters.btn-pill-dark,
+  #toggle-cv-filters.btn-pill-dark
 ):hover,
+:root:not([data-theme='light']) body:not(.review-body) :is(
+  .create-couple-portal-btn,
+  .use-track-btn,
+  #np-use-track,
+  #np-couple-wishlist-btn[data-in-wish='0'],
+  #toggle-explore-filters.btn-pill-dark,
+  #toggle-cv-filters.btn-pill-dark
+):hover {
+  background: var(--accent-soft) !important;
+  border-color: #fac741 !important;
+  color: #fac741 !important;
+  box-shadow: none;
+  transform: none;
+}
+
 :root[data-theme='light'] body:not(.review-body) :is(
   .create-couple-portal-btn,
   .use-track-btn,
   #np-use-track,
-  #np-couple-wishlist-btn[data-in-wish='0']
-):hover,
-body:not(.review-body) :is(
+  #np-couple-wishlist-btn[data-in-wish='0'],
+  #toggle-explore-filters.btn-pill-dark,
+  #toggle-cv-filters.btn-pill-dark
+) {
+  background: transparent !important;
+  border: 1px solid #d4a017 !important;
+  color: #0a0805 !important;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+:root[data-theme='light'] body:not(.review-body) :is(
   .create-couple-portal-btn,
   .use-track-btn,
   #np-use-track,
-  #np-couple-wishlist-btn[data-in-wish='0']
+  #np-couple-wishlist-btn[data-in-wish='0'],
+  #toggle-explore-filters.btn-pill-dark,
+  #toggle-cv-filters.btn-pill-dark
 ):hover {
-  background: rgba(250, 199, 65, 0.22) !important;
-  border-color: rgba(250, 199, 65, 0.45) !important;
-  color: var(--accent-text) !important;
+  background: var(--accent-soft) !important;
+  border-color: #fac741 !important;
+  color: #0a0805 !important;
   box-shadow: none;
   transform: none;
 }
@@ -4750,18 +4776,6 @@ body:not(.review-body) .master-focus-btn.is-active {
   box-shadow: none;
 }
 
-:root[data-theme='dark'] body:not(.review-body) #toggle-explore-filters.btn-pill-dark,
-:root[data-theme='dark'] body:not(.review-body) #toggle-cv-filters.btn-pill-dark,
-:root[data-theme='light'] body:not(.review-body) #toggle-explore-filters.btn-pill-dark,
-:root[data-theme='light'] body:not(.review-body) #toggle-cv-filters.btn-pill-dark,
-body:not(.review-body) #toggle-explore-filters.btn-pill-dark,
-body:not(.review-body) #toggle-cv-filters.btn-pill-dark {
-  background: var(--accent-soft) !important;
-  border: 1px solid rgba(250, 199, 65, 0.28) !important;
-  color: var(--accent-text) !important;
-  font-weight: 700;
-}
-
 /* Now Playing platform tabs & Couple Portal status tabs -> plain underline text tabs */
 :root[data-theme='dark'] body:not(.review-body) .np-mode-btn,
 :root[data-theme='dark'] body:not(.review-body) .cp-status-pill,
@@ -4915,13 +4929,23 @@ body:not(.review-body) .feature-chip + .feature-chip::before {
 }
 
 :root[data-theme='dark'] body:not(.review-body) .tagline-pill,
-:root[data-theme='light'] body:not(.review-body) .tagline-pill,
-body:not(.review-body) .tagline-pill {
-  background: var(--accent-soft);
-  border: 1px solid rgba(250, 199, 65, 0.25);
+:root:not([data-theme='light']) body:not(.review-body) .tagline-pill {
+  background: transparent;
+  border: 1px solid rgba(250, 199, 65, 0.6);
   border-radius: 9999px;
   padding: 7px 18px;
-  color: var(--accent-text);
+  color: #fac741;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+:root[data-theme='light'] body:not(.review-body) .tagline-pill {
+  background: transparent;
+  border: 1px solid #d4a017;
+  border-radius: 9999px;
+  padding: 7px 18px;
+  color: #0a0805;
   font-size: 14px;
   font-weight: 500;
   letter-spacing: -0.01em;

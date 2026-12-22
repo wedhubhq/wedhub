@@ -878,6 +878,27 @@ document.addEventListener('click', (e) => {
   }
 });
 
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'Space' && e.key !== ' ') return;
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.defaultPrevented) return;
+  const target = e.target instanceof Element ? e.target : document.activeElement;
+  if (
+    target instanceof Element &&
+    (target.matches('input, textarea, select') ||
+      target.isContentEditable ||
+      Boolean(target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')))
+  ) {
+    return;
+  }
+  const trackId = store.state.nowPlayingTrackId;
+  if (!trackId) return;
+  if ((!store.state.isAuthenticated || store.state.needsOnboarding) && store.state.currentRoute !== 'couple-view') {
+    return;
+  }
+  e.preventDefault();
+  store.togglePlayPauseTrack(trackId);
+});
+
 function syncCoupleRouteFromUrl() {
   const queryCoupleSlug = new URLSearchParams(window.location.search).get('couple')?.trim() || '';
   const hashCoupleSlug = window.location.hash.startsWith('#couple/')
