@@ -102,7 +102,17 @@ export function renderPlaylistsPage() {
         <div class="track-list">
           ${
             resolvedItems.length
-              ? resolvedItems
+              ? `<div class="track-list-header" aria-hidden="true">
+                   <div class="track-list-header-left">
+                     <span class="tlh-play">#</span>
+                     <span class="tlh-title">Title · Details</span>
+                   </div>
+                   <div class="track-list-header-right">
+                     <span class="tlh-time">Time</span>
+                     <span class="tlh-actions">Actions</span>
+                   </div>
+                 </div>` +
+                resolvedItems
                   .map(
                     ({ item, idx, track }) => `
                   <div>

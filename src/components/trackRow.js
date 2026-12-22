@@ -93,7 +93,7 @@ export function renderTrackSublineHtml(track, { activeLanguages = null } = {}) {
               p.fullList ? ` data-lang-tooltip="${escapeHtml(p.fullList)}"` : ''
             }>${escapeHtml(p.text)}</span>`
         )
-        .join('')}</span>`
+        .join('<span class="track-meta-sep" aria-hidden="true">·</span>')}</span>`
     : '';
   return `<div class="track-artist">${
     artistName ? `<span class="track-artist-name">${escapeHtml(artistName)}</span>` : ''

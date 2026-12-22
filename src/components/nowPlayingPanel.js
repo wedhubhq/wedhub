@@ -230,17 +230,20 @@ export function resolveNowPlayingContext(track, nowPlayingPlatform = 'auto') {
 }
 
 export function renderNowPlayingMetaChipsHtml(track, { isPreview = false } = {}) {
-  return `
-    ${isPreview && track.contentType === 'sfx' ? '<span class="np-chip">SFX</span>' : ''}
-    ${isPreview && track.contentType === 'sfx' && track.sfxCategory ? `<span class="np-chip">${escapeHtml(track.sfxCategory)}</span>` : ''}
-    ${track.duration ? `<span class="np-chip">${escapeHtml(track.duration)}</span>` : ''}
-    ${normalizeLanguages(track.language)
-      .filter((l) => !/^instrumental$/i.test(l))
-      .map((l) => `<span class="np-chip">${escapeHtml(l)}</span>`)
-      .join('')}
-    ${splitMultiValue(track.genres?.length ? track.genres : track.genre).slice(0, 2).map((g) => `<span class="np-chip">${escapeHtml(g)}</span>`).join('')}
-    ${track.pace ? `<span class="np-chip">${escapeHtml(track.pace)}</span>` : ''}
-  `.trim();
+  const parts = [];
+  if (isPreview && track.contentType === 'sfx') parts.push('SFX');
+  if (isPreview && track.contentType === 'sfx' && track.sfxCategory) parts.push(track.sfxCategory);
+  if (track.duration) parts.push(track.duration);
+  normalizeLanguages(track.language)
+    .filter((l) => !/^instrumental$/i.test(l))
+    .forEach((l) => parts.push(l));
+  splitMultiValue(track.genres?.length ? track.genres : track.genre)
+    .slice(0, 2)
+    .forEach((g) => parts.push(g));
+  if (track.pace) parts.push(track.pace);
+  return parts
+    .map((p) => `<span class="np-chip">${escapeHtml(p)}</span>`)
+    .join('<span class="np-meta-sep" aria-hidden="true">·</span>');
 }
 
 export function renderNowPlayingPlatformSwitcherHtml(ctx) {

@@ -456,7 +456,17 @@ export function renderExplorePage() {
             }
           </div>`
             : sequenced.length
-            ? `${sequenced.slice(0, exploreVisibleLimit).map((t) => renderTrackRow(t)).join('')}
+            ? `<div class="track-list-header" aria-hidden="true">
+                 <div class="track-list-header-left">
+                   <span class="tlh-play">#</span>
+                   <span class="tlh-title">Title · Details</span>
+                 </div>
+                 <div class="track-list-header-right">
+                   <span class="tlh-time">Time</span>
+                   <span class="tlh-actions">Actions</span>
+                 </div>
+               </div>
+               ${sequenced.slice(0, exploreVisibleLimit).map((t) => renderTrackRow(t)).join('')}
                ${
                  remaining > 0
                    ? `<div style="text-align:center;margin-top:14px;">
