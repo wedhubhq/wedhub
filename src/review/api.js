@@ -1,5 +1,36 @@
 import { getAuthHeaders, supabase } from '../services/supabaseClient.js';
 
+const MONTH_MAP = {
+  jan: 'Jan', january: 'Jan',
+  feb: 'Feb', february: 'Feb',
+  mar: 'Mar', march: 'Mar',
+  apr: 'Apr', april: 'Apr',
+  may: 'May',
+  jun: 'Jun', june: 'Jun',
+  jul: 'Jul', july: 'Jul',
+  aug: 'Aug', august: 'Aug',
+  sep: 'Sep', sept: 'Sep', september: 'Sep',
+  oct: 'Oct', october: 'Oct',
+  nov: 'Nov', november: 'Nov',
+  dec: 'Dec', december: 'Dec'
+};
+
+export function parseWeddingDateParts(rawDate = '') {
+  const val = String(rawDate || '').trim();
+  if (!val) return { weddingMonth: '', weddingYear: '' };
+  const yearMatch = val.match(/\b(20\d{2})\b/);
+  const weddingYear = yearMatch ? yearMatch[1] : '';
+  const tokens = val.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  let weddingMonth = '';
+  for (const tok of tokens) {
+    if (MONTH_MAP[tok]) {
+      weddingMonth = MONTH_MAP[tok];
+      break;
+    }
+  }
+  return { weddingMonth, weddingYear };
+}
+
 export async function fetchPublicReviewSiteSettings() {
   const { data, error } = await supabase.rpc('get_public_review_site_settings');
   if (error || !data || typeof data !== 'object') return null;
@@ -23,8 +54,8 @@ export async function fetchSessionAndProfile() {
 export async function fetchWorkspaceReviewBundle() {
   const [projectsRes, clientsRes, couplesRes, portalsRes] = await Promise.all([
     supabase.rpc('get_workspace_review_projects'),
-    supabase.from('clients').select('id, name, contact_email').order('name', { ascending: true }),
-    supabase.from('couples').select('id, client_id, names, wedding_date').order('names', { ascending: true }),
+    supabase.from('clients').select('id, name, contact_email, created_at').order('created_at', { ascending: false }),
+    supabase.from('couples').select('id, client_id, names, wedding_date, created_at').order('created_at', { ascending: true }),
     supabase.rpc('get_workspace_couple_portals')
   ]);
 
@@ -47,13 +78,96 @@ export async function fetchWorkspaceReviewBundle() {
     }
   }
 
+  const couples = (Array.isArray(couplesRes.data) ? couplesRes.data : []).map((cp) => ({
+    ...cp,
+    ...parseWeddingDateParts(cp.wedding_date)
+  }));
+
   return {
     projects,
     clients: Array.isArray(clientsRes.data) ? clientsRes.data : [],
-    couples: Array.isArray(couplesRes.data) ? couplesRes.data : [],
+    couples,
     couplePortals: Array.isArray(portalsRes.data) ? portalsRes.data : [],
     latestVersionByProject
   };
+}
+
+// ---- Shared Studio Clients & Couples CRUD (public.clients / public.couples) ----
+
+export async function createWorkspaceClient({ workspaceId, ownerId, name, contactEmail = '' }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return { error: 'Client name is required.' };
+  const { data, error } = await supabase
+    .from('clients')
+    .insert({
+      workspace_id: workspaceId,
+      owner_id: ownerId,
+      name: cleanName,
+      contact_email: String(contactEmail || '').trim()
+    })
+    .select('id, name, contact_email, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return { client: data };
+}
+
+export async function updateWorkspaceClient(clientId, { name, contactEmail = '' }) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) return { error: 'Client name is required.' };
+  const { data, error } = await supabase
+    .from('clients')
+    .update({
+      name: cleanName,
+      contact_email: String(contactEmail || '').trim()
+    })
+    .eq('id', clientId)
+    .select('id, name, contact_email, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return { client: data };
+}
+
+export async function deleteWorkspaceClient(clientId) {
+  const { error } = await supabase.from('clients').delete().eq('id', clientId);
+  return error ? { error: error.message } : { ok: true };
+}
+
+export async function createWorkspaceCouple({ workspaceId, ownerId, clientId, names, weddingMonth = '', weddingYear = '' }) {
+  const cleanNames = String(names || '').trim();
+  if (!cleanNames) return { error: 'Couple name is required.' };
+  const weddingDate = [String(weddingMonth || '').trim(), String(weddingYear || '').trim()].filter(Boolean).join(' ');
+  const { data, error } = await supabase
+    .from('couples')
+    .insert({
+      workspace_id: workspaceId,
+      owner_id: ownerId,
+      client_id: clientId,
+      names: cleanNames,
+      wedding_date: weddingDate
+    })
+    .select('id, client_id, names, wedding_date, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return { couple: { ...data, ...parseWeddingDateParts(data.wedding_date) } };
+}
+
+export async function updateWorkspaceCouple(coupleId, { names, weddingMonth = '', weddingYear = '' }) {
+  const cleanNames = String(names || '').trim();
+  if (!cleanNames) return { error: 'Couple name is required.' };
+  const weddingDate = [String(weddingMonth || '').trim(), String(weddingYear || '').trim()].filter(Boolean).join(' ');
+  const { data, error } = await supabase
+    .from('couples')
+    .update({ names: cleanNames, wedding_date: weddingDate })
+    .eq('id', coupleId)
+    .select('id, client_id, names, wedding_date, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return { couple: { ...data, ...parseWeddingDateParts(data.wedding_date) } };
+}
+
+export async function deleteWorkspaceCouple(coupleId) {
+  const { error } = await supabase.from('couples').delete().eq('id', coupleId);
+  return error ? { error: error.message } : { ok: true };
 }
 
 export async function createReviewProject(payload) {

@@ -12,10 +12,14 @@ import { openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from 
 import { bindDashboardEvents, renderDashboardView } from './dashboardView.js';
 import { bindProjectEvents, destroyProjectPlayer, renderProjectView } from './projectView.js';
 import { bindPublicEvents, destroyPublicPlayer, renderPublicView } from './publicView.js';
+import { bindStudioEvents, renderStudioView } from './studioView.js';
 import { escapeHtml, safeHttpUrl } from './utils.js';
 
+let sidebarCollapsed = false;
+let mobileSidebarOpen = false;
+
 const state = {
-  route: 'dashboard', // dashboard | project | public | admin
+  route: 'dashboard', // dashboard (Couple Review Portal) | studio | project | public | admin
   projectId: '',
   publicSlug: '',
   loading: true,
@@ -44,6 +48,7 @@ function parseRouteFromUrl() {
   if (qReview) return { route: 'public', publicSlug: qReview };
   const qView = (url.searchParams.get('view') || '').trim().toLowerCase();
   if (qView === 'admin' || url.pathname === '/admin') return { route: 'admin' };
+  if (qView === 'studio' || url.pathname === '/studio') return { route: 'studio' };
   const pubMatch = url.pathname.match(/^\/r\/([^/]+)\/?$/);
   if (pubMatch) return { route: 'public', publicSlug: decodeURIComponent(pubMatch[1]) };
   const projMatch = url.pathname.match(/^\/project\/([^/]+)\/?$/);
@@ -206,6 +211,121 @@ function bindTopbar() {
   });
 }
 
+function syncSidebarClasses() {
+  const sidebar = document.getElementById('rev-sidebar');
+  const backdrop = document.getElementById('rev-mobile-backdrop');
+  if (sidebar) {
+    sidebar.classList.toggle('is-collapsed', sidebarCollapsed);
+    sidebar.classList.toggle('is-mobile-open', mobileSidebarOpen);
+  }
+  if (backdrop) {
+    backdrop.classList.toggle('is-open', mobileSidebarOpen);
+  }
+}
+
+function renderSidebarNav() {
+  const navItems = [
+    { id: 'studio', label: 'STUDIO', path: '/studio', icon: reviewIcons.users, active: state.route === 'studio' },
+    {
+      id: 'dashboard',
+      label: 'COUPLE REVIEW PORTAL',
+      path: '/',
+      icon: reviewIcons.couple,
+      active: state.route === 'dashboard' || state.route === 'project'
+    }
+  ];
+  if (state.profile?.role === 'wedhub_admin') {
+    navItems.push({ id: 'admin', label: 'ADMIN', path: '/admin', icon: reviewIcons.shield, active: state.route === 'admin' });
+  }
+  return `
+    <div class="mobile-drawer-head">
+      ${renderReviewLogo({ size: 'nav', logoUrl: state.settings?.logo_url || '' })}
+      <button type="button" class="icon-action-btn" id="rev-mobile-close-btn" aria-label="Close menu">✕</button>
+    </div>
+    <nav class="nav-list" aria-label="Review navigation">
+      ${navItems
+        .map(
+          (item) => `
+        <button type="button" class="nav-item ${item.active ? 'is-active' : ''}" data-rev-side-path="${escapeHtml(item.path)}">
+          ${item.icon}
+          <span>${escapeHtml(item.label)}</span>
+        </button>`
+        )
+        .join('')}
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="sidebar-quota-card">
+        <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
+          WedHub Review
+        </div>
+        <div style="color:var(--ink-soft);line-height:1.45;font-size:12px;">
+          ${state.bundle.clients?.length || 0} Client${(state.bundle.clients?.length || 0) === 1 ? '' : 's'} · ${state.bundle.couples?.length || 0} Couple${(state.bundle.couples?.length || 0) === 1 ? '' : 's'} · ${state.bundle.projects?.length || 0} Deliverable${(state.bundle.projects?.length || 0) === 1 ? '' : 's'}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderWorkspaceTopbar() {
+  return `
+    <div class="topbar-left">
+      <button type="button" class="hamburger-btn" id="rev-toggle-sidebar-btn" aria-label="Toggle navigation">${reviewIcons.menu}</button>
+      <button type="button" class="review-brand-btn" id="rev-home-logo" aria-label="WedHub Review">
+        ${renderReviewLogo({ size: 'nav', logoUrl: state.settings?.logo_url || '' })}
+      </button>
+    </div>
+    <div class="topbar-right">
+      ${
+        state.session
+          ? `
+        <span style="font-size:12px;color:#9a9a9a;">${escapeHtml(state.profile?.name || state.session.user.email)}</span>
+        <button type="button" class="review-btn review-btn--sm" id="rev-signout-btn">Log out</button>`
+          : `<button type="button" class="review-btn review-btn--sm review-btn--primary" id="rev-signin-btn">Sign in</button>`
+      }
+    </div>
+  `;
+}
+
+function bindShellEvents() {
+  document.getElementById('rev-home-logo')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    navigate('/');
+  });
+  document.getElementById('rev-toggle-sidebar-btn')?.addEventListener('click', () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      mobileSidebarOpen = !mobileSidebarOpen;
+    } else {
+      sidebarCollapsed = !sidebarCollapsed;
+    }
+    syncSidebarClasses();
+  });
+  document.getElementById('rev-mobile-close-btn')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    syncSidebarClasses();
+  });
+  document.getElementById('rev-mobile-backdrop')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    syncSidebarClasses();
+  });
+  document.querySelectorAll('[data-rev-side-path]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      mobileSidebarOpen = false;
+      navigate(btn.dataset.revSidePath || '/');
+    });
+  });
+  document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
+    openReviewSignInModal({ onSuccess: () => boot() });
+  });
+  document.getElementById('rev-signout-btn')?.addEventListener('click', async () => {
+    await supabase.auth.signOut();
+    state.session = null;
+    state.profile = null;
+    state.bundle = { projects: [], clients: [], couples: [], couplePortals: [], latestVersionByProject: new Map() };
+    destroyProjectPlayer();
+    navigate('/');
+  });
+}
+
 function render({ focusId = '', caret = null } = {}) {
   applySiteMeta();
   const root = document.getElementById('review-app');
@@ -218,35 +338,78 @@ function render({ focusId = '', caret = null } = {}) {
     return;
   }
 
+  // Public screening link (/r/<slug>) and signed-out Admin gate keep minimal topbar
+  if (state.route === 'public' || (!state.session && state.route === 'admin')) {
+    const bodyHtml = state.loading
+      ? `<main class="review-shell review-shell--narrow"><div class="review-empty">Loading WedHub Review...</div></main>`
+      : state.route === 'public'
+        ? renderPublicView({ state: state.publicState })
+        : renderAdminView({ session: state.session, adminState: state.adminState });
+    root.innerHTML = `${renderTopbar()}${bodyHtml}`;
+    bindTopbar();
+    if (state.loading) return;
+    if (state.route === 'public') {
+      bindPublicEvents({
+        slug: state.publicSlug,
+        state: state.publicState,
+        onStateChange: (next) => {
+          state.publicState = next;
+          if (next.settings) state.settings = next.settings;
+          render();
+        }
+      });
+    } else {
+      bindAdminEvents({
+        onBack: () => navigate('/'),
+        onReloadAdmin: ({ renderOnly = false } = {}) => {
+          if (renderOnly) render();
+          else loadAdmin();
+        },
+        onSettingsUpdated: (nextSettings) => {
+          state.settings = nextSettings;
+          state.adminState = { ...state.adminState, settings: nextSettings };
+          render();
+        }
+      });
+    }
+    return;
+  }
+
+  // Authenticated workspace uses Music's exact .app-shell + .sidebar layout
   let bodyHtml = '';
   if (state.loading) {
-    bodyHtml = `<main class="review-shell review-shell--narrow"><div class="review-empty">Loading WedHub Review...</div></main>`;
-  } else if (state.route === 'public') {
-    bodyHtml = renderPublicView({ state: state.publicState });
+    bodyHtml = `<div class="review-empty">Loading WedHub Review...</div>`;
   } else if (state.route === 'admin') {
     bodyHtml = renderAdminView({ session: state.session, adminState: state.adminState });
+  } else if (state.route === 'studio') {
+    bodyHtml = renderStudioView({ profile: state.profile, bundle: state.bundle });
   } else if (state.route === 'project' && state.detail) {
     bodyHtml = renderProjectView({ detail: state.detail });
   } else {
     bodyHtml = renderDashboardView({ profile: state.profile, bundle: state.bundle, settings: state.settings });
   }
 
-  root.innerHTML = `${renderTopbar()}${bodyHtml}`;
-  bindTopbar();
+  root.innerHTML = `
+    <div class="app-shell" id="review-persistent-shell">
+      <header class="topbar">${renderWorkspaceTopbar()}</header>
+      <div class="app-body">
+        <div class="mobile-sidebar-backdrop ${mobileSidebarOpen ? 'is-open' : ''}" id="rev-mobile-backdrop"></div>
+        <aside class="sidebar ${sidebarCollapsed ? 'is-collapsed' : ''} ${mobileSidebarOpen ? 'is-mobile-open' : ''}" id="rev-sidebar">
+          ${renderSidebarNav()}
+        </aside>
+        <div class="workspace-stage">
+          <main class="main-content ${state.route === 'project' ? 'review-main--theater' : ''}" id="rev-page-slot">
+            ${bodyHtml}
+          </main>
+        </div>
+      </div>
+    </div>
+  `;
+  bindShellEvents();
 
   if (state.loading) return;
 
-  if (state.route === 'public') {
-    bindPublicEvents({
-      slug: state.publicSlug,
-      state: state.publicState,
-      onStateChange: (next) => {
-        state.publicState = next;
-        if (next.settings) state.settings = next.settings;
-        render();
-      }
-    });
-  } else if (state.route === 'admin') {
+  if (state.route === 'admin') {
     bindAdminEvents({
       onBack: () => navigate('/'),
       onReloadAdmin: ({ renderOnly = false } = {}) => {
@@ -257,6 +420,16 @@ function render({ focusId = '', caret = null } = {}) {
         state.settings = nextSettings;
         state.adminState = { ...state.adminState, settings: nextSettings };
         render();
+      }
+    });
+  } else if (state.route === 'studio') {
+    bindStudioEvents({
+      profile: state.profile,
+      bundle: state.bundle,
+      onNavigatePortals: () => navigate('/'),
+      onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
+        if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
+        else loadDashboard();
       }
     });
   } else if (state.session && state.route === 'project' && state.detail) {
@@ -274,6 +447,7 @@ function render({ focusId = '', caret = null } = {}) {
       profile: state.profile,
       bundle: state.bundle,
       onOpenProject: (id) => navigate(`/project/${encodeURIComponent(id)}`),
+      onNavigateStudio: () => navigate('/studio'),
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
         if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
         else loadDashboard();
