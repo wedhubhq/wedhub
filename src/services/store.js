@@ -2262,6 +2262,47 @@ class WedHubStore {
     return { client };
   }
 
+  async updateClient(clientId, { name, contact }) {
+    if (!this.canManageClientsAndCouples()) {
+      return { error: 'Only the studio manager or account owner can edit clients.' };
+    }
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return { error: 'Client name is required.' };
+    const cleanContact = String(contact || '').trim();
+    const existing = this.state.clients.find((c) => c.id === clientId);
+    if (!existing) return { error: 'Client not found.' };
+
+    const prevClients = this.state.clients;
+    const prevPortals = this.state.couplePortals;
+    let updatedClient = null;
+    this.state.clients = prevClients.map((c) => {
+      if (c.id !== clientId) return c;
+      updatedClient = { ...c, name: cleanName, contact: cleanContact };
+      return updatedClient;
+    });
+    this.state.couplePortals = prevPortals.map((p) =>
+      p.clientId === clientId ? { ...p, clientName: cleanName } : p
+    );
+    this.notify();
+
+    if (this.workspaceId && isUuid(clientId)) {
+      const { error } = await supabase
+        .from('clients')
+        .update({ name: cleanName, contact_email: cleanContact })
+        .eq('id', clientId);
+      if (error) {
+        this.state.clients = prevClients;
+        this.state.couplePortals = prevPortals;
+        this.notify();
+        this.toast(error.message || 'Could not update client.');
+        return { error: error.message || 'Could not update client.' };
+      }
+      this.broadcastRealtimePulse('portal_updated');
+    }
+    this.toast(`Updated client "${cleanName}".`);
+    return { client: updatedClient };
+  }
+
   async addCoupleToClient(clientId, { names, weddingMonth, weddingYear }) {
     const limits = this.getLimits();
     if (!limits.clientTracking && !this.isCurator()) {

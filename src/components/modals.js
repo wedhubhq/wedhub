@@ -904,7 +904,7 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
               <input class="field-input" id="quick-couple-names" placeholder="Couple Names (e.g. Maya &amp; Rohan)" />
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
                 <button type="submit" class="btn-pill-dark btn-sm">+ Create Client &amp; Continue</button>
-                <button type="button" class="btn-pill-outline btn-sm" id="goto-studio-for-client">Open Couple Portal &amp; Clients</button>
+                <button type="button" class="btn-pill-outline btn-sm" id="goto-studio-for-client">Open Studio</button>
               </div>
             </form>
           </div>`
@@ -1070,7 +1070,7 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
     });
     document.getElementById('goto-studio-for-client')?.addEventListener('click', () => {
       closeModal();
-      store.navigate('couple-portal');
+      store.navigate('studio');
     });
     document.getElementById('use-client-select')?.addEventListener('change', (e) => {
       selectedClientId = e.target.value;
@@ -1433,10 +1433,63 @@ export function openAddClientModal() {
   renderModal();
 }
 
-export function openAddCoupleModal(clientId, { existingCouple = null, onSuccess = null } = {}) {
+export function openEditClientModal(client) {
+  if (!client) return;
+  let name = String(client.name || '');
+  let contact = String(client.contact || '');
+  let saving = false;
+  let errorMsg = '';
+
+  const renderModal = () => {
+    mountModal(`
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">Edit Client</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Update client details across your Studio workspace.</p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="edit-client-modal-form">
+        <div class="field-group">
+          <label class="field-label">Client Name</label>
+          <input class="field-input" id="ec-name" value="${escapeHtml(name)}" placeholder="e.g. M-Studios" required />
+        </div>
+        <div class="field-group">
+          <label class="field-label">Email Address (Optional)</label>
+          <input class="field-input" id="ec-email" type="email" value="${escapeHtml(contact)}" placeholder="client@example.com" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="ec-cancel" ${saving ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="btn-pill-dark btn-sm" id="ec-submit" ${saving ? 'disabled' : ''}>${saving ? 'Saving...' : 'Save Changes'}</button>
+        </div>
+      </form>
+    `);
+
+    document.getElementById('ec-cancel')?.addEventListener('click', closeModal);
+    document.getElementById('ec-name')?.addEventListener('input', (e) => (name = e.target.value));
+    document.getElementById('ec-email')?.addEventListener('input', (e) => (contact = e.target.value));
+    document.getElementById('ec-name')?.focus();
+
+    document.getElementById('edit-client-modal-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (saving) return;
+      saving = true;
+      errorMsg = '';
+      renderModal();
+      const res = await store.updateClient(client.id, { name, contact });
+      saving = false;
+      if (res?.error) {
+        errorMsg = res.error;
+        renderModal();
+        return;
+      }
+      closeModal();
+    });
+  };
+
+  renderModal();
+}
+
+export function openAddCoupleModal(clientId, { existingCouple = null, coupleOnly = false, onSuccess = null } = {}) {
   const client = (store.state.clients || []).find((c) => c.id === clientId);
   if (!client) return;
-  const canGeneratePortal = Boolean(store.getLimits().couplePortal || store.isCurator());
+  const canGeneratePortal = !coupleOnly && Boolean(store.getLimits().couplePortal || store.isCurator());
   const MONTHS_OPT = [
     ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
     ['7', 'Jul'], ['8', 'Aug'], ['9', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
@@ -1478,7 +1531,10 @@ export function openAddCoupleModal(clientId, { existingCouple = null, onSuccess 
           <label class="field-label">Couple Name</label>
           <input class="field-input" id="acp-names" value="${escapeHtml(coupleNames)}" placeholder="e.g. Maya &amp; Rohan" ${existingCouple ? 'readonly' : 'required'} />
         </div>
-        <div class="grid-3" style="gap:10px;">
+        <div class="${canGeneratePortal ? 'grid-3' : 'grid-2'}" style="gap:10px;">
+          ${
+            canGeneratePortal
+              ? `
           <div class="field-group">
             <label class="field-label">Music Style</label>
             <select class="field-select" id="acp-style">
@@ -1486,7 +1542,9 @@ export function openAddCoupleModal(clientId, { existingCouple = null, onSuccess 
               <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
               <option value="both" ${catalogStyle === 'both' ? 'selected' : ''}>Both</option>
             </select>
-          </div>
+          </div>`
+              : ''
+          }
           <div class="field-group">
             <label class="field-label">Wedding Month</label>
             <select class="field-select" id="acp-month">
@@ -1575,17 +1633,25 @@ export function openAddCoupleModal(clientId, { existingCouple = null, onSuccess 
 }
 
 export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
-  const clients = store.state.clients || [];
-  const existingPortalCoupleIds = new Set((store.state.couplePortals || []).map((p) => p.coupleId));
+  const initialClients = store.state.clients || [];
+  const initialPortalCoupleIds = new Set((store.state.couplePortals || []).map((p) => p.coupleId));
   let selectedClientId =
-    defaultClientId && clients.some((c) => c.id === defaultClientId)
+    defaultClientId && initialClients.some((c) => c.id === defaultClientId)
       ? defaultClientId
-      : clients[0]?.id || '__new__';
-  const initialClient = clients.find((c) => c.id === selectedClientId);
-  const initialUnlinkedCouple = (initialClient?.couples || []).find((cp) => !existingPortalCoupleIds.has(cp.id));
-  let selectedCoupleId = initialUnlinkedCouple?.id || '__new__';
-  let newClientName = '';
-  let newCoupleNames = '';
+      : initialClients[0]?.id || '';
+  const initialClient = initialClients.find((c) => c.id === selectedClientId);
+  const initialUnlinkedCouple = (initialClient?.couples || []).find((cp) => !initialPortalCoupleIds.has(cp.id));
+  let selectedCoupleId = initialUnlinkedCouple?.id || '';
+
+  let addingClient = initialClients.length === 0;
+  let inlineClientName = '';
+  let inlineClientEmail = '';
+  let savingClient = false;
+
+  let addingCouple = false;
+  let inlineCoupleName = '';
+  let savingCouple = false;
+
   let weddingMonth = '12';
   let weddingYear = '2026';
   let catalogStyle = store.state.user?.weddingFocus || 'western';
@@ -1600,43 +1666,95 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
   ];
   const YEARS_OPT = ['2025', '2026', '2027', '2028', '2029'];
 
-  const renderModal = () => {
-    const activeClient = clients.find((c) => c.id === selectedClientId);
-    const couples = activeClient?.couples || [];
-    if (selectedClientId === '__new__') {
-      selectedCoupleId = '__new__';
-    } else if (selectedCoupleId !== '__new__' && !couples.some((cp) => cp.id === selectedCoupleId)) {
-      selectedCoupleId = couples[0]?.id || '__new__';
+  const renderModal = (focusId = '') => {
+    const clients = store.state.clients || [];
+    const existingPortalCoupleIds = new Set((store.state.couplePortals || []).map((p) => p.coupleId));
+    if (selectedClientId && !clients.some((c) => c.id === selectedClientId)) {
+      selectedClientId = clients[0]?.id || '';
     }
+    const activeClient = clients.find((c) => c.id === selectedClientId) || null;
+    const couples = activeClient?.couples || [];
+    if (
+      !activeClient ||
+      (selectedCoupleId && !couples.some((cp) => cp.id === selectedCoupleId && !existingPortalCoupleIds.has(cp.id)))
+    ) {
+      const nextUnlinked = couples.find((cp) => !existingPortalCoupleIds.has(cp.id));
+      selectedCoupleId = nextUnlinked?.id || '';
+    }
+    const unlinkedCouples = couples.filter((cp) => !existingPortalCoupleIds.has(cp.id));
 
     mountModal(
       `
-      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">Create Couple Link</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Generate a PIN-protected portal tailored to the couple's wedding music style.</p>
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">New Couple Portal</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Pick a Client &amp; Couple from Studio—or create them inline—to generate a PIN-protected portal link.</p>
       ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="create-couple-link-modal-form">
-        <div class="grid-2" style="gap:10px;">
+        <div class="grid-2" style="gap:12px;align-items:start;">
           <div class="field-group">
-            <label class="field-label">Client Name</label>
-            <select class="field-select" id="ccl-client-select">
-              ${clients.map((c) => `<option value="${c.id}" ${c.id === selectedClientId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
-              <option value="__new__" ${selectedClientId === '__new__' ? 'selected' : ''}>+ New Client</option>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
+              <label class="field-label" style="margin:0;" for="ccl-client-select">Client</label>
+              <button type="button" class="btn-link-inline" id="ccl-inline-client-toggle" style="background:none;border:0;padding:0;font-size:12px;font-weight:600;color:var(--ink-soft);cursor:pointer;" ${savingClient || submitting ? 'disabled' : ''}>
+                ${addingClient ? 'Cancel' : '+ New Client'}
+              </button>
+            </div>
+            <select class="field-select" id="ccl-client-select" ${clients.length === 0 ? 'disabled' : ''}>
+              ${
+                clients.length === 0
+                  ? `<option value="">No clients yet</option>`
+                  : `<option value="">Select a client...</option>${clients
+                      .map(
+                        (c) =>
+                          `<option value="${escapeHtml(c.id)}" ${c.id === selectedClientId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+                      )
+                      .join('')}`
+              }
             </select>
             ${
-              selectedClientId === '__new__'
-                ? `<input class="field-input" id="ccl-new-client" value="${escapeHtml(newClientName)}" placeholder="Photographer / Studio name" style="margin-top:6px;" required />`
+              addingClient
+                ? `
+              <div style="margin-top:8px;padding:10px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:8px;">
+                <input class="field-input" id="ccl-inline-client-name" value="${escapeHtml(inlineClientName)}" placeholder="Client / Photographer / Studio name" ${savingClient ? 'disabled' : ''} />
+                <input class="field-input" id="ccl-inline-client-email" type="email" value="${escapeHtml(inlineClientEmail)}" placeholder="Email address (optional)" ${savingClient ? 'disabled' : ''} />
+                <div style="display:flex;justify-content:flex-end;gap:6px;">
+                  <button type="button" class="btn-pill-outline btn-sm" id="ccl-inline-client-cancel" ${savingClient ? 'disabled' : ''}>Cancel</button>
+                  <button type="button" class="btn-pill-dark btn-sm" id="ccl-inline-client-save" ${savingClient ? 'disabled' : ''}>${savingClient ? 'Saving...' : 'Save Client'}</button>
+                </div>
+              </div>`
                 : ''
             }
           </div>
+
           <div class="field-group">
-            <label class="field-label">Couple</label>
-            <select class="field-select" id="ccl-couple-select" ${selectedClientId === '__new__' ? 'disabled' : ''}>
-              ${couples.map((cp) => `<option value="${cp.id}" ${cp.id === selectedCoupleId ? 'selected' : ''}>${escapeHtml(cp.names)}</option>`).join('')}
-              <option value="__new__" ${selectedCoupleId === '__new__' ? 'selected' : ''}>+ New Couple</option>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
+              <label class="field-label" style="margin:0;" for="ccl-couple-select">Couple</label>
+              <button type="button" class="btn-link-inline" id="ccl-inline-couple-toggle" style="background:none;border:0;padding:0;font-size:12px;font-weight:600;color:var(--ink-soft);cursor:${!selectedClientId ? 'not-allowed' : 'pointer'};opacity:${!selectedClientId ? '0.45' : '1'};" ${!selectedClientId || savingCouple || submitting ? 'disabled' : ''}>
+                ${addingCouple ? 'Cancel' : '+ New Couple'}
+              </button>
+            </div>
+            <select class="field-select" id="ccl-couple-select" ${!selectedClientId || couples.length === 0 ? 'disabled' : ''}>
+              ${
+                !selectedClientId
+                  ? `<option value="">Select a client first</option>`
+                  : couples.length === 0
+                  ? `<option value="">No couples yet</option>`
+                  : `${unlinkedCouples.length === 0 ? `<option value="">All couples already have portals</option>` : `<option value="">Select a couple...</option>`}${couples
+                      .map((cp) => {
+                        const hasPortal = existingPortalCoupleIds.has(cp.id);
+                        return `<option value="${escapeHtml(cp.id)}" ${cp.id === selectedCoupleId ? 'selected' : ''} ${hasPortal ? 'disabled' : ''}>${escapeHtml(cp.names)}${hasPortal ? ' (Portal already exists)' : ''}</option>`;
+                      })
+                      .join('')}`
+              }
             </select>
             ${
-              selectedCoupleId === '__new__' || selectedClientId === '__new__'
-                ? `<input class="field-input" id="ccl-new-couple" value="${escapeHtml(newCoupleNames)}" placeholder="e.g. Aarav & Meera" style="margin-top:6px;" required />`
+              addingCouple && selectedClientId
+                ? `
+              <div style="margin-top:8px;padding:10px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--line-soft);display:flex;flex-direction:column;gap:8px;">
+                <input class="field-input" id="ccl-inline-couple-name" value="${escapeHtml(inlineCoupleName)}" placeholder="e.g. Aarav &amp; Meera" ${savingCouple ? 'disabled' : ''} />
+                <div style="display:flex;justify-content:flex-end;gap:6px;">
+                  <button type="button" class="btn-pill-outline btn-sm" id="ccl-inline-couple-cancel" ${savingCouple ? 'disabled' : ''}>Cancel</button>
+                  <button type="button" class="btn-pill-dark btn-sm" id="ccl-inline-couple-save" ${savingCouple ? 'disabled' : ''}>${savingCouple ? 'Saving...' : 'Save Couple'}</button>
+                </div>
+              </div>`
                 : ''
             }
           </div>
@@ -1678,29 +1796,150 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
 
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
           <button type="button" class="btn-pill-outline btn-sm" id="ccl-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
-          <button type="submit" class="btn-pill-dark btn-sm" id="ccl-submit" ${submitting ? 'disabled' : ''}>${submitting ? 'Generating...' : 'Generate Link &amp; PIN'}</button>
+          <button type="submit" class="btn-pill-dark btn-sm" id="ccl-submit" ${submitting || savingClient || savingCouple ? 'disabled' : ''}>${submitting ? 'Generating...' : 'Generate Link &amp; PIN'}</button>
         </div>
       </form>
       `,
       { wide: true }
     );
 
+    if (focusId) {
+      document.getElementById(focusId)?.focus();
+    }
+
+    const saveInlineClient = async () => {
+      if (savingClient) return;
+      const cleanName = inlineClientName.trim();
+      if (!cleanName) {
+        errorMsg = 'Please enter a Client Name.';
+        renderModal('ccl-inline-client-name');
+        return;
+      }
+      errorMsg = '';
+      savingClient = true;
+      renderModal();
+      const res = await store.addClient({ name: cleanName, contact: inlineClientEmail.trim() });
+      savingClient = false;
+      if (res?.error || !res?.client) {
+        errorMsg = res?.error || 'Could not save client.';
+        renderModal('ccl-inline-client-name');
+        return;
+      }
+      addingClient = false;
+      inlineClientName = '';
+      inlineClientEmail = '';
+      selectedClientId = res.client.id;
+      selectedCoupleId = '';
+      addingCouple = true;
+      inlineCoupleName = '';
+      renderModal('ccl-inline-couple-name');
+    };
+
+    const saveInlineCouple = async () => {
+      if (savingCouple) return;
+      if (!selectedClientId) {
+        errorMsg = 'Please select or create a Client first.';
+        renderModal();
+        return;
+      }
+      const cleanNames = inlineCoupleName.trim();
+      if (!cleanNames) {
+        errorMsg = 'Please enter Couple Names.';
+        renderModal('ccl-inline-couple-name');
+        return;
+      }
+      errorMsg = '';
+      savingCouple = true;
+      renderModal();
+      const monthLabel = MONTHS_OPT.find(([num]) => num === weddingMonth)?.[1] || 'Dec';
+      const res = await store.addCoupleToClient(selectedClientId, {
+        names: cleanNames,
+        weddingMonth: monthLabel,
+        weddingYear
+      });
+      savingCouple = false;
+      if (res?.error || !res?.couple) {
+        errorMsg = res?.error || 'Could not save couple.';
+        renderModal('ccl-inline-couple-name');
+        return;
+      }
+      addingCouple = false;
+      inlineCoupleName = '';
+      selectedCoupleId = res.couple.id;
+      renderModal();
+    };
+
     document.getElementById('ccl-cancel')?.addEventListener('click', closeModal);
     document.getElementById('ccl-client-select')?.addEventListener('change', (e) => {
       selectedClientId = e.target.value;
-      if (selectedClientId !== '__new__') {
-        const cli = clients.find((c) => c.id === selectedClientId);
-        const unlinked = (cli?.couples || []).find((cp) => !existingPortalCoupleIds.has(cp.id));
-        selectedCoupleId = unlinked?.id || '__new__';
-      }
+      addingCouple = false;
+      inlineCoupleName = '';
+      errorMsg = '';
+      const latestClients = store.state.clients || [];
+      const latestPortalCoupleIds = new Set((store.state.couplePortals || []).map((p) => p.coupleId));
+      const cli = latestClients.find((c) => c.id === selectedClientId);
+      const unlinked = (cli?.couples || []).find((cp) => !latestPortalCoupleIds.has(cp.id));
+      selectedCoupleId = unlinked?.id || '';
       renderModal();
     });
     document.getElementById('ccl-couple-select')?.addEventListener('change', (e) => {
       selectedCoupleId = e.target.value;
+      errorMsg = '';
       renderModal();
     });
-    document.getElementById('ccl-new-client')?.addEventListener('input', (e) => (newClientName = e.target.value));
-    document.getElementById('ccl-new-couple')?.addEventListener('input', (e) => (newCoupleNames = e.target.value));
+
+    document.getElementById('ccl-inline-client-toggle')?.addEventListener('click', () => {
+      addingClient = !addingClient;
+      errorMsg = '';
+      if (!addingClient) {
+        inlineClientName = '';
+        inlineClientEmail = '';
+      }
+      renderModal(addingClient ? 'ccl-inline-client-name' : '');
+    });
+    document.getElementById('ccl-inline-client-cancel')?.addEventListener('click', () => {
+      addingClient = false;
+      inlineClientName = '';
+      inlineClientEmail = '';
+      errorMsg = '';
+      renderModal();
+    });
+    document.getElementById('ccl-inline-client-save')?.addEventListener('click', saveInlineClient);
+    document.getElementById('ccl-inline-client-name')?.addEventListener('input', (e) => (inlineClientName = e.target.value));
+    document.getElementById('ccl-inline-client-email')?.addEventListener('input', (e) => (inlineClientEmail = e.target.value));
+    ['ccl-inline-client-name', 'ccl-inline-client-email'].forEach((id) => {
+      document.getElementById(id)?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          saveInlineClient();
+        }
+      });
+    });
+
+    document.getElementById('ccl-inline-couple-toggle')?.addEventListener('click', () => {
+      if (!selectedClientId) return;
+      addingCouple = !addingCouple;
+      errorMsg = '';
+      if (!addingCouple) {
+        inlineCoupleName = '';
+      }
+      renderModal(addingCouple ? 'ccl-inline-couple-name' : '');
+    });
+    document.getElementById('ccl-inline-couple-cancel')?.addEventListener('click', () => {
+      addingCouple = false;
+      inlineCoupleName = '';
+      errorMsg = '';
+      renderModal();
+    });
+    document.getElementById('ccl-inline-couple-save')?.addEventListener('click', saveInlineCouple);
+    document.getElementById('ccl-inline-couple-name')?.addEventListener('input', (e) => (inlineCoupleName = e.target.value));
+    document.getElementById('ccl-inline-couple-name')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveInlineCouple();
+      }
+    });
+
     document.getElementById('ccl-style')?.addEventListener('change', (e) => (catalogStyle = e.target.value));
     document.getElementById('ccl-month')?.addEventListener('change', (e) => (weddingMonth = e.target.value));
     document.getElementById('ccl-year')?.addEventListener('change', (e) => (weddingYear = e.target.value));
@@ -1709,15 +1948,23 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
 
     document.getElementById('create-couple-link-modal-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (submitting) return;
+      if (submitting || savingClient || savingCouple) return;
+      if (!selectedClientId) {
+        errorMsg = 'Please select or create a Client first.';
+        renderModal(addingClient ? 'ccl-inline-client-name' : '');
+        return;
+      }
+      if (!selectedCoupleId) {
+        errorMsg = 'Please select or create a Couple first.';
+        renderModal(addingCouple ? 'ccl-inline-couple-name' : '');
+        return;
+      }
       errorMsg = '';
       submitting = true;
       renderModal();
       const res = await store.createCouplePortal({
-        clientId: selectedClientId === '__new__' ? '' : selectedClientId,
-        newClientName,
-        coupleId: selectedCoupleId === '__new__' ? '' : selectedCoupleId,
-        newCoupleNames,
+        clientId: selectedClientId,
+        coupleId: selectedCoupleId,
         weddingMonth,
         weddingYear,
         catalogStyle,
@@ -1734,7 +1981,7 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
     });
   };
 
-  renderModal();
+  renderModal(addingClient ? 'ccl-inline-client-name' : '');
 }
 
 export function openEditCouplePortalModal(portalOrOpts) {

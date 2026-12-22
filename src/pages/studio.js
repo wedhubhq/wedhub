@@ -1,34 +1,226 @@
-import { openAccountModal } from '../components/modals.js';
+import {
+  openAccountModal,
+  openAddClientModal,
+  openAddCoupleModal,
+  openDeleteClientModal,
+  openDeleteCoupleModal,
+  openEditClientModal,
+  openEditCouplePortalModal
+} from '../components/modals.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 
-export function renderStudioPage() {
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+let activeStudioTab = 'clients';
+let studioSearchQuery = '';
+let studioFilterClientId = '';
+let studioFilterYear = '';
+let studioFilterMonth = '';
+const studioCollapsedClientIds = new Set();
+
+function renderCoupleRowHtml(client, couple, portal, { canManageClients }) {
+  const monthFromPortal = portal?.weddingMonth ? MONTH_LABELS[Number(portal.weddingMonth) - 1] || '' : '';
+  const dateLabel = portal
+    ? [monthFromPortal, portal.weddingYear].filter(Boolean).join(' ')
+    : [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ');
+
+  return `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border-radius:10px;background:var(--surface-card);border:1px solid var(--border-card);" data-studio-couple-row="${couple.id}">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
+        <strong style="font-size:14px;">${escapeHtml(couple.names)}</strong>
+        ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
+        ${
+          portal
+            ? `<button type="button" class="mini-tag studio-open-portal-btn" style="cursor:pointer;" title="Open in Couple Portal">Portal Active →</button>`
+            : ''
+        }
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        ${
+          canManageClients
+            ? `<button type="button" class="btn-pill-outline btn-sm studio-edit-couple-btn" data-client-id="${client.id}" data-couple-id="${couple.id}">Edit</button>
+               <button type="button" class="btn-pill-outline btn-sm studio-delete-couple-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" style="color:var(--danger);">Delete</button>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
+function renderClientsSectionHtml() {
+  const { clients, couplePortals } = store.state;
+  const limits = store.getLimits();
+  const isCurator = store.isCurator();
+  const canTrackClients = limits.clientTracking || isCurator;
+  const canManageClients = store.canManageClientsAndCouples();
+
+  if (!canTrackClients) {
+    return `
+      <div class="alert-banner alert-banner--warn" style="margin-bottom:18px;">
+        <div>
+          <strong>${icons.lock} Clients &amp; Couples:</strong> Upgrade to <strong>Individual (Pro)</strong> to manage clients &amp; couples and avoid repeat songs, or <strong>Studio</strong> to also share PIN-protected Couple Portals and invite editors.
+        </div>
+        <button type="button" class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
+      </div>
+    `;
+  }
+
+  const portalByCoupleId = new Map();
+  (couplePortals || []).forEach((p) => {
+    if (p.coupleId) portalByCoupleId.set(p.coupleId, p);
+  });
+
+  const yearsSet = new Set();
+  (clients || []).forEach((c) => {
+    (c.couples || []).forEach((cp) => {
+      const p = portalByCoupleId.get(cp.id);
+      const yr = String(p?.weddingYear || cp.weddingYear || '').trim();
+      if (yr) yearsSet.add(yr);
+    });
+  });
+  const yearsList = Array.from(yearsSet).sort();
+
+  const q = studioSearchQuery.trim().toLowerCase();
+  const hasActiveFilter = Boolean(q || studioFilterClientId || studioFilterYear || studioFilterMonth);
+
+  const visibleClientEntries = (clients || [])
+    .filter((client) => !studioFilterClientId || client.id === studioFilterClientId)
+    .map((client) => {
+      const clientMatchesQ =
+        !q ||
+        String(client.name || '').toLowerCase().includes(q) ||
+        String(client.contact || '').toLowerCase().includes(q);
+      const filteredCouples = (client.couples || []).filter((couple) => {
+        const portal = portalByCoupleId.get(couple.id);
+        const yr = String(portal?.weddingYear || couple.weddingYear || '').trim();
+        const moRaw = portal?.weddingMonth
+          ? String(portal.weddingMonth)
+          : String(
+              MONTH_LABELS.findIndex((m) => m.toLowerCase() === String(couple.weddingMonth || '').toLowerCase()) + 1 || ''
+            );
+        if (studioFilterYear && yr !== studioFilterYear) return false;
+        if (studioFilterMonth && moRaw !== studioFilterMonth) return false;
+        if (q && !clientMatchesQ) {
+          return String(couple.names || '').toLowerCase().includes(q);
+        }
+        return true;
+      });
+      if (hasActiveFilter && filteredCouples.length === 0 && !clientMatchesQ) return null;
+      if ((studioFilterYear || studioFilterMonth) && filteredCouples.length === 0) return null;
+      return {
+        client,
+        couples: q && clientMatchesQ && !studioFilterYear && !studioFilterMonth ? client.couples || [] : filteredCouples
+      };
+    })
+    .filter(Boolean);
+
+  const clientCardsHtml =
+    clients.length === 0
+      ? `
+        <div class="card-surface" style="text-align:center;padding:38px 20px;">
+          <div style="font-weight:700;font-size:15px;margin-bottom:6px;">No clients added yet</div>
+          <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">
+            Create your shared Clients &amp; Couples directory here—every WedHub app uses this list automatically.
+          </div>
+          <button type="button" class="btn-pill-dark btn-sm" id="studio-empty-add-client-btn">+ Add Client</button>
+        </div>`
+      : visibleClientEntries.length === 0
+      ? `
+        <div class="card-surface" style="text-align:center;padding:34px;color:var(--ink-soft);">
+          No clients or couples match your current search or filters.
+        </div>`
+      : visibleClientEntries
+          .map(({ client, couples }) => {
+            const totalClientCouples = (client.couples || []).length;
+            const isExpanded = hasActiveFilter || !studioCollapsedClientIds.has(client.id);
+            const showCouplesList = couples.length > 0 && isExpanded;
+            return `
+              <div class="card-surface" style="padding:16px;margin-bottom:12px;" data-studio-client-card="${client.id}">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:${showCouplesList ? '12px' : '0'};">
+                  <button type="button" class="cp-client-toggle" data-studio-toggle-client="${client.id}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+                    <h3 style="margin:0;font-size:16px;font-weight:700;">${escapeHtml(client.name)}</h3>
+                    ${client.contact ? `<span style="font-size:12px;color:var(--ink-soft);">${escapeHtml(client.contact)}</span>` : ''}
+                    <span class="mini-tag">${totalClientCouples} ${totalClientCouples === 1 ? 'Couple' : 'Couples'}</span>
+                  </button>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                    <button type="button" class="btn-pill-dark btn-sm studio-add-couple-btn" data-client-id="${client.id}">+ Add Couple</button>
+                    ${
+                      canManageClients
+                        ? `<button type="button" class="btn-pill-outline btn-sm studio-edit-client-btn" data-client-id="${client.id}">Edit</button>
+                           <button type="button" class="btn-pill-outline btn-sm studio-delete-client-btn" data-client-id="${client.id}" style="color:var(--danger);">Delete</button>`
+                        : ''
+                    }
+                  </div>
+                </div>
+                ${
+                  showCouplesList
+                    ? `<div style="display:flex;flex-direction:column;gap:8px;">
+                        ${couples
+                          .map((cp) =>
+                            renderCoupleRowHtml(client, cp, portalByCoupleId.get(cp.id) || null, { canManageClients })
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>
+            `;
+          })
+          .join('');
+
+  return `
+    ${
+      clients.length > 0
+        ? `
+      <div class="card-surface" style="padding:12px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
+        <div class="search-pill-wrap" style="max-width:300px;margin:0;flex:1;min-width:200px;">
+          ${icons.search}
+          <input
+            class="search-pill-input"
+            id="studio-client-search"
+            type="text"
+            placeholder="Search client, email, or couple..."
+            value="${escapeHtml(studioSearchQuery)}"
+          />
+          ${studioSearchQuery ? `<button type="button" class="search-clear-btn" id="studio-clear-search">✕</button>` : ''}
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+          <select class="field-select" id="studio-flt-client" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <option value="">All Clients</option>
+            ${(clients || []).map((c) => `<option value="${escapeHtml(c.id)}" ${studioFilterClientId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+          </select>
+          <select class="field-select" id="studio-flt-year" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <option value="">All Years</option>
+            ${yearsList.map((yr) => `<option value="${escapeHtml(yr)}" ${studioFilterYear === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>`).join('')}
+          </select>
+          <select class="field-select" id="studio-flt-month" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <option value="">All Months</option>
+            ${MONTH_LABELS.map((lbl, idx) => `<option value="${idx + 1}" ${studioFilterMonth === String(idx + 1) ? 'selected' : ''}>${lbl}</option>`).join('')}
+          </select>
+        </div>
+      </div>`
+        : ''
+    }
+    ${clientCardsHtml}
+  `;
+}
+
+function renderTeamSectionHtml() {
   const { team, user } = store.state;
   const limits = store.getLimits();
   const isStudioAdmin = user.role === 'studio_admin' || user.role === 'wedhub_admin';
 
   return `
     <div style="max-width:740px;">
-      <div class="section-header" style="margin-bottom:18px;">
-        <div>
-          <h2 class="section-title" style="font-size:18px;">Studio Team</h2>
-          <div style="font-size:12.5px;color:var(--ink-soft);">Invite and manage Studio Editors for your workspace.</div>
-        </div>
-        <span class="mini-tag">${
-          limits.studioTeam
-            ? `${team.length} Members · ${limits.betaUnlimitedSeats ? `Beta Unlimited (${limits.teamSeatsIncluded || 3} included)` : `${limits.teamSeatsIncluded || 3} seats included`}`
-            : 'Studio Plan'
-        }</span>
-      </div>
-
       <div class="card-surface">
         ${
           !limits.studioTeam
             ? `
           <div class="alert-banner alert-banner--info">
             <div><strong>${icons.lock} Studio Team:</strong> Upgrade to <strong>Studio</strong> to invite Studio Editors and share playlists.</div>
-            <button class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
+            <button type="button" class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
           </div>`
             : `
           ${
@@ -82,9 +274,157 @@ export function renderStudioPage() {
   `;
 }
 
+export function renderStudioPage() {
+  const { team, clients } = store.state;
+  const limits = store.getLimits();
+  const isCurator = store.isCurator();
+  const canTrackClients = limits.clientTracking || isCurator;
+  const clientLimitLabel = limits.maxClients === Infinity ? '∞' : limits.maxClients;
+  const totalCouples = (clients || []).reduce((acc, c) => acc + (c.couples?.length || 0), 0);
+
+  const subtitle =
+    activeStudioTab === 'team'
+      ? limits.studioTeam
+        ? `${team.length} Members · ${limits.betaUnlimitedSeats ? `Beta Unlimited (${limits.teamSeatsIncluded || 3} included)` : `${limits.teamSeatsIncluded || 3} seats included`}`
+        : 'Invite and manage Studio Editors for your workspace.'
+      : `${clients.length}/${clientLimitLabel} Clients · ${totalCouples} Couple${totalCouples === 1 ? '' : 's'}`;
+
+  return `
+    <div>
+      <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;gap:12px;">
+        <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+          <div>
+            <h2 class="section-title" style="font-size:18px;">Studio</h2>
+            <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
+              ${escapeHtml(subtitle)}
+            </div>
+          </div>
+          <div class="segmented-tabs" role="tablist" aria-label="Studio sections">
+            <button type="button" class="segmented-tab ${activeStudioTab === 'clients' ? 'is-active' : ''}" data-studio-tab="clients">Clients &amp; Couples</button>
+            <button type="button" class="segmented-tab ${activeStudioTab === 'team' ? 'is-active' : ''}" data-studio-tab="team">Team (${team.length})</button>
+          </div>
+        </div>
+        ${
+          activeStudioTab === 'clients' && canTrackClients
+            ? `<button type="button" class="btn-pill-dark btn-sm" id="studio-add-client-btn">+ Add Client</button>`
+            : ''
+        }
+      </div>
+
+      ${activeStudioTab === 'team' ? renderTeamSectionHtml() : renderClientsSectionHtml()}
+    </div>
+  `;
+}
+
 export function bindStudioEvents() {
+  document.querySelectorAll('[data-studio-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.studioTab;
+      if (next === 'clients' || next === 'team') {
+        activeStudioTab = next;
+        store.notify();
+      }
+    });
+  });
+
   document.querySelectorAll('.studio-upgrade-btn').forEach((btn) => {
     btn.addEventListener('click', () => openAccountModal('billing'));
+  });
+
+  document.getElementById('studio-add-client-btn')?.addEventListener('click', () => openAddClientModal());
+  document.getElementById('studio-empty-add-client-btn')?.addEventListener('click', () => openAddClientModal());
+
+  document.querySelectorAll('[data-studio-toggle-client]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = btn.dataset.studioToggleClient;
+      if (!cid) return;
+      if (studioCollapsedClientIds.has(cid)) {
+        studioCollapsedClientIds.delete(cid);
+      } else {
+        studioCollapsedClientIds.add(cid);
+      }
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.studio-add-couple-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openAddCoupleModal(btn.dataset.clientId, {
+        coupleOnly: true,
+        onSuccess: (cid) => studioCollapsedClientIds.delete(cid)
+      });
+    });
+  });
+
+  document.querySelectorAll('.studio-edit-client-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const client = store.state.clients.find((c) => c.id === btn.dataset.clientId);
+      if (client) openEditClientModal(client);
+    });
+  });
+
+  document.querySelectorAll('.studio-delete-client-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const client = store.state.clients.find((c) => c.id === btn.dataset.clientId);
+      if (client) openDeleteClientModal(client);
+    });
+  });
+
+  document.querySelectorAll('.studio-edit-couple-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const client = store.state.clients.find((c) => c.id === btn.dataset.clientId) || null;
+      const couple = client?.couples?.find((cp) => cp.id === btn.dataset.coupleId) || null;
+      if (client && couple) {
+        openEditCouplePortalModal({ client, couple, portal: null });
+      }
+    });
+  });
+
+  document.querySelectorAll('.studio-delete-couple-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const client = store.state.clients.find((c) => c.id === btn.dataset.clientId) || null;
+      const couple = client?.couples?.find((cp) => cp.id === btn.dataset.coupleId) || null;
+      const portal = store.state.couplePortals.find((p) => p.coupleId === btn.dataset.coupleId) || null;
+      if (client && couple) {
+        openDeleteCoupleModal(client, couple, portal);
+      }
+    });
+  });
+
+  document.querySelectorAll('.studio-open-portal-btn').forEach((btn) => {
+    btn.addEventListener('click', () => store.navigate('couple-portal'));
+  });
+
+  const searchInput = document.getElementById('studio-client-search');
+  searchInput?.addEventListener('input', (e) => {
+    const val = e.target.value;
+    studioSearchQuery = val;
+    store.notify();
+    requestAnimationFrame(() => {
+      const next = document.getElementById('studio-client-search');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(val.length, val.length);
+      }
+    });
+  });
+
+  document.getElementById('studio-clear-search')?.addEventListener('click', () => {
+    studioSearchQuery = '';
+    store.notify();
+  });
+
+  document.getElementById('studio-flt-client')?.addEventListener('change', (e) => {
+    studioFilterClientId = e.target.value;
+    store.notify();
+  });
+  document.getElementById('studio-flt-year')?.addEventListener('change', (e) => {
+    studioFilterYear = e.target.value;
+    store.notify();
+  });
+  document.getElementById('studio-flt-month')?.addEventListener('change', (e) => {
+    studioFilterMonth = e.target.value;
+    store.notify();
   });
 
   document.getElementById('invite-team-form')?.addEventListener('submit', async (e) => {
