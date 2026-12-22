@@ -1665,12 +1665,20 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
   const prefilledMonthNum = prefilledCouple?.weddingMonth
     ? MONTHS_OPT.find(([, lbl]) => lbl.toLowerCase() === String(prefilledCouple.weddingMonth).trim().toLowerCase())?.[0] || ''
     : '';
-  let weddingMonth = prefilledMonthNum || '12';
-  let weddingYear =
+  const prefilledYear =
     prefilledCouple?.weddingYear && YEARS_OPT.includes(String(prefilledCouple.weddingYear))
       ? String(prefilledCouple.weddingYear)
-      : '2026';
-  let catalogStyle = store.state.user?.weddingFocus || 'western';
+      : '';
+  const hasSavedDate = Boolean(prefilledMonthNum && prefilledYear);
+  const isRowMode = Boolean(defaultClientId && defaultCoupleId && initialClient && prefilledCouple);
+  if (isRowMode) {
+    addingClient = false;
+    addingCouple = false;
+  }
+
+  let weddingMonth = prefilledMonthNum || '12';
+  let weddingYear = prefilledYear || '2026';
+  let catalogStyle = prefilledCouple?.catalogStyle || store.state.user?.weddingFocus || 'western';
   let pin = generateCryptoPin();
   let editorMessage = 'Review our song suggestions below, explore songs, or share links you love!';
   let errorMsg = '';
@@ -1691,14 +1699,23 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
       const nextUnlinked = couples.find((cp) => !existingPortalCoupleIds.has(cp.id));
       selectedCoupleId = nextUnlinked?.id || '';
     }
+    const activeCouple = couples.find((cp) => cp.id === selectedCoupleId) || null;
     const unlinkedCouples = couples.filter((cp) => !existingPortalCoupleIds.has(cp.id));
+    const savedDateLabel =
+      isRowMode && hasSavedDate && activeCouple
+        ? [activeCouple.weddingMonth, activeCouple.weddingYear].filter(Boolean).join(' ')
+        : '';
 
-    mountModal(
-      `
-      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">Couple Music Portal</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Pick a Client &amp; Couple from Studio—or create them inline—to generate a PIN-protected portal link.</p>
-      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
-      <form id="create-couple-link-modal-form">
+    const identityBlockHtml =
+      isRowMode && activeClient && activeCouple
+        ? `
+        <div id="ccl-locked-summary" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;margin-bottom:14px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--line-soft);">
+          <div style="font-size:14px;font-weight:700;">
+            ${escapeHtml(activeClient.name)} <span style="color:var(--ink-soft);font-weight:500;">·</span> ${escapeHtml(activeCouple.names)}
+          </div>
+          ${savedDateLabel ? `<span class="mini-tag">${escapeHtml(savedDateLabel)}</span>` : ''}
+        </div>`
+        : `
         <div class="grid-2" style="gap:12px;align-items:start;">
           <div class="field-group">
             <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
@@ -1768,11 +1785,14 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
                 : ''
             }
           </div>
-        </div>
+        </div>`;
 
-        <div class="grid-3" style="gap:10px;">
+    const fieldsBlockHtml =
+      isRowMode && hasSavedDate
+        ? `
+        <div class="grid-2" style="gap:10px;">
           <div class="field-group">
-            <label class="field-label">Wedding Music Style</label>
+            <label class="field-label" for="ccl-style">Wedding Music Style</label>
             <select class="field-select" id="ccl-style">
               <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
               <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
@@ -1780,13 +1800,33 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
             </select>
           </div>
           <div class="field-group">
-            <label class="field-label">Wedding Month</label>
+            <label class="field-label" for="ccl-pin">4-Digit PIN</label>
+            <input class="field-input" id="ccl-pin" maxlength="4" pattern="\\d{4}" value="${escapeHtml(pin)}" required />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label class="field-label" for="ccl-msg">Note for Couple</label>
+          <input class="field-input" id="ccl-msg" value="${escapeHtml(editorMessage)}" />
+        </div>`
+        : `
+        <div class="grid-3" style="gap:10px;">
+          <div class="field-group">
+            <label class="field-label" for="ccl-style">Wedding Music Style</label>
+            <select class="field-select" id="ccl-style">
+              <option value="western" ${catalogStyle === 'western' ? 'selected' : ''}>Western</option>
+              <option value="south_asian" ${catalogStyle === 'south_asian' ? 'selected' : ''}>Indian</option>
+              <option value="both" ${catalogStyle === 'both' ? 'selected' : ''}>Both</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="ccl-month">Wedding Month</label>
             <select class="field-select" id="ccl-month">
               ${MONTHS_OPT.map(([num, lbl]) => `<option value="${num}" ${weddingMonth === num ? 'selected' : ''}>${lbl}</option>`).join('')}
             </select>
           </div>
           <div class="field-group">
-            <label class="field-label">Wedding Year</label>
+            <label class="field-label" for="ccl-year">Wedding Year</label>
             <select class="field-select" id="ccl-year">
               ${YEARS_OPT.map((y) => `<option value="${y}" ${weddingYear === y ? 'selected' : ''}>${y}</option>`).join('')}
             </select>
@@ -1795,14 +1835,27 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
 
         <div class="grid-2" style="gap:10px;">
           <div class="field-group">
-            <label class="field-label">4-Digit PIN</label>
+            <label class="field-label" for="ccl-pin">4-Digit PIN</label>
             <input class="field-input" id="ccl-pin" maxlength="4" pattern="\\d{4}" value="${escapeHtml(pin)}" required />
           </div>
           <div class="field-group">
-            <label class="field-label">Note for Couple</label>
+            <label class="field-label" for="ccl-msg">Note for Couple</label>
             <input class="field-input" id="ccl-msg" value="${escapeHtml(editorMessage)}" />
           </div>
-        </div>
+        </div>`;
+
+    mountModal(
+      `
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">Couple Music Portal</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">${
+        isRowMode
+          ? 'Generate a PIN-protected music portal for this couple.'
+          : 'Pick a Client &amp; Couple from Studio—or create them inline—to generate a PIN-protected portal link.'
+      }</p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="create-couple-link-modal-form">
+        ${identityBlockHtml}
+        ${fieldsBlockHtml}
 
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
           <button type="button" class="btn-pill-outline btn-sm" id="ccl-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
@@ -1810,7 +1863,7 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
         </div>
       </form>
       `,
-      { wide: true }
+      { wide: !isRowMode }
     );
 
     if (focusId) {
@@ -1890,11 +1943,28 @@ export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleI
       const cli = latestClients.find((c) => c.id === selectedClientId);
       const unlinked = (cli?.couples || []).find((cp) => !latestPortalCoupleIds.has(cp.id));
       selectedCoupleId = unlinked?.id || '';
+      if (unlinked) {
+        const mNum = MONTHS_OPT.find(([, lbl]) => lbl.toLowerCase() === String(unlinked.weddingMonth || '').trim().toLowerCase())?.[0] || '';
+        if (mNum) weddingMonth = mNum;
+        if (unlinked.weddingYear && YEARS_OPT.includes(String(unlinked.weddingYear))) {
+          weddingYear = String(unlinked.weddingYear);
+        }
+      }
       renderModal();
     });
     document.getElementById('ccl-couple-select')?.addEventListener('change', (e) => {
       selectedCoupleId = e.target.value;
       errorMsg = '';
+      const latestClients = store.state.clients || [];
+      const cli = latestClients.find((c) => c.id === selectedClientId);
+      const cp = (cli?.couples || []).find((item) => item.id === selectedCoupleId);
+      if (cp) {
+        const mNum = MONTHS_OPT.find(([, lbl]) => lbl.toLowerCase() === String(cp.weddingMonth || '').trim().toLowerCase())?.[0] || '';
+        if (mNum) weddingMonth = mNum;
+        if (cp.weddingYear && YEARS_OPT.includes(String(cp.weddingYear))) {
+          weddingYear = String(cp.weddingYear);
+        }
+      }
       renderModal();
     });
 
