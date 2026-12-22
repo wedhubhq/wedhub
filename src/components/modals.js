@@ -1305,7 +1305,7 @@ export function openAddToCoupleListModal(trackId) {
 
       ${
         portals.length === 0
-          ? `<div class="card-surface">No couple portals yet. Add a client &amp; couple in <strong>Studio</strong>, then create a portal in <strong>Couple Portal</strong>.</div>`
+          ? `<div class="card-surface">No couple portals yet. Add a client &amp; couple in <strong>Studio</strong>, then create a portal in <strong>Couple Music Portal</strong>.</div>`
           : `
         <div style="display:flex;flex-direction:column;gap:8px;">
           ${portals
@@ -1632,7 +1632,13 @@ export function openAddCoupleModal(clientId, { existingCouple = null, coupleOnly
   renderModal();
 }
 
-export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
+export function openCreateCoupleLinkModal({ defaultClientId = '', defaultCoupleId = '' } = {}) {
+  const MONTHS_OPT = [
+    ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
+    ['7', 'Jul'], ['8', 'Aug'], ['9', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
+  ];
+  const YEARS_OPT = ['2025', '2026', '2027', '2028', '2029'];
+
   const initialClients = store.state.clients || [];
   const initialPortalCoupleIds = new Set((store.state.couplePortals || []).map((p) => p.coupleId));
   let selectedClientId =
@@ -1640,7 +1646,11 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
       ? defaultClientId
       : initialClients[0]?.id || '';
   const initialClient = initialClients.find((c) => c.id === selectedClientId);
-  const initialUnlinkedCouple = (initialClient?.couples || []).find((cp) => !initialPortalCoupleIds.has(cp.id));
+  const prefilledCouple =
+    defaultCoupleId &&
+    (initialClient?.couples || []).find((cp) => cp.id === defaultCoupleId && !initialPortalCoupleIds.has(cp.id));
+  const initialUnlinkedCouple =
+    prefilledCouple || (initialClient?.couples || []).find((cp) => !initialPortalCoupleIds.has(cp.id));
   let selectedCoupleId = initialUnlinkedCouple?.id || '';
 
   let addingClient = initialClients.length === 0;
@@ -1652,19 +1662,19 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
   let inlineCoupleName = '';
   let savingCouple = false;
 
-  let weddingMonth = '12';
-  let weddingYear = '2026';
+  const prefilledMonthNum = prefilledCouple?.weddingMonth
+    ? MONTHS_OPT.find(([, lbl]) => lbl.toLowerCase() === String(prefilledCouple.weddingMonth).trim().toLowerCase())?.[0] || ''
+    : '';
+  let weddingMonth = prefilledMonthNum || '12';
+  let weddingYear =
+    prefilledCouple?.weddingYear && YEARS_OPT.includes(String(prefilledCouple.weddingYear))
+      ? String(prefilledCouple.weddingYear)
+      : '2026';
   let catalogStyle = store.state.user?.weddingFocus || 'western';
   let pin = generateCryptoPin();
   let editorMessage = 'Review our song suggestions below, explore songs, or share links you love!';
   let errorMsg = '';
   let submitting = false;
-
-  const MONTHS_OPT = [
-    ['1', 'Jan'], ['2', 'Feb'], ['3', 'Mar'], ['4', 'Apr'], ['5', 'May'], ['6', 'Jun'],
-    ['7', 'Jul'], ['8', 'Aug'], ['9', 'Sep'], ['10', 'Oct'], ['11', 'Nov'], ['12', 'Dec']
-  ];
-  const YEARS_OPT = ['2025', '2026', '2027', '2028', '2029'];
 
   const renderModal = (focusId = '') => {
     const clients = store.state.clients || [];
@@ -1685,7 +1695,7 @@ export function openCreateCoupleLinkModal({ defaultClientId = '' } = {}) {
 
     mountModal(
       `
-      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">New Couple Portal</h2>
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">Couple Music Portal</h2>
       <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Pick a Client &amp; Couple from Studio—or create them inline—to generate a PIN-protected portal link.</p>
       ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="create-couple-link-modal-form">
@@ -2017,7 +2027,7 @@ export function openEditCouplePortalModal(portalOrOpts) {
 
   const renderModal = () => {
     mountModal(`
-      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">${portal ? 'Edit Couple Portal' : 'Edit Couple'}</h2>
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;">${portal ? 'Edit Couple Music Portal' : 'Edit Couple'}</h2>
       <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft);">Update couple details.</p>
       ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="edit-couple-portal-form">

@@ -245,7 +245,7 @@ function renderSidebarSlot() {
     { id: 'explore', label: 'EXPLORE', icon: icons.music },
     { id: 'playlists', label: 'PLAYLISTS', icon: icons.list },
     { id: 'studio', label: 'STUDIO', icon: icons.users },
-    { id: 'couple-portal', label: 'COUPLE PORTAL', icon: icons.couple }
+    { id: 'couple-portal', label: 'COUPLE MUSIC PORTAL', icon: icons.couple }
   ];
 
   if (store.isCurator()) {

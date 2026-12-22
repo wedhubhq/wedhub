@@ -33,7 +33,7 @@ function renderCoupleRowHtml(client, couple, portal, { canManageClients }) {
         ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
         ${
           portal
-            ? `<button type="button" class="mini-tag studio-open-portal-btn" style="cursor:pointer;" title="Open in Couple Portal">Portal Active →</button>`
+            ? `<button type="button" class="mini-tag studio-open-portal-btn" style="cursor:pointer;" title="Open in Couple Music Portal">Portal Active →</button>`
             : ''
         }
       </div>
