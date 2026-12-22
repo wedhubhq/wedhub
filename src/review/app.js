@@ -8,7 +8,7 @@ import {
   fetchSessionAndProfile,
   fetchWorkspaceReviewBundle
 } from './api.js';
-import { openReviewSignInModal, renderReviewLogo, showToast } from './components.js';
+import { openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from './components.js';
 import { bindDashboardEvents, renderDashboardView } from './dashboardView.js';
 import { bindProjectEvents, destroyProjectPlayer, renderProjectView } from './projectView.js';
 import { bindPublicEvents, destroyPublicPlayer, renderPublicView } from './publicView.js';
@@ -50,13 +50,29 @@ function applySiteMeta() {
   if (fav && safeFav) fav.setAttribute('href', safeFav);
 }
 
+const DEFAULT_TAGLINE = 'timecoded wedding film review for filmmakers';
+const DEFAULT_BRIEF =
+  'Share cuts without scattered feedback. Upload drafts or paste unlisted links, collect frame-accurate timecode notes, compare versions, and track final approvals with couples through PIN-protected links.';
+const LEGACY_TAGLINE = 'Calm, timecoded wedding film review.';
+const LEGACY_BRIEF =
+  'Share cuts via unlisted links or studio uploads, capture exact timecode notes, and track final approvals with couples.';
+const FEATURE_CHIPS = [
+  'Stream Links & Uploads',
+  'Timecoded Comments',
+  'Version Stacking',
+  'PIN-Protected Review Links'
+];
+
+function isCrossPromoNavItem(item) {
+  const label = String(item?.label || '');
+  const href = String(item?.href || '');
+  return /wedhub\s+music/i.test(label) || /music\.wedhubhq\.com/i.test(href);
+}
+
 function renderTopbar() {
   const navLinks = Array.isArray(state.settings?.nav_links)
-    ? state.settings.nav_links.filter((l) => l && l.visible !== false && safeHttpUrl(l.href))
-    : [
-        { label: 'Projects', href: '/', external: false },
-        { label: 'WedHub Music', href: 'https://music.wedhubhq.com', external: true }
-      ];
+    ? state.settings.nav_links.filter((l) => l && l.visible !== false && safeHttpUrl(l.href) && !isCrossPromoNavItem(l))
+    : [{ label: 'Projects', href: '/', external: false }];
 
   const isPublic = state.route === 'public';
 
@@ -105,20 +121,58 @@ function renderTopbar() {
 
 function renderLanding() {
   const s = state.settings || {};
+  const rawTagline = String(s.tagline || '').trim();
+  const tagline = !rawTagline || rawTagline === LEGACY_TAGLINE ? DEFAULT_TAGLINE : rawTagline;
+  const rawBrief = String(s.hero_subheading || '').trim();
+  const brief = !rawBrief || rawBrief === LEGACY_BRIEF ? DEFAULT_BRIEF : rawBrief;
+
   return `
-    <main class="review-shell">
-      <section class="review-hero">
+    <div class="landing-page">
+      <div class="landing-top">
+        <span></span>
+        <span></span>
+      </div>
+
+      <main class="landing-center">
         ${renderReviewLogo({ size: 'hero', logoUrl: s.logo_url || '' })}
-        <div class="review-hero-pill">${escapeHtml(s.tagline || 'Calm, timecoded wedding film review.')}</div>
-        <h1 class="review-hero-title">${escapeHtml(s.hero_heading || 'Review wedding films without scattered feedback.')}</h1>
-        <p class="review-hero-copy">${escapeHtml(s.hero_subheading || 'Share cuts via unlisted links or studio uploads, capture exact timecode notes, and track final approvals with couples.')}</p>
-        <div style="display:flex;gap:12px;flex-wrap:wrap;justify-content:center;">
-          <button type="button" class="review-btn review-btn--primary" id="rev-hero-signin">Sign in to Studio</button>
-          <a href="https://music.wedhubhq.com" class="review-btn">Open WedHub Music</a>
+        <div class="tagline-pill">${escapeHtml(tagline)}</div>
+        <p class="landing-brief">${escapeHtml(brief)}</p>
+
+        <div class="landing-actions">
+          <button type="button" class="btn-pill-dark" id="rev-get-started-btn">
+            <span>GET STARTED</span>
+            ${reviewIcons.arrowRight}
+          </button>
         </div>
-      </section>
-    </main>
+
+        <div class="landing-features-strip">
+          ${FEATURE_CHIPS.map((chip) => `<span class="feature-chip">${escapeHtml(chip)}</span>`).join('')}
+        </div>
+      </main>
+
+      <footer class="landing-footer">
+        <div class="landing-footer-left">
+          <span>ESTD. 2027</span>
+          <a href="https://www.instagram.com/wedhubhq/" target="_blank" rel="noopener noreferrer" class="landing-footer-icon-link" title="Instagram (@wedhubhq)" aria-label="WedHub on Instagram">
+            ${reviewIcons.instagram}
+          </a>
+          <a href="mailto:support@wedhubhq.com" class="landing-footer-icon-link" title="Email support@wedhubhq.com" aria-label="Email support@wedhubhq.com">
+            ${reviewIcons.mail}
+          </a>
+        </div>
+        <div class="landing-footer-right">
+          <div>BUILT BY ARTISTS</div>
+          <div>FOR ARTISTS</div>
+        </div>
+      </footer>
+    </div>
   `;
+}
+
+function bindLanding() {
+  document.getElementById('rev-get-started-btn')?.addEventListener('click', () => {
+    openReviewSignInModal({ blurLanding: true, onSuccess: () => boot() });
+  });
 }
 
 function bindTopbar() {
@@ -130,9 +184,6 @@ function bindTopbar() {
   });
   document.getElementById('rev-nav-admin')?.addEventListener('click', () => navigate('/admin'));
   document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
-    openReviewSignInModal({ onSuccess: () => boot() });
-  });
-  document.getElementById('rev-hero-signin')?.addEventListener('click', () => {
     openReviewSignInModal({ onSuccess: () => boot() });
   });
   document.getElementById('rev-signout-btn')?.addEventListener('click', async () => {
@@ -150,6 +201,13 @@ function render({ focusId = '', caret = null } = {}) {
   const root = document.getElementById('review-app');
   if (!root) return;
 
+  const isSignedOutLanding = !state.loading && !state.session && state.route !== 'public' && state.route !== 'admin';
+  if (isSignedOutLanding) {
+    root.innerHTML = renderLanding();
+    bindLanding();
+    return;
+  }
+
   let bodyHtml = '';
   if (state.loading) {
     bodyHtml = `<main class="review-shell review-shell--narrow"><div class="review-empty">Loading WedHub Review...</div></main>`;
@@ -157,8 +215,6 @@ function render({ focusId = '', caret = null } = {}) {
     bodyHtml = renderPublicView({ state: state.publicState });
   } else if (state.route === 'admin') {
     bodyHtml = renderAdminView({ session: state.session, adminState: state.adminState });
-  } else if (!state.session) {
-    bodyHtml = renderLanding();
   } else if (state.route === 'project' && state.detail) {
     bodyHtml = renderProjectView({ detail: state.detail });
   } else {

@@ -22,9 +22,9 @@
   --line-soft: #2a2a2a;
   --border-card: #2a2a2a;
   --border-strong: #3a3a3c;
-  --btn-dark-bg: #e3e3e3;
-  --btn-dark-hover: #ffffff;
-  --btn-dark-ink: #141414;
+  --btn-dark-bg: #2c2d30;
+  --btn-dark-hover: #383a3e;
+  --btn-dark-ink: #f2f2f2;
 }
 
 body.review-body {
@@ -33,7 +33,7 @@ body.review-body {
   min-height: 100vh;
 }
 
-/* Monochrome WedHub Review brand lockup (proper spacing + superscript review sublabel) */
+/* Monochrome WedHub Review brand button (uses shared .brand-* lockup from main.css) */
 .review-brand-btn {
   display: inline-flex;
   align-items: center;
@@ -43,66 +43,33 @@ body.review-body {
   color: var(--ink-strong);
 }
 
-.review-brand-lockup {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  user-select: none;
+/* Landing page dark overrides on #141414 */
+.review-body .landing-page {
+  background: #141414;
 }
 
-.review-brand-mark {
-  height: 16px;
-  width: auto;
-  display: block;
-  object-fit: contain;
-  margin-top: 4px;
+.review-body .tagline-pill {
+  background: #1b1b1b;
+  border-color: rgba(255, 255, 255, 0.14);
+  color: #e3e3e3;
 }
 
-.review-brand-mark--auto {
-  filter: brightness(0) invert(0.9);
+.review-body .landing-brief {
+  color: #9a9a9a;
 }
 
-.review-brand-wordmark {
-  --rwm: 20px;
-  position: relative;
-  display: inline-block;
-  font-size: var(--rwm);
-  font-weight: 800;
-  letter-spacing: -0.04em;
-  line-height: 1;
-  color: var(--ink-strong);
-  padding-right: 2px;
+.review-body .feature-chip {
+  background: #1b1b1b;
+  border-color: #2a2a2a;
+  color: #9a9a9a;
 }
 
-.review-brand-sublabel {
-  position: absolute;
-  top: -7px;
-  right: 0;
-  font-size: 8.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: lowercase;
-  color: var(--ink-soft);
-  line-height: 1;
-  white-space: nowrap;
+.review-body .landing-footer {
+  color: #9a9a9a;
 }
 
-.review-brand-lockup--hero {
-  gap: 12px;
-}
-
-.review-brand-lockup--hero .review-brand-mark {
-  height: 28px;
-  margin-top: 8px;
-}
-
-.review-brand-lockup--hero .review-brand-wordmark {
-  --rwm: 38px;
-}
-
-.review-brand-lockup--hero .review-brand-sublabel {
-  top: -10px;
-  font-size: 12px;
+.review-body .landing-footer-icon-link {
+  color: #e3e3e3;
 }
 
 /* Topbar */
@@ -114,11 +81,9 @@ body.review-body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 14px 28px;
-  background: rgba(20, 20, 20, 0.92);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  border-bottom: 1px solid #242426;
+  padding: 16px 28px;
+  background: #141414;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
 }
 
 .review-topbar-left,
@@ -420,14 +385,15 @@ body.review-body {
 }
 
 .review-btn--primary {
-  background: #e3e3e3;
-  color: #141414;
-  border-color: #e3e3e3;
+  background: #2c2d30;
+  color: #f2f2f2;
+  border: 1px solid rgba(255, 255, 255, 0.2);
 }
 
 .review-btn--primary:hover:not(:disabled) {
-  background: #ffffff;
-  border-color: #ffffff;
+  background: #383a3e;
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
 }
 
 .review-btn--approve {

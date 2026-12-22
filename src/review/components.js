@@ -1,15 +1,25 @@
 import { supabase } from '../services/supabaseClient.js';
 import { escapeHtml, formatStatusLabel, safeHttpUrl } from './utils.js';
 
+export const reviewIcons = {
+  arrowRight: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>`,
+  instagram: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>`,
+  mail: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>`
+};
+
 export function renderReviewLogo({ size = 'nav', logoUrl = '' } = {}) {
   const isHero = size === 'hero';
   const safeLogo = safeHttpUrl(logoUrl);
   const src = safeLogo || '/assets/logo-black-trimmed.png';
-  const autoClass = safeLogo ? '' : 'review-brand-mark--auto';
+  const autoClass = safeLogo ? '' : 'brand-mark-img--auto-invert';
   return `
-    <span class="review-brand-lockup ${isHero ? 'review-brand-lockup--hero' : ''}">
-      <img src="${escapeHtml(src)}" alt="WedHub logo" class="review-brand-mark ${autoClass}" />
-      <span class="review-brand-wordmark" aria-label="wedhub review">wedhub<span class="review-brand-sublabel" aria-hidden="true">review</span></span>
+    <span class="brand-lockup ${isHero ? 'brand-lockup--hero' : ''}">
+      <img
+        src="${escapeHtml(src)}"
+        alt="wedhub review logo"
+        class="brand-mark-img ${isHero ? 'brand-mark-img--hero' : 'brand-mark-img--nav'} ${autoClass}"
+      />
+      <span class="brand-wordmark ${isHero ? 'brand-wordmark--hero' : 'brand-wordmark--nav'}" aria-label="wedhub review">wedhub<span class="brand-sublabel" aria-hidden="true">review</span></span>
     </span>
   `;
 }
@@ -36,11 +46,17 @@ export function showToast(message = '', type = 'info') {
 export function closeReviewModal() {
   const root = document.getElementById('review-modal-root');
   if (root) root.innerHTML = '';
+  const landing = document.querySelector('.landing-page');
+  if (landing) landing.classList.remove('is-blurred');
 }
 
-export function mountReviewModal(innerHtml, { wide = false } = {}) {
+export function mountReviewModal(innerHtml, { wide = false, blurLanding = false } = {}) {
   const root = document.getElementById('review-modal-root');
   if (!root) return;
+  if (blurLanding) {
+    const landing = document.querySelector('.landing-page');
+    if (landing) landing.classList.add('is-blurred');
+  }
   root.innerHTML = `
     <div class="modal-backdrop" id="review-modal-backdrop">
       <div class="modal-card modal-card--dark modal-card--settled ${wide ? 'modal-card--wide' : ''}" role="dialog" aria-modal="true">
@@ -58,6 +74,7 @@ export function mountReviewModal(innerHtml, { wide = false } = {}) {
 export function openReviewSignInModal({
   title = 'Sign in to WedHub Review',
   subtitle = 'Continue with Google or request a one-time email code.',
+  blurLanding = false,
   onSuccess = null
 } = {}) {
   let otpSent = false;
@@ -66,13 +83,14 @@ export function openReviewSignInModal({
   let errorMsg = '';
 
   const render = () => {
-    mountReviewModal(`
+    mountReviewModal(
+      `
       <div style="text-align:center;margin-bottom:18px;">
         <h2 style="margin:0;font-size:20px;font-weight:700;color:#f0f0f0;">${escapeHtml(title)}</h2>
         <p style="margin:6px 0 0;font-size:13px;color:#9a9a9a;">${escapeHtml(subtitle)}</p>
       </div>
       ${errorMsg ? `<div style="padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
-      <button type="button" id="rev-google-btn" class="review-btn review-btn--primary" style="width:100%;margin-bottom:12px;" ${sending ? 'disabled' : ''}>
+      <button type="button" id="rev-google-btn" class="btn-pill-dark" style="width:100%;margin-bottom:12px;" ${sending ? 'disabled' : ''}>
         Continue with Google
       </button>
       <div style="text-align:center;font-size:11px;color:#767676;margin:8px 0 12px;text-transform:uppercase;letter-spacing:0.08em;">or</div>
@@ -94,7 +112,9 @@ export function openReviewSignInModal({
           ${sending ? 'Please wait...' : otpSent ? 'Verify Code' : 'Send Email Code'}
         </button>
       </form>
-    `);
+    `,
+      { blurLanding }
+    );
 
     document.getElementById('rev-google-btn')?.addEventListener('click', () => {
       window.location.assign('/api/auth/google');

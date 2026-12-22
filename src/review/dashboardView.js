@@ -46,7 +46,7 @@ function renderProjectCard(project, { clientMap, coupleMap, latestVersionByProje
 
 function openNewProjectModal({ profile, clients, couples, couplePortals, onCreated }) {
   if (!clients.length) {
-    showToast('Create at least one client in WedHub Music before starting a review project.', 'error');
+    showToast('No clients found in your workspace yet. Add a client first before starting a review project.', 'error');
     return;
   }
 
@@ -259,7 +259,7 @@ export function renderDashboardView({ profile, bundle, settings }) {
       <div class="review-page-head">
         <div>
           <h1 class="review-page-title">Review Projects</h1>
-          <p class="review-page-subtitle">${escapeHtml(settings?.tagline || 'Calm, timecoded wedding film review.')}</p>
+          <p class="review-page-subtitle">${escapeHtml(settings?.tagline === 'Calm, timecoded wedding film review.' ? 'Timecoded wedding film review for filmmakers.' : settings?.tagline || 'Timecoded wedding film review for filmmakers.')}</p>
         </div>
         ${
           canCreate
