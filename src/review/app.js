@@ -60,8 +60,16 @@ function parseRouteFromUrl() {
   if (qView === 'studio' || url.pathname === '/studio') return { route: 'studio' };
   if (qView === 'portals' || url.pathname === '/portals') return { route: 'couple-portal' };
   if (qView === 'projects' || url.pathname === '/projects') return { route: 'projects' };
-  const pubMatch = url.pathname.match(/^\/r\/([^/]+)\/?$/);
-  if (pubMatch) return { route: 'public', publicSlug: decodeURIComponent(pubMatch[1]) };
+  const pubMatch = url.pathname.match(/^\/r\/(.+?)\/?$/);
+  if (pubMatch) {
+    let decoded = pubMatch[1];
+    try {
+      decoded = decodeURIComponent(pubMatch[1]);
+    } catch {
+      decoded = pubMatch[1];
+    }
+    return { route: 'public', publicSlug: decoded };
+  }
   const projMatch = url.pathname.match(/^\/project\/([^/]+)\/?$/);
   if (projMatch) return { route: 'project', projectId: decodeURIComponent(projMatch[1]) };
   return { route: 'projects' };
@@ -470,6 +478,7 @@ function render({ focusId = '', caret = null } = {}) {
     bindDashboardEvents({
       profile: state.profile,
       bundle: state.bundle,
+      settings: state.settings,
       onOpenProject: (id) => {
         returnRoute = 'couple-portal';
         navigate(`/project/${encodeURIComponent(id)}`);
@@ -494,6 +503,7 @@ function render({ focusId = '', caret = null } = {}) {
     bindProjectsEvents({
       profile: state.profile,
       bundle: state.bundle,
+      settings: state.settings,
       onOpenProject: (id) => {
         returnRoute = 'projects';
         navigate(`/project/${encodeURIComponent(id)}`);

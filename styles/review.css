@@ -1338,13 +1338,105 @@ body.review-body {
 }
 
 .review-body .search-pill-wrap {
-  background: #141414;
-  border: 1px solid #2e2e30;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 0;
 }
 
 .review-body .search-pill-input {
+  background-color: #141414;
+  border: 1px solid #2e2e30;
+  border-radius: 9999px;
   color: #e3e3e3;
   text-overflow: clip;
+}
+
+.review-body .search-pill-input:focus {
+  background-color: #1b1b1d;
+  border-color: #4a4a4e;
+  box-shadow: none;
+}
+
+.review-pin-readonly-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #141414;
+  border: 1px solid #2a2a2e;
+  font-size: 12.5px;
+  color: #b5b5b5;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-pin-readonly-note strong {
+  color: #f0f0f0;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.review-input-locked {
+  opacity: 0.72;
+  cursor: default;
+}
+
+.review-type-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.review-type-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #141414;
+  border: 1px solid #2a2a2e;
+  font-size: 13px;
+  color: #e3e3e3;
+}
+
+.review-type-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.review-type-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  border-radius: 6px;
+  border: 1px solid #2f2f34;
+  background: #1e1e21;
+  color: #c9c9ce;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.review-type-btn:hover:not(:disabled) {
+  background: #2a2a2e;
+  color: #ffffff;
+}
+
+.review-type-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.review-type-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .review-filter-bar {

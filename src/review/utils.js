@@ -22,6 +22,82 @@ export function safeHttpUrl(raw = '', { allowRelative = true } = {}) {
   }
 }
 
+export const DEFAULT_DELIVERABLE_TYPES = [
+  'Highlight Film',
+  'Teaser',
+  'Full Film',
+  'Sangeet Film',
+  'Reel',
+  'Custom'
+];
+
+export function normalizeDeliverableTypes(raw) {
+  const source = Array.isArray(raw) ? raw : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of source) {
+    const clean = String(item ?? '').trim().slice(0, 48);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 25) break;
+  }
+  if (!out.length) return [...DEFAULT_DELIVERABLE_TYPES];
+  if (!seen.has('custom')) out.push('Custom');
+  return out;
+}
+
+export function getDeliverableTypesFromSettings(settings) {
+  const raw = settings?.deliverable_types ?? settings?.feature_flags?.deliverableTypes;
+  if (!Array.isArray(raw) || !raw.length) return [...DEFAULT_DELIVERABLE_TYPES];
+  return normalizeDeliverableTypes(raw);
+}
+
+export function generateFourDigitPin() {
+  let num;
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    num = 1000 + (buf[0] % 9000);
+  } else {
+    num = 1000 + Math.floor(Math.random() * 9000);
+  }
+  return String(num);
+}
+
+export function buildDeliverableSlug({
+  clientName = '',
+  coupleNames = '',
+  year = '',
+  deliverableType = '',
+  customTitle = '',
+  existingSlugs = []
+} = {}) {
+  const clientPart = slugify(clientName) || 'client';
+  const couplePart = slugify(coupleNames) || 'couple';
+  const yearMatch = String(year || '').match(/\b(20\d{2})\b/);
+  const yearPart = yearMatch ? yearMatch[1] : String(new Date().getFullYear());
+  const rawDeliv = deliverableType === 'Custom' ? customTitle || 'custom' : deliverableType || customTitle || 'film';
+  const delivPart =
+    String(rawDeliv)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '')
+      .slice(0, 48) || 'film';
+
+  const base = `${clientPart}/${couplePart}/${yearPart}/${delivPart}`;
+  const taken = new Set(
+    (existingSlugs instanceof Set ? Array.from(existingSlugs) : Array.isArray(existingSlugs) ? existingSlugs : [])
+      .map((s) => String(s || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  if (!taken.has(base)) return base;
+  let suffix = 2;
+  while (taken.has(`${base}-${suffix}`) && suffix < 1000) suffix += 1;
+  return `${base}-${suffix}`;
+}
+
 export function slugify(raw = '') {
   return String(raw || '')
     .toLowerCase()

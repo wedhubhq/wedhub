@@ -151,16 +151,16 @@ export function renderProjectsView({ profile, bundle }) {
   `;
 }
 
-export function bindProjectsEvents({ profile, bundle, onOpenProject, onReload }) {
+export function bindProjectsEvents({ profile, bundle, settings = null, onOpenProject, onReload }) {
   const openCreate = () =>
     openCreateReviewPortalModal({
       profile,
       bundle,
+      settings,
       onCreated: async (proj) => {
         await onReload();
         if (proj?.id) onOpenProject(proj.id);
-      },
-      onDirectoryChanged: () => onReload()
+      }
     });
 
   document.getElementById('prj-create-btn')?.addEventListener('click', openCreate);

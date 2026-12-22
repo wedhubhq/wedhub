@@ -1,9 +1,33 @@
 import { runBulkProjectStatus, saveAdminSettings, uploadAdminMedia } from './api.js';
 import { openReviewSignInModal, showToast } from './components.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, getDeliverableTypesFromSettings, normalizeDeliverableTypes } from './utils.js';
 
 let dryRunPreview = '';
 let bulkPreview = '';
+let lastSettingsRef = null;
+let deliverableTypesDraft = null;
+
+function renderDeliverableTypesListHtml(list) {
+  return list
+    .map((label, idx) => {
+      const isCustom = label.toLowerCase() === 'custom';
+      return `
+        <div class="review-type-row" data-type-idx="${idx}">
+          <span>${escapeHtml(label)}${isCustom ? ' <span style="font-size:11px;color:#767676;">(always kept)</span>' : ''}</span>
+          <div class="review-type-row-actions">
+            <button type="button" class="review-type-btn" data-type-move="up" data-type-idx="${idx}" title="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button>
+            <button type="button" class="review-type-btn" data-type-move="down" data-type-idx="${idx}" title="Move down" ${idx === list.length - 1 ? 'disabled' : ''}>↓</button>
+            ${
+              isCustom
+                ? `<button type="button" class="review-type-btn" disabled title="Custom cannot be removed">×</button>`
+                : `<button type="button" class="review-type-btn" data-type-remove="${idx}" title="Remove">×</button>`
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
 
 function readFileAsBase64(file) {
   return new Promise((resolve, reject) => {
@@ -45,6 +69,7 @@ function collectSettingsPatchFromForm() {
       favicon_url: String(document.getElementById('adm-favicon-url')?.value || '').trim(),
       og_image_url: String(document.getElementById('adm-og-url')?.value || '').trim(),
       admin_allowlist_emails: allowlist,
+      deliverable_types: normalizeDeliverableTypes(deliverableTypesDraft || []),
       visibility_toggles: {
         showLandingHero: Boolean(document.getElementById('adm-vis-hero')?.checked),
         showRecentShelf: Boolean(document.getElementById('adm-vis-recent')?.checked),
@@ -99,6 +124,10 @@ export function renderAdminView({ session, adminState }) {
   }
 
   const s = adminState?.settings || {};
+  if (s !== lastSettingsRef || !Array.isArray(deliverableTypesDraft)) {
+    lastSettingsRef = s;
+    deliverableTypesDraft = [...getDeliverableTypesFromSettings(s)];
+  }
   const vis = s.visibility_toggles || {};
   const flags = s.feature_flags || {};
   const stats = adminState?.stats || { projects: 0, versions: 0, comments: 0 };
@@ -211,6 +240,20 @@ export function renderAdminView({ session, adminState }) {
         </div>
 
         <div class="review-panel">
+          <h2 class="review-panel-title">Deliverable Types</h2>
+          <p style="margin:0 0 10px;font-size:12.5px;color:#9a9a9a;">
+            Controls the Deliverable Type dropdown when creating a new Couple Review Portal or deliverable. <strong>Custom</strong> stays enabled so titles can be entered manually when needed.
+          </p>
+          <div class="review-type-list" id="adm-deliverable-types-list">
+            ${renderDeliverableTypesListHtml(deliverableTypesDraft)}
+          </div>
+          <div class="review-type-add-row">
+            <input class="field-input" id="adm-new-type-input" placeholder="e.g. Pre-Wedding Film" maxlength="48" />
+            <button type="button" class="review-btn review-btn--sm" id="adm-add-type-btn">+ Add Type</button>
+          </div>
+        </div>
+
+        <div class="review-panel">
           <h2 class="review-panel-title">Logo & Media Uploads (Supabase Storage: review-assets)</h2>
           <div class="review-admin-grid">
             ${[
@@ -276,6 +319,77 @@ export function bindAdminEvents({ onBack, onReloadAdmin, onSettingsUpdated }) {
 
   document.getElementById('adm-back-btn')?.addEventListener('click', onBack);
 
+  const rerenderDeliverableTypes = () => {
+    const container = document.getElementById('adm-deliverable-types-list');
+    if (!container) return;
+    container.innerHTML = renderDeliverableTypesListHtml(deliverableTypesDraft || []);
+    bindDeliverableTypeButtons();
+  };
+
+  const bindDeliverableTypeButtons = () => {
+    document.querySelectorAll('[data-type-move]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!Array.isArray(deliverableTypesDraft)) return;
+        const idx = Number(btn.dataset.typeIdx);
+        const dir = btn.dataset.typeMove === 'up' ? -1 : 1;
+        const nextIdx = idx + dir;
+        if (nextIdx < 0 || nextIdx >= deliverableTypesDraft.length) return;
+        const copy = [...deliverableTypesDraft];
+        [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
+        deliverableTypesDraft = copy;
+        rerenderDeliverableTypes();
+      });
+    });
+
+    document.querySelectorAll('[data-type-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (!Array.isArray(deliverableTypesDraft)) return;
+        const idx = Number(btn.dataset.typeRemove);
+        const item = deliverableTypesDraft[idx];
+        if (!item || item.toLowerCase() === 'custom') return;
+        deliverableTypesDraft = deliverableTypesDraft.filter((_, i) => i !== idx);
+        rerenderDeliverableTypes();
+      });
+    });
+  };
+
+  bindDeliverableTypeButtons();
+
+  const addTypeFromInput = () => {
+    const input = document.getElementById('adm-new-type-input');
+    const val = String(input?.value || '').trim().slice(0, 48);
+    if (!val) return;
+    if (!Array.isArray(deliverableTypesDraft)) deliverableTypesDraft = [];
+    if (deliverableTypesDraft.some((t) => t.toLowerCase() === val.toLowerCase())) {
+      showToast(`"${val}" is already in the list.`, 'error');
+      return;
+    }
+    if (deliverableTypesDraft.length >= 25) {
+      showToast('Maximum 25 deliverable types.', 'error');
+      return;
+    }
+    const customIdx = deliverableTypesDraft.findIndex((t) => t.toLowerCase() === 'custom');
+    if (customIdx >= 0) {
+      deliverableTypesDraft = [
+        ...deliverableTypesDraft.slice(0, customIdx),
+        val,
+        ...deliverableTypesDraft.slice(customIdx)
+      ];
+    } else {
+      deliverableTypesDraft = [...deliverableTypesDraft, val, 'Custom'];
+    }
+    if (input) input.value = '';
+    rerenderDeliverableTypes();
+  };
+
+  document.getElementById('adm-add-type-btn')?.addEventListener('click', addTypeFromInput);
+  document.getElementById('adm-new-type-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addTypeFromInput();
+    }
+  });
+
   document.querySelectorAll('[data-adm-upload]').forEach((input) => {
     input.addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
@@ -334,6 +448,8 @@ export function bindAdminEvents({ onBack, onReloadAdmin, onSettingsUpdated }) {
       return;
     }
     dryRunPreview = '';
+    lastSettingsRef = res.settings;
+    deliverableTypesDraft = [...getDeliverableTypesFromSettings(res.settings)];
     showToast('Settings saved (manual edit lock enabled).', 'success');
     onSettingsUpdated(res.settings);
   });

@@ -1,14 +1,16 @@
-import {
-  createReviewProject,
-  createWorkspaceClient,
-  createWorkspaceCouple
-} from './api.js';
+import { createReviewProject } from './api.js';
 import { closeReviewModal, mountReviewModal, renderStatusBadge, reviewIcons, showToast } from './components.js';
-import { escapeHtml, formatExpiryInfo, formatShareRoleLabel, matchesExactQuery, slugify } from './utils.js';
+import {
+  buildDeliverableSlug,
+  escapeHtml,
+  formatExpiryInfo,
+  formatShareRoleLabel,
+  generateFourDigitPin,
+  getDeliverableTypesFromSettings,
+  matchesExactQuery
+} from './utils.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const YEAR_OPTIONS = ['2025', '2026', '2027', '2028', '2029', '2030'];
-const DELIVERABLE_PRESETS = ['Highlight Film', 'Teaser', 'Full Film', 'Ceremony', 'Reception', 'Custom'];
 
 let searchText = '';
 let statusFilter = '';
@@ -100,22 +102,26 @@ function renderCouplePortalCard(client, couple, deliverables, latestVersionByPro
 
 /**
  * Context-aware Couple Review Portal creation modal:
- *   - Row Mode (defaultClientId & defaultCoupleId supplied): compact modal with locked, read-only Client · Couple header
- *     and zero redundant dropdowns or "+ New" links.
- *   - Global Mode (opened from top-right button): wide modal with Client -> Couple dropdowns and inline "+ New Client"
- *     / "+ New Couple" creation directly inside the modal.
+ *   - Row Mode (defaultClientId & defaultCoupleId supplied): locked, read-only Client · Couple header.
+ *   - Global Mode (opened from top-right button): Client -> Couple dropdowns sourced from Studio.
+ *   - Always auto-generates slug (<client>/<couple>/<year>/<deliverable>), defaults share_role to team_view,
+ *     and reuses/auto-assigns a single shared 4-digit Couple PIN.
  */
 export function openCreateReviewPortalModal({
   profile,
   bundle,
+  settings = null,
   defaultClientId = '',
   defaultCoupleId = '',
-  onCreated,
-  onDirectoryChanged
+  onCreated
 }) {
-  let clients = [...(bundle.clients || [])];
-  let couples = [...(bundle.couples || [])];
+  const clients = [...(bundle.clients || [])];
+  const couples = [...(bundle.couples || [])];
   const couplePortals = bundle.couplePortals || [];
+  const existingProjects = bundle.projects || [];
+  const existingSlugs = existingProjects.map((p) => p.slug).filter(Boolean);
+  const deliverableTypes = getDeliverableTypesFromSettings(settings);
+  const defaultPreset = deliverableTypes.find((t) => t.toLowerCase() !== 'custom') || 'Custom';
 
   const matchedClient = defaultClientId ? clients.find((c) => c.id === defaultClientId) || null : null;
   const matchedCouple = defaultCoupleId ? couples.find((cp) => cp.id === defaultCoupleId) || null : null;
@@ -127,37 +133,77 @@ export function openCreateReviewPortalModal({
     couples.find((cp) => cp.client_id === selectedClientId)?.id ||
     '';
 
-  let addingClient = false;
-  let newClientName = '';
-  let newClientEmail = '';
-  let addingCouple = false;
-  let newCoupleNames = '';
-  let newCoupleMonth = 'Dec';
-  let newCoupleYear = '2026';
-
-  let deliverablePreset = 'Highlight Film';
-  const buildDefaultTitle = (cp, preset) => {
-    const label = preset === 'Custom' ? 'Film Cut' : preset;
+  let deliverablePreset = defaultPreset;
+  const isCustomType = (preset) => String(preset || '').toLowerCase() === 'custom';
+  const buildPresetTitle = (cp, preset) => {
+    const label = isCustomType(preset) ? '' : preset;
+    if (!label) return '';
     return cp?.names ? `${cp.names} — ${label}` : label;
   };
-  let titleDraft = buildDefaultTitle(matchedCouple || couples.find((cp) => cp.id === selectedCoupleId), deliverablePreset);
-  let slugDraft = slugify(titleDraft);
-  let slugEdited = false;
-  let pinMode = 'custom';
-  let pinDraft = '';
-  let shareRole = 'client_view';
-  let portalIdDraft = '';
+  let customTitleDraft = '';
   let descDraft = '';
   let errorMsg = '';
   let submitting = false;
+
+  // Cache auto-generated PINs per couple inside this modal session so changing Deliverable Type keeps it stable
+  const generatedPinByCouple = new Map();
+  const resolveCouplePin = (coupleId) => {
+    if (!coupleId) return null;
+    const portal = couplePortals.find((p) => p.couple_id === coupleId);
+    if (portal) {
+      const visible = portal.pin && portal.pin !== '****' ? portal.pin : '';
+      return {
+        pin_mode: 'couple_portal',
+        couple_portal_id: portal.id,
+        pin: '',
+        labelHtml: visible
+          ? `<strong>PIN: ${escapeHtml(visible)}</strong> · Shared for this couple`
+          : `<strong>Shared from Couple Portal</strong>`
+      };
+    }
+    const prevProject = existingProjects.find(
+      (p) =>
+        p.couple_id === coupleId &&
+        ((p.pin_mode === 'couple_portal' && p.couple_portal_id) || (p.pin_mode === 'custom' && p.pin))
+    );
+    if (prevProject) {
+      if (prevProject.pin_mode === 'couple_portal' && prevProject.couple_portal_id) {
+        return {
+          pin_mode: 'couple_portal',
+          couple_portal_id: prevProject.couple_portal_id,
+          pin: '',
+          labelHtml: `<strong>Shared from Couple Portal</strong>`
+        };
+      }
+      const visible = prevProject.pin && prevProject.pin !== '****' && /^\d{4,6}$/.test(prevProject.pin) ? prevProject.pin : '';
+      if (visible) {
+        return {
+          pin_mode: 'custom',
+          couple_portal_id: null,
+          pin: visible,
+          labelHtml: `<strong>PIN: ${escapeHtml(visible)}</strong> · Shared for this couple`
+        };
+      }
+    }
+    if (!generatedPinByCouple.has(coupleId)) {
+      generatedPinByCouple.set(coupleId, generateFourDigitPin());
+    }
+    const genPin = generatedPinByCouple.get(coupleId);
+    return {
+      pin_mode: 'custom',
+      couple_portal_id: null,
+      pin: genPin,
+      labelHtml: `<strong>PIN: ${escapeHtml(genPin)}</strong> · Shared for this couple`
+    };
+  };
 
   const renderModal = () => {
     const activeClient = clients.find((c) => c.id === selectedClientId) || null;
     const clientCouples = couples.filter((cp) => cp.client_id === selectedClientId);
     const activeCouple = clientCouples.find((cp) => cp.id === selectedCoupleId) || null;
-    const clientPortals = couplePortals.filter((p) => p.client_id === selectedClientId);
-    if (pinMode === 'couple_portal' && !clientPortals.length) pinMode = 'custom';
-    if (pinMode === 'couple_portal' && !portalIdDraft && clientPortals[0]) portalIdDraft = clientPortals[0].id;
+    const customMode = isCustomType(deliverablePreset);
+    const computedTitle = customMode ? customTitleDraft : buildPresetTitle(activeCouple, deliverablePreset);
+    const pinInfo = resolveCouplePin(selectedCoupleId);
 
     const savedDateLabel = activeCouple
       ? [activeCouple.weddingMonth, activeCouple.weddingYear].filter(Boolean).join(' ') || activeCouple.wedding_date || ''
@@ -172,59 +218,27 @@ export function openCreateReviewPortalModal({
           </div>
           ${savedDateLabel ? `<span class="mini-tag">${escapeHtml(savedDateLabel)}</span>` : ''}
         </div>`
-        : `
+        : !clients.length
+          ? `
+        <div style="padding:12px 14px;border-radius:8px;background:#141414;border:1px solid #2e2e30;font-size:12.5px;color:#b5b5b5;margin-bottom:14px;">
+          No clients found in Studio yet. Add a Client &amp; Couple in <strong>Studio</strong> first.
+        </div>`
+          : `
         <div class="grid-2" style="gap:12px;align-items:start;">
           <div class="field-group">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
-              <label class="field-label" style="margin:0;color:#b5b5b5;">Client</label>
-              <button type="button" class="review-link-btn" id="rcp-toggle-new-client">${addingClient ? 'Cancel' : '+ New Client'}</button>
-            </div>
-            ${
-              addingClient
-                ? `
-              <div class="review-inline-create-box">
-                <input class="field-input" id="rcp-new-client-name" placeholder="Client / Studio name" value="${escapeHtml(newClientName)}" />
-                <input class="field-input" type="email" id="rcp-new-client-email" placeholder="Contact email (optional)" value="${escapeHtml(newClientEmail)}" />
-                <button type="button" class="btn-pill-dark btn-sm" id="rcp-save-new-client">Save Client</button>
-              </div>`
-                : `
-              <select class="field-select" id="rcp-client-select" required>
-                <option value="">Select client...</option>
-                ${clients.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === selectedClientId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
-              </select>`
-            }
+            <label class="field-label" style="color:#b5b5b5;">Client</label>
+            <select class="field-select" id="rcp-client-select" required>
+              <option value="">Select client...</option>
+              ${clients.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === selectedClientId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+            </select>
           </div>
 
           <div class="field-group">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px;">
-              <label class="field-label" style="margin:0;color:#b5b5b5;">Couple</label>
-              ${
-                selectedClientId && !addingClient
-                  ? `<button type="button" class="review-link-btn" id="rcp-toggle-new-couple">${addingCouple ? 'Cancel' : '+ New Couple'}</button>`
-                  : ''
-              }
-            </div>
-            ${
-              addingCouple
-                ? `
-              <div class="review-inline-create-box">
-                <input class="field-input" id="rcp-new-couple-names" placeholder="e.g. Asha &amp; Dev" value="${escapeHtml(newCoupleNames)}" />
-                <div class="grid-2" style="gap:6px;">
-                  <select class="field-select" id="rcp-new-couple-month">
-                    ${MONTH_LABELS.map((m) => `<option value="${m}" ${m === newCoupleMonth ? 'selected' : ''}>${m}</option>`).join('')}
-                  </select>
-                  <select class="field-select" id="rcp-new-couple-year">
-                    ${YEAR_OPTIONS.map((y) => `<option value="${y}" ${y === newCoupleYear ? 'selected' : ''}>${y}</option>`).join('')}
-                  </select>
-                </div>
-                <button type="button" class="btn-pill-dark btn-sm" id="rcp-save-new-couple">Save Couple</button>
-              </div>`
-                : `
-              <select class="field-select" id="rcp-couple-select" ${selectedClientId ? '' : 'disabled'}>
-                <option value="">${selectedClientId ? (clientCouples.length ? 'Select couple...' : 'No couples yet — click + New Couple') : 'Select a client first'}</option>
-                ${clientCouples.map((cp) => `<option value="${escapeHtml(cp.id)}" ${cp.id === selectedCoupleId ? 'selected' : ''}>${escapeHtml(cp.names)}</option>`).join('')}
-              </select>`
-            }
+            <label class="field-label" style="color:#b5b5b5;">Couple</label>
+            <select class="field-select" id="rcp-couple-select" ${selectedClientId ? '' : 'disabled'} required>
+              <option value="">${selectedClientId ? (clientCouples.length ? 'Select couple...' : 'No couples yet — add one in Studio') : 'Select a client first'}</option>
+              ${clientCouples.map((cp) => `<option value="${escapeHtml(cp.id)}" ${cp.id === selectedCoupleId ? 'selected' : ''}>${escapeHtml(cp.names)}</option>`).join('')}
+            </select>
           </div>
         </div>`;
 
@@ -233,66 +247,44 @@ export function openCreateReviewPortalModal({
       <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:#f0f0f0;">Couple Review Portal</h2>
       <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${
         isRowMode
-          ? 'Create a reviewable film deliverable for this couple.'
-          : 'Pick a Client &amp; Couple from Studio—or create them inline—to generate a PIN-protected review link.'
+          ? 'Create a deliverable for this couple.'
+          : 'Pick a Client &amp; Couple from Studio to create a deliverable.'
       }</p>
       ${errorMsg ? `<div style="padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="rcp-form">
         ${identityHtml}
-        <div class="grid-2" style="gap:10px;">
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Deliverable Type</label>
-            <select class="field-select" id="rcp-preset">
-              ${DELIVERABLE_PRESETS.map((p) => `<option value="${escapeHtml(p)}" ${deliverablePreset === p ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Share Link Role</label>
-            <select class="field-select" id="rcp-share-role">
-              <option value="client_view" ${shareRole === 'client_view' ? 'selected' : ''}>Client Link (Public notes only)</option>
-              <option value="team_view" ${shareRole === 'team_view' ? 'selected' : ''}>Team Link (Public + Team Only)</option>
-            </select>
-          </div>
+        <div class="field-group">
+          <label class="field-label" style="color:#b5b5b5;">Deliverable Type</label>
+          <select class="field-select" id="rcp-preset">
+            ${deliverableTypes.map((p) => `<option value="${escapeHtml(p)}" ${deliverablePreset === p ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
+          </select>
         </div>
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Deliverable Title</label>
-          <input class="field-input" id="rcp-title" value="${escapeHtml(titleDraft)}" placeholder="e.g. Asha &amp; Dev — Highlight Film" maxlength="180" required />
+          <input
+            class="field-input ${customMode ? '' : 'review-input-locked'}"
+            id="rcp-title"
+            value="${escapeHtml(computedTitle)}"
+            placeholder="${customMode ? 'Enter custom deliverable title' : 'Auto-filled from Couple & Deliverable Type'}"
+            maxlength="180"
+            ${customMode ? 'required' : 'readonly tabindex="-1"'}
+          />
         </div>
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Share Link Slug</label>
-          <input class="field-input" id="rcp-slug" value="${escapeHtml(slugDraft)}" placeholder="asha-dev-highlight-film" maxlength="160" required />
-        </div>
-        <div class="grid-2" style="gap:10px;">
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Access / PIN Mode</label>
-            <select class="field-select" id="rcp-pin-mode">
-              <option value="custom" ${pinMode === 'custom' ? 'selected' : ''}>Custom 4–6 digit PIN</option>
-              <option value="couple_portal" ${pinMode === 'couple_portal' ? 'selected' : ''} ${clientPortals.length ? '' : 'disabled'}>Reuse Couple Portal PIN${clientPortals.length ? '' : ' (none)'}</option>
-              <option value="none" ${pinMode === 'none' ? 'selected' : ''}>Link Only (No PIN)</option>
-            </select>
-          </div>
-          <div class="field-group">
-            ${
-              pinMode === 'custom'
-                ? `<label class="field-label" style="color:#b5b5b5;">4–6 digit PIN (blank = auto)</label>
-                   <input class="field-input" id="rcp-pin" maxlength="6" inputmode="numeric" value="${escapeHtml(pinDraft)}" placeholder="Auto" />`
-                : pinMode === 'couple_portal'
-                  ? `<label class="field-label" style="color:#b5b5b5;">Couple Portal</label>
-                     <select class="field-select" id="rcp-portal-select" required>
-                       ${clientPortals.map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === portalIdDraft ? 'selected' : ''}>${escapeHtml(p.slug)}</option>`).join('')}
-                     </select>`
-                  : `<label class="field-label" style="color:#b5b5b5;">Access</label>
-                     <div style="font-size:12px;color:#9a9a9a;padding-top:9px;">Anyone with the link can watch.</div>`
-            }
-          </div>
-        </div>
+        ${
+          pinInfo
+            ? `<div class="field-group">
+                <label class="field-label" style="color:#b5b5b5;">Couple PIN</label>
+                <div class="review-pin-readonly-note" id="rcp-pin-note">${pinInfo.labelHtml}</div>
+              </div>`
+            : ''
+        }
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Notes (Optional)</label>
           <textarea class="review-textarea" id="rcp-desc" placeholder="Cut context or music notes...">${escapeHtml(descDraft)}</textarea>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
           <button type="button" class="review-btn" id="rcp-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
-          <button type="submit" class="review-btn review-btn--primary" id="rcp-submit" ${submitting ? 'disabled' : ''}>
+          <button type="submit" class="review-btn review-btn--primary" id="rcp-submit" ${submitting || !activeClient || !activeCouple ? 'disabled' : ''}>
             ${submitting ? 'Creating...' : 'Create Couple Review Portal'}
           </button>
         </div>
@@ -303,67 +295,31 @@ export function openCreateReviewPortalModal({
 
     const syncDrafts = () => {
       const t = document.getElementById('rcp-title');
-      const s = document.getElementById('rcp-slug');
       const d = document.getElementById('rcp-desc');
-      const p = document.getElementById('rcp-pin');
-      const sr = document.getElementById('rcp-share-role');
-      const ps = document.getElementById('rcp-portal-select');
-      if (t) titleDraft = t.value;
-      if (s) slugDraft = s.value;
+      if (t && isCustomType(deliverablePreset)) customTitleDraft = t.value;
       if (d) descDraft = d.value;
-      if (p) pinDraft = p.value;
-      if (sr) shareRole = sr.value === 'team_view' ? 'team_view' : 'client_view';
-      if (ps) portalIdDraft = ps.value;
     };
 
     document.getElementById('rcp-cancel')?.addEventListener('click', closeReviewModal);
 
     document.getElementById('rcp-title')?.addEventListener('input', (e) => {
-      titleDraft = e.target.value;
-      if (!slugEdited) {
-        slugDraft = slugify(titleDraft);
-        const slugEl = document.getElementById('rcp-slug');
-        if (slugEl) slugEl.value = slugDraft;
-      }
-    });
-    document.getElementById('rcp-slug')?.addEventListener('input', (e) => {
-      slugDraft = e.target.value;
-      slugEdited = Boolean(slugDraft.trim());
-    });
-    document.getElementById('rcp-pin')?.addEventListener('input', (e) => {
-      pinDraft = e.target.value;
+      if (isCustomType(deliverablePreset)) customTitleDraft = e.target.value;
     });
     document.getElementById('rcp-desc')?.addEventListener('input', (e) => {
       descDraft = e.target.value;
     });
-    document.getElementById('rcp-share-role')?.addEventListener('change', (e) => {
-      shareRole = e.target.value === 'team_view' ? 'team_view' : 'client_view';
-    });
     document.getElementById('rcp-preset')?.addEventListener('change', (e) => {
       syncDrafts();
       deliverablePreset = e.target.value;
-      const cp = couples.find((item) => item.id === selectedCoupleId) || null;
-      titleDraft = buildDefaultTitle(cp, deliverablePreset);
-      if (!slugEdited) slugDraft = slugify(titleDraft);
       renderModal();
-    });
-    document.getElementById('rcp-pin-mode')?.addEventListener('change', (e) => {
-      syncDrafts();
-      pinMode = e.target.value;
-      renderModal();
+      if (isCustomType(deliverablePreset)) document.getElementById('rcp-title')?.focus();
     });
 
-    // Global mode controls
     document.getElementById('rcp-client-select')?.addEventListener('change', (e) => {
       syncDrafts();
       selectedClientId = e.target.value;
       const nextCouple = couples.find((cp) => cp.client_id === selectedClientId) || null;
       selectedCoupleId = nextCouple?.id || '';
-      if (nextCouple) {
-        titleDraft = buildDefaultTitle(nextCouple, deliverablePreset);
-        if (!slugEdited) slugDraft = slugify(titleDraft);
-      }
-      addingCouple = false;
       errorMsg = '';
       renderModal();
     });
@@ -371,157 +327,61 @@ export function openCreateReviewPortalModal({
     document.getElementById('rcp-couple-select')?.addEventListener('change', (e) => {
       syncDrafts();
       selectedCoupleId = e.target.value;
-      const cp = couples.find((item) => item.id === selectedCoupleId) || null;
-      if (cp) {
-        titleDraft = buildDefaultTitle(cp, deliverablePreset);
-        if (!slugEdited) slugDraft = slugify(titleDraft);
-      }
       errorMsg = '';
-      renderModal();
-    });
-
-    document.getElementById('rcp-toggle-new-client')?.addEventListener('click', () => {
-      syncDrafts();
-      addingClient = !addingClient;
-      addingCouple = false;
-      errorMsg = '';
-      renderModal();
-      if (addingClient) document.getElementById('rcp-new-client-name')?.focus();
-    });
-
-    document.getElementById('rcp-new-client-name')?.addEventListener('input', (e) => {
-      newClientName = e.target.value;
-    });
-    document.getElementById('rcp-new-client-email')?.addEventListener('input', (e) => {
-      newClientEmail = e.target.value;
-    });
-    document.getElementById('rcp-save-new-client')?.addEventListener('click', async () => {
-      syncDrafts();
-      const name = String(document.getElementById('rcp-new-client-name')?.value || '').trim();
-      const contactEmail = String(document.getElementById('rcp-new-client-email')?.value || '').trim();
-      if (!name) {
-        errorMsg = 'Client name is required.';
-        renderModal();
-        return;
-      }
-      const res = await createWorkspaceClient({
-        workspaceId: profile.workspace_id,
-        ownerId: profile.id,
-        name,
-        contactEmail
-      });
-      if (res.error) {
-        errorMsg = res.error;
-        renderModal();
-        return;
-      }
-      clients = [res.client, ...clients];
-      selectedClientId = res.client.id;
-      selectedCoupleId = '';
-      addingClient = false;
-      newClientName = '';
-      newClientEmail = '';
-      errorMsg = '';
-      showToast(`Added client "${res.client.name}".`, 'success');
-      onDirectoryChanged?.();
-      renderModal();
-    });
-
-    document.getElementById('rcp-toggle-new-couple')?.addEventListener('click', () => {
-      syncDrafts();
-      addingCouple = !addingCouple;
-      errorMsg = '';
-      renderModal();
-      if (addingCouple) document.getElementById('rcp-new-couple-names')?.focus();
-    });
-
-    document.getElementById('rcp-new-couple-names')?.addEventListener('input', (e) => {
-      newCoupleNames = e.target.value;
-    });
-    document.getElementById('rcp-new-couple-month')?.addEventListener('change', (e) => {
-      newCoupleMonth = e.target.value;
-    });
-    document.getElementById('rcp-new-couple-year')?.addEventListener('change', (e) => {
-      newCoupleYear = e.target.value;
-    });
-    document.getElementById('rcp-save-new-couple')?.addEventListener('click', async () => {
-      syncDrafts();
-      const names = String(document.getElementById('rcp-new-couple-names')?.value || '').trim();
-      if (!names || !selectedClientId) {
-        errorMsg = 'Couple names are required.';
-        renderModal();
-        return;
-      }
-      const res = await createWorkspaceCouple({
-        workspaceId: profile.workspace_id,
-        ownerId: profile.id,
-        clientId: selectedClientId,
-        names,
-        weddingMonth: newCoupleMonth,
-        weddingYear: newCoupleYear
-      });
-      if (res.error) {
-        errorMsg = res.error;
-        renderModal();
-        return;
-      }
-      couples = [...couples, res.couple];
-      selectedCoupleId = res.couple.id;
-      titleDraft = buildDefaultTitle(res.couple, deliverablePreset);
-      if (!slugEdited) slugDraft = slugify(titleDraft);
-      addingCouple = false;
-      newCoupleNames = '';
-      errorMsg = '';
-      showToast(`Added couple "${res.couple.names}".`, 'success');
-      onDirectoryChanged?.();
       renderModal();
     });
 
     document.getElementById('rcp-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       syncDrafts();
-      const title = titleDraft.trim();
-      const slug = slugify(slugDraft || title);
-      const pinVal = pinMode === 'custom' ? pinDraft.trim() : '';
-      const portalId = pinMode === 'couple_portal' ? portalIdDraft || null : null;
+      const cli = clients.find((c) => c.id === selectedClientId) || null;
+      const cp = couples.find((item) => item.id === selectedCoupleId) || null;
+      if (!cli || !cp) {
+        errorMsg = 'Select a Client and Couple from Studio first.';
+        renderModal();
+        return;
+      }
 
-      if (!selectedClientId) {
-        errorMsg = 'Select or create a Client first.';
+      const customModeSubmit = isCustomType(deliverablePreset);
+      const title = customModeSubmit ? customTitleDraft.trim() : buildPresetTitle(cp, deliverablePreset).trim();
+      if (!title) {
+        errorMsg = 'Deliverable title is required.';
         renderModal();
         return;
       }
-      if (!title || !slug) {
-        errorMsg = 'Deliverable title and slug are required.';
+
+      const resolvedPin = resolveCouplePin(cp.id);
+      if (!resolvedPin) {
+        errorMsg = 'Could not assign a Couple PIN. Please try again.';
         renderModal();
         return;
       }
-      if (pinMode === 'custom' && pinVal && !/^\d{4,6}$/.test(pinVal)) {
-        errorMsg = 'Custom PIN must be 4 to 6 digits (or leave blank to auto-generate).';
-        renderModal();
-        return;
-      }
-      if (pinMode === 'couple_portal' && !portalId) {
-        errorMsg = 'Select a Couple Portal to reuse its PIN.';
-        renderModal();
-        return;
-      }
+
+      const slug = buildDeliverableSlug({
+        clientName: cli.name,
+        coupleNames: cp.names,
+        year: cp.weddingYear || cp.wedding_date || '',
+        deliverableType: customModeSubmit ? 'Custom' : deliverablePreset,
+        customTitle: title,
+        existingSlugs
+      });
 
       submitting = true;
       errorMsg = '';
       renderModal();
       const res = await createReviewProject({
         workspace_id: profile.workspace_id,
-        client_id: selectedClientId,
-        couple_id: selectedCoupleId || null,
+        client_id: cli.id,
+        couple_id: cp.id,
         owner_id: profile.id,
         title,
         slug,
         description: descDraft.trim(),
         status: 'in_review',
-        pin_mode: pinMode,
-        share_role: shareRole,
-        couple_portal_id: portalId,
-        pin: pinVal
+        pin_mode: resolvedPin.pin_mode,
+        share_role: 'team_view',
+        couple_portal_id: resolvedPin.couple_portal_id,
+        pin: resolvedPin.pin
       });
       submitting = false;
       if (res.error) {
@@ -703,7 +563,7 @@ export function renderDashboardView({ profile, bundle }) {
         <div class="card-surface" style="text-align:center;padding:40px 20px;">
           <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:#f0f0f0;">No couple review portals yet</div>
           <div style="font-size:13px;color:var(--ink-soft);margin-bottom:16px;">
-            Create a PIN-protected review portal from your shared Clients &amp; Couples list in <strong>Studio</strong>, or add them inline right inside the modal.
+            Create a PIN-protected review portal from your shared Clients &amp; Couples list in <strong>Studio</strong>.
           </div>
           <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
             ${canCreate ? `<button type="button" class="btn-pill-dark btn-sm" id="rcp-empty-create-btn">Create Couple Review Portal</button>` : ''}
@@ -800,7 +660,7 @@ export function renderDashboardView({ profile, bundle }) {
   `;
 }
 
-export function bindDashboardEvents({ profile, bundle, onOpenProject, onNavigateStudio, onReload }) {
+export function bindDashboardEvents({ profile, bundle, settings = null, onOpenProject, onNavigateStudio, onReload }) {
   ['rcp-goto-studio-btn', 'rcp-empty-goto-studio'].forEach((id) => {
     document.getElementById(id)?.addEventListener('click', () => onNavigateStudio?.());
   });
@@ -809,11 +669,11 @@ export function bindDashboardEvents({ profile, bundle, onOpenProject, onNavigate
     openCreateReviewPortalModal({
       profile,
       bundle,
+      settings,
       onCreated: async (proj) => {
         await onReload();
         if (proj?.id) onOpenProject(proj.id);
-      },
-      onDirectoryChanged: () => onReload()
+      }
     });
 
   document.getElementById('rcp-global-create-btn')?.addEventListener('click', openGlobal);
@@ -824,13 +684,13 @@ export function bindDashboardEvents({ profile, bundle, onOpenProject, onNavigate
       openCreateReviewPortalModal({
         profile,
         bundle,
+        settings,
         defaultClientId: btn.dataset.clientId || '',
         defaultCoupleId: btn.dataset.coupleId || '',
         onCreated: async (proj) => {
           await onReload();
           if (proj?.id) onOpenProject(proj.id);
-        },
-        onDirectoryChanged: () => onReload()
+        }
       });
     });
   });

@@ -7,7 +7,40 @@ const PROJECT_STATUSES = new Set(['draft', 'in_review', 'changes_requested', 'ap
 const BULK_BATCH_SIZE = 20;
 const BULK_MAX_ITEMS = 100;
 const MAX_MEDIA_BYTES = 2 * 1024 * 1024;
+const DEFAULT_DELIVERABLE_TYPES = ['Highlight Film', 'Teaser', 'Full Film', 'Sangeet Film', 'Reel', 'Custom'];
 const ALLOWED_MEDIA_KINDS = new Set(['logo', 'favicon', 'og_image']);
+
+function normalizeDeliverableTypesServer(raw) {
+  if (!Array.isArray(raw)) return null;
+  if (raw.length > 25) return { error: 'deliverable_types must contain at most 25 items.' };
+  const seen = new Set();
+  const clean = [];
+  for (const item of raw) {
+    const label = String(item ?? '').trim().slice(0, 48);
+    if (!label) continue;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    clean.push(label);
+  }
+  if (!clean.length) return { error: 'deliverable_types must contain at least one type.' };
+  if (!seen.has('custom')) clean.push('Custom');
+  return { list: clean };
+}
+
+function withDefaultDeliverableTypes(settings) {
+  if (!settings || typeof settings !== 'object') return settings;
+  const flags = settings.feature_flags && typeof settings.feature_flags === 'object' ? settings.feature_flags : {};
+  const normalized = normalizeDeliverableTypesServer(flags.deliverableTypes);
+  const list = normalized?.list || [...DEFAULT_DELIVERABLE_TYPES];
+  return {
+    ...settings,
+    feature_flags: {
+      ...flags,
+      deliverableTypes: list
+    }
+  };
+}
 const ALLOWED_MEDIA_TYPES = new Map([
   ['image/png', 'png'],
   ['image/jpeg', 'jpg'],
@@ -190,6 +223,22 @@ function sanitizeSettingsInput(input = {}) {
       requirePinForGuests: Boolean(f.requirePinForGuests)
     };
   }
+  const rawDeliverableTypes =
+    input.deliverable_types !== undefined
+      ? input.deliverable_types
+      : input.feature_flags && Object.prototype.hasOwnProperty.call(input.feature_flags, 'deliverableTypes')
+        ? input.feature_flags.deliverableTypes
+        : undefined;
+  if (rawDeliverableTypes !== undefined) {
+    const parsedTypes = normalizeDeliverableTypesServer(rawDeliverableTypes);
+    if (!parsedTypes || parsedTypes.error) {
+      return { error: parsedTypes?.error || 'deliverable_types must be an array of strings.' };
+    }
+    patch.feature_flags = {
+      ...(patch.feature_flags || {}),
+      deliverableTypes: parsedTypes.list
+    };
+  }
   for (const field of ['logo_url', 'favicon_url', 'og_image_url']) {
     if (input[field] !== undefined) {
       const val = String(input[field] || '').trim();
@@ -324,7 +373,7 @@ export async function GET(request) {
   return jsonResponse({
     ok: true,
     admin: { id: guard.auth.userId, email: guard.auth.email },
-    settings: guard.auth.settings,
+    settings: withDefaultDeliverableTypes(guard.auth.settings),
     stats: { projects, versions, comments }
   });
 }

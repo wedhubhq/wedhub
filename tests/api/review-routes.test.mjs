@@ -10,11 +10,16 @@ const { POST: publicPost, GET: publicGet } = await import('../../api/review/publ
 const { POST: adminPost, GET: adminGet } = await import('../../api/review/admin.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
 const {
+  DEFAULT_DELIVERABLE_TYPES,
+  buildDeliverableSlug,
   escapeHtml,
   formatExpiryInfo,
   formatShareRoleLabel,
   formatTimecode,
+  generateFourDigitPin,
+  getDeliverableTypesFromSettings,
   matchesExactQuery,
+  normalizeDeliverableTypes,
   parseStreamVideoUrl,
   parseTimecodeInput,
   safeHttpUrl
@@ -476,4 +481,115 @@ test('src/review/player.js & adapters: safe Node imports, shell markup, pin dots
   assert.equal(isEditableElement({ tagName: 'DIV', isContentEditable: true }), true);
   assert.equal(isEditableElement({ tagName: 'BUTTON', isContentEditable: false }), false);
   assert.equal(isEditableElement(null), false);
+});
+
+test('deliverable types helpers, auto slug builder, 4-digit PIN generator', () => {
+  assert.deepEqual(DEFAULT_DELIVERABLE_TYPES, [
+    'Highlight Film',
+    'Teaser',
+    'Full Film',
+    'Sangeet Film',
+    'Reel',
+    'Custom'
+  ]);
+  assert.deepEqual(normalizeDeliverableTypes(['  Teaser ', 'teaser', 'Pre-Wedding Film', '']), [
+    'Teaser',
+    'Pre-Wedding Film',
+    'Custom'
+  ]);
+  assert.deepEqual(normalizeDeliverableTypes([]), DEFAULT_DELIVERABLE_TYPES);
+  assert.deepEqual(
+    getDeliverableTypesFromSettings({ feature_flags: { deliverableTypes: ['Sangeet', 'Custom'] } }),
+    ['Sangeet', 'Custom']
+  );
+  assert.deepEqual(getDeliverableTypesFromSettings({}), DEFAULT_DELIVERABLE_TYPES);
+
+  const pin = generateFourDigitPin();
+  assert.match(pin, /^\d{4}$/);
+  assert.ok(Number(pin) >= 1000 && Number(pin) <= 9999);
+
+  const slug1 = buildDeliverableSlug({
+    clientName: 'Ishan Wadke',
+    coupleNames: 'Arjun & Ananya',
+    year: 'Dec 2026',
+    deliverableType: 'Highlight Film',
+    existingSlugs: []
+  });
+  assert.equal(slug1, 'ishan-wadke/arjun-ananya/2026/highlightfilm');
+
+  const slug2 = buildDeliverableSlug({
+    clientName: 'Ishan Wadke',
+    coupleNames: 'Arjun & Ananya',
+    year: '2026',
+    deliverableType: 'Highlight Film',
+    existingSlugs: [slug1]
+  });
+  assert.equal(slug2, 'ishan-wadke/arjun-ananya/2026/highlightfilm-2');
+
+  const slugCustom = buildDeliverableSlug({
+    clientName: 'Ishan Wadke',
+    coupleNames: 'Arjun & Ananya',
+    year: '2026',
+    deliverableType: 'Custom',
+    customTitle: 'Haldi Aftermovie'
+  });
+  assert.equal(slugCustom, 'ishan-wadke/arjun-ananya/2026/haldiaftermovie');
+});
+
+test('api/review/admin: returns default deliverableTypes and sanitizes/saves updates into feature_flags', async () => {
+  const getRes = await adminGet(req('GET', 'https://r.test/api/review/admin', { token: 'admin-ok' }));
+  assert.equal(getRes.status, 200);
+  const getBody = await getRes.json();
+  assert.deepEqual(getBody.settings.feature_flags.deliverableTypes, DEFAULT_DELIVERABLE_TYPES);
+
+  // Reject non-array deliverable_types
+  const badTypes = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: { action: 'save_settings', patch: { deliverable_types: 'Highlight Film' } }
+    })
+  );
+  assert.equal(badTypes.status, 400);
+
+  // Reject >25 items
+  const tooMany = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: { action: 'save_settings', patch: { deliverable_types: Array.from({ length: 26 }, (_, i) => `Type ${i}`) } }
+    })
+  );
+  assert.equal(tooMany.status, 400);
+
+  // Dry-run merges deliverable_types into feature_flags.deliverableTypes and forces Custom
+  calls = [];
+  const dryRes = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: {
+        action: 'save_settings',
+        dryRun: true,
+        patch: { deliverable_types: ['Teaser', 'teaser', 'Pre-Wedding Film'] }
+      }
+    })
+  );
+  assert.equal(dryRes.status, 200);
+  const dryBody = await dryRes.json();
+  assert.equal(dryBody.patch.feature_flags.freeMaxProjects, 3, 'must preserve existing feature_flags keys');
+  assert.deepEqual(dryBody.patch.feature_flags.deliverableTypes, ['Teaser', 'Pre-Wedding Film', 'Custom']);
+  assert.equal(calls.some((c) => c.method === 'PATCH'), false);
+
+  // Live save persists deliverableTypes in feature_flags
+  const saveRes = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: {
+        action: 'save_settings',
+        dryRun: false,
+        patch: { deliverable_types: ['Highlight Film', 'Pre-Wedding Film'] }
+      }
+    })
+  );
+  assert.equal(saveRes.status, 200);
+  const saveBody = await saveRes.json();
+  assert.deepEqual(saveBody.settings.feature_flags.deliverableTypes, ['Highlight Film', 'Pre-Wedding Film', 'Custom']);
 });
