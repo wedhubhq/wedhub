@@ -124,6 +124,7 @@ async function parsePayload(request) {
     const buffer = Buffer.from(ab);
     const rawMime = String(audioField.type || fd.get('mimeType') || '').trim();
     return {
+      mode: String(fd.get('mode') || '').trim().toLowerCase(),
       buffer,
       rawMime,
       projectId: String(fd.get('projectId') || '').trim(),
@@ -156,6 +157,7 @@ async function parsePayload(request) {
     return { error: 'Invalid base64 audio data.', status: 400 };
   }
   return {
+    mode: String(body?.mode || '').trim().toLowerCase(),
     buffer,
     rawMime: String(body?.mimeType || '').trim(),
     projectId: String(body?.projectId || '').trim(),
@@ -228,13 +230,15 @@ function buildTranscriptionPrompt({ projectTitle = '', coupleNames = '' } = {}) 
 
 async function transcribeWithGemini(config, buffer, mimeType, context) {
   const keys = [config.geminiPaidKey, config.geminiFreeKey].filter(Boolean);
-  if (!keys.length) return { status: 'skipped', transcript: '' };
+  if (!keys.length) return { status: 'skipped', transcript: '', error: 'Gemini API key is not configured.' };
 
   const uniqueKeys = [...new Set(keys)];
   const prompt = buildTranscriptionPrompt(context);
   const b64 = buffer.toString('base64');
+  let lastError = '';
 
-  for (const key of uniqueKeys) {
+  for (let i = 0; i < uniqueKeys.length; i++) {
+    const key = uniqueKeys[i];
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
     try {
@@ -266,18 +270,27 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
         )
           .trim()
           .slice(0, 4000);
-        if (text) return { status: 'ok', transcript: text };
+        if (text) return { status: 'ok', transcript: text, error: '' };
+        const reason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'empty';
+        lastError = `Empty transcript (${reason})`;
+        console.warn(`[review/voice-note] gemini empty transcript on key #${i + 1}: ${reason}`);
+        continue;
       }
-      // Retry on second key only if rate-limited or server error
-      if (res.status !== 429 && res.status < 500) break;
-    } catch {
-      // Fall through to next key or graceful audio-only fallback
+      const errJson = await res.json().catch(() => null);
+      const safeDetail = String(errJson?.error?.message || '').slice(0, 120);
+      lastError = `HTTP ${res.status}${safeDetail ? `: ${safeDetail}` : ''}`;
+      console.warn(`[review/voice-note] gemini failed on key #${i + 1}: ${lastError}`);
+      // Try next configured key on ANY non-ok response (invalid/restricted key, quota, or 5xx)
+    } catch (err) {
+      const isAbort = err?.name === 'AbortError';
+      lastError = isAbort ? 'Transcription timed out' : String(err?.message || 'Network error').slice(0, 120);
+      console.warn(`[review/voice-note] gemini exception on key #${i + 1}: ${lastError}`);
     } finally {
       clearTimeout(timer);
     }
   }
 
-  return { status: 'failed', transcript: '' };
+  return { status: 'failed', transcript: '', error: lastError || 'Transcription failed.' };
 }
 
 export async function OPTIONS() {
@@ -513,6 +526,23 @@ export async function POST(request) {
       coupleNames
     });
 
+    // Unified composer mode: upload + transcribe only (client saves comment on single Post click)
+    if (payload.mode === 'transcribe') {
+      return jsonResponse(
+        {
+          ok: true,
+          mode: 'transcribe',
+          objectPath,
+          durationSec: clampedDuration,
+          signedUrl: uploaded.signedUrl || '',
+          transcript: tx.transcript,
+          transcriptionStatus: tx.status,
+          ...(tx.error ? { transcriptionError: tx.error } : {})
+        },
+        200
+      );
+    }
+
     const combinedBody = tx.transcript
       ? (payload.caption ? `${payload.caption}\n${tx.transcript}` : tx.transcript).slice(0, 4000)
       : payload.caption;
@@ -540,6 +570,7 @@ export async function POST(request) {
       {
         ok: true,
         transcriptionStatus: tx.status,
+        ...(tx.error ? { transcriptionError: tx.error } : {}),
         comment: {
           ...saved,
           ...(uploaded.signedUrl ? { voice_note_signed_url: uploaded.signedUrl } : {})

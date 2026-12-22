@@ -331,8 +331,8 @@ function renderSidebarNav() {
         <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
           WedHub Review
         </div>
-        <div style="color:var(--ink-soft);line-height:1.45;font-size:12px;">
-          ${state.bundle.clients?.length || 0} Client${(state.bundle.clients?.length || 0) === 1 ? '' : 's'} · ${state.bundle.couples?.length || 0} Couple${(state.bundle.couples?.length || 0) === 1 ? '' : 's'} · ${state.bundle.projects?.length || 0} Deliverable${(state.bundle.projects?.length || 0) === 1 ? '' : 's'}
+        <div id="rev-sidebar-counts" style="color:var(--ink-soft);line-height:1.45;font-size:12px;">
+          ${formatSidebarCounts()}
         </div>
       </div>
     </div>
@@ -614,6 +614,18 @@ function isDashboardRoute(route) {
   return route === 'projects' || route === 'couple-portal' || route === 'studio';
 }
 
+function formatSidebarCounts() {
+  const cli = state.bundle.clients?.length || 0;
+  const cpl = state.bundle.couples?.length || 0;
+  const prj = state.bundle.projects?.length || 0;
+  return `${cli} Client${cli === 1 ? '' : 's'} · ${cpl} Couple${cpl === 1 ? '' : 's'} · ${prj} Deliverable${prj === 1 ? '' : 's'}`;
+}
+
+function updateSidebarCountsInPlace() {
+  const el = document.getElementById('rev-sidebar-counts');
+  if (el) el.textContent = formatSidebarCounts();
+}
+
 function fetchBundleOnce() {
   if (bundleInFlight) return bundleInFlight;
   bundleInFlight = fetchWorkspaceReviewBundle()
@@ -621,6 +633,7 @@ function fetchBundleOnce() {
       if (!bundle.error) {
         state.bundle = bundle;
         bundleFetchedAt = Date.now();
+        updateSidebarCountsInPlace();
       }
       return bundle;
     })
@@ -667,6 +680,10 @@ async function loadDashboard({ force = false } = {}) {
 
 async function loadProject(projectId, { force = false } = {}) {
   if (!projectId) return;
+  // Ensure bottom-left sidebar counts populate quietly even when opening /project/:id directly
+  if (state.session && bundleFetchedAt === 0 && !bundleInFlight) {
+    fetchBundleOnce().catch(() => {});
+  }
   const cached = projectDetailCache.get(projectId);
   const isStale = !cached || Date.now() - cached.fetchedAt >= CACHE_STALE_MS;
 
@@ -790,6 +807,9 @@ async function loadAdmin({ force = false } = {}) {
     state.adminState = { loading: false, error: '', admin: null, settings: null, stats: null };
     render();
     return;
+  }
+  if (bundleFetchedAt === 0 && !bundleInFlight) {
+    fetchBundleOnce().catch(() => {});
   }
   const hasCache = adminFetchedAt > 0 && Boolean(state.adminState?.settings);
   const isStale = !hasCache || Date.now() - adminFetchedAt >= CACHE_STALE_MS;

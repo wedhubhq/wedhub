@@ -187,7 +187,10 @@ test('src/review/utils.js: stream URL parsing, timecodes, exact matching, XSS es
   const drive = parseStreamVideoUrl('https://drive.google.com/file/d/1aBcDeFgHiJkLmNoPqR/view?usp=sharing');
   assert.equal(drive.ok, true);
   assert.equal(drive.provider, 'google_drive');
-  assert.equal(drive.supportsTimeSync, false);
+  assert.equal(drive.supportsTimeSync, true);
+  assert.equal(drive.useHtml5Video, true);
+  assert.equal(drive.directUrl, 'https://drive.usercontent.google.com/download?id=1aBcDeFgHiJkLmNoPqR&export=download&confirm=t');
+  assert.equal(drive.fallbackEmbedUrl, 'https://drive.google.com/file/d/1aBcDeFgHiJkLmNoPqR/preview');
 
   const dbx = parseStreamVideoUrl('https://www.dropbox.com/scl/fi/abc123/film.mp4?rlkey=xyz987&dl=0');
   assert.equal(dbx.ok, true);
@@ -443,7 +446,12 @@ test('src/review/player.js & adapters: safe Node imports, shell markup, pin dots
   const html5 = createHtml5Adapter({ provider: 'dropbox', embedUrl: 'https://www.dropbox.com/scl/fi/a/b.mp4?raw=1' });
   const yt = createYouTubeAdapter({ provider: 'youtube', videoId: 'dQw4w9WgXcQ' });
   const vm = createVimeoAdapter({ provider: 'vimeo', videoId: '123456', hash: 'abc123' });
-  const gd = createDriveAdapter({ provider: 'google_drive', embedUrl: 'https://drive.google.com/file/d/1234567890ab/preview' });
+  const gd = createDriveAdapter({
+    provider: 'google_drive',
+    videoId: '1234567890ab',
+    directUrl: 'https://drive.usercontent.google.com/download?id=1234567890ab&export=download&confirm=t',
+    fallbackEmbedUrl: 'https://drive.google.com/file/d/1234567890ab/preview'
+  });
 
   for (const adapter of [html5, yt, vm, gd]) {
     for (const fn of ['mount', 'play', 'pause', 'seekTo', 'setRate', 'setVolume', 'getCurrentTime', 'getDuration', 'destroy']) {
@@ -454,8 +462,8 @@ test('src/review/player.js & adapters: safe Node imports, shell markup, pin dots
   assert.equal(html5.capabilities.customChrome, true);
   assert.equal(yt.capabilities.customChrome, true);
   assert.equal(vm.capabilities.customChrome, true);
-  assert.equal(gd.capabilities.customChrome, false);
-  assert.equal(gd.capabilities.timeSync, false);
+  assert.equal(gd.capabilities.customChrome, true);
+  assert.equal(gd.capabilities.timeSync, true);
 
   assert.ok(renderVideoPlayerHtml(null).includes('No video version yet'));
   assert.ok(renderVideoPlayerHtml({ source_type: 'direct_upload', storage_key: '<script>x</script>' }).includes('&lt;script&gt;x&lt;/script&gt;'));

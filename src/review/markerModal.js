@@ -90,10 +90,12 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
 
   let activeTab = 'export'; // export | import
   let exportFormat = 'edl';
-  let fps = Number(version.default_fps) || 23.976;
+  let fps = version.default_fps ? Number(version.default_fps) : 24;
+  let startTcManuallySet = Boolean(version.timeline_start_tc);
   let startPreset = version.timeline_start_tc === '00:00:00:00' ? '00:00:00:00' : '01:00:00:00';
   let customStartTc = version.timeline_start_tc || '01:00:00:00';
   let includeGeneral = false;
+  let advancedOpen = false;
 
   let importFormat = 'edl';
   let importContent = '';
@@ -108,43 +110,46 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
   const resolveStartTc = () => (startPreset === 'custom' ? customStartTc.trim() : startPreset);
 
   const renderStartSelector = (prefix) => `
-    <div class="grid-2" style="gap:10px;">
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">FPS</label>
-        <select class="field-select" id="${prefix}-fps">
-          ${SUPPORTED_FPS.map((r) => `<option value="${r}" ${Math.abs(fps - r) < 0.01 ? 'selected' : ''}>${r} fps</option>`).join('')}
-        </select>
+    <details class="review-advanced-details" id="${prefix}-advanced" ${advancedOpen ? 'open' : ''}>
+      <summary class="review-advanced-summary">Advanced (FPS / Start TC) <span class="review-advanced-meta">${escapeHtml(fps)} fps · ${escapeHtml(resolveStartTc())}</span></summary>
+      <div class="grid-2" style="gap:10px;margin-top:10px;">
+        <div class="field-group" style="margin-bottom:0;">
+          <label class="field-label" style="color:#b5b5b5;">FPS</label>
+          <select class="field-select" id="${prefix}-fps">
+            ${SUPPORTED_FPS.map((r) => `<option value="${r}" ${Math.abs(fps - r) < 0.01 ? 'selected' : ''}>${r} fps</option>`).join('')}
+          </select>
+        </div>
+        <div class="field-group" style="margin-bottom:0;">
+          <label class="field-label" style="color:#b5b5b5;">Timeline Start Time</label>
+          <select class="field-select" id="${prefix}-start-preset">
+            <option value="01:00:00:00" ${startPreset === '01:00:00:00' ? 'selected' : ''}>01:00:00:00 (EDL default)</option>
+            <option value="00:00:00:00" ${startPreset === '00:00:00:00' ? 'selected' : ''}>00:00:00:00 (CSV default)</option>
+            <option value="custom" ${startPreset === 'custom' ? 'selected' : ''}>Custom HH:MM:SS:FF</option>
+          </select>
+        </div>
       </div>
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Timeline Start Time</label>
-        <select class="field-select" id="${prefix}-start-preset">
-          <option value="01:00:00:00" ${startPreset === '01:00:00:00' ? 'selected' : ''}>01:00:00:00 (Default)</option>
-          <option value="00:00:00:00" ${startPreset === '00:00:00:00' ? 'selected' : ''}>00:00:00:00</option>
-          <option value="custom" ${startPreset === 'custom' ? 'selected' : ''}>Custom HH:MM:SS:FF</option>
-        </select>
-      </div>
-    </div>
-    ${
-      startPreset === 'custom'
-        ? `<div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Custom Start Timecode</label>
-            <input class="field-input" id="${prefix}-start-custom" value="${escapeHtml(customStartTc)}" placeholder="01:00:00:00" />
-          </div>`
-        : ''
-    }
+      ${
+        startPreset === 'custom'
+          ? `<div class="field-group" style="margin-top:10px;margin-bottom:0;">
+              <label class="field-label" style="color:#b5b5b5;">Custom Start Timecode</label>
+              <input class="field-input" id="${prefix}-start-custom" value="${escapeHtml(customStartTc)}" placeholder="01:00:00:00" />
+            </div>`
+          : ''
+      }
+    </details>
   `;
 
   const render = () => {
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">NLE Marker Sync</h2>
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Export Notes</h2>
       <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">
-        ${escapeHtml(project.title)} · ${escapeHtml(version.video_label ? `${version.video_label} · ${version.version_label}` : version.version_label)}
+        ${escapeHtml(project.title)} · ${escapeHtml(version.version_label)}
       </p>
 
       <div class="review-mode-tabs" role="tablist">
-        <button type="button" class="review-mode-tab ${activeTab === 'export' ? 'is-active' : ''}" id="mk-tab-export" role="tab" aria-selected="${activeTab === 'export'}">Export Markers</button>
-        <button type="button" class="review-mode-tab ${activeTab === 'import' ? 'is-active' : ''}" id="mk-tab-import" role="tab" aria-selected="${activeTab === 'import'}">Import (Sync Back)</button>
+        <button type="button" class="review-mode-tab ${activeTab === 'export' ? 'is-active' : ''}" id="mk-tab-export" role="tab" aria-selected="${activeTab === 'export'}">Export</button>
+        <button type="button" class="review-mode-tab ${activeTab === 'import' ? 'is-active' : ''}" id="mk-tab-import" role="tab" aria-selected="${activeTab === 'import'}">Import</button>
       </div>
 
       ${errorMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
@@ -234,17 +239,22 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
     document.getElementById('mk-cancel')?.addEventListener('click', closeReviewModal);
 
     const bindCommonTc = (prefix) => {
+      document.getElementById(`${prefix}-advanced`)?.addEventListener('toggle', (e) => {
+        advancedOpen = Boolean(e.currentTarget.open);
+      });
       document.getElementById(`${prefix}-fps`)?.addEventListener('change', (e) => {
-        fps = Number(e.target.value) || 23.976;
+        fps = Number(e.target.value) || 24;
         previewResult = null;
         render();
       });
       document.getElementById(`${prefix}-start-preset`)?.addEventListener('change', (e) => {
+        startTcManuallySet = true;
         startPreset = e.target.value;
         previewResult = null;
         render();
       });
       document.getElementById(`${prefix}-start-custom`)?.addEventListener('input', (e) => {
+        startTcManuallySet = true;
         customStartTc = e.target.value;
         previewResult = null;
       });
@@ -254,6 +264,9 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
       bindCommonTc('mk-exp');
       document.getElementById('mk-exp-format')?.addEventListener('change', (e) => {
         exportFormat = e.target.value;
+        if (!startTcManuallySet) {
+          startPreset = exportFormat === 'csv' ? '00:00:00:00' : '01:00:00:00';
+        }
         render();
       });
       document.getElementById('mk-exp-include-general')?.addEventListener('change', (e) => {

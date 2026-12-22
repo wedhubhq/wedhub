@@ -114,6 +114,10 @@ beforeEach(() => {
     if (u.includes('generativelanguage.googleapis.com')) {
       if (world.geminiMode === 'throw') throw new Error('network timeout');
       if (world.geminiMode === 'fail') return json({ error: { message: 'overloaded' } }, 500);
+      if (world.geminiMode === 'paid-403-free-ok') {
+        if (u.includes('fake-gemini-paid')) return json({ error: { message: 'API key expired' } }, 403);
+        return json({ candidates: [{ content: { parts: [{ text: world.geminiTranscript }] } }] });
+      }
       return json({
         candidates: [{ content: { parts: [{ text: world.geminiTranscript }] } }]
       });
@@ -284,4 +288,48 @@ test('voice-note: graceful audio-only fallback when Gemini fails or throws', asy
   const throwJson = await throwRes.json();
   assert.equal(throwJson.transcriptionStatus, 'failed');
   assert.ok(throwJson.comment.voice_note_signed_url.includes('token=sig123'));
+});
+
+test('voice-note: mode=transcribe uploads + falls back to free key on 403 + does not insert comment', async () => {
+  world.geminiMode = 'paid-403-free-ok';
+  calls = [];
+  const res = await voicePost(
+    makeFormReq(
+      {
+        mode: 'transcribe',
+        projectId: PROJ_ID,
+        versionId: VER_ID,
+        durationSec: '8.4',
+        timecodeSeconds: '42'
+      },
+      { token: 'tok-ws-a' }
+    )
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.mode, 'transcribe');
+  assert.equal(body.transcriptionStatus, 'ok');
+  assert.equal(body.transcript, world.geminiTranscript);
+  assert.ok(body.objectPath.endsWith('.webm'));
+  assert.ok(body.signedUrl.includes('token=sig123'));
+  assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments') && c.method === 'POST'), false);
+  assert.equal(calls.filter((c) => c.url.includes('generativelanguage.googleapis.com')).length, 2);
+
+  world.geminiMode = 'fail';
+  const failRes = await voicePost(
+    makeFormReq(
+      {
+        mode: 'transcribe',
+        projectId: PROJ_ID,
+        versionId: VER_ID,
+        durationSec: '5.1'
+      },
+      { token: 'tok-ws-a' }
+    )
+  );
+  assert.equal(failRes.status, 200);
+  const failBody = await failRes.json();
+  assert.equal(failBody.transcriptionStatus, 'failed');
+  assert.ok(failBody.transcriptionError.includes('500'));
 });

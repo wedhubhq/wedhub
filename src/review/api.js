@@ -273,6 +273,23 @@ export async function createReviewComment(payload) {
   return { comment: data };
 }
 
+export async function updateReviewCommentBody(commentId, body) {
+  const cleanBody = String(body ?? '').trim();
+  const { data, error } = await supabase
+    .from('review_comments')
+    .update({ body: cleanBody })
+    .eq('id', commentId)
+    .select('*')
+    .single();
+  if (error) return { error: error.message };
+  return { comment: data };
+}
+
+export async function deleteReviewComment(commentId) {
+  const { error } = await supabase.from('review_comments').delete().eq('id', commentId);
+  return error ? { error: error.message } : { ok: true };
+}
+
 export async function toggleResolveComment(commentId, resolved, userId) {
   const { data, error } = await supabase
     .from('review_comments')

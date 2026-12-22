@@ -676,6 +676,772 @@ body.review-body {
   cursor: pointer;
 }
 
+/* ============================================================================
+   SceneNote-inspired Review Theater Overhaul (#141414 + subtle amber)
+   ============================================================================ */
+.review-theater-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.review-theater-header-left,
+.review-theater-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.review-back-btn {
+  background: none;
+  border: none;
+  padding: 4px 2px;
+  color: #8c8c94;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.review-back-btn:hover {
+  color: #f0f0f0;
+}
+
+.review-theater-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: #f4f4f5;
+}
+
+.review-status-select {
+  padding: 5px 32px 5px 11px !important;
+  font-size: 12px !important;
+  border-radius: 9999px !important;
+  background-color: #1b1b1d !important;
+  border-color: #2d2d32 !important;
+  color: #e4e4e7 !important;
+}
+
+/* Horizontal dotted version timeline track: o v1 ———— + version */
+.review-ver-track {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin-bottom: 16px;
+  padding: 2px 0 6px;
+}
+
+.review-ver-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: none;
+  border: none;
+  padding: 4px 8px;
+  color: #7c7c84;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+
+.review-ver-node:hover {
+  color: #d4d4d8;
+}
+
+.review-ver-node.is-active {
+  color: #f4f4f5;
+}
+
+.review-ver-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid #52525b;
+  background: #141414;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.review-ver-node.is-active .review-ver-dot {
+  background: #fbbf24;
+  border-color: #fbbf24;
+}
+
+.review-ver-node.is-approved:not(.is-active) .review-ver-dot {
+  background: #34d399;
+  border-color: #34d399;
+}
+
+.review-ver-line {
+  height: 1px;
+  width: 32px;
+  border-top: 1px dashed #2e2e34;
+  flex-shrink: 0;
+}
+
+.review-ver-line--flex {
+  flex: 1;
+  min-width: 18px;
+  width: auto;
+}
+
+.review-ver-add {
+  background: none;
+  border: none;
+  padding: 4px 6px;
+  color: #8c8c94;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease;
+}
+
+.review-ver-add:hover {
+  color: #fbbf24;
+}
+
+/* Sharp-edged video frame & dedicated hairline timeline ruler */
+.review-player-shell {
+  border-radius: 2px !important;
+  border: 1px solid #222226 !important;
+  background: #0a0a0a !important;
+}
+
+.review-controls-bar {
+  padding: 7px 12px !important;
+  gap: 0 !important;
+  background: #141414 !important;
+  border-top: 1px solid #202024 !important;
+}
+
+.review-ruler-deck {
+  padding: 12px 14px 14px;
+  background: #141414;
+  border-top: 1px solid #1e1e22;
+}
+
+.review-ruler-timecode {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-tc-current {
+  font-size: 21px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #fbbf24;
+}
+
+.review-tc-sep {
+  font-size: 13px;
+  color: #52525b;
+}
+
+.review-tc-total {
+  font-size: 14px;
+  font-weight: 500;
+  color: #7c7c84;
+}
+
+.review-ruler {
+  position: relative;
+  height: 28px;
+  display: flex;
+  align-items: flex-end;
+  padding-bottom: 6px;
+}
+
+.review-ruler-ticks {
+  position: absolute;
+  inset: 0 0 8px 0;
+  pointer-events: none;
+}
+
+.review-ruler-tick {
+  position: absolute;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: #2b2b30;
+}
+
+.review-ruler-tick.is-major {
+  height: 10px;
+  background: #3f3f46;
+}
+
+.review-ruler-track {
+  height: 2px !important;
+  background: #2b2b30 !important;
+  border-radius: 0 !important;
+}
+
+.review-ruler-fill {
+  background: #fbbf24 !important;
+  border-radius: 0 !important;
+}
+
+.review-ruler-playhead {
+  position: absolute;
+  bottom: 0;
+  left: 0%;
+  transform: translateX(-50%);
+  width: 1.5px;
+  height: 22px;
+  background: #fbbf24;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.review-ruler-playhead::before {
+  content: '';
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+
+/* Flat, box-free SceneNote Notes panel */
+.review-notes-flat {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-left: 18px;
+  border-left: 1px solid #222226;
+  max-height: calc(100vh - 150px);
+  min-width: 0;
+}
+
+.review-notes-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #222226;
+}
+
+.review-notes-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f4f4f5;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-filter-links {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.review-filter-link {
+  background: none;
+  border: none;
+  padding: 2px 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #76767e;
+  cursor: pointer;
+  border-bottom: 1.5px solid transparent;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.review-filter-link:hover {
+  color: #d4d4d8;
+}
+
+.review-filter-link.is-active {
+  color: #f4f4f5;
+  border-bottom-color: #fbbf24;
+}
+
+.review-notes-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+  padding-right: 4px;
+  flex: 1;
+  min-height: 120px;
+}
+
+.review-notes-empty {
+  padding: 28px 0;
+  text-align: center;
+  font-size: 12.5px;
+  color: #6b6b73;
+}
+
+.review-notes-plain-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.review-notes-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-left: 16px;
+  border-left: 1px solid #2a2a30;
+  margin-left: 4px;
+}
+
+.review-note-entry {
+  position: relative;
+  padding: 2px 0;
+  transition: opacity 0.18s ease, background-color 0.2s ease;
+}
+
+.review-note-entry.is-timestamped::before {
+  content: '';
+  position: absolute;
+  left: -20px;
+  top: 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+}
+
+.review-note-entry.is-timestamped.is-resolved::before {
+  background: #34d399;
+}
+
+.review-note-entry.is-resolved {
+  opacity: 0.58;
+}
+
+.review-note-entry.is-highlighted {
+  background: rgba(251, 191, 36, 0.08);
+  border-radius: 4px;
+  padding: 6px 8px;
+  margin: -4px -8px;
+}
+
+.review-note-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.review-note-head-left {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.review-note-tc {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #fbbf24;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.review-note-tc:hover {
+  color: #fde68a;
+  text-decoration: underline;
+}
+
+.review-note-author {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+
+.review-note-date {
+  font-size: 11px;
+  color: #6f6f78;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.review-note-voice-label {
+  font-size: 10.5px;
+  color: #8c8c94;
+  margin-bottom: 3px;
+}
+
+.review-note-text {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #d4d4d8;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.review-note-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.review-text-action {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: #76767e;
+  cursor: pointer;
+  transition: color 0.14s ease;
+}
+
+.review-text-action:hover {
+  color: #e4e4e7;
+}
+
+.review-text-action.is-danger {
+  color: #f87171;
+}
+
+.review-delete-confirm {
+  font-size: 11px;
+  color: #a1a1aa;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-note-edit-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.review-textarea--compact {
+  min-height: 54px;
+  font-size: 12.5px;
+}
+
+.review-note-edit-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.review-note-replies {
+  margin-top: 8px;
+  padding-left: 10px;
+  border-left: 1px solid #2b2b30;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.review-note-reply {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #b5b5be;
+}
+
+.review-note-reply-author {
+  font-weight: 600;
+  color: #e4e4e7;
+  margin-right: 6px;
+}
+
+.review-reply-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.review-reply-input {
+  flex: 1;
+  min-width: 0;
+  background: #141414;
+  border: 1px solid #2c2c32;
+  border-radius: 6px;
+  padding: 5px 8px;
+  color: #e4e4e7;
+  font-size: 12px;
+}
+
+/* Custom sleek dark audio mini-player (replaces native browser <audio controls>) */
+.review-mini-audio {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: 9999px;
+  background: #1a1a1d;
+  border: 1px solid #28282d;
+  max-width: 280px;
+}
+
+.review-mini-audio-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: #2b2b30;
+  color: #f4f4f5;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.review-mini-audio-play:hover,
+.review-mini-audio-play.is-playing {
+  background: #fbbf24;
+  color: #141414;
+}
+
+.review-mini-audio-bar {
+  position: relative;
+  flex: 1;
+  height: 2px;
+  background: #33333a;
+  cursor: pointer;
+  border-radius: 9999px;
+}
+
+.review-mini-audio-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 0%;
+  background: #fbbf24;
+  border-radius: 9999px;
+}
+
+.review-mini-audio-time {
+  font-size: 11px;
+  color: #9a9aa2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Unified composer & compact audio chip */
+.review-composer-clean {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid #222226;
+}
+
+.review-textarea--clean {
+  min-height: 62px;
+  background: #18181b;
+  border: 1px solid #28282d;
+  border-radius: 8px;
+}
+
+.review-lock-general-text {
+  font-size: 11.5px;
+  color: #7c7c84;
+}
+
+.review-manual-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.review-composer-audio-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  padding: 4px 10px 4px 5px;
+  border-radius: 9999px;
+  background: #1b1b1e;
+  border: 1px solid #2e2e34;
+}
+
+.review-composer-audio-chip[hidden],
+#rev-manual-fallback-row[hidden] {
+  display: none !important;
+}
+
+.review-chip-play {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: none;
+  background: #2c2c32;
+  color: #fbbf24;
+  cursor: pointer;
+}
+
+.review-chip-dur {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e4e4e7;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-chip-remove {
+  border: none;
+  background: none;
+  color: #8c8c94;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.review-chip-remove:hover {
+  color: #f4f4f5;
+}
+
+.review-mic-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid #2d2d32;
+  background: #1a1a1d;
+  color: #c9c9d2;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.review-mic-icon-btn:hover:not(:disabled) {
+  border-color: rgba(251, 191, 36, 0.5);
+  color: #fbbf24;
+}
+
+.review-mic-icon-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.review-post-btn {
+  flex: 1;
+  height: 34px;
+  border-radius: 9999px;
+}
+
+/* Tiny dismissible bottom-left Google Drive warning */
+.review-drive-toast {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: rgba(24, 24, 27, 0.94);
+  border: 1px solid #2e2e34;
+  color: #a1a1aa;
+  font-size: 11.5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.review-drive-toast-close {
+  background: none;
+  border: none;
+  color: #7c7c84;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.review-drive-toast-close:hover {
+  color: #f4f4f5;
+}
+
+/* Collapsed Advanced (FPS / Start TC) inside Export Notes modal */
+.review-advanced-details {
+  margin-bottom: 14px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: #141414;
+  border: 1px solid #26262a;
+}
+
+.review-advanced-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #b5b5be;
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+
+.review-advanced-summary::-webkit-details-marker {
+  display: none;
+}
+
+.review-advanced-summary::before {
+  content: '▸';
+  margin-right: 4px;
+  color: #76767e;
+}
+
+.review-advanced-details[open] .review-advanced-summary::before {
+  content: '▾';
+}
+
+.review-advanced-meta {
+  font-size: 11px;
+  font-weight: 500;
+  color: #76767e;
+  font-variant-numeric: tabular-nums;
+  margin-left: auto;
+}
+
+@media (max-width: 980px) {
+  .review-notes-flat {
+    padding-left: 0;
+    border-left: none;
+    padding-top: 16px;
+    border-top: 1px solid #222226;
+    max-height: none;
+  }
+}
+
 /* Fix hidden attribute overridden by display:flex/block author rules */
 .review-voice-panel[hidden],
 .review-lock-row[hidden],

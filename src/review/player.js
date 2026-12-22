@@ -37,6 +37,7 @@ export function isEditableElement(el) {
 }
 
 function selectAdapter(parsed) {
+  if (parsed.provider === 'google_drive') return createDriveAdapter(parsed);
   if (parsed.useHtml5Video) return createHtml5Adapter(parsed);
   if (parsed.provider === 'youtube') return createYouTubeAdapter(parsed);
   if (parsed.provider === 'vimeo') return createVimeoAdapter(parsed);
@@ -95,7 +96,8 @@ export function createPlayerController({
   version,
   comments = [],
   onTimeUpdate = null,
-  onSelectComment = null
+  onSelectComment = null,
+  onCapabilitiesChange = null
 } = {}) {
   const parsed =
     version?.source_type === 'stream_link'
@@ -173,6 +175,19 @@ export function createPlayerController({
     });
   };
 
+  const renderRulerTicksHtml = () => {
+    const ticks = [];
+    const total = 40;
+    for (let i = 0; i <= total; i++) {
+      const pct = (i / total) * 100;
+      const isMajor = i % 5 === 0;
+      ticks.push(
+        `<span class="review-ruler-tick ${isMajor ? 'is-major' : ''}" style="left:${pct.toFixed(2)}%;"></span>`
+      );
+    }
+    return ticks.join('');
+  };
+
   const syncTransportUi = () => {
     if (!controlsRoot || !capabilities.customChrome) return;
     const playBtn = controlsRoot.querySelector('#rev-ctrl-play');
@@ -181,14 +196,16 @@ export function createPlayerController({
       playBtn.setAttribute('aria-label', isPlaying ? 'Pause' : 'Play');
       playBtn.title = isPlaying ? 'Pause (Space / K)' : 'Play (Space / K)';
     }
-    const timeEl = controlsRoot.querySelector('#rev-ctrl-time');
-    if (timeEl) timeEl.textContent = formatTimer();
+    const curEl = controlsRoot.querySelector('#rev-ctrl-cur');
+    const durEl = controlsRoot.querySelector('#rev-ctrl-dur');
+    if (curEl) curEl.textContent = formatTimecode(currentTime);
+    if (durEl) durEl.textContent = duration > 0 ? formatTimecode(duration) : '--:--';
 
     const pct = computeScrubberPercent(currentTime, duration);
     const fillEl = controlsRoot.querySelector('#rev-scrubber-fill');
-    const thumbEl = controlsRoot.querySelector('#rev-scrubber-thumb');
+    const headEl = controlsRoot.querySelector('#rev-scrubber-thumb');
     if (fillEl) fillEl.style.width = `${pct.toFixed(3)}%`;
-    if (thumbEl) thumbEl.style.left = `${pct.toFixed(3)}%`;
+    if (headEl) headEl.style.left = `${pct.toFixed(3)}%`;
 
     const muteBtn = controlsRoot.querySelector('#rev-ctrl-mute');
     if (muteBtn) {
@@ -217,40 +234,44 @@ export function createPlayerController({
 
     if (!capabilities.customChrome) {
       if (clickLayerEl) clickLayerEl.style.display = 'none';
-      const note =
-        parsed.provider === 'google_drive'
-          ? 'Google Drive previews require manual timestamps. Use Dropbox, Vimeo, or YouTube for automatic timestamps.'
-          : 'Using native player controls. Enter manual timestamps in the notes composer.';
-      controlsRoot.innerHTML = `<div class="review-drive-note">${escapeHtml(note)}</div>`;
+      // Zero bulky banners below iframe fallback
+      controlsRoot.innerHTML = '';
       return;
     }
 
     if (clickLayerEl) clickLayerEl.style.display = 'block';
     controlsRoot.innerHTML = `
       <div class="review-controls-bar" role="group" aria-label="Video player controls">
-        <div class="review-scrubber" id="rev-scrubber" role="slider" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="${Math.round(duration)}" aria-valuenow="${Math.round(currentTime)}" tabindex="0">
-          <div class="review-scrubber-track">
-            <div class="review-scrubber-fill" id="rev-scrubber-fill"></div>
-            <div class="review-scrubber-pins" id="rev-scrubber-pins">${renderPinDotsHtml()}</div>
-          </div>
-          <div class="review-scrubber-thumb" id="rev-scrubber-thumb"></div>
-          <div class="review-scrubber-tooltip" id="rev-scrubber-tooltip" hidden>00:00</div>
-        </div>
         <div class="review-transport">
           <div class="review-transport-left">
             <button type="button" class="review-ctrl-btn" id="rev-ctrl-play" aria-label="Play" title="Play (Space / K)">${ICONS.play}</button>
-            <span class="review-ctrl-time" id="rev-ctrl-time">${escapeHtml(formatTimer())}</span>
+            <div class="review-vol-group">
+              <button type="button" class="review-ctrl-btn" id="rev-ctrl-mute" aria-label="Mute" title="Mute (M)">${ICONS.volume}</button>
+              <input type="range" class="review-vol-slider" id="rev-ctrl-vol" min="0" max="100" value="100" aria-label="Volume" />
+            </div>
           </div>
           <div class="review-transport-right">
             <select class="review-ctrl-rate" id="rev-ctrl-rate" aria-label="Playback speed" title="Playback speed">
               ${PLAYBACK_RATES.map((r) => `<option value="${r}" ${r === playbackRate ? 'selected' : ''}>${r}x</option>`).join('')}
             </select>
-            <div class="review-vol-group">
-              <button type="button" class="review-ctrl-btn" id="rev-ctrl-mute" aria-label="Mute" title="Mute (M)">${ICONS.volume}</button>
-              <input type="range" class="review-vol-slider" id="rev-ctrl-vol" min="0" max="100" value="100" aria-label="Volume" />
-            </div>
             <button type="button" class="review-ctrl-btn" id="rev-ctrl-fs" aria-label="Fullscreen" title="Fullscreen (F)">${ICONS.fullscreen}</button>
           </div>
+        </div>
+      </div>
+      <div class="review-ruler-deck">
+        <div class="review-ruler-timecode">
+          <span class="review-tc-current" id="rev-ctrl-cur">${escapeHtml(formatTimecode(currentTime))}</span>
+          <span class="review-tc-sep">/</span>
+          <span class="review-tc-total" id="rev-ctrl-dur">${duration > 0 ? escapeHtml(formatTimecode(duration)) : '--:--'}</span>
+        </div>
+        <div class="review-scrubber review-ruler" id="rev-scrubber" role="slider" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="${Math.round(duration)}" aria-valuenow="${Math.round(currentTime)}" tabindex="0">
+          <div class="review-ruler-ticks" aria-hidden="true">${renderRulerTicksHtml()}</div>
+          <div class="review-scrubber-track review-ruler-track">
+            <div class="review-scrubber-fill review-ruler-fill" id="rev-scrubber-fill"></div>
+            <div class="review-scrubber-pins" id="rev-scrubber-pins">${renderPinDotsHtml()}</div>
+          </div>
+          <div class="review-ruler-playhead" id="rev-scrubber-thumb"></div>
+          <div class="review-scrubber-tooltip" id="rev-scrubber-tooltip" hidden>00:00</div>
         </div>
       </div>
     `;
@@ -450,6 +471,7 @@ export function createPlayerController({
         if (destroyed) return;
         capabilities = { ...capabilities, ...nextCaps };
         renderControls();
+        if (typeof onCapabilitiesChange === 'function') onCapabilitiesChange({ ...capabilities });
       }
     });
   }

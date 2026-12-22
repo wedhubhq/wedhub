@@ -281,7 +281,7 @@ export function parseStreamVideoUrl(rawUrl = '') {
     };
   }
 
-  // Google Drive
+  // Google Drive — primary direct stream via drive.usercontent.google.com, with /preview iframe fallback
   if (host === 'drive.google.com') {
     let fileId = '';
     const pathMatch = url.pathname.match(/^\/file\/d\/([A-Za-z0-9_-]{10,})/);
@@ -293,15 +293,18 @@ export function parseStreamVideoUrl(rawUrl = '') {
     if (!/^[A-Za-z0-9_-]{10,80}$/.test(fileId)) {
       return { ok: false, error: 'Could not extract a valid Google Drive file ID.' };
     }
+    const directUrl = `https://drive.usercontent.google.com/download?id=${fileId}&export=download&confirm=t`;
     return {
       ok: true,
       provider: 'google_drive',
       videoId: fileId,
       hash: '',
       canonicalUrl: `https://drive.google.com/file/d/${fileId}/view`,
-      embedUrl: `https://drive.google.com/file/d/${fileId}/preview`,
-      supportsTimeSync: false,
-      useHtml5Video: false
+      embedUrl: directUrl,
+      directUrl,
+      fallbackEmbedUrl: `https://drive.google.com/file/d/${fileId}/preview`,
+      supportsTimeSync: true,
+      useHtml5Video: true
     };
   }
 
