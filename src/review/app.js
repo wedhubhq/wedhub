@@ -20,6 +20,30 @@ let sidebarCollapsed = false;
 let mobileSidebarOpen = false;
 let returnRoute = 'projects';
 
+const CACHE_STALE_MS = 30_000;
+let bundleFetchedAt = 0;
+let bundleInFlight = null;
+let adminFetchedAt = 0;
+let adminInFlight = null;
+const projectDetailCache = new Map();
+
+function resetWorkspaceCaches() {
+  bundleFetchedAt = 0;
+  bundleInFlight = null;
+  adminFetchedAt = 0;
+  adminInFlight = null;
+  projectDetailCache.clear();
+}
+
+function isUserActivelyEditing() {
+  const modalRoot = document.getElementById('review-modal-root');
+  if (modalRoot && modalRoot.children.length > 0) return true;
+  const active = document.activeElement;
+  if (!active) return false;
+  const tag = String(active.tagName || '').toUpperCase();
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(active.isContentEditable);
+}
+
 const state = {
   route: 'projects', // projects | couple-portal | studio | project | public | admin
   projectId: '',
@@ -210,13 +234,20 @@ function bindLanding() {
 }
 
 function bindTopbar() {
-  document.getElementById('rev-home-logo')?.addEventListener('click', () => {
+  document.getElementById('rev-home-logo')?.addEventListener('click', (e) => {
+    e.preventDefault();
     navigate('/');
   });
   document.querySelectorAll('[data-rev-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => navigate(btn.dataset.revNav || '/'));
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      navigate(btn.dataset.revNav || '/');
+    });
   });
-  document.getElementById('rev-nav-admin')?.addEventListener('click', () => navigate('/admin'));
+  document.getElementById('rev-nav-admin')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    navigate('/admin');
+  });
   document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
     openReviewSignInModal({ onSuccess: () => boot() });
   });
@@ -224,7 +255,16 @@ function bindTopbar() {
     await supabase.auth.signOut();
     state.session = null;
     state.profile = null;
-    state.bundle = { projects: [], clients: [], couples: [], couplePortals: [], latestVersionByProject: new Map() };
+    state.detail = null;
+    state.bundle = {
+      projects: [],
+      clients: [],
+      couples: [],
+      couplePortals: [],
+      latestVersionByProject: new Map(),
+      versionCountByProject: new Map()
+    };
+    resetWorkspaceCaches();
     destroyProjectPlayer();
     navigate('/');
   });
@@ -320,7 +360,8 @@ function renderWorkspaceTopbar() {
 }
 
 function bindShellEvents() {
-  document.getElementById('rev-home-logo')?.addEventListener('click', () => {
+  document.getElementById('rev-home-logo')?.addEventListener('click', (e) => {
+    e.preventDefault();
     mobileSidebarOpen = false;
     navigate('/');
   });
@@ -341,7 +382,8 @@ function bindShellEvents() {
     syncSidebarClasses();
   });
   document.querySelectorAll('[data-rev-side-path]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
       mobileSidebarOpen = false;
       navigate(btn.dataset.revSidePath || '/');
     });
@@ -353,7 +395,16 @@ function bindShellEvents() {
     await supabase.auth.signOut();
     state.session = null;
     state.profile = null;
-    state.bundle = { projects: [], clients: [], couples: [], couplePortals: [], latestVersionByProject: new Map() };
+    state.detail = null;
+    state.bundle = {
+      projects: [],
+      clients: [],
+      couples: [],
+      couplePortals: [],
+      latestVersionByProject: new Map(),
+      versionCountByProject: new Map()
+    };
+    resetWorkspaceCaches();
     destroyProjectPlayer();
     navigate('/');
   });
@@ -471,7 +522,7 @@ function render({ focusId = '', caret = null } = {}) {
       },
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
         if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
-        else loadDashboard();
+        else loadDashboard({ force: true });
       }
     });
   } else if (state.route === 'couple-portal') {
@@ -486,7 +537,7 @@ function render({ focusId = '', caret = null } = {}) {
       onNavigateStudio: () => navigate('/studio'),
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
         if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
-        else loadDashboard();
+        else loadDashboard({ force: true });
       }
     });
   } else if (state.session && state.route === 'project' && state.detail) {
@@ -494,10 +545,43 @@ function render({ focusId = '', caret = null } = {}) {
       detail: state.detail,
       profile: state.profile,
       onBack: () => navigate(returnRoute === 'couple-portal' ? '/portals' : '/projects'),
-      onReload: ({ localOnly = false } = {}) => {
-        if (localOnly) render();
-        else loadProject(state.projectId);
-      }
+      onDetailMutated: (nextDetail, { syncBundle = false } = {}) => {
+        state.detail = nextDetail;
+        if (nextDetail?.project?.id) {
+          projectDetailCache.set(nextDetail.project.id, { detail: nextDetail, fetchedAt: Date.now() });
+          if (syncBundle && bundleFetchedAt > 0) {
+            const pid = nextDetail.project.id;
+            const latestVer = (nextDetail.versions || []).reduce(
+              (best, v) => (!best || (Number(v.version_number) || 0) > (Number(best.version_number) || 0) ? v : best),
+              null
+            );
+            state.bundle = {
+              ...state.bundle,
+              projects: (state.bundle.projects || []).map((p) =>
+                p.id === pid ? { ...p, status: nextDetail.project.status } : p
+              ),
+              latestVersionByProject: new Map(state.bundle.latestVersionByProject || []).set(pid, latestVer),
+              versionCountByProject: new Map(state.bundle.versionCountByProject || []).set(
+                pid,
+                (nextDetail.versions || []).length
+              )
+            };
+            if (!latestVer) state.bundle.latestVersionByProject.delete(pid);
+          }
+        }
+      },
+      onSilentRefresh: async () => {
+        if (!state.projectId) return null;
+        const fresh = await fetchProjectDetail(state.projectId);
+        if (fresh.error) {
+          showToast(fresh.error, 'error');
+          return null;
+        }
+        state.detail = fresh;
+        projectDetailCache.set(state.projectId, { detail: fresh, fetchedAt: Date.now() });
+        return fresh;
+      },
+      onSwitchView: () => render()
     });
   } else if (state.session) {
     bindProjectsEvents({
@@ -510,7 +594,7 @@ function render({ focusId = '', caret = null } = {}) {
       },
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
         if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
-        else loadDashboard();
+        else loadDashboard({ force: true });
       }
     });
   }
@@ -526,20 +610,85 @@ function render({ focusId = '', caret = null } = {}) {
   }
 }
 
-async function loadDashboard() {
+function isDashboardRoute(route) {
+  return route === 'projects' || route === 'couple-portal' || route === 'studio';
+}
+
+function fetchBundleOnce() {
+  if (bundleInFlight) return bundleInFlight;
+  bundleInFlight = fetchWorkspaceReviewBundle()
+    .then((bundle) => {
+      if (!bundle.error) {
+        state.bundle = bundle;
+        bundleFetchedAt = Date.now();
+      }
+      return bundle;
+    })
+    .finally(() => {
+      bundleInFlight = null;
+    });
+  return bundleInFlight;
+}
+
+async function loadDashboard({ force = false } = {}) {
   if (!state.session) {
     state.loading = false;
     render();
     return;
   }
-  const bundle = await fetchWorkspaceReviewBundle();
-  if (bundle.error) showToast(bundle.error, 'error');
-  else state.bundle = bundle;
-  state.loading = false;
+
+  const hasCache = bundleFetchedAt > 0;
+  const isStale = !hasCache || Date.now() - bundleFetchedAt >= CACHE_STALE_MS;
+
+  if (hasCache) {
+    // Render immediately from cache with zero blocking loader
+    state.loading = false;
+    render();
+    if (!force && !isStale) return;
+
+    const bundle = await fetchBundleOnce();
+    if (bundle.error) {
+      if (force) showToast(bundle.error, 'error');
+      return;
+    }
+    if (isDashboardRoute(state.route) && !isUserActivelyEditing()) {
+      render();
+    }
+    return;
+  }
+
+  state.loading = true;
   render();
+  const bundle = await fetchBundleOnce();
+  if (bundle.error) showToast(bundle.error, 'error');
+  state.loading = false;
+  if (isDashboardRoute(state.route)) render();
 }
 
-async function loadProject(projectId) {
+async function loadProject(projectId, { force = false } = {}) {
+  if (!projectId) return;
+  const cached = projectDetailCache.get(projectId);
+  const isStale = !cached || Date.now() - cached.fetchedAt >= CACHE_STALE_MS;
+
+  if (cached && !force) {
+    state.detail = cached.detail;
+    state.loading = false;
+    render();
+    if (!isStale) return;
+    // Quiet background refresh only when stale — never wipes player or shows loader
+    const fresh = await fetchProjectDetail(projectId);
+    if (!fresh.error) {
+      projectDetailCache.set(projectId, { detail: fresh, fetchedAt: Date.now() });
+      if (state.route === 'project' && state.projectId === projectId) {
+        const prevVerKey = (state.detail?.versions || []).map((v) => `${v.id}:${v.status}`).join('|');
+        const nextVerKey = (fresh.versions || []).map((v) => `${v.id}:${v.status}`).join('|');
+        state.detail = fresh;
+        if (prevVerKey !== nextVerKey && !isUserActivelyEditing()) render();
+      }
+    }
+    return;
+  }
+
   state.loading = true;
   render();
   const detail = await fetchProjectDetail(projectId);
@@ -548,9 +697,10 @@ async function loadProject(projectId) {
     navigate('/');
     return;
   }
+  projectDetailCache.set(projectId, { detail, fetchedAt: Date.now() });
   state.detail = detail;
   state.loading = false;
-  render();
+  if (state.route === 'project' && state.projectId === projectId) render();
 }
 
 async function loadPublic(slug) {
@@ -634,23 +784,42 @@ async function loadPublic(slug) {
   render();
 }
 
-async function loadAdmin() {
+async function loadAdmin({ force = false } = {}) {
   state.loading = false;
   if (!state.session) {
     state.adminState = { loading: false, error: '', admin: null, settings: null, stats: null };
     render();
     return;
   }
-  state.adminState = { loading: true, error: '', admin: null, settings: null, stats: null };
-  render();
-  const res = await fetchAdminState();
-  if (!res.ok) {
-    state.adminState = { loading: false, error: res.error || 'Access denied.', admin: null, settings: null, stats: null };
+  const hasCache = adminFetchedAt > 0 && Boolean(state.adminState?.settings);
+  const isStale = !hasCache || Date.now() - adminFetchedAt >= CACHE_STALE_MS;
+
+  if (hasCache) {
+    render();
+    if (!force && !isStale) return;
   } else {
+    state.adminState = { loading: true, error: '', admin: null, settings: null, stats: null };
+    render();
+  }
+
+  if (!adminInFlight) {
+    adminInFlight = fetchAdminState().finally(() => {
+      adminInFlight = null;
+    });
+  }
+  const res = await adminInFlight;
+  if (!res.ok) {
+    if (!hasCache || force) {
+      state.adminState = { loading: false, error: res.error || 'Access denied.', admin: null, settings: null, stats: null };
+    }
+  } else {
+    adminFetchedAt = Date.now();
     state.adminState = { loading: false, error: '', admin: res.admin, settings: res.settings, stats: res.stats };
     if (res.settings) state.settings = res.settings;
   }
-  render();
+  if (state.route === 'admin' && (!hasCache || force || !isUserActivelyEditing())) {
+    render();
+  }
 }
 
 function navigate(path) {

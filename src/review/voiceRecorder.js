@@ -192,12 +192,22 @@ export function createVoiceRecorder({
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
-      const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError';
-      onError?.(
-        denied
-          ? 'Microphone access was denied. Allow microphone permission in your browser settings to record a voice note.'
-          : 'Could not access your microphone.'
-      );
+      const name = String(err?.name || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        onError?.(
+          'Microphone permission is blocked (NotAllowedError). Allow Microphone access in your browser site settings for review.wedhubhq.com and try again.'
+        );
+      } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+        onError?.('No microphone was found on this device (NotFoundError). Connect a microphone and try again.');
+      } else if (name === 'SecurityError') {
+        onError?.(
+          'Microphone access is blocked by browser security policy (SecurityError). Ensure you are on https://review.wedhubhq.com.'
+        );
+      } else if (name === 'NotReadableError' || name === 'TrackStartError') {
+        onError?.('Your microphone is currently in use by another app or tab. Close it and try again.');
+      } else {
+        onError?.(`Could not access your microphone${name ? ` (${name})` : ''}.`);
+      }
       return false;
     }
 

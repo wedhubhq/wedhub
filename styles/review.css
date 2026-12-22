@@ -676,6 +676,264 @@ body.review-body {
   cursor: pointer;
 }
 
+/* Fix hidden attribute overridden by display:flex/block author rules */
+.review-voice-panel[hidden],
+.review-lock-row[hidden],
+.review-player-error[hidden],
+.review-scrubber-tooltip[hidden] {
+  display: none !important;
+}
+
+/* Google Drive quiet note below preview iframe */
+.review-drive-note {
+  padding: 9px 14px;
+  background: #141414;
+  border-top: 1px solid #242426;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #8c8c92;
+}
+
+/* SceneNote-inspired version timeline strip */
+.review-version-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.review-version-timeline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.review-version-bullet {
+  color: #52525b;
+  font-size: 11px;
+  user-select: none;
+}
+
+.review-version-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: #1a1a1d;
+  border: 1px solid #2a2a2e;
+  color: #9a9aa2;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+
+.review-version-node:hover {
+  border-color: #3f3f46;
+  color: #e4e4e7;
+}
+
+.review-version-node.is-active {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fcd34d;
+}
+
+.review-version-node-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #52525b;
+}
+
+.review-version-node.is-active .review-version-node-dot {
+  background: #fbbf24;
+}
+
+.review-version-node.is-approved .review-version-node-dot {
+  background: #34d399;
+}
+
+.review-version-node--add {
+  background: transparent;
+  border-style: dashed;
+  border-color: #34343a;
+  color: #a1a1aa;
+}
+
+.review-version-node--add:hover {
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fcd34d;
+}
+
+.review-next-cut-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  margin-bottom: 14px;
+  border-radius: 9999px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  color: #fbbf24;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Read-only older version banner */
+.review-readonly-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: #141414;
+  border: 1px solid #2b2b30;
+  font-size: 12.5px;
+  color: #a1a1aa;
+}
+
+.review-readonly-link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: #fbbf24;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.review-readonly-link:hover {
+  color: #fde68a;
+  text-decoration: underline;
+}
+
+/* Split Notes sections: GENERAL (n) + TIMESTAMPED (n) with vertical timeline connector */
+.review-notes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review-notes-section + .review-notes-section {
+  margin-top: 6px;
+  padding-top: 12px;
+  border-top: 1px solid #242428;
+}
+
+.review-notes-section-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7c7c84;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-notes-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review-timeline-list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-left: 14px;
+  border-left: 1px solid #2b2b30;
+  margin-left: 4px;
+}
+
+.review-timeline-list .review-comment-item {
+  position: relative;
+}
+
+.review-timeline-list .review-comment-item::before {
+  content: '';
+  position: absolute;
+  left: -19px;
+  top: 16px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fbbf24;
+  border: 1.5px solid #1b1b1b;
+}
+
+.review-timeline-list .review-comment-item.is-resolved::before {
+  background: #34d399;
+}
+
+.review-tc-chip--amber {
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.34);
+  color: #fbbf24;
+}
+
+.review-tc-chip--amber:hover {
+  background: rgba(251, 191, 36, 0.2);
+}
+
+.review-voice-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #b5b5be;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.review-share-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: #9a9aa2;
+  cursor: pointer;
+  user-select: none;
+}
+
+.review-share-toggle input {
+  accent-color: #fbbf24;
+  cursor: pointer;
+}
+
+.review-voice-audio {
+  width: 100%;
+  height: 30px;
+  margin-top: 8px;
+  border-radius: 9999px;
+  color-scheme: dark;
+  opacity: 0.92;
+}
+
+.review-share-modal-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-share-modal-row .field-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
 /* Google Drive & native fallback bar */
 .review-drive-bar {
   display: flex;
@@ -1020,9 +1278,11 @@ body.review-body {
 
 .review-voice-audio {
   width: 100%;
-  height: 32px;
+  height: 30px;
   margin-top: 8px;
-  border-radius: 8px;
+  border-radius: 9999px;
+  color-scheme: dark;
+  opacity: 0.92;
 }
 
 .review-voice-transcript {

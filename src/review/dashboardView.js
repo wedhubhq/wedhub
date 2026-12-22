@@ -1,13 +1,15 @@
-import { createReviewProject } from './api.js';
+import { createReviewProject, createReviewVersion } from './api.js';
 import { closeReviewModal, mountReviewModal, renderStatusBadge, reviewIcons, showToast } from './components.js';
 import {
   buildDeliverableSlug,
   escapeHtml,
   formatExpiryInfo,
+  formatProviderLabel,
   formatShareRoleLabel,
   generateFourDigitPin,
   getDeliverableTypesFromSettings,
-  matchesExactQuery
+  matchesExactQuery,
+  parseStreamVideoUrl
 } from './utils.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -141,6 +143,7 @@ export function openCreateReviewPortalModal({
     return cp?.names ? `${cp.names} — ${label}` : label;
   };
   let customTitleDraft = '';
+  let firstCutUrlDraft = '';
   let descDraft = '';
   let errorMsg = '';
   let submitting = false;
@@ -279,6 +282,18 @@ export function openCreateReviewPortalModal({
             : ''
         }
         <div class="field-group">
+          <label class="field-label" style="color:#b5b5b5;">First Cut Video URL (Optional)</label>
+          <input
+            class="field-input"
+            id="rcp-first-url"
+            value="${escapeHtml(firstCutUrlDraft)}"
+            placeholder="https://www.dropbox.com/scl/fi/... or Vimeo / YouTube URL"
+          />
+          <div id="rcp-first-url-preview" style="font-size:11.5px;color:#767676;margin-top:5px;">
+            Optional: add v1 right now so the deliverable opens ready to review.
+          </div>
+        </div>
+        <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Notes (Optional)</label>
           <textarea class="review-textarea" id="rcp-desc" placeholder="Cut context or music notes...">${escapeHtml(descDraft)}</textarea>
         </div>
@@ -295,15 +310,41 @@ export function openCreateReviewPortalModal({
 
     const syncDrafts = () => {
       const t = document.getElementById('rcp-title');
+      const u = document.getElementById('rcp-first-url');
       const d = document.getElementById('rcp-desc');
       if (t && isCustomType(deliverablePreset)) customTitleDraft = t.value;
+      if (u) firstCutUrlDraft = u.value;
       if (d) descDraft = d.value;
     };
+
+    const updateFirstUrlPreview = (val) => {
+      const preview = document.getElementById('rcp-first-url-preview');
+      if (!preview) return;
+      const trimmed = String(val || '').trim();
+      if (!trimmed) {
+        preview.style.color = '#767676';
+        preview.textContent = 'Optional: add v1 right now so the deliverable opens ready to review.';
+        return;
+      }
+      const p = parseStreamVideoUrl(trimmed);
+      if (p.ok) {
+        preview.style.color = '#34d399';
+        preview.textContent = `Detected: ${formatProviderLabel(p.provider)} (${p.supportsTimeSync ? 'auto timestamps' : 'manual timestamps'})`;
+      } else {
+        preview.style.color = '#fbbf24';
+        preview.textContent = p.error;
+      }
+    };
+    if (firstCutUrlDraft) updateFirstUrlPreview(firstCutUrlDraft);
 
     document.getElementById('rcp-cancel')?.addEventListener('click', closeReviewModal);
 
     document.getElementById('rcp-title')?.addEventListener('input', (e) => {
       if (isCustomType(deliverablePreset)) customTitleDraft = e.target.value;
+    });
+    document.getElementById('rcp-first-url')?.addEventListener('input', (e) => {
+      firstCutUrlDraft = e.target.value;
+      updateFirstUrlPreview(firstCutUrlDraft);
     });
     document.getElementById('rcp-desc')?.addEventListener('input', (e) => {
       descDraft = e.target.value;
@@ -350,6 +391,17 @@ export function openCreateReviewPortalModal({
         return;
       }
 
+      const trimmedFirstUrl = firstCutUrlDraft.trim();
+      let parsedFirstCut = null;
+      if (trimmedFirstUrl) {
+        parsedFirstCut = parseStreamVideoUrl(trimmedFirstUrl);
+        if (!parsedFirstCut.ok) {
+          errorMsg = parsedFirstCut.error;
+          renderModal();
+          return;
+        }
+      }
+
       const resolvedPin = resolveCouplePin(cp.id);
       if (!resolvedPin) {
         errorMsg = 'Could not assign a Couple PIN. Please try again.';
@@ -383,14 +435,42 @@ export function openCreateReviewPortalModal({
         couple_portal_id: resolvedPin.couple_portal_id,
         pin: resolvedPin.pin
       });
-      submitting = false;
       if (res.error) {
+        submitting = false;
         errorMsg = res.error;
         renderModal();
         return;
       }
+
+      let firstVersionError = '';
+      if (parsedFirstCut?.ok && res.project?.id) {
+        const verRes = await createReviewVersion({
+          project_id: res.project.id,
+          workspace_id: profile.workspace_id,
+          uploaded_by: profile.id,
+          version_number: 1,
+          version_label: 'v1',
+          video_label: customModeSubmit ? title : deliverablePreset,
+          source_type: 'stream_link',
+          source_provider: parsedFirstCut.provider,
+          source_url: parsedFirstCut.canonicalUrl,
+          storage_key: '',
+          status: 'pending',
+          notes: ''
+        });
+        if (verRes.error) firstVersionError = verRes.error;
+      }
+
+      submitting = false;
       closeReviewModal();
-      showToast(`Created "${title}".`, 'success');
+      if (firstVersionError) {
+        showToast(`Created "${title}", but v1 link failed: ${firstVersionError}`, 'error');
+      } else {
+        showToast(
+          parsedFirstCut?.ok ? `Created "${title}" with v1 ready to review.` : `Created "${title}".`,
+          'success'
+        );
+      }
       onCreated?.(res.project);
     });
   };

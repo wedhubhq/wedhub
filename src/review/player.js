@@ -2,7 +2,7 @@ import { createDriveAdapter } from './playerAdapters/driveAdapter.js';
 import { createHtml5Adapter } from './playerAdapters/html5Adapter.js';
 import { createVimeoAdapter } from './playerAdapters/vimeoAdapter.js';
 import { createYouTubeAdapter } from './playerAdapters/youtubeAdapter.js';
-import { escapeHtml, formatTimecode, parseStreamVideoUrl, parseTimecodeInput } from './utils.js';
+import { escapeHtml, formatTimecode, parseStreamVideoUrl } from './utils.js';
 
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
 
@@ -95,8 +95,7 @@ export function createPlayerController({
   version,
   comments = [],
   onTimeUpdate = null,
-  onSelectComment = null,
-  onManualTimestampLock = null
+  onSelectComment = null
 } = {}) {
   const parsed =
     version?.source_type === 'stream_link'
@@ -108,6 +107,7 @@ export function createPlayerController({
       provider: '',
       capabilities: { customChrome: false, timeSync: false, playbackRate: false, volume: false },
       supportsTimeSync: false,
+      isPlaying: () => false,
       play() {},
       pause() {},
       seekTo() {
@@ -217,48 +217,11 @@ export function createPlayerController({
 
     if (!capabilities.customChrome) {
       if (clickLayerEl) clickLayerEl.style.display = 'none';
-      const stamped = currentComments.filter(
-        (c) => !c.parent_id && c.timecode_seconds !== null && c.timecode_seconds !== undefined
-      );
-      controlsRoot.innerHTML = `
-        <div class="review-drive-bar">
-          <div class="review-drive-entry">
-            <span class="review-drive-label">Manual timestamp</span>
-            <input type="text" class="review-drive-input" id="rev-drive-tc" placeholder="MM:SS" inputmode="numeric" />
-            <button type="button" class="review-btn review-btn--sm" id="rev-drive-lock">Lock Timestamp</button>
-          </div>
-          ${
-            stamped.length
-              ? `<div class="review-drive-chips">
-                  ${stamped
-                    .map((c) => {
-                      const kind = classifyPinDot(c);
-                      const code = c.short_code ? `#${c.short_code} · ` : '';
-                      return `<button type="button" class="review-drive-chip review-drive-chip--${kind}" data-pin-id="${escapeHtml(c.id)}" data-pin-tc="${escapeHtml(c.timecode_seconds)}">${escapeHtml(`${code}${formatTimecode(c.timecode_seconds)}`)}</button>`;
-                    })
-                    .join('')}
-                </div>`
-              : `<span class="review-drive-hint">Enter MM:SS to pin notes to a moment in this preview.</span>`
-          }
-        </div>
-      `;
-      bindPinDots();
-      const driveInput = controlsRoot.querySelector('#rev-drive-tc');
-      const lockManual = () => {
-        const sec = parseTimecodeInput(driveInput?.value || '');
-        if (sec === null || Number.isNaN(sec)) {
-          driveInput?.focus();
-          return;
-        }
-        if (typeof onManualTimestampLock === 'function') onManualTimestampLock(sec);
-      };
-      controlsRoot.querySelector('#rev-drive-lock')?.addEventListener('click', lockManual);
-      driveInput?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          lockManual();
-        }
-      });
+      const note =
+        parsed.provider === 'google_drive'
+          ? 'Google Drive previews require manual timestamps. Use Dropbox, Vimeo, or YouTube for automatic timestamps.'
+          : 'Using native player controls. Enter manual timestamps in the notes composer.';
+      controlsRoot.innerHTML = `<div class="review-drive-note">${escapeHtml(note)}</div>`;
       return;
     }
 
@@ -499,6 +462,7 @@ export function createPlayerController({
     get supportsTimeSync() {
       return Boolean(capabilities.timeSync);
     },
+    isPlaying: () => isPlaying,
     play: () => adapter.play(),
     pause: () => adapter.pause(),
     seekTo: (sec) => adapter.seekTo(sec),
