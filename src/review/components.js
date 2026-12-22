@@ -57,9 +57,18 @@ export function mountReviewModal(innerHtml, { wide = false, blurLanding = false 
     const landing = document.querySelector('.landing-page');
     if (landing) landing.classList.add('is-blurred');
   }
+
+  const existingBody = document.getElementById('review-modal-body');
+  const existingCard = document.getElementById('review-modal-card');
+  if (existingBody && existingCard) {
+    existingCard.className = `modal-card modal-card--settled modal-card--dark ${wide ? 'modal-card--wide' : ''}`;
+    existingBody.innerHTML = innerHtml;
+    return;
+  }
+
   root.innerHTML = `
     <div class="modal-backdrop" id="review-modal-backdrop">
-      <div class="modal-card modal-card--dark modal-card--settled ${wide ? 'modal-card--wide' : ''}" role="dialog" aria-modal="true">
+      <div id="review-modal-card" class="modal-card modal-card--dark ${wide ? 'modal-card--wide' : ''}" role="dialog" aria-modal="true">
         <button type="button" class="modal-close-btn" id="review-modal-close" aria-label="Close">✕</button>
         <div id="review-modal-body">${innerHtml}</div>
       </div>
@@ -72,83 +81,168 @@ export function mountReviewModal(innerHtml, { wide = false, blurLanding = false 
 }
 
 export function openReviewSignInModal({
-  title = 'Sign in to WedHub Review',
-  subtitle = 'Continue with Google or request a one-time email code.',
+  title = 'Sign in to WedHub',
+  subtitle = 'Continue with Google or enter your email for a one-time code.',
   blurLanding = false,
   onSuccess = null
 } = {}) {
+  let showEmailOtp = false;
   let otpSent = false;
   let sending = false;
-  let email = '';
+  let typedEmail = '';
   let errorMsg = '';
 
   const render = () => {
     mountReviewModal(
       `
       <div style="text-align:center;margin-bottom:18px;">
-        <h2 style="margin:0;font-size:20px;font-weight:700;color:#f0f0f0;">${escapeHtml(title)}</h2>
-        <p style="margin:6px 0 0;font-size:13px;color:#9a9a9a;">${escapeHtml(subtitle)}</p>
+        <h2 style="margin:0;font-size:22px;font-weight:700;letter-spacing:-0.02em;">${escapeHtml(title)}</h2>
+        <p style="margin:6px 0 0;font-size:13px;opacity:0.75;">${escapeHtml(subtitle)}</p>
       </div>
-      ${errorMsg ? `<div style="padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
-      <button type="button" id="rev-google-btn" class="btn-pill-dark" style="width:100%;margin-bottom:12px;" ${sending ? 'disabled' : ''}>
-        Continue with Google
+
+      ${
+        errorMsg
+          ? `
+        <div style="padding:10px 12px;border-radius:10px;background:rgba(239,68,68,0.18);border:1px solid rgba(248,113,113,0.4);color:#fee2e2;font-size:12.5px;line-height:1.45;margin-bottom:14px;">
+          ${escapeHtml(errorMsg)}
+        </div>`
+          : ''
+      }
+
+      <button type="button" id="rev-google-btn" class="btn-pill-dark" style="width:100%;display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:14px;" ${sending ? 'disabled' : ''}>
+        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3.01h3.88c2.27-2.09 3.58-5.17 3.58-8.84z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.91l-3.88-3.01c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.96H1.28v3.11A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.28 14.27A7.2 7.2 0 0 1 4.9 12c0-.79.14-1.56.38-2.27V6.62H1.28a12 12 0 0 0 0 10.76l4-3.11z"/>
+          <path fill="#EA4335" d="M12 4.77c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.62l4 3.11c.95-2.85 3.6-4.96 6.72-4.96z"/>
+        </svg>
+        <span>Continue with Google</span>
       </button>
-      <div style="text-align:center;font-size:11px;color:#767676;margin:8px 0 12px;text-transform:uppercase;letter-spacing:0.08em;">or</div>
+
+      <div style="display:flex;align-items:center;gap:10px;margin:4px 0 14px;opacity:0.45;font-size:11px;text-transform:uppercase;letter-spacing:0.08em;">
+        <span style="flex:1;height:1px;background:rgba(255,255,255,0.35);"></span>
+        <span>or</span>
+        <span style="flex:1;height:1px;background:rgba(255,255,255,0.35);"></span>
+      </div>
+
+      ${
+        showEmailOtp || otpSent
+          ? `
       <form id="rev-otp-form">
         <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Email Address</label>
-          <input class="field-input" type="email" id="rev-otp-email" value="${escapeHtml(email)}" placeholder="you@studio.com" required />
+          <label class="field-label">Email Address</label>
+          <div style="display:flex;gap:8px;">
+            <input class="field-input" type="email" id="rev-otp-email" value="${escapeHtml(typedEmail)}" placeholder="you@studio.com" required />
+            ${
+              otpSent
+                ? `<button type="button" class="btn-pill-outline btn-sm" id="rev-resend-otp-btn">Resend</button>`
+                : ''
+            }
+          </div>
         </div>
         ${
           otpSent
             ? `
           <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">One-Time Code</label>
-            <input class="field-input" type="text" inputmode="numeric" id="rev-otp-code" maxlength="8" placeholder="6-digit code" autocomplete="one-time-code" required />
+            <label class="field-label">One-Time Code</label>
+            <input class="field-input" type="text" inputmode="numeric" id="rev-otp-code" maxlength="8" placeholder="Enter 6-digit code from email" autocomplete="one-time-code" required />
+            <div style="font-size:11.5px;opacity:0.72;margin-top:6px;">
+              Check your inbox (and spam folder) and enter the verification code.
+            </div>
           </div>`
             : ''
         }
-        <button type="submit" class="review-btn" style="width:100%;" ${sending ? 'disabled' : ''}>
-          ${sending ? 'Please wait...' : otpSent ? 'Verify Code' : 'Send Email Code'}
+        <button type="submit" class="btn-pill-dark" id="rev-auth-submit-btn" style="width:100%;margin-top:6px;" ${sending ? 'disabled' : ''}>
+          ${sending ? 'Please wait...' : otpSent ? 'Verify & Continue' : 'Send Login Code'}
         </button>
-      </form>
-    `,
+      </form>`
+          : `
+      <button type="button" id="rev-show-email-otp-btn" class="btn-pill-outline btn-sm" style="width:100%;height:40px;" ${sending ? 'disabled' : ''}>
+        Sign in with Email OTP
+      </button>`
+      }
+      `,
       { blurLanding }
     );
 
+    document.getElementById('rev-show-email-otp-btn')?.addEventListener('click', () => {
+      showEmailOtp = true;
+      render();
+      document.getElementById('rev-otp-email')?.focus();
+    });
+
     document.getElementById('rev-google-btn')?.addEventListener('click', () => {
+      if (sending) return;
+      sending = true;
+      errorMsg = '';
+      render();
       window.location.assign('/api/auth/google');
+    });
+
+    const requestOtp = async (email) => {
+      if (!email || sending) return;
+      errorMsg = '';
+      sending = true;
+      render();
+      const { error } = await supabase.auth.signInWithOtp({
+        email,
+        options: { shouldCreateUser: true }
+      });
+      sending = false;
+      if (error) {
+        errorMsg = error.message || 'Could not send login email.';
+        showToast(errorMsg, 'error');
+        render();
+        return;
+      }
+      otpSent = true;
+      showToast(`Verification code sent to ${email}.`, 'success');
+      render();
+    };
+
+    document.getElementById('rev-resend-otp-btn')?.addEventListener('click', () => {
+      typedEmail = document.getElementById('rev-otp-email')?.value.trim() || typedEmail;
+      requestOtp(typedEmail);
     });
 
     document.getElementById('rev-otp-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (sending) return;
-      errorMsg = '';
-      email = String(document.getElementById('rev-otp-email')?.value || '').trim();
-      if (!email) return;
-
+      typedEmail = document.getElementById('rev-otp-email')?.value.trim() || '';
+      if (!otpSent) {
+        await requestOtp(typedEmail);
+        return;
+      }
+      const token = (document.getElementById('rev-otp-code')?.value || '').replace(/\s+/g, '');
+      if (!token) return;
       sending = true;
+      errorMsg = '';
       render();
 
       try {
-        if (!otpSent) {
-          const { error } = await supabase.auth.signInWithOtp({ email });
-          if (error) throw error;
-          otpSent = true;
-          showToast('Verification code sent to your email.', 'success');
-        } else {
-          const token = String(document.getElementById('rev-otp-code')?.value || '').trim();
-          const { error } = await supabase.auth.verifyOtp({ email, token, type: 'email' });
-          if (error) throw error;
-          closeReviewModal();
-          showToast('Signed in.', 'success');
-          if (typeof onSuccess === 'function') onSuccess();
-          return;
+        let { data, error } = await supabase.auth.verifyOtp({
+          email: typedEmail,
+          token,
+          type: 'email'
+        });
+        if (error || !data?.session) {
+          const retry = await supabase.auth.verifyOtp({
+            email: typedEmail,
+            token,
+            type: 'signup'
+          });
+          if (!retry.error && retry.data?.session) {
+            data = retry.data;
+            error = null;
+          }
         }
+        if (error || !data?.session) throw error || new Error('Invalid or expired verification code.');
+        closeReviewModal();
+        showToast('Signed in.', 'success');
+        if (typeof onSuccess === 'function') onSuccess();
       } catch (err) {
-        errorMsg = err?.message || 'Could not sign in. Please try again.';
-      } finally {
         sending = false;
+        errorMsg = err?.message || 'Invalid or expired verification code.';
+        showToast(errorMsg, 'error');
         render();
       }
     });

@@ -817,18 +817,66 @@ body.review-body {
   max-height: 240px;
 }
 
-/* Modal adjustments for dark #141414 review theme */
+/* Modal adjustments matching music.wedhubhq.com dark Sign-In modal */
+#review-modal-root .modal-backdrop {
+  background: rgba(0, 0, 0, 0.56);
+}
+
 #review-modal-root .modal-card--dark {
-  background: #1b1b1b;
-  border: 1px solid #2f2f32;
+  background: #1c1d1e;
+  border: 1px solid rgba(255, 255, 255, 0.08);
   color: #e3e3e3;
+}
+
+#review-modal-root #rev-google-btn,
+#review-modal-root #rev-auth-submit-btn {
+  background: #2c2d30;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #f2f2f2;
+}
+
+#review-modal-root #rev-google-btn:hover:not(:disabled),
+#review-modal-root #rev-auth-submit-btn:hover:not(:disabled) {
+  background: #383a3e;
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
+#review-modal-root #rev-show-email-otp-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: rgba(255, 255, 255, 0.88);
+  height: 40px;
+}
+
+#review-modal-root #rev-show-email-otp-btn:hover:not(:disabled) {
+  background: #2c2d30;
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #ffffff;
+}
+
+#review-modal-root #rev-resend-otp-btn {
+  background: #222325;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #d8d9db;
+}
+
+#review-modal-root #rev-resend-otp-btn:hover:not(:disabled) {
+  background: #2c2d30;
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #f2f2f2;
 }
 
 #review-modal-root .field-input,
 #review-modal-root .field-select {
-  background: #141414;
-  border: 1px solid #2e2e30;
+  background: #242526;
+  border: 1px solid rgba(255, 255, 255, 0.07);
   color: #e3e3e3;
+}
+
+#review-modal-root .field-input:focus,
+#review-modal-root .field-select:focus {
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
 @media (max-width: 980px) {
