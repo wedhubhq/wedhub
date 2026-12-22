@@ -39,6 +39,12 @@
       ]
     },
     {
+      "source": "/review.html",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    },
+    {
       "source": "/robots.txt",
       "headers": [
         { "key": "Content-Type", "value": "text/plain; charset=utf-8" },
@@ -85,7 +91,17 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|src/|styles/|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|src/|styles/|review\\.html|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "review.wedhubhq.com"
+        }
+      ],
+      "destination": "/review.html"
+    },
+    {
+      "source": "/((?!api/|assets/|src/|styles/|review\\.html|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]
