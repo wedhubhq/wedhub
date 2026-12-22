@@ -2086,11 +2086,13 @@ export function openEditCouplePortalModal(portalOrOpts) {
     ? String(MONTHS_OPT.find(([, lbl]) => lbl.toLowerCase() === String(couple.weddingMonth).toLowerCase())?.[0] || '12')
     : '12';
 
+  const canManageMasterCouple = store.canManageClientsAndCouples();
   let coupleNames = portal?.coupleNames || couple?.names || '';
   let catalogStyle = portal?.catalogStyle || store.state.user?.weddingFocus || 'western';
   let weddingMonth = String(portal?.weddingMonth || coupleMonthNum || '12');
   let weddingYear = String(portal?.weddingYear || couple?.weddingYear || '2026');
   let editorMessage = portal?.editorMessage || '';
+  let pin = portal?.pin && portal.pin !== '****' ? String(portal.pin) : '';
   let saving = false;
   let errorMsg = '';
 
@@ -2102,7 +2104,8 @@ export function openEditCouplePortalModal(portalOrOpts) {
       <form id="edit-couple-portal-form">
         <div class="field-group">
           <label class="field-label">Couple Name</label>
-          <input class="field-input" id="ecp-name" value="${escapeHtml(coupleNames)}" required />
+          <input class="field-input" id="ecp-name" value="${escapeHtml(coupleNames)}" ${portal && !canManageMasterCouple ? 'disabled readonly' : 'required'} />
+          ${portal && !canManageMasterCouple ? '<div style="font-size:11px;color:var(--ink-soft);margin-top:4px;">Managed by Studio Owner</div>' : ''}
         </div>
         <div class="grid-3" style="gap:10px;">
           <div class="field-group">
@@ -2129,15 +2132,21 @@ export function openEditCouplePortalModal(portalOrOpts) {
         ${
           portal
             ? `
-          <div class="field-group">
-            <label class="field-label">Note for Couple</label>
-            <input class="field-input" id="ecp-msg" value="${escapeHtml(editorMessage)}" />
+          <div class="grid-2" style="gap:10px;">
+            <div class="field-group">
+              <label class="field-label" for="ecp-pin">4-Digit PIN</label>
+              <input class="field-input" id="ecp-pin" maxlength="4" pattern="\\d{4}" value="${escapeHtml(pin)}" required />
+            </div>
+            <div class="field-group">
+              <label class="field-label" for="ecp-msg">Note for Couple</label>
+              <input class="field-input" id="ecp-msg" value="${escapeHtml(editorMessage)}" />
+            </div>
           </div>`
             : ''
         }
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;">
           ${
-            client && couple
+            client && couple && canManageMasterCouple
               ? `<button type="button" class="btn-pill-outline btn-sm" id="ecp-delete-couple" style="color:var(--danger);" ${saving ? 'disabled' : ''}>Delete Couple</button>`
               : '<div></div>'
           }
@@ -2154,6 +2163,10 @@ export function openEditCouplePortalModal(portalOrOpts) {
     document.getElementById('ecp-style')?.addEventListener('change', (e) => (catalogStyle = e.target.value));
     document.getElementById('ecp-month')?.addEventListener('change', (e) => (weddingMonth = e.target.value));
     document.getElementById('ecp-year')?.addEventListener('change', (e) => (weddingYear = e.target.value));
+    document.getElementById('ecp-pin')?.addEventListener('input', (e) => {
+      pin = e.target.value.replace(/\D/g, '').slice(0, 4);
+      e.target.value = pin;
+    });
     document.getElementById('ecp-msg')?.addEventListener('input', (e) => (editorMessage = e.target.value));
 
     document.getElementById('ecp-delete-couple')?.addEventListener('click', () => {
@@ -2173,7 +2186,8 @@ export function openEditCouplePortalModal(portalOrOpts) {
           weddingMonth,
           weddingYear,
           editorMessage,
-          catalogStyle
+          catalogStyle,
+          pin
         });
       } else if (client && couple) {
         const monthLbl = MONTHS_OPT.find(([num]) => num === weddingMonth)?.[1] || 'Dec';

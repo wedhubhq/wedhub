@@ -2851,14 +2851,24 @@ class WedHubStore {
     );
   }
 
-  async editCouplePortal(portalId, { coupleNames, weddingMonth, weddingYear, editorMessage, catalogStyle }) {
-    if (!this.canManageCouplePortal()) {
-      return { error: 'Only the studio owner or platform admin can edit couple portals.' };
+  canEditCouplePortal() {
+    return this.canManageCouplePortal() || this.state.user?.role === 'studio_editor';
+  }
+
+  async editCouplePortal(portalId, { coupleNames, weddingMonth, weddingYear, editorMessage, catalogStyle, pin }) {
+    if (!this.canEditCouplePortal()) {
+      return { error: 'Only authorized studio members can edit couple portals.' };
     }
     const portal = this.state.couplePortals.find((p) => p.id === portalId);
     if (!portal) return { error: 'Couple portal not found.' };
+    const canManageMasterCouple = this.canManageClientsAndCouples();
     const trimmed = String(coupleNames || '').trim();
-    if (!trimmed) return { error: 'Couple name cannot be empty.' };
+    if (canManageMasterCouple && !trimmed) return { error: 'Couple name cannot be empty.' };
+
+    const cleanPin = pin !== undefined ? String(pin || '').trim() : '';
+    if (cleanPin && !/^\d{4}$/.test(cleanPin)) {
+      return { error: 'PIN must be a 4-digit number.' };
+    }
 
     const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const monthNum = Math.max(1, Math.min(12, Number(weddingMonth) || portal.weddingMonth || 12));
@@ -2871,8 +2881,16 @@ class WedHubStore {
     const nextMsg =
       editorMessage !== undefined ? String(editorMessage || '').trim() : portal.editorMessage || '';
 
+    const portalPatch = {
+      wedding_month: monthNum,
+      wedding_year: yearNum,
+      editor_message: nextMsg,
+      catalog_style: nextStyle
+    };
+    if (cleanPin) portalPatch.pin = cleanPin;
+
     if (this.workspaceId) {
-      if (isUuid(portal.coupleId)) {
+      if (canManageMasterCouple && isUuid(portal.coupleId)) {
         const { error: cplErr } = await supabase
           .from('couples')
           .update({ names: trimmed, wedding_date: `${monthLabel} ${yearNum}` })
@@ -2881,40 +2899,43 @@ class WedHubStore {
       }
       const { error: portErr } = await supabase
         .from('couple_portals')
-        .update({
-          wedding_month: monthNum,
-          wedding_year: yearNum,
-          editor_message: nextMsg,
-          catalog_style: nextStyle
-        })
+        .update(portalPatch)
         .eq('id', portal.id);
       if (portErr) return { error: portErr.message || 'Could not update couple portal.' };
     }
 
     const today = new Date().toISOString().slice(0, 10);
-    this.state.clients = this.state.clients.map((c) => ({
-      ...c,
-      couples: c.couples.map((cp) =>
-        cp.id === portal.coupleId
-          ? { ...cp, names: trimmed, weddingMonth: monthLabel, weddingYear: String(yearNum) }
-          : cp
-      )
-    }));
+    const displayCoupleName = canManageMasterCouple ? trimmed : portal.coupleNames;
+    if (canManageMasterCouple) {
+      this.state.clients = this.state.clients.map((c) => ({
+        ...c,
+        couples: c.couples.map((cp) =>
+          cp.id === portal.coupleId
+            ? { ...cp, names: trimmed, weddingMonth: monthLabel, weddingYear: String(yearNum) }
+            : cp
+        )
+      }));
+    }
     this.state.couplePortals = this.state.couplePortals.map((p) =>
       p.id === portal.id
         ? {
             ...p,
-            coupleNames: trimmed,
+            coupleNames: displayCoupleName,
             weddingMonth: monthNum,
             weddingYear: yearNum,
             editorMessage: nextMsg,
             catalogStyle: nextStyle,
+            pin: cleanPin || p.pin,
             updatedAt: today
           }
         : p
     );
+    if (cleanPin && cleanPin !== portal.pin) {
+      this.setSavedCouplePin(portal.slug, '');
+      this.broadcastRealtimePulse('portal_updated', { slug: portal.slug });
+    }
     this.notify();
-    this.toast(`Updated couple portal for "${trimmed}".`);
+    this.toast(`Updated couple portal for "${displayCoupleName}".`);
     return { ok: true };
   }
 
