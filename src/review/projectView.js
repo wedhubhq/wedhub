@@ -280,7 +280,7 @@ function renderCommentThread(comment, replies, { canResolve = true } = {}) {
   `;
 }
 
-export function renderProjectView({ detail }) {
+export function renderProjectView({ detail, backLabel = 'Projects' }) {
   const { project, versions = [], comments = [] } = detail;
   const activeVersion = versions.find((v) => v.id === selectedVersionId) || versions[0] || null;
   if (activeVersion) {
@@ -312,7 +312,7 @@ export function renderProjectView({ detail }) {
     <main class="review-shell review-shell--theater">
       <div class="review-theater-bar">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <button type="button" class="review-btn review-btn--sm" id="rev-back-dashboard">← Couple Review Portal</button>
+          <button type="button" class="review-btn review-btn--sm" id="rev-back-dashboard">← ${escapeHtml(backLabel)}</button>
           <h1 style="margin:0;font-size:20px;font-weight:700;color:#f0f0f0;">${escapeHtml(project.title)}</h1>
           ${renderStatusBadge(activeVersion?.status || project.status)}
           <span class="review-share-pill ${shareRole === 'team_view' ? 'is-team' : ''}">${escapeHtml(formatShareRoleLabel(shareRole))}</span>

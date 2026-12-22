@@ -65,6 +65,7 @@ export async function fetchWorkspaceReviewBundle() {
   const projectIds = projects.map((p) => p.id);
 
   let latestVersionByProject = new Map();
+  let versionCountByProject = new Map();
   if (projectIds.length) {
     const { data: verRows } = await supabase
       .from('review_versions')
@@ -72,6 +73,7 @@ export async function fetchWorkspaceReviewBundle() {
       .in('project_id', projectIds)
       .order('version_number', { ascending: false });
     for (const v of verRows || []) {
+      versionCountByProject.set(v.project_id, (versionCountByProject.get(v.project_id) || 0) + 1);
       if (!latestVersionByProject.has(v.project_id)) {
         latestVersionByProject.set(v.project_id, v);
       }
@@ -88,7 +90,8 @@ export async function fetchWorkspaceReviewBundle() {
     clients: Array.isArray(clientsRes.data) ? clientsRes.data : [],
     couples,
     couplePortals: Array.isArray(portalsRes.data) ? portalsRes.data : [],
-    latestVersionByProject
+    latestVersionByProject,
+    versionCountByProject
   };
 }
 

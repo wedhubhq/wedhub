@@ -228,10 +228,10 @@ body.review-body {
 }
 
 .review-select {
-  background: #141414;
+  background-color: #141414;
   border: 1px solid #2e2e30;
   border-radius: 8px;
-  padding: 8px 12px;
+  padding: 8px 34px 8px 12px;
   color: #e3e3e3;
   font-size: 13px;
 }
@@ -1256,8 +1256,27 @@ body.review-body {
 }
 
 .review-body .topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
   background: #141414;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.review-body .topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.review-body .topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .review-body .sidebar {
@@ -1283,6 +1302,41 @@ body.review-body {
   border: 1px solid #2a2a2a;
 }
 
+/* Fix repeating chevron bug on ALL selects inside review.wedhubhq.com */
+.review-body select:not([multiple]),
+.review-body .field-select,
+.review-body .review-select {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='none' stroke='%23a3a3a8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5.25 7 9.25l4-4'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 12px center !important;
+  background-size: 14px 14px !important;
+  padding-right: 34px !important;
+  padding-left: 12px !important;
+  text-overflow: ellipsis;
+}
+
+.review-body select:not([multiple])::picker-icon {
+  display: none !important;
+}
+
+.review-body select:not([multiple])::-ms-expand {
+  display: none;
+}
+
+.review-body .field-select {
+  background-color: #141414;
+  border: 1px solid #2e2e30;
+  color: #e3e3e3;
+}
+
+.review-body .field-select option {
+  background-color: #1b1b1b;
+  color: #e3e3e3;
+}
+
 .review-body .search-pill-wrap {
   background: #141414;
   border: 1px solid #2e2e30;
@@ -1290,12 +1344,99 @@ body.review-body {
 
 .review-body .search-pill-input {
   color: #e3e3e3;
+  text-overflow: clip;
 }
 
-.review-body .field-select {
-  background: #141414;
-  border: 1px solid #2e2e30;
-  color: #e3e3e3;
+.review-filter-bar {
+  padding: 12px 14px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.review-filter-search {
+  flex: 1 1 280px;
+  min-width: 240px;
+  max-width: 440px;
+  margin: 0;
+}
+
+.review-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.review-toolbar-select {
+  width: auto !important;
+  min-width: 124px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+  font-size: 12.5px;
+}
+
+.review-status-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  background: #1b1b1b;
+  border: 1px solid #2a2a2a;
+  padding: 4px;
+  border-radius: 10px;
+}
+
+.review-body .segmented-tab {
+  color: #9a9a9a;
+}
+
+.review-body .segmented-tab.is-active {
+  background: #2c2d30;
+  color: #f5f5f5;
+}
+
+.review-project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review-project-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  border-radius: 11px;
+  background: #1b1b1b;
+  border: 1px solid #2a2a2a;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.review-project-row:hover {
+  border-color: #3a3a3e;
+  background: #202023;
+}
+
+.review-project-row:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.3);
+  outline-offset: 2px;
+}
+
+.review-portal-active-pill {
+  cursor: pointer;
+  border-color: rgba(52, 211, 153, 0.32) !important;
+  color: #34d399 !important;
+  background: rgba(16, 185, 129, 0.1) !important;
+}
+
+.review-portal-active-pill:hover {
+  background: rgba(16, 185, 129, 0.18) !important;
 }
 
 .review-body .btn-pill-dark {
@@ -1648,8 +1789,13 @@ body.review-body {
 
 #review-modal-root .field-input,
 #review-modal-root .field-select {
-  background: #242526;
+  background-color: #242526;
   border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #e3e3e3;
+}
+
+#review-modal-root .field-select option {
+  background-color: #1c1d1e;
   color: #e3e3e3;
 }
 

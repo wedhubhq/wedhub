@@ -17,6 +17,15 @@ let yearFilter = '';
 let monthFilter = '';
 const collapsedClientIds = new Set();
 
+export function focusCoupleInPortal({ clientId = '', coupleNames = '' } = {}) {
+  clientFilter = clientId || '';
+  searchText = coupleNames || '';
+  statusFilter = '';
+  yearFilter = '';
+  monthFilter = '';
+  if (clientId) collapsedClientIds.delete(clientId);
+}
+
 function renderDeliverableRow(project, latestVer) {
   const shareUrl = `${window.location.origin}/r/${project.slug}`;
   const shareRole = project.share_role === 'team_view' ? 'team_view' : 'client_view';
@@ -747,24 +756,24 @@ export function renderDashboardView({ profile, bundle }) {
       ${
         projects.length > 0 || allReadyCouples.length > 0
           ? `
-        <div class="card-surface" style="padding:12px 14px;margin-bottom:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
-          <div class="search-pill-wrap" style="max-width:300px;margin:0;flex:1;min-width:200px;">
+        <div class="card-surface review-filter-bar">
+          <div class="search-pill-wrap review-filter-search">
             ${reviewIcons.search}
             <input
               class="search-pill-input"
               id="rev-search-input"
               type="text"
-              placeholder="Search client, couple, deliverable, or PIN..."
+              placeholder="Search client, couple, or deliverable..."
               value="${escapeHtml(searchText)}"
             />
             ${searchText ? `<button type="button" class="search-clear-btn" id="rev-clear-search">✕</button>` : ''}
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-            <select class="field-select" id="rev-client-filter" style="width:auto;padding:7px 10px;font-size:12.5px;">
+          <div class="review-filter-controls">
+            <select class="field-select review-toolbar-select" id="rev-client-filter" aria-label="Filter by client">
               <option value="">All Clients</option>
               ${clients.map((c) => `<option value="${escapeHtml(c.id)}" ${clientFilter === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
             </select>
-            <select class="field-select" id="rev-status-filter" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <select class="field-select review-toolbar-select" id="rev-status-filter" aria-label="Filter by status">
               <option value="">All Statuses</option>
               <option value="draft" ${statusFilter === 'draft' ? 'selected' : ''}>Draft</option>
               <option value="in_review" ${statusFilter === 'in_review' ? 'selected' : ''}>In Review</option>
@@ -772,11 +781,11 @@ export function renderDashboardView({ profile, bundle }) {
               <option value="approved" ${statusFilter === 'approved' ? 'selected' : ''}>Approved</option>
               <option value="archived" ${statusFilter === 'archived' ? 'selected' : ''}>Archived</option>
             </select>
-            <select class="field-select" id="rev-year-filter" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <select class="field-select review-toolbar-select" id="rev-year-filter" aria-label="Filter by year">
               <option value="">All Years</option>
               ${yearsList.map((yr) => `<option value="${escapeHtml(yr)}" ${yearFilter === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>`).join('')}
             </select>
-            <select class="field-select" id="rev-month-filter" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <select class="field-select review-toolbar-select" id="rev-month-filter" aria-label="Filter by month">
               <option value="">All Months</option>
               ${MONTH_LABELS.map((lbl, idx) => `<option value="${idx + 1}" ${monthFilter === String(idx + 1) ? 'selected' : ''}>${lbl}</option>`).join('')}
             </select>

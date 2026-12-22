@@ -9,24 +9,33 @@ import {
   fetchWorkspaceReviewBundle
 } from './api.js';
 import { openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from './components.js';
-import { bindDashboardEvents, renderDashboardView } from './dashboardView.js';
+import { bindDashboardEvents, focusCoupleInPortal, renderDashboardView } from './dashboardView.js';
 import { bindProjectEvents, destroyProjectPlayer, renderProjectView } from './projectView.js';
+import { bindProjectsEvents, renderProjectsView } from './projectsView.js';
 import { bindPublicEvents, destroyPublicPlayer, renderPublicView } from './publicView.js';
 import { bindStudioEvents, renderStudioView } from './studioView.js';
 import { escapeHtml, safeHttpUrl } from './utils.js';
 
 let sidebarCollapsed = false;
 let mobileSidebarOpen = false;
+let returnRoute = 'projects';
 
 const state = {
-  route: 'dashboard', // dashboard (Couple Review Portal) | studio | project | public | admin
+  route: 'projects', // projects | couple-portal | studio | project | public | admin
   projectId: '',
   publicSlug: '',
   loading: true,
   session: null,
   profile: null,
   settings: null,
-  bundle: { projects: [], clients: [], couples: [], couplePortals: [], latestVersionByProject: new Map() },
+  bundle: {
+    projects: [],
+    clients: [],
+    couples: [],
+    couplePortals: [],
+    latestVersionByProject: new Map(),
+    versionCountByProject: new Map()
+  },
   detail: null,
   publicState: {
     loading: false,
@@ -49,11 +58,13 @@ function parseRouteFromUrl() {
   const qView = (url.searchParams.get('view') || '').trim().toLowerCase();
   if (qView === 'admin' || url.pathname === '/admin') return { route: 'admin' };
   if (qView === 'studio' || url.pathname === '/studio') return { route: 'studio' };
+  if (qView === 'portals' || url.pathname === '/portals') return { route: 'couple-portal' };
+  if (qView === 'projects' || url.pathname === '/projects') return { route: 'projects' };
   const pubMatch = url.pathname.match(/^\/r\/([^/]+)\/?$/);
   if (pubMatch) return { route: 'public', publicSlug: decodeURIComponent(pubMatch[1]) };
   const projMatch = url.pathname.match(/^\/project\/([^/]+)\/?$/);
   if (projMatch) return { route: 'project', projectId: decodeURIComponent(projMatch[1]) };
-  return { route: 'dashboard' };
+  return { route: 'projects' };
 }
 
 function applySiteMeta() {
@@ -224,14 +235,28 @@ function syncSidebarClasses() {
 }
 
 function renderSidebarNav() {
+  const isProjectFromPortals = state.route === 'project' && returnRoute === 'couple-portal';
   const navItems = [
-    { id: 'studio', label: 'STUDIO', path: '/studio', icon: reviewIcons.users, active: state.route === 'studio' },
     {
-      id: 'dashboard',
+      id: 'projects',
+      label: 'PROJECTS',
+      path: '/projects',
+      icon: reviewIcons.film,
+      active: state.route === 'projects' || (state.route === 'project' && !isProjectFromPortals)
+    },
+    {
+      id: 'couple-portal',
       label: 'COUPLE REVIEW PORTAL',
-      path: '/',
+      path: '/portals',
       icon: reviewIcons.couple,
-      active: state.route === 'dashboard' || state.route === 'project'
+      active: state.route === 'couple-portal' || isProjectFromPortals
+    },
+    {
+      id: 'studio',
+      label: 'STUDIO',
+      path: '/studio',
+      icon: reviewIcons.users,
+      active: state.route === 'studio'
     }
   ];
   if (state.profile?.role === 'wedhub_admin') {
@@ -383,10 +408,15 @@ function render({ focusId = '', caret = null } = {}) {
     bodyHtml = renderAdminView({ session: state.session, adminState: state.adminState });
   } else if (state.route === 'studio') {
     bodyHtml = renderStudioView({ profile: state.profile, bundle: state.bundle });
-  } else if (state.route === 'project' && state.detail) {
-    bodyHtml = renderProjectView({ detail: state.detail });
-  } else {
+  } else if (state.route === 'couple-portal') {
     bodyHtml = renderDashboardView({ profile: state.profile, bundle: state.bundle, settings: state.settings });
+  } else if (state.route === 'project' && state.detail) {
+    bodyHtml = renderProjectView({
+      detail: state.detail,
+      backLabel: returnRoute === 'couple-portal' ? 'Couple Review Portal' : 'Projects'
+    });
+  } else {
+    bodyHtml = renderProjectsView({ profile: state.profile, bundle: state.bundle });
   }
 
   root.innerHTML = `
@@ -426,7 +456,25 @@ function render({ focusId = '', caret = null } = {}) {
     bindStudioEvents({
       profile: state.profile,
       bundle: state.bundle,
-      onNavigatePortals: () => navigate('/'),
+      onNavigatePortals: () => navigate('/portals'),
+      onOpenCoupleInPortal: ({ clientId, coupleNames }) => {
+        focusCoupleInPortal({ clientId, coupleNames });
+        navigate('/portals');
+      },
+      onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
+        if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
+        else loadDashboard();
+      }
+    });
+  } else if (state.route === 'couple-portal') {
+    bindDashboardEvents({
+      profile: state.profile,
+      bundle: state.bundle,
+      onOpenProject: (id) => {
+        returnRoute = 'couple-portal';
+        navigate(`/project/${encodeURIComponent(id)}`);
+      },
+      onNavigateStudio: () => navigate('/studio'),
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
         if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
         else loadDashboard();
@@ -436,18 +484,20 @@ function render({ focusId = '', caret = null } = {}) {
     bindProjectEvents({
       detail: state.detail,
       profile: state.profile,
-      onBack: () => navigate('/'),
+      onBack: () => navigate(returnRoute === 'couple-portal' ? '/portals' : '/projects'),
       onReload: ({ localOnly = false } = {}) => {
         if (localOnly) render();
         else loadProject(state.projectId);
       }
     });
   } else if (state.session) {
-    bindDashboardEvents({
+    bindProjectsEvents({
       profile: state.profile,
       bundle: state.bundle,
-      onOpenProject: (id) => navigate(`/project/${encodeURIComponent(id)}`),
-      onNavigateStudio: () => navigate('/studio'),
+      onOpenProject: (id) => {
+        returnRoute = 'projects';
+        navigate(`/project/${encodeURIComponent(id)}`);
+      },
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
         if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
         else loadDashboard();

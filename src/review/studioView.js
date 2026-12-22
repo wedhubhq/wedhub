@@ -390,7 +390,7 @@ export function renderStudioView({ profile, bundle }) {
                                     ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
                                     ${
                                       delCount > 0
-                                        ? `<button type="button" class="mini-tag rst-open-portal-btn" style="cursor:pointer;" title="Open in Couple Review Portal">${delCount} Deliverable${delCount === 1 ? '' : 's'} →</button>`
+                                        ? `<button type="button" class="mini-tag review-portal-active-pill rst-open-couple-portal-btn" data-client-id="${escapeHtml(client.id)}" data-couple-names="${escapeHtml(cp.names)}" title="Open this couple in Couple Review Portal">Portal Active (${delCount}) →</button>`
                                         : ''
                                     }
                                   </div>
@@ -432,8 +432,8 @@ export function renderStudioView({ profile, bundle }) {
       ${
         clients.length > 0
           ? `
-        <div class="card-surface" style="padding:12px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;">
-          <div class="search-pill-wrap" style="max-width:300px;margin:0;flex:1;min-width:200px;">
+        <div class="card-surface review-filter-bar" style="margin-bottom:14px;">
+          <div class="search-pill-wrap review-filter-search">
             ${reviewIcons.search}
             <input
               class="search-pill-input"
@@ -444,16 +444,16 @@ export function renderStudioView({ profile, bundle }) {
             />
             ${studioSearchQuery ? `<button type="button" class="search-clear-btn" id="rst-clear-search">✕</button>` : ''}
           </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
-            <select class="field-select" id="rst-flt-client" style="width:auto;padding:7px 10px;font-size:12.5px;">
+          <div class="review-filter-controls">
+            <select class="field-select review-toolbar-select" id="rst-flt-client" aria-label="Filter by client">
               <option value="">All Clients</option>
               ${clients.map((c) => `<option value="${escapeHtml(c.id)}" ${studioFilterClientId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
             </select>
-            <select class="field-select" id="rst-flt-year" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <select class="field-select review-toolbar-select" id="rst-flt-year" aria-label="Filter by year">
               <option value="">All Years</option>
               ${yearsList.map((yr) => `<option value="${escapeHtml(yr)}" ${studioFilterYear === yr ? 'selected' : ''}>${escapeHtml(yr)}</option>`).join('')}
             </select>
-            <select class="field-select" id="rst-flt-month" style="width:auto;padding:7px 10px;font-size:12.5px;">
+            <select class="field-select review-toolbar-select" id="rst-flt-month" aria-label="Filter by month">
               <option value="">All Months</option>
               ${MONTH_LABELS.map((lbl, idx) => `<option value="${idx + 1}" ${studioFilterMonth === String(idx + 1) ? 'selected' : ''}>${lbl}</option>`).join('')}
             </select>
@@ -467,14 +467,23 @@ export function renderStudioView({ profile, bundle }) {
   `;
 }
 
-export function bindStudioEvents({ profile, bundle, onNavigatePortals, onReload }) {
+export function bindStudioEvents({ profile, bundle, onNavigatePortals, onOpenCoupleInPortal, onReload }) {
   const { clients = [], couples = [], projects = [] } = bundle;
   const clientById = new Map(clients.map((c) => [c.id, c]));
   const coupleById = new Map(couples.map((cp) => [cp.id, cp]));
 
   document.getElementById('rst-goto-portals')?.addEventListener('click', () => onNavigatePortals?.());
-  document.querySelectorAll('.rst-open-portal-btn').forEach((btn) => {
-    btn.addEventListener('click', () => onNavigatePortals?.());
+  document.querySelectorAll('.rst-open-couple-portal-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (typeof onOpenCoupleInPortal === 'function') {
+        onOpenCoupleInPortal({
+          clientId: btn.dataset.clientId || '',
+          coupleNames: btn.dataset.coupleNames || ''
+        });
+      } else {
+        onNavigatePortals?.();
+      }
+    });
   });
 
   const openAdd = () => openAddClientModal({ profile, onSaved: () => onReload() });
