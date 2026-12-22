@@ -4105,14 +4105,14 @@ select:not([multiple])::-ms-expand {
   --shadow-modal: 0 24px 60px rgba(0, 0, 0, 0.65);
 }
 
-/* Light Mode Tokens (Warm Neutral — Replaces Blue-Tinted White) */
+/* Light Mode Tokens (Warm Neutral — Soft Paper Surfaces, Zero Stark #FFFFFF Glare) */
 :root[data-theme='light'] body:not(.review-body) {
   color-scheme: light;
   --bg: #faf8f4;
-  --surface: #ffffff;
-  --surface-hover: rgba(10, 8, 5, 0.04);
-  --border: #e8e2d7;
-  --border-subtle: rgba(10, 8, 5, 0.07);
+  --surface: #f3efe7;
+  --surface-hover: rgba(10, 8, 5, 0.045);
+  --border: #e5ded2;
+  --border-subtle: rgba(10, 8, 5, 0.08);
   --text: #0a0805;
   --text-muted: #6e6a63;
 
@@ -4128,15 +4128,15 @@ select:not([multiple])::-ms-expand {
   --bg-canvas: var(--bg);
   --surface-outline: var(--surface);
   --surface-strong: var(--surface);
-  --surface-elevated: #f5f1e8;
-  --surface-subtle: #f4f0e7;
+  --surface-elevated: #ece6db;
+  --surface-subtle: #efeae0;
   --surface-topbar: var(--bg);
   --surface-popover: var(--surface);
   --surface-panel-gradient: var(--surface);
   --surface-modal-light: var(--surface);
   --surface-card: var(--surface);
   --surface-input: var(--surface);
-  --surface-pill: rgba(10, 8, 5, 0.05);
+  --surface-pill: rgba(10, 8, 5, 0.055);
   --surface-track: transparent;
   --surface-track-hover: var(--surface-hover);
   --surface-track-playing: var(--accent-soft);
@@ -4148,7 +4148,7 @@ select:not([multiple])::-ms-expand {
   --line: var(--border);
   --line-soft: var(--border-subtle);
   --border-card: var(--border);
-  --border-strong: #d5ccbe;
+  --border-strong: #d4cab9;
   --btn-dark-bg: #1c1a16;
   --btn-dark-hover: #2d2922;
   --btn-dark-ink: #faf8f4;
@@ -4296,15 +4296,16 @@ body:not(.review-body) .btn-pill-dark:hover {
   box-shadow: none;
 }
 
-/* Light mode secondary button stays clean white surface with warm border */
+/* Light mode secondary button uses warm soft paper surface */
 :root[data-theme='light'] body:not(.review-body) .btn-pill-dark {
-  background: #ffffff;
-  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  border: 1px solid var(--border);
   color: var(--text);
 }
 
 :root[data-theme='light'] body:not(.review-body) .btn-pill-dark:hover {
-  background: var(--surface-hover);
+  background: var(--surface-elevated);
+  border-color: var(--border-strong);
 }
 
 /* Keep destructive confirm buttons red */
@@ -4317,43 +4318,116 @@ body:not(.review-body) #dcli-confirm {
   color: #ffffff !important;
 }
 
-/* 90/10 Brand Accent — ONLY Primary CTAs & Active Playback Indicators */
-body:not(.review-body) #get-started-btn,
-body:not(.review-body) #open-create-couple-portal-btn,
-body:not(.review-body) #empty-create-portal-btn,
-body:not(.review-body) .create-couple-portal-btn,
-body:not(.review-body) #studio-add-client-btn,
-body:not(.review-body) #studio-empty-add-client-btn,
-body:not(.review-body) #np-use-track,
-body:not(.review-body) #np-couple-wishlist-btn[data-in-wish='0'],
-body:not(.review-body) #ccl-submit,
-body:not(.review-body) #ac-submit,
-body:not(.review-body) #ec-submit,
-body:not(.review-body) #acp-submit,
-body:not(.review-body) #ecp-save,
-body:not(.review-body) #ob-next-1,
-body:not(.review-body) #ob-submit-btn,
-body:not(.review-body) #use-track-form button[type='submit'],
-body:not(.review-body) #quick-add-client-form button[type='submit'],
-body:not(.review-body) #create-playlist-form button[type='submit'],
-body:not(.review-body) #rename-playlist-form button[type='submit'],
-body:not(.review-body) #create-prebuilt-inline-form button[type='submit'],
-body:not(.review-body) #site-settings-form button[type='submit'],
-body:not(.review-body) #create-coupon-form button[type='submit'],
-body:not(.review-body) .portal-upgrade-btn,
-body:not(.review-body) .studio-upgrade-btn,
-body:not(.review-body) #upgrade-filter-btn,
-body:not(.review-body) #upgrade-search-btn,
-body:not(.review-body) #empty-upgrade-search,
-body:not(.review-body) #home-upgrade-search-btn,
-body:not(.review-body) .pl-upgrade-btn,
-body:not(.review-body) #use-upgrade-btn,
-body:not(.review-body) #explore-search-all-fallback,
-body:not(.review-body) .home-search-all-btn,
-body:not(.review-body) #ccl-inline-client-save,
-body:not(.review-body) #ccl-inline-couple-save,
-body:not(.review-body) #cv-empty-clear-filters,
-body:not(.review-body) #empty-clear-filters {
+/* Strict 3-Tier Button Hierarchy
+   Tier 1 — Solid #FAC741 (#0A0805 ink): Single primary page-level CTA or modal submit ONLY */
+:root[data-theme='dark'] body:not(.review-body) :is(
+  #get-started-btn,
+  #open-create-couple-portal-btn,
+  #empty-create-portal-btn,
+  #studio-add-client-btn,
+  #studio-empty-add-client-btn,
+  #account-form button[type='submit'],
+  #ccl-submit,
+  #ac-submit,
+  #ec-submit,
+  #acp-submit,
+  #ecp-save,
+  #ob-next-1,
+  #ob-submit-btn,
+  #use-track-form button[type='submit'],
+  #quick-add-client-form button[type='submit'],
+  #create-playlist-form button[type='submit'],
+  #rename-playlist-form button[type='submit'],
+  #create-prebuilt-inline-form button[type='submit'],
+  #site-settings-form button[type='submit'],
+  #create-coupon-form button[type='submit'],
+  .portal-upgrade-btn,
+  .studio-upgrade-btn,
+  #upgrade-filter-btn,
+  #upgrade-search-btn,
+  #empty-upgrade-search,
+  #home-upgrade-search-btn,
+  .pl-upgrade-btn,
+  #use-upgrade-btn,
+  #explore-search-all-fallback,
+  .home-search-all-btn,
+  #ccl-inline-client-save,
+  #ccl-inline-couple-save,
+  #cv-empty-clear-filters,
+  #empty-clear-filters
+),
+:root[data-theme='light'] body:not(.review-body) :is(
+  #get-started-btn,
+  #open-create-couple-portal-btn,
+  #empty-create-portal-btn,
+  #studio-add-client-btn,
+  #studio-empty-add-client-btn,
+  #account-form button[type='submit'],
+  #ccl-submit,
+  #ac-submit,
+  #ec-submit,
+  #acp-submit,
+  #ecp-save,
+  #ob-next-1,
+  #ob-submit-btn,
+  #use-track-form button[type='submit'],
+  #quick-add-client-form button[type='submit'],
+  #create-playlist-form button[type='submit'],
+  #rename-playlist-form button[type='submit'],
+  #create-prebuilt-inline-form button[type='submit'],
+  #site-settings-form button[type='submit'],
+  #create-coupon-form button[type='submit'],
+  .portal-upgrade-btn,
+  .studio-upgrade-btn,
+  #upgrade-filter-btn,
+  #upgrade-search-btn,
+  #empty-upgrade-search,
+  #home-upgrade-search-btn,
+  .pl-upgrade-btn,
+  #use-upgrade-btn,
+  #explore-search-all-fallback,
+  .home-search-all-btn,
+  #ccl-inline-client-save,
+  #ccl-inline-couple-save,
+  #cv-empty-clear-filters,
+  #empty-clear-filters
+),
+body:not(.review-body) :is(
+  #get-started-btn,
+  #open-create-couple-portal-btn,
+  #empty-create-portal-btn,
+  #studio-add-client-btn,
+  #studio-empty-add-client-btn,
+  #account-form button[type='submit'],
+  #ccl-submit,
+  #ac-submit,
+  #ec-submit,
+  #acp-submit,
+  #ecp-save,
+  #ob-next-1,
+  #ob-submit-btn,
+  #use-track-form button[type='submit'],
+  #quick-add-client-form button[type='submit'],
+  #create-playlist-form button[type='submit'],
+  #rename-playlist-form button[type='submit'],
+  #create-prebuilt-inline-form button[type='submit'],
+  #site-settings-form button[type='submit'],
+  #create-coupon-form button[type='submit'],
+  .portal-upgrade-btn,
+  .studio-upgrade-btn,
+  #upgrade-filter-btn,
+  #upgrade-search-btn,
+  #empty-upgrade-search,
+  #home-upgrade-search-btn,
+  .pl-upgrade-btn,
+  #use-upgrade-btn,
+  #explore-search-all-fallback,
+  .home-search-all-btn,
+  #ccl-inline-client-save,
+  #ccl-inline-couple-save,
+  #cv-empty-clear-filters,
+  #empty-clear-filters
+) {
   background: var(--accent) !important;
   border: 1px solid var(--accent) !important;
   color: var(--accent-on) !important;
@@ -4361,45 +4435,143 @@ body:not(.review-body) #empty-clear-filters {
   box-shadow: none;
 }
 
-body:not(.review-body) #get-started-btn:hover,
-body:not(.review-body) #open-create-couple-portal-btn:hover,
-body:not(.review-body) #empty-create-portal-btn:hover,
-body:not(.review-body) .create-couple-portal-btn:hover,
-body:not(.review-body) #studio-add-client-btn:hover,
-body:not(.review-body) #studio-empty-add-client-btn:hover,
-body:not(.review-body) #np-use-track:hover,
-body:not(.review-body) #np-couple-wishlist-btn[data-in-wish='0']:hover,
-body:not(.review-body) #ccl-submit:hover,
-body:not(.review-body) #ac-submit:hover,
-body:not(.review-body) #ec-submit:hover,
-body:not(.review-body) #acp-submit:hover,
-body:not(.review-body) #ecp-save:hover,
-body:not(.review-body) #ob-next-1:hover,
-body:not(.review-body) #ob-submit-btn:hover,
-body:not(.review-body) #use-track-form button[type='submit']:hover,
-body:not(.review-body) #quick-add-client-form button[type='submit']:hover,
-body:not(.review-body) #create-playlist-form button[type='submit']:hover,
-body:not(.review-body) #rename-playlist-form button[type='submit']:hover,
-body:not(.review-body) #create-prebuilt-inline-form button[type='submit']:hover,
-body:not(.review-body) #site-settings-form button[type='submit']:hover,
-body:not(.review-body) #create-coupon-form button[type='submit']:hover,
-body:not(.review-body) .portal-upgrade-btn:hover,
-body:not(.review-body) .studio-upgrade-btn:hover,
-body:not(.review-body) #upgrade-filter-btn:hover,
-body:not(.review-body) #upgrade-search-btn:hover,
-body:not(.review-body) #empty-upgrade-search:hover,
-body:not(.review-body) #home-upgrade-search-btn:hover,
-body:not(.review-body) .pl-upgrade-btn:hover,
-body:not(.review-body) #use-upgrade-btn:hover,
-body:not(.review-body) #explore-search-all-fallback:hover,
-body:not(.review-body) .home-search-all-btn:hover,
-body:not(.review-body) #ccl-inline-client-save:hover,
-body:not(.review-body) #ccl-inline-couple-save:hover,
-body:not(.review-body) #cv-empty-clear-filters:hover,
-body:not(.review-body) #empty-clear-filters:hover {
+body:not(.review-body) :is(
+  #get-started-btn,
+  #open-create-couple-portal-btn,
+  #empty-create-portal-btn,
+  #studio-add-client-btn,
+  #studio-empty-add-client-btn,
+  #account-form button[type='submit'],
+  #ccl-submit,
+  #ac-submit,
+  #ec-submit,
+  #acp-submit,
+  #ecp-save,
+  #ob-next-1,
+  #ob-submit-btn,
+  #use-track-form button[type='submit'],
+  #quick-add-client-form button[type='submit'],
+  #create-playlist-form button[type='submit'],
+  #rename-playlist-form button[type='submit'],
+  #create-prebuilt-inline-form button[type='submit'],
+  #site-settings-form button[type='submit'],
+  #create-coupon-form button[type='submit'],
+  .portal-upgrade-btn,
+  .studio-upgrade-btn,
+  #upgrade-filter-btn,
+  #upgrade-search-btn,
+  #empty-upgrade-search,
+  #home-upgrade-search-btn,
+  .pl-upgrade-btn,
+  #use-upgrade-btn,
+  #explore-search-all-fallback,
+  .home-search-all-btn,
+  #ccl-inline-client-save,
+  #ccl-inline-couple-save,
+  #cv-empty-clear-filters,
+  #empty-clear-filters
+):hover {
   filter: brightness(0.95);
   box-shadow: none;
   transform: none;
+}
+
+/* Tier 2 — Soft-Gold Tinted Action: Repeated row CTAs & Now Playing primary actions */
+:root[data-theme='dark'] body:not(.review-body) :is(
+  .create-couple-portal-btn,
+  .use-track-btn,
+  #np-use-track,
+  #np-couple-wishlist-btn[data-in-wish='0']
+),
+:root[data-theme='light'] body:not(.review-body) :is(
+  .create-couple-portal-btn,
+  .use-track-btn,
+  #np-use-track,
+  #np-couple-wishlist-btn[data-in-wish='0']
+),
+body:not(.review-body) :is(
+  .create-couple-portal-btn,
+  .use-track-btn,
+  #np-use-track,
+  #np-couple-wishlist-btn[data-in-wish='0']
+) {
+  background: var(--accent-soft) !important;
+  color: var(--accent-text) !important;
+  border: 1px solid rgba(250, 199, 65, 0.28) !important;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] body:not(.review-body) :is(
+  .create-couple-portal-btn,
+  .use-track-btn,
+  #np-use-track,
+  #np-couple-wishlist-btn[data-in-wish='0']
+):hover,
+:root[data-theme='light'] body:not(.review-body) :is(
+  .create-couple-portal-btn,
+  .use-track-btn,
+  #np-use-track,
+  #np-couple-wishlist-btn[data-in-wish='0']
+):hover,
+body:not(.review-body) :is(
+  .create-couple-portal-btn,
+  .use-track-btn,
+  #np-use-track,
+  #np-couple-wishlist-btn[data-in-wish='0']
+):hover {
+  background: rgba(250, 199, 65, 0.22) !important;
+  border-color: rgba(250, 199, 65, 0.45) !important;
+  color: var(--accent-text) !important;
+  box-shadow: none;
+  transform: none;
+}
+
+/* Tier 3 — Quiet Neutral Utility Actions */
+:root[data-theme='dark'] body:not(.review-body) :is(
+  #sidebar-plan-btn,
+  #cp-goto-studio-btn,
+  .copy-portal-link-btn,
+  #np-add-couple,
+  #np-add-playlist
+),
+:root[data-theme='light'] body:not(.review-body) :is(
+  #sidebar-plan-btn,
+  #cp-goto-studio-btn,
+  .copy-portal-link-btn,
+  #np-add-couple,
+  #np-add-playlist
+),
+body:not(.review-body) :is(
+  #sidebar-plan-btn,
+  #cp-goto-studio-btn,
+  .copy-portal-link-btn,
+  #np-add-couple,
+  #np-add-playlist
+) {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] body:not(.review-body) :is(
+  #sidebar-plan-btn,
+  #cp-goto-studio-btn,
+  .copy-portal-link-btn,
+  #np-add-couple,
+  #np-add-playlist
+):hover,
+:root[data-theme='light'] body:not(.review-body) :is(
+  #sidebar-plan-btn,
+  #cp-goto-studio-btn,
+  .copy-portal-link-btn,
+  #np-add-couple,
+  #np-add-playlist
+):hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
 }
 
 /* Playback progress bar & active indicators */
@@ -4437,17 +4609,42 @@ body:not(.review-body) .search-pill-input:focus {
   box-shadow: none;
 }
 
-body:not(.review-body) .field-input,
-body:not(.review-body) .field-select,
-body:not(.review-body) .field-textarea,
-body:not(.review-body) .filter-select,
-body:not(.review-body) .filter-lang-trigger,
-body:not(.review-body) .multi-checklist-trigger,
-body:not(.review-body) .master-focus-mobile {
+:root[data-theme='dark'] body:not(.review-body) :is(.field-input, .field-select, .field-textarea, .filter-select, .filter-lang-trigger, .multi-checklist-trigger, .master-focus-mobile, .search-pill-input),
+:root[data-theme='light'] body:not(.review-body) :is(.field-input, .field-select, .field-textarea, .filter-select, .filter-lang-trigger, .multi-checklist-trigger, .master-focus-mobile, .search-pill-input),
+body:not(.review-body) :is(.field-input, .field-select, .field-textarea, .filter-select, .filter-lang-trigger, .multi-checklist-trigger, .master-focus-mobile) {
   border-radius: 7px;
   border: 1px solid var(--border);
   background-color: var(--surface);
   color: var(--text);
+}
+
+:root[data-theme='dark'] body:not(.review-body) :is(.filter-select, .filter-lang-trigger),
+:root[data-theme='light'] body:not(.review-body) :is(.filter-select, .filter-lang-trigger),
+body:not(.review-body) :is(.filter-select, .filter-lang-trigger) {
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface);
+}
+
+:root[data-theme='dark'] body:not(.review-body) :is(.filter-select, .filter-lang-trigger, .search-pill-input, .field-input, .field-select, .field-textarea, .multi-checklist-trigger, .pin-box, select, input:not([type='checkbox']):not([type='radio']), textarea):focus,
+:root[data-theme='dark'] body:not(.review-body) :is(.filter-select, .filter-lang-trigger, .search-pill-input, .field-input, .field-select, .field-textarea, .multi-checklist-trigger, .pin-box, select, input:not([type='checkbox']):not([type='radio']), textarea):focus-visible,
+:root[data-theme='light'] body:not(.review-body) :is(.filter-select, .filter-lang-trigger, .search-pill-input, .field-input, .field-select, .field-textarea, .multi-checklist-trigger, .pin-box, select, input:not([type='checkbox']):not([type='radio']), textarea):focus,
+:root[data-theme='light'] body:not(.review-body) :is(.filter-select, .filter-lang-trigger, .search-pill-input, .field-input, .field-select, .field-textarea, .multi-checklist-trigger, .pin-box, select, input:not([type='checkbox']):not([type='radio']), textarea):focus-visible,
+body:not(.review-body) :is(.filter-select, .filter-lang-trigger, .search-pill-input, .field-input, .field-select, .field-textarea, .multi-checklist-trigger, .pin-box, select, input:not([type='checkbox']):not([type='radio']), textarea):focus,
+body:not(.review-body) :is(.filter-select, .filter-lang-trigger, .search-pill-input, .field-input, .field-select, .field-textarea, .multi-checklist-trigger, .pin-box, select, input:not([type='checkbox']):not([type='radio']), textarea):focus-visible {
+  outline: none;
+  border-color: rgba(250, 199, 65, 0.55);
+  box-shadow: none;
+}
+
+body:not(.review-body) :is(input[type='checkbox'], input[type='radio']):focus-visible {
+  outline: 1.5px solid rgba(250, 199, 65, 0.55);
+  outline-offset: 2px;
+}
+
+body:not(.review-body) :is(button, a):focus-visible {
+  outline: 1.5px solid rgba(250, 199, 65, 0.55);
+  outline-offset: 2px;
 }
 
 :root[data-theme='light'] body:not(.review-body) select:not([multiple]),
@@ -4457,7 +4654,7 @@ body:not(.review-body) .master-focus-mobile {
 }
 
 :root[data-theme='light'] body:not(.review-body) select option {
-  background: #ffffff;
+  background: var(--surface);
   color: #0a0805;
 }
 
@@ -4467,6 +4664,10 @@ body:not(.review-body) .master-focus-mobile {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23EDEDED' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
 }
 
+:root[data-theme='dark'] body:not(.review-body) .filter-select.has-selection,
+:root[data-theme='dark'] body:not(.review-body) .multi-checklist-trigger.has-selection,
+:root[data-theme='light'] body:not(.review-body) .filter-select.has-selection,
+:root[data-theme='light'] body:not(.review-body) .multi-checklist-trigger.has-selection,
 body:not(.review-body) .filter-select.has-selection,
 body:not(.review-body) .multi-checklist-trigger.has-selection {
   background-color: var(--accent-soft);
@@ -4556,7 +4757,7 @@ body:not(.review-body) .master-focus-btn.is-active {
 body:not(.review-body) #toggle-explore-filters.btn-pill-dark,
 body:not(.review-body) #toggle-cv-filters.btn-pill-dark {
   background: var(--accent-soft) !important;
-  border: 1px solid rgba(250, 199, 65, 0.38) !important;
+  border: 1px solid rgba(250, 199, 65, 0.28) !important;
   color: var(--accent-text) !important;
   font-weight: 700;
 }
@@ -4600,13 +4801,22 @@ body:not(.review-body) .cp-status-pill.is-active {
   font-weight: 700;
 }
 
-/* Filter Panel & Cards */
+/* Filter Panel & Cards (Open canvas with subtle bottom hairline) */
+:root[data-theme='dark'] body:not(.review-body) .filter-panel,
+:root[data-theme='light'] body:not(.review-body) .filter-panel,
 body:not(.review-body) .filter-panel {
-  border-radius: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 14px 16px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px 0 18px;
   overflow: visible;
+}
+
+body:not(.review-body) .filter-panel input[type='checkbox'],
+body:not(.review-body) .filter-liked-label input[type='checkbox'],
+body:not(.review-body) .multi-checklist-item input[type='checkbox'] {
+  accent-color: var(--accent);
 }
 
 body:not(.review-body) .filter-groups {
@@ -4704,13 +4914,17 @@ body:not(.review-body) .feature-chip + .feature-chip::before {
   opacity: 0.45;
 }
 
+:root[data-theme='dark'] body:not(.review-body) .tagline-pill,
+:root[data-theme='light'] body:not(.review-body) .tagline-pill,
 body:not(.review-body) .tagline-pill {
-  background: transparent;
-  border: none;
-  border-radius: 0;
-  padding: 0;
-  color: var(--text-muted);
+  background: var(--accent-soft);
+  border: 1px solid rgba(250, 199, 65, 0.25);
+  border-radius: 9999px;
+  padding: 7px 18px;
+  color: var(--accent-text);
   font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 
 body:not(.review-body) .plan-status-pill,
@@ -4876,9 +5090,21 @@ body:not(.review-body) .modal-card {
 }
 
 :root[data-theme='light'] body:not(.review-body) .modal-card--light {
-  background: #ffffff;
+  background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
+}
+
+:root[data-theme='light'] body:not(.review-body) .quick-add-card,
+:root[data-theme='light'] body:not(.review-body) .onboard-role-card {
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+:root[data-theme='light'] body:not(.review-body) .album-batch-row.is-playing,
+:root[data-theme='light'] body:not(.review-body) .dnd-item.is-drag-over {
+  background: var(--accent-soft) !important;
+  border-color: rgba(250, 199, 65, 0.45) !important;
 }
 
 :root[data-theme='light'] body:not(.review-body) .modal-card--dark {
@@ -5083,7 +5309,7 @@ body:not(.review-body) .track-duration {
   margin-right: 4px;
 }
 
-/* Repeating USE button on rows stays understated; fills gold on hover */
+/* Repeating USE button on rows uses Tier 2 soft-gold tint (matches #np-use-track) */
 body:not(.review-body) .use-track-btn {
   min-width: 66px;
   justify-content: center;
@@ -5092,17 +5318,7 @@ body:not(.review-body) .use-track-btn {
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  color: var(--text);
   text-transform: none;
-}
-
-body:not(.review-body) .use-track-btn:hover {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--accent-on);
-  transform: none;
 }
 
 body:not(.review-body) .icon-action-btn {
@@ -5244,6 +5460,6 @@ body:not(.review-body) .toast-item {
     gap: 5px;
   }
   body:not(.review-body) .filter-panel {
-    border-radius: 8px;
+    border-radius: 0;
   }
 }
