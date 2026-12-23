@@ -1,7 +1,7 @@
 // Silent 2D minimalist line-art cat sitting/roaming/sleeping/dancing on the sidebar plan card border.
 // Zero audio, zero external assets, zero layout shift.
 
-const CAT_WIDTH_PX = 36;
+const CAT_WIDTH_PX = 44;
 const WALK_SPEED_PX_PER_SEC = 18;
 const REDUCED_MOTION_X = 8;
 const INITIAL_SLEEP_MS = 1600;
@@ -317,7 +317,7 @@ export function renderSidebarCatHtml() {
           <svg class="sidebar-cat-heart sidebar-cat-heart--2" viewBox="0 0 10 10" width="7" height="7"><path d="M5 8.8 C4.6 8.4 1.1 5.9 1.1 3.5 C1.1 2.1 2.2 1.2 3.4 1.2 C4.2 1.2 4.7 1.6 5 2.2 C5.3 1.6 5.8 1.2 6.6 1.2 C7.8 1.2 8.9 2.1 8.9 3.5 C8.9 5.9 5.4 8.4 5 8.8 Z"/></svg>
         </span>
         <span class="sidebar-cat-body">
-          <svg class="sidebar-cat-svg" viewBox="0 0 38 30" width="36" height="28" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <svg class="sidebar-cat-svg" viewBox="0 0 38 30" width="44" height="35" fill="none" xmlns="http://www.w3.org/2000/svg">
             <g class="cat-pose-sleep">
               <path class="cat-torso" d="M8.5 29 C8 22.8 12.2 18.8 19.2 18.8 C25.6 18.8 29.8 22.2 29.4 29 Z" />
               <path class="cat-tail-sleep" d="M10.5 28.8 C15 28.8 21.8 28.8 25.2 27.6 C27.2 26.9 27.4 25.2 25.8 24.8" />
