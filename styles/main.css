@@ -5689,10 +5689,21 @@ body:not(.review-body) .sidebar-cat-svg .cat-eyes-happy path {
 }
 
 /* Pose switching */
+body:not(.review-body) .sidebar-cat .cat-pose-sleep,
+body:not(.review-body) .sidebar-cat .cat-pose-stretch,
 body:not(.review-body) .sidebar-cat .cat-pose-walk,
 body:not(.review-body) .sidebar-cat .cat-pose-sit,
+body:not(.review-body) .sidebar-cat .cat-pose-dance,
 body:not(.review-body) .sidebar-cat .cat-eyes-happy {
   display: none;
+}
+
+body:not(.review-body) .sidebar-cat.is-sleeping .cat-pose-sleep {
+  display: block;
+}
+
+body:not(.review-body) .sidebar-cat.is-stretching .cat-pose-stretch {
+  display: block;
 }
 
 body:not(.review-body) .sidebar-cat.is-walking .cat-pose-walk {
@@ -5704,14 +5715,144 @@ body:not(.review-body) .sidebar-cat.is-petting .cat-pose-sit {
   display: block;
 }
 
+body:not(.review-body) .sidebar-cat.is-dancing .cat-pose-dance {
+  display: block;
+}
+
 body:not(.review-body) .sidebar-cat.is-petting .cat-eyes-open,
 body:not(.review-body) .sidebar-cat.is-hopping .cat-eyes-open {
   display: none;
 }
 
+body:not(.review-body) .sidebar-cat.is-stretching .cat-eyes-happy,
+body:not(.review-body) .sidebar-cat.is-dancing .cat-eyes-happy,
 body:not(.review-body) .sidebar-cat.is-petting .cat-eyes-happy,
 body:not(.review-body) .sidebar-cat.is-hopping .cat-eyes-happy {
   display: block;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .cat-collar {
+  stroke: var(--cat-accent);
+  opacity: 1;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .cat-nose {
+  fill: var(--cat-accent);
+}
+
+/* Sleeping breath & floating z/Z */
+body:not(.review-body) .sidebar-cat.is-sleeping .sidebar-cat-body {
+  animation: catBreathe 2.8s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat-zs {
+  position: absolute;
+  left: 62%;
+  top: 4px;
+  width: 18px;
+  height: 16px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+body:not(.review-body) .sidebar-cat.is-sleeping .sidebar-cat-zs {
+  opacity: 1;
+}
+
+body:not(.review-body) .sidebar-cat-z {
+  position: absolute;
+  bottom: 0;
+  font-family: var(--font-sans, inherit);
+  font-weight: 700;
+  line-height: 1;
+  color: var(--cat-stroke);
+  opacity: 0;
+}
+
+body:not(.review-body) .sidebar-cat-z--1 {
+  left: 0;
+  font-size: 7.5px;
+}
+
+body:not(.review-body) .sidebar-cat-z--2 {
+  left: 7px;
+  font-size: 9.5px;
+}
+
+body:not(.review-body) .sidebar-cat.is-sleeping .sidebar-cat-z--1 {
+  animation: catZFloat 2.4s ease-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-sleeping .sidebar-cat-z--2 {
+  animation: catZFloat 2.4s ease-out 1.15s infinite;
+}
+
+/* Wake-up stretch */
+body:not(.review-body) .sidebar-cat.is-stretching .sidebar-cat-body {
+  animation: catStretch 0.95s ease-in-out 1;
+}
+
+body:not(.review-body) .sidebar-cat.is-stretching .cat-tail-stretch {
+  transform-origin: 10.4px 14.8px;
+  animation: catTailStretch 0.95s ease-in-out 1;
+}
+
+/* Dance mode bounce, paw wave, tail wag & floating gold music notes */
+body:not(.review-body) .sidebar-cat.is-dancing .sidebar-cat-body {
+  animation: catDanceBounce 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .cat-paw-dance-l {
+  transform-origin: 15.4px 17.8px;
+  animation: catPawWaveL 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .cat-paw-dance-r {
+  transform-origin: 23.4px 17.8px;
+  animation: catPawWaveR 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .cat-tail-dance {
+  transform-origin: 13.6px 24.8px;
+  animation: catTailDance 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat-notes {
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  width: 28px;
+  height: 18px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .sidebar-cat-notes {
+  opacity: 1;
+}
+
+body:not(.review-body) .sidebar-cat-note {
+  position: absolute;
+  bottom: 0;
+  fill: var(--cat-accent);
+  opacity: 0;
+}
+
+body:not(.review-body) .sidebar-cat-note--1 {
+  left: 1px;
+}
+
+body:not(.review-body) .sidebar-cat-note--2 {
+  right: 1px;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .sidebar-cat-note--1 {
+  animation: catNoteFloat 1.5s ease-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-dancing .sidebar-cat-note--2 {
+  animation: catNoteFloat 1.5s ease-out 0.75s infinite;
 }
 
 /* Walking animations */
@@ -5916,6 +6057,115 @@ body:not(.review-body) .sidebar-cat-burst-heart {
   }
 }
 
+@keyframes catBreathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+  50% {
+    transform: scaleY(1.045);
+  }
+}
+
+@keyframes catZFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 2px, 0) scale(0.8);
+  }
+  28% {
+    opacity: 0.78;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(4px, -11px, 0) scale(1.08);
+  }
+}
+
+@keyframes catStretch {
+  0% {
+    transform: scaleX(1) scaleY(1);
+  }
+  38% {
+    transform: scaleX(1.06) scaleY(0.95);
+  }
+  72% {
+    transform: scaleX(1.04) scaleY(1.02);
+  }
+  100% {
+    transform: scaleX(1) scaleY(1);
+  }
+}
+
+@keyframes catTailStretch {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  45% {
+    transform: rotate(-11deg);
+  }
+}
+
+@keyframes catDanceBounce {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) rotate(-3.5deg);
+  }
+  25% {
+    transform: translate3d(0, -2.5px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(0, 0, 0) rotate(3.5deg);
+  }
+  75% {
+    transform: translate3d(0, -2.5px, 0) rotate(0deg);
+  }
+}
+
+@keyframes catPawWaveL {
+  0%,
+  100% {
+    transform: rotate(-14deg);
+  }
+  50% {
+    transform: rotate(16deg);
+  }
+}
+
+@keyframes catPawWaveR {
+  0%,
+  100% {
+    transform: rotate(16deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes catTailDance {
+  0%,
+  100% {
+    transform: rotate(-14deg);
+  }
+  50% {
+    transform: rotate(14deg);
+  }
+}
+
+@keyframes catNoteFloat {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 3px, 0) scale(0.75) rotate(-8deg);
+  }
+  25% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(3px, -15px, 0) scale(1.05) rotate(10deg);
+  }
+}
+
 @keyframes catHeartBurst {
   0% {
     opacity: 0;
@@ -5939,12 +6189,17 @@ body:not(.review-body) .sidebar-cat-burst-heart {
   body:not(.review-body) .sidebar-cat {
     transform: translate3d(8px, 0, 0) !important;
   }
-  body:not(.review-body) .sidebar-cat .cat-pose-walk {
+  body:not(.review-body) .sidebar-cat .cat-pose-walk,
+  body:not(.review-body) .sidebar-cat .cat-pose-sleep,
+  body:not(.review-body) .sidebar-cat .cat-pose-stretch,
+  body:not(.review-body) .sidebar-cat .cat-pose-dance {
     display: none !important;
   }
   body:not(.review-body) .sidebar-cat .cat-pose-sit {
     display: block !important;
   }
+  body:not(.review-body) .sidebar-cat .sidebar-cat-zs,
+  body:not(.review-body) .sidebar-cat .sidebar-cat-notes,
   body:not(.review-body) .sidebar-cat .sidebar-cat-hearts,
   body:not(.review-body) .sidebar-cat-burst-heart {
     display: none !important;

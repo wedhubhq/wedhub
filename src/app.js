@@ -17,6 +17,7 @@ import {
   cleanupNowPlayingEmbeds,
   isMobileInlineViewport,
   renderNowPlayingPanelHtml,
+  resolveNowPlayingTrack,
   syncNowPlayingPauseState
 } from './components/nowPlayingPanel.js';
 import { mountSidebarCat, renderSidebarCatHtml } from './components/sidebarCat.js';
@@ -449,6 +450,27 @@ function renderTopbarOnly() {
   bindTopbarEvents();
 }
 
+function emitSidebarCatPlayback() {
+  if (typeof window === 'undefined') return;
+  try {
+    const isPlaying = Boolean(store.state.nowPlayingTrackId && !store.state.nowPlayingPaused);
+    const track = isPlaying ? resolveNowPlayingTrack() : null;
+    const events = track
+      ? [
+          track.events,
+          track.event,
+          track.suggestedEvent,
+          track.suggested_event,
+          track.customFilters?.event,
+          track.customFilters?.suggested_event
+        ]
+      : [];
+    window.dispatchEvent(new CustomEvent('wedhub:cat-playback', { detail: { isPlaying, events } }));
+  } catch {
+    // Never interfere with playback
+  }
+}
+
 function bindSidebarEvents() {
   document.getElementById('mobile-sidebar-close-btn')?.addEventListener('click', () => {
     mobileSidebarOpen = false;
@@ -480,6 +502,7 @@ function bindSidebarEvents() {
     openFeedbackModal();
   });
   mountSidebarCat(document.getElementById('sidebar-slot'));
+  emitSidebarCatPlayback();
 }
 
 function bindPageEvents() {
