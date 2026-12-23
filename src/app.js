@@ -19,6 +19,7 @@ import {
   renderNowPlayingPanelHtml,
   syncNowPlayingPauseState
 } from './components/nowPlayingPanel.js';
+import { mountSidebarCat, renderSidebarCatHtml } from './components/sidebarCat.js';
 import { escapeHtml } from './components/trackRow.js';
 import {
   bindAdminEvents,
@@ -275,6 +276,7 @@ function renderSidebarSlot() {
 
     <div class="sidebar-bottom">
       <div class="sidebar-quota-card">
+      ${renderSidebarCatHtml()}
       <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
         ${escapeHtml(plan.name)}
       </div>
@@ -477,6 +479,7 @@ function bindSidebarEvents() {
     syncMobileDrawerClasses();
     openFeedbackModal();
   });
+  mountSidebarCat(document.getElementById('sidebar-slot'));
 }
 
 function bindPageEvents() {

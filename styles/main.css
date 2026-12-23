@@ -4218,6 +4218,8 @@ body:not(.review-body) .nav-item.is-active:hover {
 }
 
 body:not(.review-body) .sidebar-quota-card {
+  position: relative;
+  overflow: visible;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -5548,5 +5550,403 @@ body:not(.review-body) .toast-item {
   }
   body:not(.review-body) .filter-panel {
     border-radius: 0;
+  }
+}
+
+/* ==========================================================================
+   Sidebar Plan Card Animated Line-Art Cat (Silent, Zero Layout Shift)
+   ========================================================================== */
+body:not(.review-body) .sidebar-cat-track {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 100%;
+  margin-bottom: -1px;
+  height: 30px;
+  pointer-events: none;
+  z-index: 2;
+  overflow: visible;
+}
+
+:root[data-theme='dark'] body:not(.review-body) .sidebar-cat,
+:root:not([data-theme='light']) body:not(.review-body) .sidebar-cat {
+  --cat-stroke: #8a8a8a;
+  --cat-stroke-hover: #c6bfb2;
+  --cat-fill: #141414;
+  --cat-accent: #fac741;
+}
+
+:root[data-theme='light'] body:not(.review-body) .sidebar-cat {
+  --cat-stroke: #6e6556;
+  --cat-stroke-hover: #1f1a11;
+  --cat-fill: #faf8f4;
+  --cat-accent: #d4a017;
+}
+
+body:not(.review-body) .sidebar-cat {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 36px;
+  height: 28px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  display: block;
+  outline: none;
+  will-change: transform;
+}
+
+body:not(.review-body) .sidebar-cat-body {
+  display: block;
+  width: 36px;
+  height: 28px;
+  transform-origin: center bottom;
+}
+
+body:not(.review-body) .sidebar-cat-svg {
+  display: block;
+  width: 36px;
+  height: 28px;
+  overflow: visible;
+  transform-origin: center;
+}
+
+body:not(.review-body) .sidebar-cat.is-facing-left .sidebar-cat-svg {
+  transform: scaleX(-1);
+}
+
+body:not(.review-body) .sidebar-cat-svg path,
+body:not(.review-body) .sidebar-cat-svg line {
+  stroke: var(--cat-stroke);
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke 0.18s ease, opacity 0.18s ease;
+}
+
+body:not(.review-body) .sidebar-cat:hover .sidebar-cat-svg path,
+body:not(.review-body) .sidebar-cat:hover .sidebar-cat-svg line,
+body:not(.review-body) .sidebar-cat.is-petting .sidebar-cat-svg path,
+body:not(.review-body) .sidebar-cat.is-petting .sidebar-cat-svg line {
+  stroke: var(--cat-stroke-hover);
+}
+
+body:not(.review-body) .sidebar-cat-svg .cat-torso,
+body:not(.review-body) .sidebar-cat-svg .cat-head,
+body:not(.review-body) .sidebar-cat-svg .cat-ear {
+  fill: var(--cat-fill);
+}
+
+body:not(.review-body) .sidebar-cat-svg .cat-eye-dot {
+  fill: var(--cat-stroke);
+  stroke: none;
+}
+
+body:not(.review-body) .sidebar-cat:hover .cat-eye-dot,
+body:not(.review-body) .sidebar-cat.is-petting .cat-eye-dot {
+  fill: var(--cat-stroke-hover);
+}
+
+body:not(.review-body) .sidebar-cat-svg .cat-collar {
+  stroke: var(--cat-accent);
+  stroke-width: 1.5;
+  opacity: 0.65;
+  fill: none;
+}
+
+body:not(.review-body) .sidebar-cat:hover .cat-collar,
+body:not(.review-body) .sidebar-cat.is-petting .cat-collar,
+body:not(.review-body) .sidebar-cat.is-hopping .cat-collar {
+  stroke: var(--cat-accent);
+  opacity: 1;
+}
+
+body:not(.review-body) .sidebar-cat-svg .cat-nose {
+  fill: var(--cat-stroke);
+  stroke: none;
+  transition: fill 0.18s ease;
+}
+
+body:not(.review-body) .sidebar-cat:hover .cat-nose,
+body:not(.review-body) .sidebar-cat.is-petting .cat-nose,
+body:not(.review-body) .sidebar-cat.is-hopping .cat-nose {
+  fill: var(--cat-accent);
+}
+
+body:not(.review-body) .sidebar-cat-svg .cat-whisker {
+  stroke-width: 1;
+  opacity: 0.7;
+}
+
+body:not(.review-body) .sidebar-cat-svg .cat-eyes-happy path {
+  fill: none;
+  stroke: var(--cat-stroke-hover);
+  stroke-width: 1.35;
+}
+
+/* Pose switching */
+body:not(.review-body) .sidebar-cat .cat-pose-walk,
+body:not(.review-body) .sidebar-cat .cat-pose-sit,
+body:not(.review-body) .sidebar-cat .cat-eyes-happy {
+  display: none;
+}
+
+body:not(.review-body) .sidebar-cat.is-walking .cat-pose-walk {
+  display: block;
+}
+
+body:not(.review-body) .sidebar-cat.is-sitting .cat-pose-sit,
+body:not(.review-body) .sidebar-cat.is-petting .cat-pose-sit {
+  display: block;
+}
+
+body:not(.review-body) .sidebar-cat.is-petting .cat-eyes-open,
+body:not(.review-body) .sidebar-cat.is-hopping .cat-eyes-open {
+  display: none;
+}
+
+body:not(.review-body) .sidebar-cat.is-petting .cat-eyes-happy,
+body:not(.review-body) .sidebar-cat.is-hopping .cat-eyes-happy {
+  display: block;
+}
+
+/* Walking animations */
+body:not(.review-body) .sidebar-cat.is-walking .cat-leg-f1 {
+  transform-origin: 13.5px 22px;
+  animation: catStepA 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-walking .cat-leg-b2 {
+  transform-origin: 22.5px 21.5px;
+  animation: catStepA 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-walking .cat-leg-b1 {
+  transform-origin: 11.5px 21.5px;
+  animation: catStepB 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-walking .cat-leg-f2 {
+  transform-origin: 24px 21.8px;
+  animation: catStepB 0.56s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-walking .cat-tail-walk {
+  transform-origin: 9.5px 18.5px;
+  animation: catTailWalk 1.4s ease-in-out infinite;
+}
+
+/* Sitting & blinking animations */
+body:not(.review-body) .sidebar-cat.is-sitting .cat-tail-sit,
+body:not(.review-body) .sidebar-cat.is-petting .cat-tail-sit {
+  transform-origin: 12.5px 28.5px;
+  animation: catTailSit 3.8s ease-in-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-sitting .cat-eyes-open,
+body:not(.review-body) .sidebar-cat.is-walking .cat-eyes-open {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: catBlink 4.6s ease-in-out infinite;
+}
+
+/* Petting visual purr bounce */
+body:not(.review-body) .sidebar-cat.is-petting .sidebar-cat-body {
+  animation: catPurr 0.42s ease-in-out infinite;
+}
+
+/* Click happy hop + tail flick */
+body:not(.review-body) .sidebar-cat.is-hopping .sidebar-cat-body {
+  animation: catHop 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body:not(.review-body) .sidebar-cat.is-hopping .cat-tail-sit,
+body:not(.review-body) .sidebar-cat.is-hopping .cat-tail-walk {
+  animation: catTailFlick 0.38s ease-in-out;
+}
+
+/* Floating hearts on hover/pet & click burst */
+body:not(.review-body) .sidebar-cat-hearts {
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  width: 22px;
+  height: 16px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+body:not(.review-body) .sidebar-cat.is-petting .sidebar-cat-hearts {
+  opacity: 1;
+}
+
+body:not(.review-body) .sidebar-cat-heart {
+  position: absolute;
+  bottom: 0;
+  fill: var(--cat-accent);
+  opacity: 0;
+}
+
+body:not(.review-body) .sidebar-cat-heart--1 {
+  left: 2px;
+}
+
+body:not(.review-body) .sidebar-cat-heart--2 {
+  right: 1px;
+}
+
+body:not(.review-body) .sidebar-cat.is-petting .sidebar-cat-heart--1 {
+  animation: catHeartFloat 1.35s ease-out infinite;
+}
+
+body:not(.review-body) .sidebar-cat.is-petting .sidebar-cat-heart--2 {
+  animation: catHeartFloat 1.35s ease-out 0.65s infinite;
+}
+
+body:not(.review-body) .sidebar-cat-burst-heart {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  display: inline-flex;
+  pointer-events: none;
+  fill: var(--cat-accent);
+  animation: catHeartBurst 0.85s ease-out forwards;
+}
+
+@keyframes catStepA {
+  0%,
+  100% {
+    transform: rotate(-13deg);
+  }
+  50% {
+    transform: rotate(13deg);
+  }
+}
+
+@keyframes catStepB {
+  0%,
+  100% {
+    transform: rotate(13deg);
+  }
+  50% {
+    transform: rotate(-13deg);
+  }
+}
+
+@keyframes catTailWalk {
+  0%,
+  100% {
+    transform: rotate(-9deg);
+  }
+  50% {
+    transform: rotate(9deg);
+  }
+}
+
+@keyframes catTailSit {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes catTailFlick {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  35% {
+    transform: rotate(18deg);
+  }
+  70% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes catBlink {
+  0%,
+  90%,
+  100% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes catPurr {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.9px);
+  }
+}
+
+@keyframes catHop {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  42% {
+    transform: translateY(-5.5px);
+  }
+}
+
+@keyframes catHeartFloat {
+  0% {
+    opacity: 0;
+    transform: translateY(2px) scale(0.75);
+  }
+  25% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px) scale(1.05);
+  }
+}
+
+@keyframes catHeartBurst {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.7);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--burst-x, 0px)), -18px) scale(1.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body:not(.review-body) .sidebar-cat,
+  body:not(.review-body) .sidebar-cat * {
+    animation: none !important;
+    transition: none !important;
+  }
+  body:not(.review-body) .sidebar-cat {
+    transform: translate3d(8px, 0, 0) !important;
+  }
+  body:not(.review-body) .sidebar-cat .cat-pose-walk {
+    display: none !important;
+  }
+  body:not(.review-body) .sidebar-cat .cat-pose-sit {
+    display: block !important;
+  }
+  body:not(.review-body) .sidebar-cat .sidebar-cat-hearts,
+  body:not(.review-body) .sidebar-cat-burst-heart {
+    display: none !important;
   }
 }
