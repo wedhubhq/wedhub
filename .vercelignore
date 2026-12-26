@@ -1,0 +1,11 @@
+supabase/
+docs/
+scripts/*
+!scripts/build-env.cjs
+tests/
+extension/
+_backups/
+audit/
+NOTES.md
+AGENTS.md
+README.md

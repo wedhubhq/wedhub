@@ -121,6 +121,7 @@ test('default global row exists and public RPC hides admin_allowlist_emails', as
   assert.equal(pub.site_title, 'WedHub Review');
   assert.equal('admin_allowlist_emails' in pub, false, 'public RPC must never expose allowlist');
   assert.ok(Array.isArray(pub.nav_links));
+  assert.equal(JSON.stringify(pub.nav_links).includes('music.wedhubhq.com'), false, 'default nav_links must not leak music.wedhubhq.com');
   assert.ok(pub.visibility_toggles);
   assert.ok(pub.feature_flags);
 

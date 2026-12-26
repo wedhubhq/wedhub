@@ -1,6 +1,6 @@
 {
   "buildCommand": "node scripts/build-env.cjs",
-  "outputDirectory": ".",
+  "outputDirectory": "public",
   "functions": {
     "api/cron/daily-discovery.js": {
       "maxDuration": 300
@@ -23,7 +23,8 @@
         { "key": "X-Frame-Options", "value": "DENY" },
         { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=()" },
-        { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" }
+        { "key": "Strict-Transport-Security", "value": "max-age=31536000; includeSubDomains" },
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }
       ]
     },
     {
@@ -103,7 +104,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|src/|styles/|review\\.html|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|src/|styles/|index\\.html|review\\.html|supabase/|docs/|scripts/|tests/|extension/|_backups/|audit/|NOTES\\.md|AGENTS\\.md|README\\.md|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
       "has": [
         {
           "type": "host",
@@ -113,7 +114,7 @@
       "destination": "/review.html"
     },
     {
-      "source": "/((?!api/|assets/|src/|styles/|review\\.html|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
+      "source": "/((?!api/|assets/|src/|styles/|index\\.html|review\\.html|supabase/|docs/|scripts/|tests/|extension/|_backups/|audit/|NOTES\\.md|AGENTS\\.md|README\\.md|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
       "destination": "/index.html"
     }
   ]

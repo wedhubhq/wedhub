@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
+import { checkRateLimit, jsonResponse } from '../_lib/curatorAuth.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -126,9 +126,18 @@ function encodeStoragePath(objectPath = '') {
     .join('/');
 }
 
-async function signVoiceNoteUrl(config, rawPath) {
+async function signVoiceNoteUrl(config, rawPath, expectedPrefix = '') {
   const path = String(rawPath || '').trim();
-  if (!path || path.startsWith('/') || path.includes('..') || /^https?:/i.test(path)) return '';
+  if (
+    !path ||
+    !expectedPrefix ||
+    path.startsWith('/') ||
+    path.includes('..') ||
+    /^https?:/i.test(path) ||
+    !path.startsWith(expectedPrefix)
+  ) {
+    return '';
+  }
   try {
     const res = await fetch(
       `${config.supabaseUrl}/storage/v1/object/sign/${VOICE_BUCKET}/${encodeStoragePath(path)}`,
@@ -150,13 +159,21 @@ async function signVoiceNoteUrl(config, rawPath) {
   }
 }
 
-async function attachSignedVoiceUrls(config, comments) {
+async function attachSignedVoiceUrls(config, comments, expectedPrefix = '') {
   const list = Array.isArray(comments) ? comments : [];
+  if (!expectedPrefix) return list;
   const uniquePaths = [
     ...new Set(
       list
         .map((c) => String(c?.voice_note_url || '').trim())
-        .filter((p) => p && !p.startsWith('/') && !p.includes('..') && !/^https?:/i.test(p))
+        .filter(
+          (p) =>
+            p &&
+            !p.startsWith('/') &&
+            !p.includes('..') &&
+            !/^https?:/i.test(p) &&
+            p.startsWith(expectedPrefix)
+        )
     )
   ];
   if (!uniquePaths.length) return list;
@@ -164,7 +181,7 @@ async function attachSignedVoiceUrls(config, comments) {
   const signedMap = new Map();
   await Promise.all(
     uniquePaths.map(async (p) => {
-      const signed = await signVoiceNoteUrl(config, p);
+      const signed = await signVoiceNoteUrl(config, p, expectedPrefix);
       if (signed) signedMap.set(p, signed);
     })
   );
@@ -255,9 +272,9 @@ async function verifyPinOrResponse(config, slug, pin, request) {
   return { check };
 }
 
-function preRateLimitOrResponse(request) {
+async function rateLimitOrResponse(request, config) {
   const ip = getClientIp(request);
-  const rl = memoryRateLimit(`review-public:${ip}`, 90, 60);
+  const rl = await checkRateLimit(`review-public:${ip}`, 90, 60, config);
   if (!rl.allowed) {
     return jsonResponse({ ok: false, error: 'Too many requests. Please slow down.' }, 429, {
       'Retry-After': String(rl.retryAfterSeconds)
@@ -277,13 +294,13 @@ export async function OPTIONS() {
 }
 
 export async function GET(request) {
-  const blocked = preRateLimitOrResponse(request);
-  if (blocked) return blocked;
-
   const config = readConfig();
   if (!config.supabaseUrl || !config.serviceKey) {
     return jsonResponse({ ok: false, error: 'Service is not configured.' }, 500);
   }
+
+  const blocked = await rateLimitOrResponse(request, config);
+  if (blocked) return blocked;
 
   const reqUrl = new URL(request.url);
   const slug = String(reqUrl.searchParams.get('slug') || '').trim();
@@ -309,13 +326,13 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
-  const blocked = preRateLimitOrResponse(request);
-  if (blocked) return blocked;
-
   const config = readConfig();
   if (!config.supabaseUrl || !config.serviceKey) {
     return jsonResponse({ ok: false, error: 'Service is not configured.' }, 500);
   }
+
+  const blocked = await rateLimitOrResponse(request, config);
+  if (blocked) return blocked;
 
   let body;
   try {
@@ -380,7 +397,9 @@ export async function POST(request) {
       }
       const rawComments = Array.isArray(cmtRes.data) ? cmtRes.data : [];
       const scopedComments = isTeamView ? rawComments : rawComments.filter((c) => c?.visibility !== 'team_only');
-      const comments = await attachSignedVoiceUrls(config, scopedComments);
+      const expectedPrefix =
+        project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
+      const comments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
 
       return jsonResponse({
         ok: true,
@@ -474,6 +493,14 @@ export async function POST(request) {
     }
 
     // action === 'approve'
+    const requirePin = Boolean(settings?.feature_flags?.requirePinForGuests);
+    if (requirePin && (project.pin_mode === 'none' || pinResult.check?.pin_mode === 'none' || !pin)) {
+      return jsonResponse(
+        { ok: false, error: 'PIN verification is required to submit approvals on this review link.' },
+        403
+      );
+    }
+
     const versionId = String(body?.versionId || '').trim();
     const status = String(body?.status || '').trim();
     const approverName = String(body?.approverName || '').trim().slice(0, 120);

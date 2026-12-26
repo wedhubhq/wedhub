@@ -109,8 +109,18 @@ function escapeXml(str = '') {
     .replace(/'/g, '&apos;');
 }
 
+function isPlainNumericOrTimecode(str) {
+  return (
+    /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(str) ||
+    /^[+-]?\d{1,2}:\d{2}(?::\d{2}(?:[:;]\d{2})?)?(?:\.\d+)?$/.test(str)
+  );
+}
+
 function escapeCsvCell(val = '') {
-  const str = String(val ?? '');
+  let str = String(val ?? '');
+  if (/^[=+\-@\t\r]/.test(str) && !isPlainNumericOrTimecode(str)) {
+    str = `'${str}`;
+  }
   if (/[",\r\n]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }

@@ -1,25 +1,3 @@
+# TODO: remove Disallow on Jan 4, 2027 launch for music.wedhubhq.com
 User-agent: *
-Allow: /
-Disallow: /api/
-
-User-agent: Googlebot
-Allow: /
-Disallow: /api/
-
-User-agent: Googlebot-Image
-Allow: /
-Disallow: /api/
-
-User-agent: GPTBot
-Allow: /
-Disallow: /api/
-
-User-agent: Google-Extended
-Allow: /
-Disallow: /api/
-
-User-agent: OAI-SearchBot
-Allow: /
-Disallow: /api/
-
-Sitemap: https://music.wedhubhq.com/sitemap.xml
+Disallow: /
