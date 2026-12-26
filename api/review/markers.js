@@ -1,4 +1,4 @@
-import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
+import { checkRateLimit, jsonResponse } from '../_lib/curatorAuth.js';
 import {
   classifyMarkerImport,
   parseCsvMarkers,
@@ -94,17 +94,17 @@ export async function OPTIONS() {
 }
 
 export async function POST(request) {
+  const config = readConfig();
+  if (!config.supabaseUrl || !config.publishableKey || !config.serviceKey) {
+    return jsonResponse({ ok: false, error: 'Service is not configured.' }, 500);
+  }
+
   const ip = getClientIp(request);
-  const rl = memoryRateLimit(`review-markers:${ip}`, 30, 60);
+  const rl = await checkRateLimit(`review-markers:${ip}`, 30, 60, config);
   if (!rl.allowed) {
     return jsonResponse({ ok: false, error: 'Too many marker sync requests. Please slow down.' }, 429, {
       'Retry-After': String(rl.retryAfterSeconds)
     });
-  }
-
-  const config = readConfig();
-  if (!config.supabaseUrl || !config.publishableKey || !config.serviceKey) {
-    return jsonResponse({ ok: false, error: 'Service is not configured.' }, 500);
   }
 
   const token = getBearerToken(request);

@@ -16,6 +16,7 @@ const migrationDir = path.join(here, '../../supabase/migrations');
 const mig036 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612220036'));
 const mig038 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612220038'));
 const mig039 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612230039'));
+const mig041 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612260041'));
 const PORT = 55000 + Math.floor(Math.random() * 900);
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wedhub-review-v1-pg-'));
 
@@ -170,7 +171,7 @@ async function asRole(role, userId, fn) {
 }
 
 before(async () => {
-  assert.ok(mig036 && mig038 && mig039, 'Migrations 036, 038, and 039 must exist');
+  assert.ok(mig036 && mig038 && mig039 && mig041, 'Migrations 036, 038, 039, and 041 must exist');
   server = new EmbeddedPostgres({ databaseDir: dataDir, user: 'postgres', password: 'pw', port: PORT, persistent: false });
   await server.initialise();
   await server.start();
@@ -205,8 +206,9 @@ before(async () => {
     [preVer.id, preProj.id, WS_A]
   );
 
-  // Apply 039 on top of existing data
+  // Apply 039 + 041 on top of existing data
   await pool.query(fs.readFileSync(path.join(migrationDir, mig039), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(migrationDir, mig041), 'utf8'));
 });
 
 after(async () => {
@@ -426,8 +428,8 @@ test('short_code concurrency (25 parallel inserts), pin integrity, voice-only & 
   await assert.rejects(
     pool.query(
       `insert into public.review_comments (version_id, project_id, workspace_id, author_name, body, voice_note_url, voice_note_duration_sec)
-       values ($1, $2, $3, 'Editor', 'too long', 'a/b.webm', 301)`,
-      [ver.id, proj.id, WS_A]
+       values ($1, $2, $3, 'Editor', 'too long', $4, 301)`,
+      [ver.id, proj.id, WS_A, `${WS_A}/${proj.id}/too-long.webm`]
     )
   );
 });
@@ -536,4 +538,129 @@ test('private review-voice-notes bucket config and workspace-scoped storage.obje
     asRole('anon', null, (c) => c.query(`select name from storage.objects where bucket_id = 'review-voice-notes'`)),
     (err) => err.code === '42501'
   );
+});
+
+test('041 REV-01 & REV-04: voice_note_url scope CHECK constraint and comment update guard trigger', async () => {
+  const OTHER_PROJ = '99999999-9999-4999-8999-999999999999';
+  const proj = (
+    await pool.query(
+      `insert into public.review_projects (workspace_id, client_id, owner_id, title, slug, pin_mode)
+       values ($1, $2, $3, 'Guard Project', 'proj-guard-041', 'none') returning id`,
+      [WS_A, CLIENT_A, USER_A_OWNER]
+    )
+  ).rows[0];
+  const ver = (
+    await pool.query(
+      `insert into public.review_versions (project_id, workspace_id, version_number, version_label, source_type, source_provider, source_url)
+       values ($1, $2, 1, 'v1', 'stream_link', 'vimeo', 'https://vimeo.com/222222') returning id`,
+      [proj.id, WS_A]
+    )
+  ).rows[0];
+
+  // Valid author comment (unlocked), guest comment, and locked comment
+  const authorCmt = (
+    await pool.query(
+      `insert into public.review_comments (version_id, project_id, workspace_id, author_user_id, author_name, author_type, body, voice_note_url)
+       values ($1, $2, $3, $4, 'Owner A', 'team', 'Original text', $5) returning id`,
+      [ver.id, proj.id, WS_A, USER_A_OWNER, `${WS_A}/${proj.id}/valid.webm`]
+    )
+  ).rows[0];
+  const guestCmt = (
+    await pool.query(
+      `insert into public.review_comments (version_id, project_id, workspace_id, author_user_id, author_name, author_type, body)
+       values ($1, $2, $3, null, 'Guest', 'guest', 'Guest text') returning id`,
+      [ver.id, proj.id, WS_A]
+    )
+  ).rows[0];
+  const lockedCmt = (
+    await pool.query(
+      `insert into public.review_comments (version_id, project_id, workspace_id, author_user_id, author_name, author_type, is_locked, body)
+       values ($1, $2, $3, $4, 'Owner A', 'editor_import', true, 'Locked text') returning id`,
+      [ver.id, proj.id, WS_A, USER_A_OWNER]
+    )
+  ).rows[0];
+
+  // REV-01: reject cross-workspace, cross-project, and traversal voice_note_url on INSERT & UPDATE
+  for (const badPath of [
+    `${WS_B}/${proj.id}/steal.webm`,
+    `${WS_A}/${OTHER_PROJ}/steal.webm`,
+    `${WS_A}/${proj.id}/../${OTHER_PROJ}/steal.webm`
+  ]) {
+    await assert.rejects(
+      pool.query(
+        `insert into public.review_comments (version_id, project_id, workspace_id, author_name, body, voice_note_url)
+         values ($1, $2, $3, 'Bad', 'Bad path', $4)`,
+        [ver.id, proj.id, WS_A, badPath]
+      ),
+      (err) => err.code === '23514'
+    );
+    await assert.rejects(
+      pool.query(`update public.review_comments set voice_note_url = $1 where id = $2`, [badPath, guestCmt.id]),
+      (err) => err.code === '42501' || err.code === '23514'
+    );
+  }
+
+  // REV-04: guard_review_comment_update_fn revoked from public/anon/authenticated
+  for (const role of ['anon', 'authenticated']) {
+    const canExec = (
+      await pool.query(`select has_function_privilege($1, 'public.guard_review_comment_update_fn()', 'execute') as ok`, [role])
+    ).rows[0].ok;
+    assert.equal(canExec, false, `${role} must not execute guard_review_comment_update_fn`);
+  }
+
+  // Studio editor CANNOT edit Owner A's body, Guest's body, or identity columns
+  await assert.rejects(
+    asRole('authenticated', USER_A_EDITOR, (c) =>
+      c.query(`update public.review_comments set body = 'Tampered' where id = $1`, [authorCmt.id])
+    ),
+    (err) => err.code === '42501'
+  );
+  await assert.rejects(
+    asRole('authenticated', USER_A_EDITOR, (c) =>
+      c.query(`update public.review_comments set body = 'Tampered guest' where id = $1`, [guestCmt.id])
+    ),
+    (err) => err.code === '42501'
+  );
+  for (const [col, val] of [
+    ['short_code', 'c999'],
+    ['author_type', 'guest'],
+    ['author_user_id', USER_A_EDITOR],
+    ['voice_note_url', `${WS_A}/${proj.id}/swapped.webm`]
+  ]) {
+    await assert.rejects(
+      asRole('authenticated', USER_A_OWNER, (c) =>
+        c.query(`update public.review_comments set ${col} = $1 where id = $2`, [val, authorCmt.id])
+      ),
+      (err) => err.code === '42501',
+      `must block modifying ${col}`
+    );
+  }
+
+  // Owner A CANNOT edit body of a locked comment
+  await assert.rejects(
+    asRole('authenticated', USER_A_OWNER, (c) =>
+      c.query(`update public.review_comments set body = 'Edit locked' where id = $1`, [lockedCmt.id])
+    ),
+    (err) => err.code === '42501'
+  );
+
+  // Owner A CAN edit body of their own unlocked comment
+  const edited = await asRole('authenticated', USER_A_OWNER, async (c) =>
+    (
+      await c.query(`update public.review_comments set body = 'Edited by author' where id = $1 returning body`, [authorCmt.id])
+    ).rows[0]
+  );
+  assert.equal(edited.body, 'Edited by author');
+
+  // Studio editor CAN toggle resolved / resolved_at / resolved_by on any workspace comment (even locked)
+  const resolved = await asRole('authenticated', USER_A_EDITOR, async (c) =>
+    (
+      await c.query(
+        `update public.review_comments set resolved = true, resolved_at = now(), resolved_by = $1 where id = $2 returning resolved, resolved_by`,
+        [USER_A_EDITOR, lockedCmt.id]
+      )
+    ).rows[0]
+  );
+  assert.equal(resolved.resolved, true);
+  assert.equal(resolved.resolved_by, USER_A_EDITOR);
 });

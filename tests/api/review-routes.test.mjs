@@ -1,4 +1,9 @@
 // Unit & handler tests for Phase 02 review API routes and utils (all network calls mocked).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { stripTypeScriptTypes } from 'node:module';
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,6 +13,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service';
 
 const { POST: publicPost, GET: publicGet } = await import('../../api/review/public.js');
 const { POST: adminPost, GET: adminGet } = await import('../../api/review/admin.js');
+const { default: middleware } = await import('../../middleware.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
 const {
   DEFAULT_DELIVERABLE_TYPES,
@@ -62,6 +68,9 @@ beforeEach(() => {
     expiresAt: new Date(Date.now() + 86400000 * 30).toISOString(),
     comments: [],
     manuallyEdited: false,
+    requirePinForGuests: false,
+    pinMode: 'custom',
+    rateLimitVerdict: { allowed: true, retry_after_seconds: 10 },
     users: {
       'admin-ok': { id: 'u1', email: 'wedhubhq@gmail.com' },
       'admin-unlisted': { id: 'u2', email: 'unlisted@test.local' },
@@ -83,9 +92,13 @@ beforeEach(() => {
       return json([{ role: world.roles[id] }]);
     }
     if (u.includes('/rest/v1/platform_admins?')) return json([]);
-    if (u.includes('/rest/v1/rpc/api_rate_limit_hit')) return json({ allowed: true, retry_after_seconds: 10 });
+    if (u.includes('/rest/v1/rpc/api_rate_limit_hit')) return json(world.rateLimitVerdict || { allowed: true, retry_after_seconds: 10 });
     if (u.includes('/rest/v1/rpc/get_public_review_site_settings')) {
-      return json({ site_title: 'WedHub Review', visibility_toggles: { showGuestApprovalButton: true } });
+      return json({
+        site_title: 'WedHub Review',
+        visibility_toggles: { showGuestApprovalButton: true },
+        feature_flags: { requirePinForGuests: Boolean(world.requirePinForGuests) }
+      });
     }
     if (u.includes('/rest/v1/review_site_settings?')) {
       if ((opts.method || 'GET') === 'PATCH') {
@@ -117,7 +130,7 @@ beforeEach(() => {
           title: 'Asha & Dev',
           description: '',
           status: 'in_review',
-          pin_mode: 'custom',
+          pin_mode: world.pinMode || 'custom',
           share_role: world.shareRole,
           plan_tier: 'free',
           expires_at: world.expiresAt,
@@ -600,4 +613,265 @@ test('api/review/admin: returns default deliverableTypes and sanitizes/saves upd
   assert.equal(saveRes.status, 200);
   const saveBody = await saveRes.json();
   assert.deepEqual(saveBody.settings.feature_flags.deliverableTypes, ['Highlight Film', 'Pre-Wedding Film', 'Custom']);
+});
+
+test('REV-01: api/review/public refuses to sign cross-workspace, cross-project, or traversal voice_note_url paths', async () => {
+  const OTHER_WS = '99999999-9999-4999-8999-999999999999';
+  const OTHER_PROJ = '88888888-8888-4888-8888-888888888888';
+  world.comments = [
+    {
+      id: 'cm-ok',
+      version_id: VER_ID,
+      project_id: PROJ_ID,
+      short_code: 'c1',
+      visibility: 'public',
+      body: 'Valid note',
+      voice_note_url: `${WS_ID}/${PROJ_ID}/${VER_ID}/ok.webm`
+    },
+    {
+      id: 'cm-xws',
+      version_id: VER_ID,
+      project_id: PROJ_ID,
+      short_code: 'c2',
+      visibility: 'public',
+      body: 'Cross WS attack',
+      voice_note_url: `${OTHER_WS}/${PROJ_ID}/${VER_ID}/steal.webm`
+    },
+    {
+      id: 'cm-xproj',
+      version_id: VER_ID,
+      project_id: PROJ_ID,
+      short_code: 'c3',
+      visibility: 'public',
+      body: 'Cross project attack',
+      voice_note_url: `${WS_ID}/${OTHER_PROJ}/${VER_ID}/steal2.webm`
+    },
+    {
+      id: 'cm-trav',
+      version_id: VER_ID,
+      project_id: PROJ_ID,
+      short_code: 'c4',
+      visibility: 'public',
+      body: 'Traversal attack',
+      voice_note_url: `${WS_ID}/${PROJ_ID}/../${OTHER_PROJ}/steal3.webm`
+    }
+  ];
+
+  calls = [];
+  const res = await publicPost(
+    req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } })
+  );
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  const byId = new Map(data.comments.map((c) => [c.id, c]));
+
+  assert.ok(byId.get('cm-ok').voice_note_signed_url?.includes('ok.webm'));
+  assert.equal(byId.get('cm-xws').voice_note_signed_url, undefined);
+  assert.equal(byId.get('cm-xproj').voice_note_signed_url, undefined);
+  assert.equal(byId.get('cm-trav').voice_note_signed_url, undefined);
+
+  const signCalls = calls.filter((c) => c.url.includes('/storage/v1/object/sign/'));
+  assert.equal(signCalls.length, 1);
+  assert.ok(signCalls[0].url.includes('ok.webm'));
+});
+
+test('REV-03: api/review/public enforces shared rate limit and requirePinForGuests on approve', async () => {
+  world.rateLimitVerdict = { allowed: false, retry_after_seconds: 120 };
+  const rlRes = await publicGet(req('GET', 'https://r.test/api/review/public?slug=asha-dev'));
+  assert.equal(rlRes.status, 429);
+  assert.equal(rlRes.headers.get('Retry-After'), '120');
+
+  world.rateLimitVerdict = { allowed: true, retry_after_seconds: 10 };
+  world.requirePinForGuests = true;
+  world.pinMode = 'none';
+  world.pinVerdict = { ok: true, project_id: PROJ_ID, pin_mode: 'none' };
+  const blocked = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'approve', slug: 'asha-dev', pin: '', versionId: VER_ID, status: 'approved', approverName: 'Guest' }
+    })
+  );
+  assert.equal(blocked.status, 403);
+
+  world.pinMode = 'custom';
+  world.pinVerdict = { ok: true, project_id: PROJ_ID, pin_mode: 'custom' };
+  const allowed = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'approve', slug: 'asha-dev', pin: '4821', versionId: VER_ID, status: 'approved', approverName: 'Asha' }
+    })
+  );
+  assert.equal(allowed.status, 200);
+});
+
+test('REV-06: api/review/admin rejects SVG uploads and data:image/svg+xml URLs', async () => {
+  const svgUpload = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: {
+        action: 'upload_media',
+        kind: 'logo',
+        contentType: 'image/svg+xml',
+        dataBase64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>').toString('base64')
+      }
+    })
+  );
+  assert.equal(svgUpload.status, 400);
+
+  const svgDataUrl = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: {
+        action: 'save_settings',
+        patch: { logo_url: 'data:image/svg+xml;base64,PHN2Zz4=' }
+      }
+    })
+  );
+  assert.equal(svgDataUrl.status, 400);
+});
+
+test('MUS-01/MUS-03/REV-02: middleware blocks repo files, cross-domain HTML/sitemap, and enforces noindex robots.txt', async () => {
+  const callMw = (host, pathname) =>
+    middleware(new Request(`https://${host}${pathname}`, { headers: { host } }));
+
+  const sqlRes = callMw('music.wedhubhq.com', '/supabase/schema.sql');
+  assert.equal(sqlRes.status, 404);
+  assert.equal(sqlRes.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+
+  const reviewOnMusic = callMw('music.wedhubhq.com', '/review.html');
+  assert.equal(reviewOnMusic.status, 404);
+
+  const indexOnReview = callMw('review.wedhubhq.com', '/index.html');
+  assert.equal(indexOnReview.status, 404);
+
+  const sitemapOnReview = callMw('review.wedhubhq.com', '/sitemap.xml');
+  assert.equal(sitemapOnReview.status, 404);
+
+  const robotsReview = callMw('review.wedhubhq.com', '/robots.txt');
+  assert.equal(robotsReview.status, 200);
+  const robotsReviewBody = await robotsReview.text();
+  assert.ok(robotsReviewBody.includes('Disallow: /'));
+  assert.equal(robotsReviewBody.includes('music.wedhubhq.com'), false);
+  assert.equal(robotsReview.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+
+  const robotsMusic = callMw('music.wedhubhq.com', '/robots.txt');
+  assert.equal(robotsMusic.status, 200);
+  assert.ok((await robotsMusic.text()).includes('Disallow: /'));
+  assert.equal(robotsMusic.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+
+  const rootReview = callMw('review.wedhubhq.com', '/');
+  assert.ok(rootReview.headers.get('x-middleware-rewrite')?.endsWith('/review.html'));
+});
+
+test('MUS-02: send-invite allowlists origin and enforces 20/hr invite rate limit', async () => {
+  const rawTs = fs.readFileSync(new URL('../../supabase/functions/send-invite/index.ts', import.meta.url), 'utf8');
+  const withoutImport = rawTs.replace(/^import \{ createClient \} from .*$/m, 'const createClient = () => { throw new Error("unused"); };');
+  const jsCode = stripTypeScriptTypes(withoutImport);
+  const tmpFile = path.join(os.tmpdir(), `send-invite-test-${Date.now()}.mjs`);
+  fs.writeFileSync(tmpFile, jsCode, 'utf8');
+
+  const prevDeno = globalThis.Deno;
+  globalThis.Deno = {
+    env: {
+      get: (k) =>
+        ({
+          SUPABASE_URL: 'https://fake.supabase.test',
+          SUPABASE_SERVICE_ROLE_KEY: 'fake-service',
+          RESEND_API_KEY: 'fake-resend'
+        })[k]
+    }
+  };
+
+  try {
+    const mod = await import(pathToFileURL(tmpFile).href);
+    assert.equal(mod.resolveAllowedInviteOrigin('https://evil.example.com'), 'https://music.wedhubhq.com');
+    assert.equal(mod.resolveAllowedInviteOrigin('https://music.wedhubhq.com@evil.example.com'), 'https://music.wedhubhq.com');
+    assert.equal(mod.resolveAllowedInviteOrigin('https://review.wedhubhq.com'), 'https://review.wedhubhq.com');
+    assert.equal(mod.resolveAllowedInviteOrigin('https://wedhubhq.com/'), 'https://wedhubhq.com');
+
+    let inviteInserted = false;
+    let resendCalls = 0;
+    let rlAllowed = true;
+    let rlArgs = null;
+
+    const makeMockAdmin = () => ({
+      auth: {
+        getUser: async () => ({ data: { user: { id: 'caller-1', email: 'owner@studio.test' } }, error: null })
+      },
+      rpc: async (fn, args) => {
+        if (fn === 'api_rate_limit_hit') {
+          rlArgs = args;
+          return { data: { allowed: rlAllowed, retry_after_seconds: 1800 }, error: null };
+        }
+        return { data: null, error: null };
+      },
+      from: (table) => {
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          ilike: () => chain,
+          limit: () => chain,
+          insert: () => {
+            if (table === 'invites') inviteInserted = true;
+            return {
+              select: () => ({
+                single: async () => ({ data: { id: 'inv-1', token: 'tok123' }, error: null }),
+                maybeSingle: async () => ({ data: { id: 'sm-1' }, error: null })
+              })
+            };
+          },
+          upsert: () => chain,
+          update: () => chain,
+          maybeSingle: async () => {
+            if (table === 'profiles') {
+              return { data: { id: 'caller-1', name: 'Owner', role: 'studio_admin', workspace_id: WS_ID, agency: 'My Studio' }, error: null };
+            }
+            if (table === 'platform_admins') return { data: null, error: null };
+            return { data: null, error: null };
+          }
+        };
+        return chain;
+      }
+    });
+
+    const mockFetch = async (url) => {
+      if (String(url).includes('api.resend.com')) resendCalls += 1;
+      return json({ id: 'email-1' }, 200);
+    };
+
+    // Evil origin falls back to https://music.wedhubhq.com
+    const resOk = await mod.handleSendInvite(
+      new Request('https://edge.test/send-invite', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'new@studio.test', name: 'New Ed', role: 'studio_editor', origin: 'https://evil.example.com' })
+      }),
+      { createAdminClient: makeMockAdmin, fetchFn: mockFetch }
+    );
+    assert.equal(resOk.status, 200);
+    const bodyOk = await resOk.json();
+    assert.ok(bodyOk.inviteUrl.startsWith('https://music.wedhubhq.com/?invite=tok123'));
+    assert.equal(rlArgs.p_key, 'invite:caller-1');
+    assert.equal(rlArgs.p_limit, 20);
+    assert.equal(rlArgs.p_window_seconds, 3600);
+    assert.equal(resendCalls, 1);
+
+    // Rate limit denied -> 429, no invite insert, no Resend call
+    rlAllowed = false;
+    inviteInserted = false;
+    resendCalls = 0;
+    const resRl = await mod.handleSendInvite(
+      new Request('https://edge.test/send-invite', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer tok', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'new2@studio.test', name: 'New Ed 2', role: 'studio_editor', origin: 'https://review.wedhubhq.com' })
+      }),
+      { createAdminClient: makeMockAdmin, fetchFn: mockFetch }
+    );
+    assert.equal(resRl.status, 429);
+    assert.equal(resRl.headers.get('Retry-After'), '1800');
+    assert.equal(inviteInserted, false);
+    assert.equal(resendCalls, 0);
+  } finally {
+    globalThis.Deno = prevDeno;
+    fs.rmSync(tmpFile, { force: true });
+  }
 });

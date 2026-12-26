@@ -19,7 +19,40 @@ function escapeHtml(raw = '') {
     .replace(/'/g, '&#39;');
 }
 
-Deno.serve(async (req) => {
+const ALLOWED_INVITE_ORIGINS = new Set([
+  'https://music.wedhubhq.com',
+  'https://review.wedhubhq.com',
+  'https://wedhubhq.com'
+]);
+const DEFAULT_INVITE_ORIGIN = 'https://music.wedhubhq.com';
+
+export function resolveAllowedInviteOrigin(rawOrigin: unknown): string {
+  const cleaned = String(rawOrigin || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return DEFAULT_INVITE_ORIGIN;
+  try {
+    const parsed = new URL(cleaned);
+    if (
+      parsed.username ||
+      parsed.password ||
+      (parsed.pathname && parsed.pathname !== '/') ||
+      parsed.search ||
+      parsed.hash
+    ) {
+      return DEFAULT_INVITE_ORIGIN;
+    }
+    const normalized = parsed.origin.toLowerCase();
+    return ALLOWED_INVITE_ORIGINS.has(normalized) ? normalized : DEFAULT_INVITE_ORIGIN;
+  } catch {
+    return DEFAULT_INVITE_ORIGIN;
+  }
+}
+
+export async function handleSendInvite(
+  req: Request,
+  deps: { createAdminClient?: typeof createClient; fetchFn?: typeof fetch } = {}
+): Promise<Response> {
+  const createAdmin = deps.createAdminClient || createClient;
+  const fetchFn = deps.fetchFn || fetch;
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -37,7 +70,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const admin = createClient(supabaseUrl, serviceKey);
+    const admin = createAdmin(supabaseUrl, serviceKey);
     const { data: userData, error: userErr } = await admin.auth.getUser(jwt);
     if (userErr || !userData?.user) {
       return new Response(JSON.stringify({ error: userErr?.message || 'Invalid session' }), {
@@ -97,7 +130,7 @@ Deno.serve(async (req) => {
     const email = String(body?.email || '').trim().toLowerCase();
     const name = String(body?.name || '').trim();
     const requestedRole = String(body?.role || 'studio_editor');
-    const origin = String(body?.origin || 'https://wedhubhq.com').replace(/\/+$/, '');
+    const origin = resolveAllowedInviteOrigin(body?.origin);
 
     const isPlatformAdmin = callerProfile.role === 'wedhub_admin' || platformRow?.role === 'wedhub_admin';
     const isStudioOwner = callerProfile.role === 'studio_admin';
@@ -127,6 +160,26 @@ Deno.serve(async (req) => {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
+    }
+
+    const { data: rlData, error: rlErr } = await admin.rpc('api_rate_limit_hit', {
+      p_key: `invite:${callerId}`,
+      p_limit: 20,
+      p_window_seconds: 3600
+    });
+    if (!rlErr && rlData && rlData.allowed === false) {
+      const retryAfter = Number(rlData.retry_after_seconds) || 3600;
+      return new Response(
+        JSON.stringify({ error: 'Invite rate limit reached (20 per hour). Please try again later.' }),
+        {
+          status: 429,
+          headers: {
+            ...corsHeaders,
+            'Content-Type': 'application/json',
+            'Retry-After': String(retryAfter)
+          }
+        }
+      );
     }
 
     let studioId = callerProfile.workspace_id;
@@ -299,7 +352,7 @@ Deno.serve(async (req) => {
 </html>
       `;
 
-      const res = await fetch('https://api.resend.com/emails', {
+      const res = await fetchFn('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${resendKey}`,
@@ -330,4 +383,8 @@ Deno.serve(async (req) => {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' }
     });
   }
-});
+}
+
+if (typeof Deno !== 'undefined' && typeof Deno.serve === 'function') {
+  Deno.serve((req) => handleSendInvite(req));
+}

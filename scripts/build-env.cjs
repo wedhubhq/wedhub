@@ -1,4 +1,5 @@
-const { writeFileSync } = require('fs');
+const { cpSync, existsSync, mkdirSync, rmSync, writeFileSync } = require('fs');
+const path = require('path');
 
 function cleanUrl(raw = '') {
   const trimmed = String(raw || '').trim().replace(/^['"]|['"]$/g, '');
@@ -45,3 +46,31 @@ writeFileSync(
     SITE_URL: siteUrl
   })};\n`
 );
+
+// Emit ONLY public web assets into public/ so repo files (supabase/, docs/, scripts/, etc.)
+// are never served statically by Vercel.
+const PUBLIC_DIR = 'public';
+const PUBLIC_FILES = [
+  'index.html',
+  'review.html',
+  'favicon.ico',
+  'favicon.png',
+  'favicon-180.png',
+  'robots.txt',
+  'sitemap.xml'
+];
+const PUBLIC_DIRS = ['assets', 'styles', 'src'];
+
+rmSync(PUBLIC_DIR, { recursive: true, force: true });
+mkdirSync(PUBLIC_DIR, { recursive: true });
+
+for (const file of PUBLIC_FILES) {
+  if (existsSync(file)) {
+    cpSync(file, path.join(PUBLIC_DIR, file));
+  }
+}
+for (const dir of PUBLIC_DIRS) {
+  if (existsSync(dir)) {
+    cpSync(dir, path.join(PUBLIC_DIR, dir), { recursive: true });
+  }
+}

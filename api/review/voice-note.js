@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
+import { checkRateLimit, jsonResponse } from '../_lib/curatorAuth.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -304,17 +304,17 @@ export async function OPTIONS() {
 }
 
 export async function POST(request) {
-  const ip = getClientIp(request);
-  const rl = memoryRateLimit(`review-voice:${ip}`, 30, 60);
-  if (!rl.allowed) {
-    return jsonResponse({ ok: false, error: 'Too many voice note uploads. Please slow down.' }, 429, {
-      'Retry-After': String(rl.retryAfterSeconds)
-    });
-  }
-
   const config = readConfig();
   if (!config.supabaseUrl || !config.serviceKey) {
     return jsonResponse({ ok: false, error: 'Service is not configured.' }, 500);
+  }
+
+  const ip = getClientIp(request);
+  const ipRl = await checkRateLimit(`review-voice:ip:${ip}`, 15, 600, config);
+  if (!ipRl.allowed) {
+    return jsonResponse({ ok: false, error: 'Too many voice note uploads. Please slow down.' }, 429, {
+      'Retry-After': String(ipRl.retryAfterSeconds)
+    });
   }
 
   let payload;
@@ -467,6 +467,16 @@ export async function POST(request) {
         guest_name: payload.authorName,
         guest_email: payload.guestEmail
       };
+    }
+
+    // Per-project shared rate limit (40/hr) before Storage upload or paid Gemini transcription
+    const projRl = await checkRateLimit(`review-voice:project:${project.id}`, 40, 3600, config);
+    if (!projRl.allowed) {
+      return jsonResponse(
+        { ok: false, error: 'Voice note hourly limit reached for this project. Please try again later.' },
+        429,
+        { 'Retry-After': String(projRl.retryAfterSeconds) }
+      );
     }
 
     // Enforce project voice duration cap

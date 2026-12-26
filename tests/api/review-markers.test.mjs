@@ -100,6 +100,9 @@ beforeEach(() => {
     const u = String(url);
     calls.push({ url: u, method: opts.method || 'GET', body: opts.body });
 
+    if (u.includes('/rest/v1/rpc/api_rate_limit_hit')) {
+      return json(world.rateLimitVerdict || { allowed: true, retry_after_seconds: 60 });
+    }
     if (u.endsWith('/auth/v1/user')) {
       const tok = (opts.headers?.Authorization || '').replace('Bearer ', '');
       return world.users[tok] ? json(world.users[tok]) : json({ msg: 'bad' }, 401);
@@ -293,4 +296,33 @@ test('api/review/markers: auth 401/403, dryRun makes zero writes, commit applies
   assert.ok(postBodies.some((r) => r.parent_id === 'cm-1' && r.body === 'Done' && r.author_type === 'editor_import'));
   assert.ok(postBodies.some((r) => r.parent_id === 'cm-2' && r.body === 'Needs LUT tweak' && r.author_type === 'editor_import'));
   assert.ok(postBodies.some((r) => r.parent_id === null && r.body === 'Add fade out' && r.is_locked === true && r.visibility === 'team_only'));
+});
+
+test('REV-05: CSV export sanitizes formula injection while preserving plain numbers and timecodes', () => {
+  const csv = exportMarkersToCsv({
+    comments: [
+      { id: 'f1', parent_id: null, short_code: 'c1', timecode_seconds: 12, author_name: '=CMD|\' /C calc\'!A0', visibility: 'public', body: '+SUM(A1:A2)', voice_note_transcript: '-1+1', resolved: false },
+      { id: 'f2', parent_id: null, short_code: 'c2', timecode_seconds: 45.5, author_name: '@SUM(1,2)', visibility: 'public', body: '\t=1+2', voice_note_transcript: 'safe note', resolved: false }
+    ],
+    fps: 24,
+    timelineStartTc: '01:00:00:00'
+  });
+  const lines = csv.content.trim().split('\n');
+  assert.equal(lines.length, 3);
+  assert.ok(lines[1].includes('[#c1],01:00:12:00,12,'));
+  assert.ok(lines[1].includes("'=CMD|"), 'author starting with = must be prefixed');
+  assert.ok(lines[1].includes("'+SUM(A1:A2)"), 'body starting with + must be prefixed');
+  assert.ok(lines[1].includes("'-1+1"), 'transcript formula starting with - must be prefixed');
+  assert.ok(lines[2].includes('[#c2],01:00:45:12,45.5,'));
+  assert.ok(lines[2].includes("'@SUM(1,2)"), 'author starting with @ must be prefixed');
+  assert.ok(lines[2].includes("'\t=1+2"), 'body starting with tab must be prefixed');
+});
+
+test('REV-03: api/review/markers enforces shared Postgres rate limit with 429', async () => {
+  world.rateLimitVerdict = { allowed: false, retry_after_seconds: 45 };
+  calls = [];
+  const res = await markersPost(makeReq({ versionId: VER_ID, format: 'edl', content: 'TITLE: x' }));
+  assert.equal(res.status, 429);
+  assert.equal(res.headers.get('Retry-After'), '45');
+  assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments')), false);
 });

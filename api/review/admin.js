@@ -45,7 +45,6 @@ const ALLOWED_MEDIA_TYPES = new Map([
   ['image/png', 'png'],
   ['image/jpeg', 'jpg'],
   ['image/webp', 'webp'],
-  ['image/svg+xml', 'svg'],
   ['image/x-icon', 'ico']
 ]);
 
@@ -131,7 +130,7 @@ function isSafeMediaUrl(raw) {
   const val = String(raw || '').trim();
   if (!val) return true;
   if (val.startsWith('/') && !val.startsWith('//')) return true;
-  if (/^data:image\/(png|jpeg|webp|svg\+xml|x-icon);base64,/i.test(val)) return true;
+  if (/^data:image\/(png|jpeg|webp|x-icon);base64,/i.test(val)) return true;
   try {
     const u = new URL(val);
     return u.protocol === 'https:' || u.protocol === 'http:';

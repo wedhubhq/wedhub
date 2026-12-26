@@ -23,7 +23,7 @@ create table if not exists public.review_site_settings (
   tagline text not null default 'Calm, timecoded wedding film review.',
   hero_heading text not null default 'Review wedding films without scattered feedback.',
   hero_subheading text not null default 'Share cuts via unlisted links or studio uploads, capture exact timecode notes, and track final approvals with couples.',
-  nav_links jsonb not null default '[{"label":"Projects","href":"/","visible":true,"external":false},{"label":"WedHub Music","href":"https://music.wedhubhq.com","visible":true,"external":true}]'::jsonb,
+  nav_links jsonb not null default '[{"label":"Projects","href":"/","visible":true,"external":false}]'::jsonb,
   featured_sections jsonb not null default '[{"id":"awaiting_review","title":"Awaiting Review","visible":true},{"id":"recent","title":"Recent Cuts","visible":true},{"id":"approved","title":"Approved Finals","visible":true}]'::jsonb,
   visibility_toggles jsonb not null default '{"showLandingHero":true,"showRecentShelf":true,"showFeaturedShelf":true,"showStatusFilters":true,"showGuestApprovalButton":true,"showDirectUploadBadge":true}'::jsonb,
   feature_flags jsonb not null default '{"freeMaxProjects":3,"freeMaxVersionsPerProject":2,"paidDirectUploadEnabled":false,"paidCouplePortalPinReuse":true,"paidCustomBranding":true,"requirePinForGuests":false}'::jsonb,

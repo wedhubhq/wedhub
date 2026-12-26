@@ -69,7 +69,8 @@ beforeEach(() => {
       u2: { id: 'u2', name: 'Other Studio', email: 'evil@ws-b.test', role: 'studio_admin', workspace_id: WS_B }
     },
     geminiMode: 'ok', // ok | fail | throw
-    geminiTranscript: 'Yahan Haldi shot thoda slow rakho, Asha ki smile mast hai.'
+    geminiTranscript: 'Yahan Haldi shot thoda slow rakho, Asha ki smile mast hai.',
+    rateLimits: {} // key prefix -> { allowed, retry_after_seconds }
   };
 
   globalThis.fetch = async (url, opts = {}) => {
@@ -83,6 +84,14 @@ beforeEach(() => {
     if (u.includes('/rest/v1/profiles?')) {
       const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
       return json(world.profiles[id] ? [world.profiles[id]] : []);
+    }
+    if (u.includes('/rest/v1/rpc/api_rate_limit_hit')) {
+      const args = opts.body ? JSON.parse(opts.body) : {};
+      const key = String(args.p_key || '');
+      for (const [prefix, verdict] of Object.entries(world.rateLimits || {})) {
+        if (key.startsWith(prefix)) return json(verdict);
+      }
+      return json({ allowed: true, retry_after_seconds: 60 });
     }
     if (u.includes('/rest/v1/rpc/verify_review_project_pin')) {
       return json(world.pinVerdict);
@@ -332,4 +341,40 @@ test('voice-note: mode=transcribe uploads + falls back to free key on 403 + does
   const failBody = await failRes.json();
   assert.equal(failBody.transcriptionStatus, 'failed');
   assert.ok(failBody.transcriptionError.includes('500'));
+});
+
+test('voice-note: shared Postgres rate limits block IP (15/10m) and project (40/hr) before upload/Gemini', async () => {
+  // IP limit denied before auth, Storage upload, or Gemini call
+  world.rateLimits = { 'review-voice:ip:': { allowed: false, retry_after_seconds: 300 } };
+  calls = [];
+  const ipBlocked = await voicePost(
+    makeFormReq({ projectId: PROJ_ID, versionId: VER_ID, durationSec: '10' }, { token: 'tok-ws-a' })
+  );
+  assert.equal(ipBlocked.status, 429);
+  assert.equal(ipBlocked.headers.get('Retry-After'), '300');
+  const ipCall = calls.find((c) => c.url.includes('/rest/v1/rpc/api_rate_limit_hit'));
+  assert.ok(ipCall);
+  const ipArgs = JSON.parse(ipCall.body);
+  assert.equal(ipArgs.p_limit, 15);
+  assert.equal(ipArgs.p_window_seconds, 600);
+  assert.equal(calls.some((c) => c.url.includes('/storage/v1/object/')), false);
+  assert.equal(calls.some((c) => c.url.includes('generativelanguage.googleapis.com')), false);
+
+  // Project limit denied after auth, before Storage upload or Gemini call
+  world.rateLimits = { 'review-voice:project:': { allowed: false, retry_after_seconds: 1800 } };
+  calls = [];
+  const projBlocked = await voicePost(
+    makeFormReq({ projectId: PROJ_ID, versionId: VER_ID, durationSec: '10' }, { token: 'tok-ws-a' })
+  );
+  assert.equal(projBlocked.status, 429);
+  assert.equal(projBlocked.headers.get('Retry-After'), '1800');
+  const projCall = calls
+    .filter((c) => c.url.includes('/rest/v1/rpc/api_rate_limit_hit'))
+    .map((c) => JSON.parse(c.body))
+    .find((a) => String(a.p_key).startsWith('review-voice:project:'));
+  assert.ok(projCall);
+  assert.equal(projCall.p_limit, 40);
+  assert.equal(projCall.p_window_seconds, 3600);
+  assert.equal(calls.some((c) => c.url.includes('/storage/v1/object/')), false);
+  assert.equal(calls.some((c) => c.url.includes('generativelanguage.googleapis.com')), false);
 });

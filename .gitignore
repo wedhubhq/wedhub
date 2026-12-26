@@ -2,7 +2,11 @@
 .DS_Store
 .env*
 src/env.js
+public/
 supabase/.temp/
 _backups/
+NOTES.md
+audit/
 
 tests/pg/node_modules/
+.vercel
