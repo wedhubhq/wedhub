@@ -778,8 +778,8 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
                 : effectivePlan === 'studio_trial'
                 ? 'Trial Active'
                 : effectivePlan === 'individual_paid'
-                ? 'Individual Pro Active'
-                : 'Free Plan'
+                ? 'Solo (Pro) Active'
+                : 'Solo (Basic)'
           }
     },
     needsOnboarding: Boolean(profile.needs_onboarding),

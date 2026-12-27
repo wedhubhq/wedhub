@@ -455,11 +455,11 @@ export function renderCouplePortalManagerPage() {
           <div>
             <strong>${icons.lock} Couple Music Portal:</strong> ${
               canTrackClients
-                ? 'Your Clients &amp; Couples now live in <strong>Studio</strong>. Upgrade to <strong>Studio</strong> to generate PIN-protected Couple Music Portal links and track live wishlists.'
-                : 'Upgrade to <strong>Studio</strong> to generate PIN-protected Couple Music Portal links and track live wishlists.'
+                ? 'Your Clients &amp; Couples now live in <strong>Studio</strong>. Upgrade to <strong>Studio Pro</strong> to generate PIN-protected Couple Music Portal links and track live wishlists.'
+                : 'Upgrade to <strong>Studio Pro</strong> to generate PIN-protected Couple Music Portal links and track live wishlists.'
             }
           </div>
-          <button type="button" class="btn-pill-dark btn-sm portal-upgrade-btn">${canTrackClients ? 'Upgrade to Studio' : 'Upgrade'}</button>
+          <button type="button" class="btn-pill-dark btn-sm portal-upgrade-btn">${canTrackClients ? 'Upgrade to Studio Pro' : 'Upgrade'}</button>
         </div>
       </div>
     `;

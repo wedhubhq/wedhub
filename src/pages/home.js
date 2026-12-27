@@ -259,7 +259,7 @@ export function bindHomeEvents() {
   document.querySelectorAll('.event-card').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!store.getLimits().homeEventCards && !store.isCurator()) {
-        store.toast('Event filtering requires Individual (Pro) or Studio plan.');
+        store.toast('Event filtering requires Solo (Pro) or Studio Pro plan.');
         openAccountModal('billing');
         return;
       }
@@ -273,7 +273,7 @@ export function bindHomeEvents() {
   document.querySelectorAll('.prebuilt-card').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!store.getLimits().prebuiltPlaylists && !store.isCurator()) {
-        store.toast('Handcrafted playlists require Individual (Pro) or Studio plan.');
+        store.toast('Handcrafted playlists require Solo (Pro) or Studio Pro plan.');
         openAccountModal('billing');
         return;
       }

@@ -60,7 +60,7 @@ function renderClientsSectionHtml() {
     return `
       <div class="alert-banner alert-banner--warn" style="margin-bottom:18px;">
         <div>
-          <strong>${icons.lock} Clients &amp; Couples:</strong> Upgrade to <strong>Individual (Pro)</strong> to manage clients &amp; couples and avoid repeat songs, or <strong>Studio</strong> to also share PIN-protected Couple Portals and invite editors.
+          <strong>${icons.lock} Clients &amp; Couples:</strong> Upgrade to <strong>Solo (Pro)</strong> to manage clients &amp; couples and avoid repeat songs, or <strong>Studio Pro</strong> to also share PIN-protected Couple Portals and invite editors.
         </div>
         <button type="button" class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
       </div>
@@ -219,7 +219,7 @@ function renderTeamSectionHtml() {
           !limits.studioTeam
             ? `
           <div class="alert-banner alert-banner--info">
-            <div><strong>${icons.lock} Studio Team:</strong> Upgrade to <strong>Studio</strong> to invite Studio Editors and share playlists.</div>
+            <div><strong>${icons.lock} Studio Team:</strong> Upgrade to <strong>Studio Pro</strong> to invite Studio Editors and use Shared/Team playlists.</div>
             <button type="button" class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
           </div>`
             : `
@@ -257,7 +257,7 @@ function renderTeamSectionHtml() {
             <div style="border-top:1px solid var(--line-soft);padding-top:14px;">
               <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">Invite Studio Editor</div>
               <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">
-                Invited users keep full confirmation before joining. Any existing Individual Pro plan is cancelled with a manual pro-rata refund notice upon acceptance.
+                Invited users keep full confirmation before joining. Any existing Solo (Pro) plan is cancelled with a manual pro-rata refund notice upon acceptance.
               </div>
               <form id="invite-team-form" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
                 <input class="field-input" id="tm-name" placeholder="Editor name" style="flex:1;min-width:140px;" required />

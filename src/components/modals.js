@@ -384,9 +384,9 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
             <div style="font-size:12px;line-height:1.45;margin-bottom:10px;">
               ${
                 effectiveRole === 'studio_admin'
-                  ? 'This permanently removes your login, profile, studio workspace, personal playlists, and favourites. Any remaining Studio Editors will be automatically detached back to Individual (Free).'
+                  ? 'This permanently removes your login, profile, studio workspace, personal playlists, and favourites. Any remaining Studio Editors will be automatically detached back to Solo (Basic).'
                   : effectiveRole === 'studio_editor'
-                  ? 'This permanently removes your login, profile, personal playlists, and favourites. Songs you added to Shared Studio Playlists and Studio Client logs remain intact for your Studio.'
+                  ? 'This permanently removes your login, profile, personal playlists, and favourites. Songs you added to Shared/Team Playlists and Studio Client logs remain intact for your Studio.'
                   : 'This permanently removes your login, profile, personal playlists, and favourites.'
               }
             </div>
@@ -421,7 +421,7 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
                   : ''
               }
             </div>
-            <span class="mini-tag">${escapeHtml(store.isFreePlan() ? 'Free Plan' : user.billing?.status || plan.shortLabel)}</span>
+            <span class="mini-tag">${escapeHtml(store.isFreePlan() ? 'Solo (Basic)' : user.billing?.status || plan.shortLabel)}</span>
           </div>
         </div>
 
@@ -720,7 +720,7 @@ export function openAcceptInviteModal(pendingInvite) {
         <div class="alert-banner alert-banner--warn" style="margin-bottom:14px;">
           <div>
             <strong>Subscription Notice:</strong> Accepting this invite will join <strong>${escapeHtml(pendingInvite.studioName)}</strong> as ${roleLabel},
-            automatically cancel your personal <strong>Individual (Pro)</strong> subscription, and mark your pro-rata refund as <strong>pending manual refund</strong>.
+            automatically cancel your personal <strong>Solo (Pro)</strong> subscription, and mark your pro-rata refund as <strong>pending manual refund</strong>.
           </div>
         </div>`
           : ''
@@ -752,7 +752,7 @@ export function openAcceptInviteModal(pendingInvite) {
           <p style="margin:0 0 16px;font-size:13.5px;color:var(--ink-soft);">
             You have joined as <strong>${roleLabel}</strong>.${
               res.cancelledPro
-                ? ' Your personal Individual Pro plan has been cancelled and queued for manual pro-rata refund.'
+                ? ' Your personal Solo (Pro) plan has been cancelled and queued for manual pro-rata refund.'
                 : ''
             }
           </p>
@@ -1035,7 +1035,7 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
         <div class="card-surface" style="text-align:center;padding:24px;margin-bottom:16px;">
           <div style="font-weight:700;font-size:15px;margin-bottom:6px;">${icons.lock} Client Song Tracking</div>
           <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);">
-            Upgrade to <strong>Individual (Pro)</strong> or <strong>Studio</strong> to track songs used per client and avoid repeat tracks across films.
+            Upgrade to <strong>Solo (Pro)</strong> or <strong>Studio Pro</strong> to track songs used per client and avoid repeat tracks across films.
           </p>
           <button type="button" class="btn-pill-dark btn-sm" id="use-upgrade-btn">Upgrade Plan</button>
         </div>`
@@ -1303,7 +1303,7 @@ export function openAddToPlaylistModal(trackId) {
                 <button type="button" class="open-list-row open-list-row--btn add-pl-pick" data-kind="user" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.name)}" style="padding:10px 8px;">
                   <div>
                     <div style="font-weight:600;font-size:13.5px;">${escapeHtml(pl.name)}</div>
-                    <div class="inline-meta-muted">${escapeHtml(pl.type)} · ${pl.trackIds.length} tracks</div>
+                    <div class="inline-meta-muted">${escapeHtml(pl.type === 'shared' ? 'Shared/Team' : pl.type)} · ${pl.trackIds.length} tracks</div>
                   </div>
                   <span class="mini-tag ${added ? 'mini-tag--repeat' : ''}">${added ? 'Added' : '+ Add'}</span>
                 </button>

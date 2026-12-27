@@ -290,13 +290,13 @@ function renderSidebarSlot() {
         <div style="display:flex;flex-direction:column;gap:4px;color:var(--ink-soft);">
           <div>Filters &amp; Handcrafted: <strong>Unlocked</strong></div>
           <div>Clients Tracked: <strong>${clients.length}/${limits.maxClients}</strong></div>
-          <div>Couple Portals: <strong>Studio</strong></div>
+          <div>Couple Portals: <strong>Studio Pro</strong></div>
         </div>`
           : `
         <div style="display:flex;flex-direction:column;gap:4px;color:var(--ink-soft);">
           <div>Playlists: <strong>${personalCount}/${limits.maxPlaylists}</strong> <span style="font-size:11px;">(10 tracks max)</span></div>
-          <div>Filters &amp; Handcrafted: <strong>Pro</strong></div>
-          <div>Client Tracking: <strong>Pro / Studio</strong></div>
+          <div>Filters &amp; Handcrafted: <strong>Solo (Pro)</strong></div>
+          <div>Client Tracking: <strong>Solo (Pro) / Studio Pro</strong></div>
         </div>`
       }
       <button class="btn-pill-dark btn-sm" id="sidebar-plan-btn" style="width:100%;margin-top:10px;">

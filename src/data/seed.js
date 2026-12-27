@@ -10,7 +10,7 @@ export const FONT_OPTIONS = [
 
 export const SEO_LANDING_TITLE = 'WedHub Music';
 export const SEO_LANDING_DESCRIPTION =
-  'Discover curated wedding music and SFX across Spotify, SoundCloud and YouTube. Build studio playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
+  'Discover curated wedding music and SFX across Spotify, SoundCloud and YouTube. Build Shared/Team playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
 
 export const GENRE_OPTIONS = [
   'Bollywood',
@@ -64,7 +64,7 @@ export const DEFAULT_SITE_CONFIG = {
   featureChips: [
     'Curated Wedding Tracks',
     'Client Track History',
-    'Team & Personal Playlists',
+    'Shared/Team & Personal Playlists',
     'Couple Music Portals'
   ],
   footerLeft: 'ESTD. 2026',
@@ -98,8 +98,8 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
   return {
     individual_free: {
       id: 'individual_free',
-      name: 'Individual (Free)',
-      shortLabel: 'INDIVIDUAL · FREE',
+      name: 'Solo (Basic)',
+      shortLabel: 'SOLO · BASIC',
       limits: {
         maxFilters: 0,
         maxPlaylists: freePlaylists > 0 ? freePlaylists : 2,
@@ -122,8 +122,8 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
     },
     individual_paid: {
       id: 'individual_paid',
-      name: 'Individual (Pro)',
-      shortLabel: 'INDIVIDUAL · PRO',
+      name: 'Solo (Pro)',
+      shortLabel: 'SOLO · PRO',
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
@@ -143,12 +143,12 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         teamSeatsIncluded: 1
       },
       summary:
-        'Everything in Individual (Free), plus full tag and mood search, all Music & SFX filters, handcrafted playlists, unlimited personal playlists, and client song tracking (up to 3 clients, 2 couples each).'
+        'Everything in Solo (Basic), plus full tag and mood search, all Music & SFX filters, handcrafted playlists, unlimited personal playlists, and client song tracking (up to 3 clients, 2 couples each).'
     },
     studio_trial: {
       id: 'studio_trial',
-      name: 'Studio',
-      shortLabel: 'STUDIO · TRIAL',
+      name: 'Studio Pro',
+      shortLabel: 'STUDIO PRO · TRIAL',
       hiddenInBilling: true,
       limits: {
         maxFilters: Infinity,
@@ -170,12 +170,12 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
       summary:
-        'Everything in Individual (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, shared playlists, and 3 studio seats included (unlimited during Beta).'
+        'Everything in Solo (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, Shared/Team playlists, and 3 studio seats included (unlimited during Beta).'
     },
     studio_paid: {
       id: 'studio_paid',
-      name: 'Studio',
-      shortLabel: 'STUDIO · PRO',
+      name: 'Studio Pro',
+      shortLabel: 'STUDIO PRO',
       limits: {
         maxFilters: Infinity,
         maxPlaylists: Infinity,
@@ -196,7 +196,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
       summary:
-        'Everything in Individual (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, shared playlists, and 3 studio seats included (unlimited during Beta).'
+        'Everything in Solo (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, Shared/Team playlists, and 3 studio seats included (unlimited during Beta).'
     }
   };
 }

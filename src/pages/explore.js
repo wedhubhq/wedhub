@@ -397,7 +397,7 @@ export function renderExplorePage() {
               ? `
             <div class="alert-banner alert-banner--info" style="margin-bottom:12px;">
               <div>
-                <strong>${icons.lock} Individual (Free):</strong> Explore filters are locked on Free. Upgrade to <strong>Individual (Pro)</strong> or <strong>Studio</strong> to filter ${isSfxView ? 'by SFX category &amp; platform' : 'by event, mood, genre &amp; tempo'}.
+                <strong>${icons.lock} Solo (Basic):</strong> Explore filters are locked on Solo (Basic). Upgrade to <strong>Solo (Pro)</strong> or <strong>Studio Pro</strong> to filter ${isSfxView ? 'by SFX category &amp; platform' : 'by event, mood, genre &amp; tempo'}.
               </div>
               <button class="btn-pill-dark btn-sm" id="upgrade-filter-btn">Upgrade</button>
             </div>`
@@ -417,7 +417,7 @@ export function renderExplorePage() {
         isFreeSearchOnly && q
           ? `
         <div class="alert-banner alert-banner--info" style="margin-bottom:12px;padding:9px 14px;font-size:12.5px;">
-          <div><strong>Free Search:</strong> Matching by ${isSfxView ? 'Title only' : 'Song Title &amp; Artist only'}. Upgrade to Pro to search ${isSfxView ? 'categories &amp; tags' : 'tags, events &amp; moods'}.</div>
+          <div><strong>Free Search:</strong> Matching by ${isSfxView ? 'Title only' : 'Song Title &amp; Artist only'}. Upgrade to Solo (Pro) to search ${isSfxView ? 'categories &amp; tags' : 'tags, events &amp; moods'}.</div>
           <button type="button" class="btn-pill-dark btn-sm" id="upgrade-search-btn">Upgrade</button>
         </div>`
           : ''
@@ -483,7 +483,7 @@ export function renderExplorePage() {
             <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">
               ${
                 isFreeSearchOnly && q
-                  ? `Free plan search matches ${isSfxView ? 'Title only' : 'Song Title &amp; Artist only'}. Upgrade to Individual (Pro) to search ${isSfxView ? 'SFX categories &amp; tags' : 'tags, events, moods &amp; metadata'}.`
+                  ? `Solo (Basic) search matches ${isSfxView ? 'Title only' : 'Song Title &amp; Artist only'}. Upgrade to Solo (Pro) to search ${isSfxView ? 'SFX categories &amp; tags' : 'tags, events, moods &amp; metadata'}.`
                   : 'Try clearing one of your active filters or search terms.'
               }
             </div>

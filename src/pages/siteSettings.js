@@ -382,8 +382,8 @@ function renderCouponsTab() {
             <div class="field-group" style="margin-bottom:8px;">
               <label class="field-label">Plan</label>
               <select class="field-select" id="cpn-plan">
-                <option value="individual_paid">Individual (Pro)</option>
-                <option value="studio_paid">Studio (Pro)</option>
+                <option value="individual_paid">Solo (Pro)</option>
+                <option value="studio_paid">Studio Pro</option>
               </select>
             </div>
           </div>
@@ -436,7 +436,7 @@ function renderCouponsTab() {
                       <div class="coupon-row-main">
                         <div class="coupon-code-line">
                           <span class="coupon-code">${escapeHtml(c.code)}</span>
-                          <span class="inline-meta-muted">· ${c.plan_unlocked === 'studio_paid' ? 'Studio Pro' : 'Individual Pro'} · ${escapeHtml(durationLabel)}</span>
+                          <span class="inline-meta-muted">· ${c.plan_unlocked === 'studio_paid' ? 'Studio Pro' : 'Solo (Pro)'} · ${escapeHtml(durationLabel)}</span>
                           <span class="coupon-status-badge is-${statusInfo.key}">${escapeHtml(statusInfo.label)}</span>
                         </div>
                         <div class="coupon-meta-line">${escapeHtml(metaParts.join(' · '))}</div>
