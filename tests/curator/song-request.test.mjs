@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildSongRequestHandoff,
   countSongRequestsByStatus,
   detectReferenceLinkLabel,
   filterSongRequestsByStatus,
@@ -125,4 +126,51 @@ test('formatSongRequestDate formats valid ISO timestamps and handles invalid inp
   assert.equal(formatSongRequestDate('not-a-date'), '—');
   const formatted = formatSongRequestDate('2026-12-27T12:00:00Z');
   assert.match(formatted, /Dec\s+27,\s+2026/);
+});
+
+test('buildSongRequestHandoff routes reference_url to link fetch and falls back to title/artist', () => {
+  const withLink = buildSongRequestHandoff({
+    title: '  Ranjha  ',
+    artist: '  B Praak  ',
+    reference_url: '  https://open.spotify.com/track/12345  ',
+    notes: '  Slow Punjabi vidaai vibe  '
+  });
+  assert.deepEqual(withLink, {
+    hasReferenceUrl: true,
+    fetchInputUrl: 'https://open.spotify.com/track/12345',
+    title: '',
+    artist: '',
+    fallbackTitle: 'Ranjha',
+    requestNotes: 'Slow Punjabi vidaai vibe'
+  });
+
+  const withoutLink = buildSongRequestHandoff({
+    title: '  Din Shagna Da  ',
+    artist: '  Jasleen Royal  ',
+    reference_url: '',
+    notes: '  Bridal entry  '
+  });
+  assert.deepEqual(withoutLink, {
+    hasReferenceUrl: false,
+    fetchInputUrl: '',
+    title: 'Din Shagna Da',
+    artist: 'Jasleen Royal',
+    fallbackTitle: 'Din Shagna Da',
+    requestNotes: 'Bridal entry'
+  });
+
+  const badLink = buildSongRequestHandoff({
+    title: 'Safe Track',
+    artist: 'Safe Artist',
+    reference_url: 'javascript:alert(1)',
+    notes: ''
+  });
+  assert.deepEqual(badLink, {
+    hasReferenceUrl: false,
+    fetchInputUrl: '',
+    title: 'Safe Track',
+    artist: 'Safe Artist',
+    fallbackTitle: 'Safe Track',
+    requestNotes: ''
+  });
 });

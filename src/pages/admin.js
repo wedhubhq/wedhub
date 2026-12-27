@@ -6,6 +6,7 @@ import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import { buildDiscoveryPlayerTrack, formatDiscoveryRunSummary } from '../utils/discoveryPlayer.js';
 import {
+  buildSongRequestHandoff,
   countSongRequestsByStatus,
   detectReferenceLinkLabel,
   filterSongRequestsByStatus,
@@ -2517,6 +2518,16 @@ function renderSingleTrackFormHtml({ draft = {}, tax, editTrack = null, isSfxSin
             <button type="button" class="btn-pill-dark btn-sm" id="fetch-link-btn" ${isSingleEnrichRunning ? 'disabled' : ''}>${isSingleEnrichRunning ? 'Fetching...' : 'Fetch Details'}</button>
           </div>
 
+          ${
+            !editTrack && draft._songRequestNotes
+              ? `<div class="song-request-handoff-note" id="curate-request-note" role="note">
+                  <span class="song-request-handoff-label">Request notes:</span>
+                  <span class="song-request-handoff-text">${escapeHtml(draft._songRequestNotes)}</span>
+                  <button type="button" class="song-request-handoff-dismiss" id="dismiss-request-note-btn" title="Dismiss note" aria-label="Dismiss request note">×</button>
+                </div>`
+              : ''
+          }
+
           <form id="curate-track-form" novalidate>
             ${(() => {
               if (isSfxSingle) return '';
@@ -2753,6 +2764,11 @@ function renderSongRequestsTab(songRequests = []) {
                           ${
                             safeUrl
                               ? `<a class="btn-pill-outline btn-sm song-request-link-btn" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(linkLabel)} ↗</a>`
+                              : ''
+                          }
+                          ${
+                            status === 'pending'
+                              ? `<button type="button" class="btn-pill-outline btn-sm song-request-btn-approve" data-action="approve-song-request" data-request-id="${id}" ${isBusy ? 'disabled' : ''}>Approve</button>`
                               : ''
                           }
                           ${
@@ -3570,6 +3586,7 @@ function snapshotSingleForm() {
     estimatedCostInr: Number(fallback.estimatedCostInr || 0),
     _lastFetchedUrl: fallback._lastFetchedUrl || '',
     _discoveryQueueId: fallback._discoveryQueueId || '',
+    _songRequestNotes: fallback._songRequestNotes || '',
     lengthBucket: fallback.lengthBucket || '',
     previewUrl: fallback.previewUrl || ''
   };
@@ -3709,6 +3726,7 @@ function buildResetSingleDraft(nextFetchUrl = '', contentType = 'music') {
     tierUsed: '',
     estimatedCostInr: 0,
     _discoveryQueueId: '',
+    _songRequestNotes: '',
     previewUrl: ''
   };
 }
@@ -3966,6 +3984,14 @@ function bindSingleTrackFormEvents({ onPublished = null, persistDraft = false } 
       store.notify();
     });
   }
+
+  document.getElementById('dismiss-request-note-btn')?.addEventListener('click', () => {
+    if (singleDraft) {
+      singleDraft._songRequestNotes = '';
+      if (persistDraft && !editingTrackId) writeStoredAdminDrafts();
+    }
+    document.getElementById('curate-request-note')?.remove();
+  });
 
   bindMultiChecklistEvents(document.getElementById('curate-track-form'), (dd) => {
     clearSingleInvalidField(dd);
@@ -4385,6 +4411,38 @@ export function bindAdminEvents() {
       isRefreshingSongRequests = false;
       store.notify();
     }
+  });
+
+  document.querySelectorAll('[data-action="approve-song-request"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.requestId;
+      const item = (store.state.songRequests || []).find((it) => it.id === id);
+      if (!item) return;
+      const handoff = buildSongRequestHandoff(item);
+      editingTrackId = null;
+      singleInvalidKeys = new Set();
+      singlePublishError = '';
+      importMode = 'single';
+      singleDraft = {
+        ...buildResetSingleDraft(handoff.fetchInputUrl, 'music'),
+        fetchInputUrl: handoff.fetchInputUrl,
+        title: handoff.title,
+        artist: handoff.artist,
+        _songRequestNotes: handoff.requestNotes
+      };
+      writeStoredAdminDrafts();
+      store.setAdminTab('tracks');
+      syncSingleTrackDomControlsFromDraft(singleDraft);
+      if (handoff.hasReferenceUrl) {
+        fetchAndApplySingleTrackMeta(handoff.fetchInputUrl, {
+          fallbackTitle: handoff.fallbackTitle
+        }).catch((err) => {
+          store.toast(err?.message || 'Could not fetch track details.');
+        });
+      } else {
+        store.toast('Loaded song request into Single Track.');
+      }
+    });
   });
 
   document.querySelectorAll('[data-action="set-song-request-status"]').forEach((btn) => {

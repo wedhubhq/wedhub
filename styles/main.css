@@ -6721,3 +6721,88 @@ body:not(.review-body) .song-requests-empty-sub {
     width: 100%;
   }
 }
+
+body:not(.review-body) .song-request-btn-approve {
+  border-color: rgba(250, 199, 65, 0.55);
+  color: #fac741;
+}
+
+body:not(.review-body) .song-request-btn-approve:hover:not(:disabled) {
+  background: rgba(250, 199, 65, 0.12);
+  border-color: #fac741;
+  color: #fac741;
+}
+
+body:not(.review-body) .song-request-handoff-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #1c1c1c;
+  border: 1px solid #2a2a2a;
+  border-left: 2px solid #fac741;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+body:not(.review-body) .song-request-handoff-label {
+  font-weight: 600;
+  color: #fac741;
+  white-space: nowrap;
+}
+
+body:not(.review-body) .song-request-handoff-text {
+  flex: 1;
+  min-width: 0;
+  color: #d8d2c5;
+}
+
+body:not(.review-body) .song-request-handoff-dismiss {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: #8a8a8a;
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+body:not(.review-body) .song-request-handoff-dismiss:hover {
+  color: #ededed;
+}
+
+:root[data-theme='light'] body:not(.review-body) .song-request-btn-approve {
+  border-color: #d4a017;
+  color: #8a640b;
+}
+
+:root[data-theme='light'] body:not(.review-body) .song-request-btn-approve:hover:not(:disabled) {
+  background: rgba(212, 160, 23, 0.12);
+  border-color: #d4a017;
+  color: #1f1a11;
+}
+
+:root[data-theme='light'] body:not(.review-body) .song-request-handoff-note {
+  background: var(--surface, #fffdf9);
+  border-color: var(--border, #e6dfd2);
+  border-left-color: #d4a017;
+}
+
+:root[data-theme='light'] body:not(.review-body) .song-request-handoff-label {
+  color: #8a640b;
+}
+
+:root[data-theme='light'] body:not(.review-body) .song-request-handoff-text {
+  color: #3c3428;
+}
+
+:root[data-theme='light'] body:not(.review-body) .song-request-handoff-dismiss {
+  color: var(--text-muted, #6e6556);
+}
+
+:root[data-theme='light'] body:not(.review-body) .song-request-handoff-dismiss:hover {
+  color: var(--text, #1f1a11);
+}

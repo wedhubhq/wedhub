@@ -83,6 +83,21 @@ export function formatSongRequestDate(isoValue) {
   });
 }
 
+export function buildSongRequestHandoff(req = {}) {
+  const referenceUrl = safeExternalHttpUrl(req?.reference_url || req?.referenceUrl || '');
+  const title = String(req?.title || '').trim();
+  const artist = String(req?.artist || '').trim();
+  const notes = String(req?.notes || '').trim();
+  return {
+    hasReferenceUrl: Boolean(referenceUrl),
+    fetchInputUrl: referenceUrl,
+    title: referenceUrl ? '' : title,
+    artist: referenceUrl ? '' : artist,
+    fallbackTitle: title,
+    requestNotes: notes
+  };
+}
+
 export function validateSongRequestInput({
   title = '',
   artist = '',
