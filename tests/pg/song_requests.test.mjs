@@ -13,6 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationDir = path.join(here, '../../supabase/migrations');
 const mig034 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612170034'));
 const mig043 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612270043'));
+const mig044 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612270044'));
 const PORT = 58000 + Math.floor(Math.random() * 900);
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wedhub-song-requests-pg-'));
 
@@ -114,7 +115,7 @@ async function asRole(role, userId, fn) {
 }
 
 before(async () => {
-  assert.ok(mig034 && mig043, 'Migrations 034 and 043 must exist');
+  assert.ok(mig034 && mig043 && mig044, 'Migrations 034, 043, and 044 must exist');
   server = new EmbeddedPostgres({
     databaseDir: dataDir,
     user: 'postgres',
@@ -135,6 +136,7 @@ before(async () => {
   await pool.query(SETUP);
   await pool.query(fs.readFileSync(path.join(migrationDir, mig034), 'utf8'));
   await pool.query(fs.readFileSync(path.join(migrationDir, mig043), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(migrationDir, mig044), 'utf8'));
 });
 
 after(async () => {
@@ -225,4 +227,50 @@ test('submit_song_request enforces 10 requests / 10 min rate limit per user', as
   );
   assert.equal(blocked.ok, false);
   assert.equal(blocked.rate_limited, true);
+});
+
+test('migration 044 allows rejected/added/pending statuses and curator-only delete', async () => {
+  const inserted = await asRole('authenticated', USER_B, async (c) =>
+    (await c.query("select public.submit_song_request('Delete Target', 'Artist X') as r")).rows[0].r
+  );
+  assert.equal(inserted.ok, true);
+  const reqId = inserted.id;
+
+  // Curator can transition status to added, rejected, and back to pending
+  for (const nextStatus of ['added', 'rejected', 'pending']) {
+    const updated = await asRole('authenticated', CURATOR, async (c) =>
+      (await c.query('update public.song_requests set status = $1 where id = $2 returning status', [nextStatus, reqId])).rows
+    );
+    assert.equal(updated.length, 1);
+    assert.equal(updated[0].status, nextStatus);
+  }
+
+  // Non-curators cannot delete any row (even their own)
+  const delByOwner = await asRole('authenticated', USER_B, async (c) =>
+    (await c.query('delete from public.song_requests where id = $1 returning id', [reqId])).rows
+  );
+  assert.equal(delByOwner.length, 0);
+
+  const delByOther = await asRole('authenticated', USER_A, async (c) =>
+    (await c.query('delete from public.song_requests where id = $1 returning id', [reqId])).rows
+  );
+  assert.equal(delByOther.length, 0);
+
+  // anon is blocked from deleting
+  await assert.rejects(
+    () => asRole('anon', null, (c) => c.query('delete from public.song_requests where id = $1', [reqId])),
+    (err) => err.code === '42501'
+  );
+
+  // Curator can delete the row and it is actually removed
+  const delByCurator = await asRole('authenticated', CURATOR, async (c) =>
+    (await c.query('delete from public.song_requests where id = $1 returning id', [reqId])).rows
+  );
+  assert.equal(delByCurator.length, 1);
+  assert.equal(delByCurator[0].id, reqId);
+
+  const remaining = await asRole('authenticated', CURATOR, async (c) =>
+    (await c.query('select id from public.song_requests where id = $1', [reqId])).rows
+  );
+  assert.equal(remaining.length, 0);
 });

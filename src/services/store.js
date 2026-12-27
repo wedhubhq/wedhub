@@ -53,10 +53,12 @@ import {
   dbToUsage,
   deleteBetaCouponRpc,
   deleteFilterSectionDb,
+  deleteSongRequestDb,
   ensureFreshSession,
   fetchBetaCouponStatsRpc,
   fetchGlobalConfig,
   fetchPublicCoupleHeader,
+  fetchSongRequestsDb,
   fetchUserBundle,
   genUuid,
   getTrackHistoryRpc,
@@ -70,6 +72,7 @@ import {
   toggleBetaCouponRpc,
   trackToDb,
   unlockPublicCoupleRpc,
+  updateSongRequestStatusDb,
   uploadThumbnailDataUrl,
   upsertBetaCouponRpc,
   upsertFilterSectionDb,
@@ -243,7 +246,7 @@ function defaultState() {
     sidebarCollapsed: false,
     exploreFiltersOpen: false,
     exploreContentType: 'music',
-    adminTab: 'tracks', // tracks | prebuilt | taxonomies | team
+    adminTab: 'tracks', // tracks | prebuilt | requests | taxonomies | team
     sessionExpiredError: '',
     sessionNotice: '',
     curatorConsoleLoading: false,
@@ -290,6 +293,7 @@ function defaultState() {
     team: [...SEED_TEAM],
     curatorTeam: [...SEED_CURATOR_TEAM],
     discoveryQueue: [],
+    songRequests: [],
     usageHistory: [...SEED_USAGE_HISTORY],
     couplePortals: [...SEED_COUPLE_PORTALS]
   };
@@ -1083,6 +1087,7 @@ class WedHubStore {
 
         if (isStaffProfile) {
           this.fetchDiscoveryQueue().catch(() => {});
+          this.fetchSongRequests().catch(() => {});
         }
 
         if (this.isWedHubAdmin() && !bundle.config) {
@@ -1125,6 +1130,7 @@ class WedHubStore {
         sessionExpiredError: '',
         curatorConsoleLoading: false,
         curatorConsoleError: '',
+        songRequests: [],
         tracks: parsed.isAuthenticated && Array.isArray(parsed.tracks) ? parsed.tracks : [],
         siteConfig: (() => {
           const merged = { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) };
@@ -1159,6 +1165,7 @@ class WedHubStore {
         sessionExpiredError: '',
         curatorConsoleLoading: false,
         curatorConsoleError: '',
+        songRequests: [],
         nowPlayingPreviewTrack: null,
         ...(isPreviewActive
           ? {
@@ -1325,13 +1332,17 @@ class WedHubStore {
             .select('*')
             .eq('status', 'pending')
             .order('batch_date', { ascending: false })
+            .order('created_at', { ascending: false }),
+          supabase
+            .from('song_requests')
+            .select('id, user_id, workspace_id, title, artist, reference_url, notes, search_query, status, created_at')
             .order('created_at', { ascending: false })
         ]);
 
-      let [cfg, tracksRes, preRes, teamRes, discoveryRes] = await runQueries();
+      let [cfg, tracksRes, preRes, teamRes, discoveryRes, songRequestsRes] = await runQueries();
       if (gen !== this._curatorSyncGeneration) return { cancelled: true };
 
-      const anyAuthErr = [tracksRes?.error, preRes?.error, teamRes?.error, discoveryRes?.error].find(isAuthExpiredError);
+      const anyAuthErr = [tracksRes?.error, preRes?.error, teamRes?.error, discoveryRes?.error, songRequestsRes?.error].find(isAuthExpiredError);
       if (anyAuthErr) {
         const retried = await ensureFreshSession({ forceRefresh: true });
         if (gen !== this._curatorSyncGeneration) return { cancelled: true };
@@ -1340,7 +1351,7 @@ class WedHubStore {
           return { error: this.state.sessionExpiredError, authExpired: true };
         }
         this.session = retried.session;
-        [cfg, tracksRes, preRes, teamRes, discoveryRes] = await runQueries();
+        [cfg, tracksRes, preRes, teamRes, discoveryRes, songRequestsRes] = await runQueries();
         if (gen !== this._curatorSyncGeneration) return { cancelled: true };
       }
 
@@ -1381,6 +1392,9 @@ class WedHubStore {
       }
       if (!discoveryRes?.error && Array.isArray(discoveryRes?.data)) {
         this.state.discoveryQueue = discoveryRes.data;
+      }
+      if (!songRequestsRes?.error && Array.isArray(songRequestsRes?.data)) {
+        this.state.songRequests = songRequestsRes.data;
       }
       this.state.sessionExpiredError = '';
       this.state.curatorConsoleError = '';
@@ -1828,6 +1842,9 @@ class WedHubStore {
         rateLimited: Boolean(res?.rateLimited),
         error: res?.error || 'Could not submit song request.'
       };
+    }
+    if (this.isCurator()) {
+      this.fetchSongRequests().catch(() => {});
     }
     return { ok: true, id: res.id || null };
   }
@@ -3509,6 +3526,64 @@ class WedHubStore {
     if (error) {
       console.warn('[WedHub approveDiscoveryItem]', error);
       return { error: error.message || 'Could not update discovery item status.' };
+    }
+    return { ok: true };
+  }
+
+  async fetchSongRequests() {
+    if (!isSupabaseConfigured || !this.userId || !this.isCurator()) return { items: [] };
+    const sessionCheck = await ensureFreshSession();
+    if (!sessionCheck.ok) return { error: 'Session expired.' };
+    this.session = sessionCheck.session;
+    const res = await fetchSongRequestsDb();
+    if (res.error) return { error: res.error };
+    this.state.songRequests = Array.isArray(res.items) ? res.items : [];
+    this.notify({ backgroundSync: true });
+    return { items: this.state.songRequests };
+  }
+
+  async updateSongRequestStatus(id, nextStatus) {
+    if (!id || !isSupabaseConfigured || !this.isCurator()) return { error: 'Unauthorized.' };
+    const cleanStatus = String(nextStatus || '').trim().toLowerCase();
+    if (!['pending', 'added', 'rejected'].includes(cleanStatus)) {
+      return { error: 'Invalid status.' };
+    }
+    const prev = this.state.songRequests || [];
+    this.state.songRequests = prev.map((it) => (it.id === id ? { ...it, status: cleanStatus } : it));
+    this.notify();
+    const sessionCheck = await ensureFreshSession();
+    if (!sessionCheck.ok) {
+      this.state.songRequests = prev;
+      this.notify();
+      return { error: 'Session expired — please sign in again.' };
+    }
+    this.session = sessionCheck.session;
+    const res = await updateSongRequestStatusDb(id, cleanStatus);
+    if (res.error) {
+      this.state.songRequests = prev;
+      this.notify();
+      return { error: res.error };
+    }
+    return { ok: true };
+  }
+
+  async deleteSongRequest(id) {
+    if (!id || !isSupabaseConfigured || !this.isCurator()) return { error: 'Unauthorized.' };
+    const prev = this.state.songRequests || [];
+    this.state.songRequests = prev.filter((it) => it.id !== id);
+    this.notify();
+    const sessionCheck = await ensureFreshSession();
+    if (!sessionCheck.ok) {
+      this.state.songRequests = prev;
+      this.notify();
+      return { error: 'Session expired — please sign in again.' };
+    }
+    this.session = sessionCheck.session;
+    const res = await deleteSongRequestDb(id);
+    if (res.error) {
+      this.state.songRequests = prev;
+      this.notify();
+      return { error: res.error };
     }
     return { ok: true };
   }

@@ -1073,6 +1073,47 @@ export async function submitSongRequestRpc({ title, artist, referenceUrl, notes,
   return { ok: true, id: data?.id || null };
 }
 
+export async function fetchSongRequestsDb() {
+  const { data, error } = await supabase
+    .from('song_requests')
+    .select('id, user_id, workspace_id, title, artist, reference_url, notes, search_query, status, created_at')
+    .order('created_at', { ascending: false });
+  return {
+    items: Array.isArray(data) ? data : [],
+    error: error?.message || ''
+  };
+}
+
+export async function updateSongRequestStatusDb(id, status) {
+  if (!id) return { item: null, error: 'Missing request ID.' };
+  const cleanStatus = String(status || '').trim().toLowerCase();
+  if (!['pending', 'added', 'rejected'].includes(cleanStatus)) {
+    return { item: null, error: 'Invalid status.' };
+  }
+  const { data, error } = await supabase
+    .from('song_requests')
+    .update({ status: cleanStatus })
+    .eq('id', id)
+    .select('id, status')
+    .single();
+  return {
+    item: data || null,
+    error: error?.message || ''
+  };
+}
+
+export async function deleteSongRequestDb(id) {
+  if (!id) return { ok: false, error: 'Missing request ID.' };
+  const { error } = await supabase
+    .from('song_requests')
+    .delete()
+    .eq('id', id);
+  return {
+    ok: !error,
+    error: error?.message || ''
+  };
+}
+
 export async function adminListUsersRpc() {
   const res = await runAdminRpcWithSessionRetry('admin_list_users');
   if (res.error) return { error: res.error, authExpired: Boolean(res.authExpired) };

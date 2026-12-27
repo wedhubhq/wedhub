@@ -1,5 +1,7 @@
-// Shared validation & inline prompt rendering for "Request a song".
+// Shared validation, formatting, filtering & inline prompt rendering for "Request a song".
 // Safe to import in both browser modules and Node unit tests (no DOM dependency).
+
+export const SONG_REQUEST_STATUSES = ['pending', 'added', 'rejected'];
 
 function escapeAttr(raw = '') {
   return String(raw || '')
@@ -8,6 +10,77 @@ function escapeAttr(raw = '') {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+export function normalizeSongRequestStatus(status) {
+  const clean = String(status || '').trim().toLowerCase();
+  if (clean === 'added' || clean === 'approved') return 'added';
+  if (clean === 'rejected' || clean === 'declined') return 'rejected';
+  return 'pending';
+}
+
+export function safeExternalHttpUrl(rawUrl) {
+  const clean = String(rawUrl || '').trim();
+  if (!clean) return '';
+  try {
+    const parsed = new URL(clean);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return clean;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function detectReferenceLinkLabel(rawUrl) {
+  const safe = safeExternalHttpUrl(rawUrl);
+  if (!safe) return '';
+  try {
+    const host = new URL(safe).hostname.toLowerCase();
+    if (host === 'spotify.com' || host.endsWith('.spotify.com') || host === 'spoti.fi' || host.endsWith('.spoti.fi')) {
+      return 'Spotify';
+    }
+    if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be' || host.endsWith('.youtu.be')) {
+      return 'YouTube';
+    }
+    return 'Reference Link';
+  } catch {
+    return '';
+  }
+}
+
+export function countSongRequestsByStatus(items = []) {
+  const list = Array.isArray(items) ? items : [];
+  const counts = {
+    all: list.length,
+    pending: 0,
+    added: 0,
+    rejected: 0
+  };
+  for (const item of list) {
+    const normalized = normalizeSongRequestStatus(item?.status);
+    counts[normalized] += 1;
+  }
+  return counts;
+}
+
+export function filterSongRequestsByStatus(items = [], filter = 'pending') {
+  const list = Array.isArray(items) ? items : [];
+  const cleanFilter = String(filter || 'pending').trim().toLowerCase();
+  if (cleanFilter === 'all') return [...list];
+  return list.filter((item) => normalizeSongRequestStatus(item?.status) === cleanFilter);
+}
+
+export function formatSongRequestDate(isoValue) {
+  if (!isoValue) return '—';
+  const dt = new Date(isoValue);
+  if (Number.isNaN(dt.getTime())) return '—';
+  return dt.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric'
+  });
 }
 
 export function validateSongRequestInput({

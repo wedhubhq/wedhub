@@ -5,6 +5,14 @@ import { SFX_CATEGORIES } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import { buildDiscoveryPlayerTrack, formatDiscoveryRunSummary } from '../utils/discoveryPlayer.js';
+import {
+  countSongRequestsByStatus,
+  detectReferenceLinkLabel,
+  filterSongRequestsByStatus,
+  formatSongRequestDate,
+  normalizeSongRequestStatus,
+  safeExternalHttpUrl
+} from '../utils/songRequest.js';
 import { pickNextAfterBulkRemoval, pickNextBatchPreviewItem } from '../utils/curatorPreviewQueue.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 import {
@@ -62,6 +70,9 @@ let csvTitle = '';
 let singleDraft = null;
 let adminTrackQuery = '';
 let adminTrackFilterMode = 'all'; // all | needs_year_review
+let songRequestsFilter = 'pending'; // pending | all | added | rejected
+let activeSongRequestActionId = '';
+let isRefreshingSongRequests = false;
 let quickAddBootUrl = '';
 let quickAddFetching = false;
 let quickAddPublished = null;
@@ -1129,6 +1140,7 @@ export function renderAdminPage() {
     prebuiltPlaylists,
     taxonomies,
     curatorTeam,
+    songRequests = [],
     adminTab,
     sessionExpiredError,
     curatorConsoleError,
@@ -1149,10 +1161,15 @@ export function renderAdminPage() {
   const editTrack = editingTrackId ? tracks.find((t) => t.id === editingTrackId) : null;
   const editPrebuilt =
     isAdmin && editingPrebuiltId ? prebuiltPlaylists.find((p) => p.id === editingPrebuiltId) : null;
+  const pendingRequestsCount = countSongRequestsByStatus(songRequests).pending;
 
   const tabs = [
     { id: 'tracks', label: `Tracks (${tracks.length})` },
-    { id: 'prebuilt', label: `Handcrafted (${prebuiltPlaylists.length})` }
+    { id: 'prebuilt', label: `Handcrafted (${prebuiltPlaylists.length})` },
+    {
+      id: 'requests',
+      label: pendingRequestsCount > 0 ? `Song Requests (${pendingRequestsCount})` : 'Song Requests'
+    }
   ];
   if (isAdmin) {
     tabs.push({ id: 'taxonomies', label: 'Filters & Tags' });
@@ -1199,6 +1216,8 @@ export function renderAdminPage() {
           ? renderTracksTab(editTrack, tracks, taxonomies)
           : activeTab === 'prebuilt'
           ? renderPrebuiltTab(editPrebuilt, prebuiltPlaylists, isAdmin)
+          : activeTab === 'requests'
+          ? renderSongRequestsTab(songRequests)
           : activeTab === 'taxonomies' && isAdmin
           ? renderTaxonomiesTab(taxonomies)
           : renderTeamTab(curatorTeam, isAdmin)
@@ -2647,6 +2666,143 @@ function buildDraftFromDiscoveryItem(item, tax = {}) {
     estimatedCostInr: Number(item.estimated_cost_inr || 0),
     previewUrl: item.preview_url || ''
   };
+}
+
+function renderSongRequestsTab(songRequests = []) {
+  const counts = countSongRequestsByStatus(songRequests);
+  const visible = filterSongRequestsByStatus(songRequests, songRequestsFilter);
+  const filterTabs = [
+    { id: 'pending', label: `Pending (${counts.pending})` },
+    { id: 'all', label: `All (${counts.all})` },
+    { id: 'added', label: `Added (${counts.added})` },
+    { id: 'rejected', label: `Rejected (${counts.rejected})` }
+  ];
+  const statusLabels = {
+    pending: 'Pending',
+    added: 'Added',
+    rejected: 'Rejected'
+  };
+
+  return `
+    <div class="card-surface song-requests-panel">
+      <div class="song-requests-header">
+        <div>
+          <h3 style="margin:0;font-size:15px;font-weight:700;">Song Requests</h3>
+          <div class="song-requests-subtitle">
+            Track requests submitted by filmmakers, newest first.
+          </div>
+        </div>
+        <div class="song-requests-toolbar">
+          <div class="segmented-tabs" role="group" aria-label="Filter song requests by status">
+            ${filterTabs
+              .map(
+                (ft) =>
+                  `<button type="button" class="segmented-tab ${songRequestsFilter === ft.id ? 'is-active' : ''}" data-song-req-filter="${ft.id}">${ft.label}</button>`
+              )
+              .join('')}
+          </div>
+          <button type="button" class="btn-pill-outline btn-sm" id="refresh-song-requests-btn" ${isRefreshingSongRequests ? 'disabled' : ''}>
+            ${isRefreshingSongRequests ? 'Refreshing...' : 'Refresh'}
+          </button>
+        </div>
+      </div>
+
+      ${
+        visible.length === 0
+          ? `<div class="song-requests-empty">
+              <div class="song-requests-empty-title">
+                ${
+                  songRequestsFilter === 'all'
+                    ? 'No song requests yet'
+                    : `No ${songRequestsFilter} song requests`
+                }
+              </div>
+              <div class="song-requests-empty-sub">
+                ${
+                  songRequestsFilter === 'pending' && counts.all > 0
+                    ? 'All caught up. Switch to All, Added, or Rejected to view earlier requests.'
+                    : 'Requests submitted from the catalog will appear here.'
+                }
+              </div>
+            </div>`
+          : `<div class="song-requests-list">
+              ${visible
+                .map((item) => {
+                  const id = escapeHtml(item.id || '');
+                  const status = normalizeSongRequestStatus(item.status);
+                  const statusLabel = statusLabels[status] || 'Pending';
+                  const safeUrl = safeExternalHttpUrl(item.reference_url);
+                  const linkLabel = detectReferenceLinkLabel(safeUrl);
+                  const isBusy = activeSongRequestActionId === item.id;
+                  const metaParts = [];
+                  if (item.artist) metaParts.push(escapeHtml(item.artist));
+                  metaParts.push(`Submitted ${escapeHtml(formatSongRequestDate(item.created_at))}`);
+                  const hasDetails = Boolean(item.notes || item.search_query);
+
+                  return `
+                    <article class="song-request-card" data-request-id="${id}">
+                      <div class="song-request-card-top">
+                        <div class="song-request-main">
+                          <div class="song-request-title-row">
+                            <strong class="song-request-title">${escapeHtml(item.title || 'Untitled')}</strong>
+                            <span class="song-request-status-badge is-${status}">${statusLabel}</span>
+                          </div>
+                          <div class="song-request-meta">${metaParts.join(' · ')}</div>
+                        </div>
+                        <div class="song-request-actions">
+                          ${
+                            safeUrl
+                              ? `<a class="btn-pill-outline btn-sm song-request-link-btn" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(linkLabel)} ↗</a>`
+                              : ''
+                          }
+                          ${
+                            status !== 'added'
+                              ? `<button type="button" class="btn-pill-outline btn-sm song-request-btn-add" data-action="set-song-request-status" data-request-id="${id}" data-status="added" ${isBusy ? 'disabled' : ''}>Mark Added</button>`
+                              : ''
+                          }
+                          ${
+                            status !== 'rejected'
+                              ? `<button type="button" class="btn-pill-outline btn-sm song-request-btn-reject" data-action="set-song-request-status" data-request-id="${id}" data-status="rejected" ${isBusy ? 'disabled' : ''}>Reject</button>`
+                              : ''
+                          }
+                          ${
+                            status !== 'pending'
+                              ? `<button type="button" class="btn-pill-outline btn-sm" data-action="set-song-request-status" data-request-id="${id}" data-status="pending" ${isBusy ? 'disabled' : ''}>Reopen</button>`
+                              : ''
+                          }
+                          <button type="button" class="btn-pill-outline btn-sm song-request-btn-delete" data-action="delete-song-request" data-request-id="${id}" title="Delete request" ${isBusy ? 'disabled' : ''}>Delete</button>
+                        </div>
+                      </div>
+                      ${
+                        hasDetails
+                          ? `<div class="song-request-details">
+                              ${
+                                item.notes
+                                  ? `<div class="song-request-detail-row">
+                                      <span class="song-request-detail-label">Notes</span>
+                                      <span class="song-request-detail-val">${escapeHtml(item.notes)}</span>
+                                    </div>`
+                                  : ''
+                              }
+                              ${
+                                item.search_query
+                                  ? `<div class="song-request-detail-row">
+                                      <span class="song-request-detail-label">Searched</span>
+                                      <span class="song-request-query-chip">${escapeHtml(item.search_query)}</span>
+                                    </div>`
+                                  : ''
+                              }
+                            </div>`
+                          : ''
+                      }
+                    </article>
+                  `;
+                })
+                .join('')}
+            </div>`
+      }
+    </div>
+  `;
 }
 
 function renderDailyDiscoveryTab(tax) {
@@ -4206,6 +4362,74 @@ export function bindAdminEvents() {
     btn.addEventListener('click', () => {
       flushCuratorDraftsNow();
       store.setAdminTab(btn.dataset.adminTab);
+    });
+  });
+
+  document.querySelectorAll('[data-song-req-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      songRequestsFilter = btn.dataset.songReqFilter || 'pending';
+      store.notify();
+    });
+  });
+
+  document.getElementById('refresh-song-requests-btn')?.addEventListener('click', async () => {
+    if (isRefreshingSongRequests) return;
+    isRefreshingSongRequests = true;
+    store.notify();
+    try {
+      const res = await store.fetchSongRequests();
+      if (res?.error) {
+        store.toast(res.error);
+      }
+    } finally {
+      isRefreshingSongRequests = false;
+      store.notify();
+    }
+  });
+
+  document.querySelectorAll('[data-action="set-song-request-status"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.requestId;
+      const nextStatus = btn.dataset.status;
+      if (!id || !nextStatus || activeSongRequestActionId) return;
+      activeSongRequestActionId = id;
+      store.notify();
+      try {
+        const res = await store.updateSongRequestStatus(id, nextStatus);
+        if (res?.error) {
+          store.toast(res.error);
+        } else {
+          const label = nextStatus === 'added' ? 'Added' : nextStatus === 'rejected' ? 'Rejected' : 'Pending';
+          store.toast(`Song request marked ${label}.`);
+        }
+      } finally {
+        activeSongRequestActionId = '';
+        store.notify();
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-action="delete-song-request"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.requestId;
+      if (!id || activeSongRequestActionId) return;
+      const item = (store.state.songRequests || []).find((it) => it.id === id);
+      if (typeof window !== 'undefined' && !window.confirm(`Delete song request "${item?.title || 'this track'}"?`)) {
+        return;
+      }
+      activeSongRequestActionId = id;
+      store.notify();
+      try {
+        const res = await store.deleteSongRequest(id);
+        if (res?.error) {
+          store.toast(res.error);
+        } else {
+          store.toast('Song request deleted.');
+        }
+      } finally {
+        activeSongRequestActionId = '';
+        store.notify();
+      }
     });
   });
 
