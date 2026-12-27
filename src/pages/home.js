@@ -2,6 +2,7 @@ import { openAccountModal, openPrebuiltPlaylistModal } from '../components/modal
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { renderRequestSongInlinePrompt } from '../utils/songRequest.js';
 import {
   buildShuffleSignature,
   createRepeatVisitSeedManager,
@@ -129,6 +130,7 @@ export function renderHomePage() {
                     </div>
                   </div>`
             }
+            ${renderRequestSongInlinePrompt({ count: searchResults.length, searchQuery })}
           </div>
         </section>
       </div>
@@ -213,6 +215,7 @@ export function renderHomePage() {
             : `
           <div class="track-list">
             ${recentTracks.map((t) => renderTrackRow(t)).join('')}
+            ${renderRequestSongInlinePrompt({ count: focusTracks.length, searchQuery })}
           </div>`
         }
       </section>

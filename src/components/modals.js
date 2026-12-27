@@ -1,14 +1,29 @@
 import { resetOnboardingDraft } from '../pages/onboarding.js';
 import { generateCryptoPin, store } from '../services/store.js';
-import { getAppOrigin, supabase } from '../services/supabaseClient.js';
+import { clearPendingFreshLogin, getAppOrigin, markPendingFreshLogin, supabase } from '../services/supabaseClient.js';
 import { checkAuthProviderForOtp } from '../services/supabaseSync.js';
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
 import { icons } from '../utils/icons.js';
+import { validateSongRequestInput } from '../utils/songRequest.js';
 import { escapeHtml } from './trackRow.js';
 
 const modalRoot = () => document.getElementById('modal-root');
+let activeModalEscHandler = null;
+let activeModalAutoCloseTimer = null;
+
+function clearModalLifecycle() {
+  if (activeModalAutoCloseTimer) {
+    window.clearTimeout(activeModalAutoCloseTimer);
+    activeModalAutoCloseTimer = null;
+  }
+  if (activeModalEscHandler && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', activeModalEscHandler);
+    activeModalEscHandler = null;
+  }
+}
 
 export function closeModal() {
+  clearModalLifecycle();
   const root = modalRoot();
   if (root) root.innerHTML = '';
   const landing = document.querySelector('.landing-page');
@@ -45,6 +60,18 @@ function mountModal(html, { blurLanding = false, dark = false, wide = false } = 
   document.getElementById('modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
   });
+  if (activeModalEscHandler && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', activeModalEscHandler);
+  }
+  if (typeof document !== 'undefined') {
+    activeModalEscHandler = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeModal();
+      }
+    };
+    document.addEventListener('keydown', activeModalEscHandler);
+  }
 }
 
 export function openSignInModal({ initialEmail = '', inviteToken = '', initialError = '' } = {}) {
@@ -159,6 +186,7 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
       sending = true;
       authError = '';
       renderInner();
+      markPendingFreshLogin();
       const targetUrl = inviteToken
         ? `/api/auth/google?invite=${encodeURIComponent(inviteToken)}`
         : '/api/auth/google';
@@ -215,6 +243,7 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
       if (!token) return;
       sending = true;
       renderInner();
+      markPendingFreshLogin();
       let { data, error } = await supabase.auth.verifyOtp({
         email: typedEmail,
         token,
@@ -232,13 +261,14 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
         }
       }
       if (error || !data?.session) {
+        clearPendingFreshLogin();
         sending = false;
         store.toast(error?.message || 'Invalid or expired code.');
         renderInner();
         return;
       }
       resetOnboardingDraft();
-      const hydrated = await store.hydrateFromSupabase(data.session);
+      const hydrated = await store.hydrateFromSupabase(data.session, { isFreshLogin: true });
       sending = false;
       if (hydrated) {
         closeModal();
@@ -784,6 +814,122 @@ export function openFeedbackModal() {
     });
   };
   renderFeedback();
+}
+
+export function openRequestSongModal({ initialTitle = '', searchQuery = '' } = {}) {
+  let title = String(initialTitle || searchQuery || '').trim();
+  let artist = '';
+  let referenceUrl = '';
+  let notes = '';
+  const origQuery = String(searchQuery || '').trim();
+  let sending = false;
+  let errorMsg = '';
+  let submitted = false;
+
+  const renderRequestModal = () => {
+    if (submitted) {
+      mountModal(
+        `
+        <div class="request-song-confirm">
+          <div class="request-song-confirm-icon" aria-hidden="true">${icons.checkCircle}</div>
+          <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;">Song requested</h2>
+          <p style="margin:0 0 18px;font-size:13.5px;line-height:1.5;color:var(--text-muted);">
+            Thanks! We've added this to our curation queue.
+          </p>
+          <button type="button" class="btn-pill-dark btn-sm" id="rs-done-btn" style="min-width:110px;">Done</button>
+        </div>
+        `,
+        { dark: true }
+      );
+      document.getElementById('rs-done-btn')?.addEventListener('click', closeModal);
+      if (activeModalAutoCloseTimer) window.clearTimeout(activeModalAutoCloseTimer);
+      activeModalAutoCloseTimer = window.setTimeout(() => {
+        activeModalAutoCloseTimer = null;
+        closeModal();
+      }, 3200);
+      return;
+    }
+
+    mountModal(
+      `
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;">Request a song</h2>
+      <p style="margin:0 0 16px;font-size:13px;color:var(--text-muted);line-height:1.45;">
+        Share a track you'd love to see in the WedHub catalogue.
+      </p>
+      ${errorMsg ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      <form id="request-song-form" novalidate>
+        <div class="field-group">
+          <label class="field-label" for="rs-title">Song / Track Title <span style="color:var(--accent-text);">*</span></label>
+          <input class="field-input" id="rs-title" maxlength="200" value="${escapeHtml(title)}" placeholder="e.g. Ranjha" required />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="rs-artist">Artist / Composer</label>
+          <input class="field-input" id="rs-artist" maxlength="200" value="${escapeHtml(artist)}" placeholder="Optional" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="rs-url">YouTube or Spotify Link</label>
+          <input class="field-input" type="url" id="rs-url" maxlength="500" value="${escapeHtml(referenceUrl)}" placeholder="https://youtube.com/... or https://open.spotify.com/..." />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="rs-notes">Language / Event Vibe / Notes</label>
+          <textarea class="field-textarea" id="rs-notes" rows="2" maxlength="500" placeholder="Marathi Haldi, slow emotional">${escapeHtml(notes)}</textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button type="button" class="btn-pill-outline btn-sm" id="rs-cancel-btn" ${sending ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="btn-pill-dark btn-sm" id="request-song-submit" ${sending ? 'disabled' : ''}>${sending ? 'Submitting...' : 'Request Song'}</button>
+        </div>
+      </form>
+      `,
+      { dark: true }
+    );
+
+    const titleEl = document.getElementById('rs-title');
+    if (titleEl && !errorMsg && !title) titleEl.focus();
+
+    titleEl?.addEventListener('input', (e) => {
+      title = e.target.value;
+    });
+    document.getElementById('rs-artist')?.addEventListener('input', (e) => {
+      artist = e.target.value;
+    });
+    document.getElementById('rs-url')?.addEventListener('input', (e) => {
+      referenceUrl = e.target.value;
+    });
+    document.getElementById('rs-notes')?.addEventListener('input', (e) => {
+      notes = e.target.value;
+    });
+    document.getElementById('rs-cancel-btn')?.addEventListener('click', closeModal);
+    document.getElementById('request-song-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (sending) return;
+      const checked = validateSongRequestInput({
+        title,
+        artist,
+        referenceUrl,
+        notes,
+        searchQuery: origQuery
+      });
+      if (!checked.ok) {
+        errorMsg = checked.error;
+        renderRequestModal();
+        return;
+      }
+      sending = true;
+      errorMsg = '';
+      renderRequestModal();
+      const res = await store.submitSongRequest(checked.payload);
+      sending = false;
+      if (res?.ok) {
+        submitted = true;
+        renderRequestModal();
+      } else {
+        errorMsg = res?.error || 'Could not submit song request.';
+        renderRequestModal();
+      }
+    });
+  };
+
+  renderRequestModal();
 }
 
 // Supports both catalogue tracks (trackId) AND client-added custom links (customTrack object)

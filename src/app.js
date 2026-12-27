@@ -4,6 +4,7 @@ import {
   openAddToCoupleListModal,
   openAddToPlaylistModal,
   openFeedbackModal,
+  openRequestSongModal,
   openSignInModal,
   openUseTrackModal
 } from './components/modals.js';
@@ -357,6 +358,13 @@ function bindGlobalTrackActions() {
     btn.addEventListener('click', () => {
       rememberMobileRowInteraction(btn);
       store.openNowPlaying(btn.dataset.trackId, 'auto');
+    });
+  });
+
+  document.querySelectorAll('[data-action="open-request-song"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const q = (btn.dataset.searchQuery || store.state.searchQuery || '').trim();
+      openRequestSongModal({ initialTitle: q, searchQuery: q });
     });
   });
 
@@ -806,8 +814,18 @@ function render(state, meta = {}) {
             <aside class="now-playing-host" id="now-playing-slot" style="display:none;"></aside>
           </div>
         </div>
+        <div class="request-song-fab-wrap">
+          <button type="button" class="request-song-fab" id="request-song-fab" aria-label="Request a song">
+            ${icons.musicPlus}
+            <span class="request-song-fab-tooltip" role="tooltip">Request a song</span>
+          </button>
+        </div>
       </div>
     `;
+    document.getElementById('request-song-fab')?.addEventListener('click', () => {
+      const q = (store.state.searchQuery || '').trim();
+      openRequestSongModal({ initialTitle: q, searchQuery: q });
+    });
     shell = document.getElementById('persistent-app-shell');
   }
 
@@ -971,9 +989,12 @@ window.addEventListener('popstate', () => {
 window.addEventListener('focus', () => {
   if (store.state.currentRoute === 'couple-view') {
     store.refreshActiveCouplePortal();
+    if (store.userId) store.verifyActiveSession();
   } else if (store.state.currentRoute === 'admin' || quickAddState.active) {
+    if (store.userId) store.verifyActiveSession();
     return;
   } else if (store.userId) {
+    store.verifyActiveSession();
     store.scheduleRealtimeSync({ tracks: true, portals: true, clients: true, config: true });
   }
 });
@@ -1007,9 +1028,12 @@ document.addEventListener('visibilitychange', () => {
   }
   if (store.state.currentRoute === 'couple-view') {
     store.refreshActiveCouplePortal();
+    if (store.userId) store.verifyActiveSession();
   } else if (store.state.currentRoute === 'admin' || quickAddState.active) {
+    if (store.userId) store.verifyActiveSession();
     return;
   } else if (store.userId) {
+    store.verifyActiveSession();
     store.scheduleRealtimeSync({ tracks: true, portals: true, clients: true, config: true });
   }
 });

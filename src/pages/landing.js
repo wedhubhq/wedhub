@@ -26,6 +26,16 @@ export function renderLandingPage() {
         <div class="tagline-pill">${escapeHtml(cfg.tagline)}</div>
         <p class="landing-brief">${escapeHtml(cfg.landingBrief)}</p>
 
+        ${
+          store.state.sessionNotice
+            ? `
+          <div class="session-revoked-notice" role="status" aria-live="polite">
+            <span>${escapeHtml(store.state.sessionNotice)}</span>
+            <button type="button" class="session-revoked-dismiss" id="dismiss-session-notice" aria-label="Dismiss notice">✕</button>
+          </div>`
+            : ''
+        }
+
         <div class="landing-actions">
           <button class="btn-pill-dark" id="get-started-btn">
             <span>GET STARTED</span>
@@ -62,6 +72,10 @@ export function renderLandingPage() {
 export function bindLandingEvents() {
   document.getElementById('get-started-btn')?.addEventListener('click', () => {
     openSignInModal();
+  });
+
+  document.getElementById('dismiss-session-notice')?.addEventListener('click', () => {
+    store.dismissSessionNotice();
   });
 
   document.getElementById('landing-couple-demo')?.addEventListener('click', () => {

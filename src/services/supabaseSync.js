@@ -1054,6 +1054,25 @@ export async function submitFeedbackRpc({ userId, comment, pageUrl }) {
   return { ok: true };
 }
 
+export async function submitSongRequestRpc({ title, artist, referenceUrl, notes, searchQuery }) {
+  const { data, error } = await supabase.rpc('submit_song_request', {
+    p_title: title,
+    p_artist: artist || null,
+    p_reference_url: referenceUrl || null,
+    p_notes: notes || null,
+    p_search_query: searchQuery || null
+  });
+  if (error) return { ok: false, error: error.message };
+  if (data && data.ok === false) {
+    return {
+      ok: false,
+      rateLimited: Boolean(data.rate_limited),
+      error: data.error || 'Could not submit song request.'
+    };
+  }
+  return { ok: true, id: data?.id || null };
+}
+
 export async function adminListUsersRpc() {
   const res = await runAdminRpcWithSessionRetry('admin_list_users');
   if (res.error) return { error: res.error, authExpired: Boolean(res.authExpired) };

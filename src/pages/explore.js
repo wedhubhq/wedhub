@@ -3,6 +3,7 @@ import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
+import { renderRequestSongInlinePrompt } from '../utils/songRequest.js';
 import {
   buildShuffleSignature,
   createRepeatVisitSeedManager,
@@ -497,6 +498,10 @@ export function renderExplorePage() {
             </div>
           </div>`
         }
+        ${renderRequestSongInlinePrompt({
+          count: typeTracks.length === 0 ? 0 : sequenced.length,
+          searchQuery
+        })}
       </div>
     </div>
   `;

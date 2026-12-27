@@ -2,6 +2,7 @@ import { openAccountModal, openPrebuiltPlaylistModal } from '../components/modal
 import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { renderRequestSongInlinePrompt } from '../utils/songRequest.js';
 import { matchesTrackSearch, parseSearchQuery } from '../utils/searchMatcher.js';
 import { renderHandcraftedTileHtml } from './home.js';
 
@@ -140,6 +141,7 @@ export function renderPlaylistsPage() {
                   .join('')
               : `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">This playlist is empty. Open Explore and click "+" on any track.</div>`
           }
+          ${renderRequestSongInlinePrompt({ count: resolvedItems.length })}
         </div>
       </div>
     `;

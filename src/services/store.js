@@ -15,6 +15,7 @@ import {
   SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
+import { validateSongRequestInput } from '../utils/songRequest.js';
 import {
   durationToLengthBucket,
   normalizeEraValue,
@@ -26,7 +27,17 @@ import {
   splitMultiValue,
   yearToEraBucket
 } from '../utils/searchMatcher.js';
-import { getAppOrigin, isSupabaseConfigured, supabase } from './supabaseClient.js';
+import {
+  createSessionController,
+  getAppOrigin,
+  hasAuthCallbackInUrl,
+  isSupabaseConfigured,
+  supabase
+} from './supabaseClient.js';
+
+const INITIAL_HAS_AUTH_CALLBACK =
+  typeof window !== 'undefined' && hasAuthCallbackInUrl(window.location);
+const SESSION_HEARTBEAT_MS = 60000;
 import {
   BUILTIN_TAX_KEY_MAP,
   acceptInviteTokenRpc,
@@ -55,6 +66,7 @@ import {
   normalizeFilterSections,
   redeemCouponRpc,
   submitFeedbackRpc,
+  submitSongRequestRpc,
   toggleBetaCouponRpc,
   trackToDb,
   unlockPublicCoupleRpc,
@@ -233,6 +245,7 @@ function defaultState() {
     exploreContentType: 'music',
     adminTab: 'tracks', // tracks | prebuilt | taxonomies | team
     sessionExpiredError: '',
+    sessionNotice: '',
     curatorConsoleLoading: false,
     curatorConsoleError: '',
     searchQuery: '',
@@ -302,6 +315,13 @@ class WedHubStore {
     this._authBound = false;
     this._hydratingPromise = null;
     this._hasStartedPlayback = false;
+    this._sessionPollTimer = null;
+    this._initialAuthCallbackConsumed = false;
+    this.sessionController = createSessionController({
+      supabase,
+      isConfigured: isSupabaseConfigured,
+      onKickedOut: (message) => this.handleKickedOutSession(message)
+    });
     this._curatorSyncGeneration = 0;
     this._realtimeChannel = null;
     this._publicSyncChannel = null;
@@ -708,6 +728,45 @@ class WedHubStore {
     }
   }
 
+  startSessionHeartbeat() {
+    this.stopSessionHeartbeat();
+    if (typeof window === 'undefined' || !isSupabaseConfigured || !this.userId) return;
+    this._sessionPollTimer = window.setInterval(() => {
+      if (!this.userId) {
+        this.stopSessionHeartbeat();
+        return;
+      }
+      if (typeof document !== 'undefined' && document.hidden) return;
+      this.verifyActiveSession();
+    }, SESSION_HEARTBEAT_MS);
+  }
+
+  stopSessionHeartbeat() {
+    if (this._sessionPollTimer && typeof window !== 'undefined') {
+      window.clearInterval(this._sessionPollTimer);
+    }
+    this._sessionPollTimer = null;
+  }
+
+  verifyActiveSession(opts = {}) {
+    if (!this.userId || !isSupabaseConfigured) {
+      return Promise.resolve({ active: true, skipped: true });
+    }
+    return this.sessionController.verifyActiveSession(this.userId, opts);
+  }
+
+  dismissSessionNotice() {
+    if (!this.state.sessionNotice) return;
+    this.state.sessionNotice = '';
+    this.notify();
+  }
+
+  handleKickedOutSession(message) {
+    this.stopSessionHeartbeat();
+    this.resetToPublicLanding({ refreshConfig: true, sessionNotice: message });
+    this.toast(message);
+  }
+
   async init() {
     if (!this._authBound) {
       this._authBound = true;
@@ -720,15 +779,25 @@ class WedHubStore {
               this.state.curatorConsoleError = '';
               this.notify();
             }
+            this.verifyActiveSession();
             return;
           }
           if (session.user.id !== this.userId) {
             this.state.sessionExpiredError = '';
             this.state.curatorConsoleError = '';
-            await this.hydrateFromSupabase(session);
+            const isFreshLogin =
+              event === 'SIGNED_IN' &&
+              INITIAL_HAS_AUTH_CALLBACK &&
+              !this._initialAuthCallbackConsumed;
+            if (isFreshLogin) this._initialAuthCallbackConsumed = true;
+            await this.hydrateFromSupabase(session, { isFreshLogin });
           }
         } else if (event === 'SIGNED_OUT') {
-          this.resetToPublicLanding({ refreshConfig: false });
+          this.stopSessionHeartbeat();
+          this.resetToPublicLanding({
+            refreshConfig: false,
+            sessionNotice: this.state.sessionNotice
+          });
         }
       });
     }
@@ -771,7 +840,9 @@ class WedHubStore {
         }
       }
       if (data?.session?.user?.id && (!this.userId || this.userId !== data.session.user.id)) {
-        await this.hydrateFromSupabase(data.session);
+        const isFreshLogin = Boolean(INITIAL_HAS_AUTH_CALLBACK && !this._initialAuthCallbackConsumed);
+        if (isFreshLogin) this._initialAuthCallbackConsumed = true;
+        await this.hydrateFromSupabase(data.session, { isFreshLogin });
       }
     } catch (err) {
       console.warn('[WedHub init session]', err);
@@ -915,12 +986,21 @@ class WedHubStore {
     return this._refreshingCouplePromise;
   }
 
-  async hydrateFromSupabase(session) {
+  async hydrateFromSupabase(session, { isFreshLogin = false } = {}) {
     if (this._hydratingPromise) {
       return this._hydratingPromise;
     }
     this._hydratingPromise = (async () => {
       try {
+        if (session?.user?.id) {
+          const sessionCheck = await this.sessionController.handleSessionEstablished(
+            session.user.id,
+            { isFreshLogin }
+          );
+          if (sessionCheck?.kicked) {
+            return false;
+          }
+        }
         const token = this.pendingInviteToken;
         const bundle = await fetchUserBundle(session, token);
         if (!bundle || bundle.error || !bundle.profile) {
@@ -999,6 +1079,7 @@ class WedHubStore {
         };
 
         this.setupRealtimeSubscriptions();
+        this.startSessionHeartbeat();
 
         if (isStaffProfile) {
           this.fetchDiscoveryQueue().catch(() => {});
@@ -1623,7 +1704,8 @@ class WedHubStore {
     return { ok: true };
   }
 
-  resetToPublicLanding({ refreshConfig = true } = {}) {
+  resetToPublicLanding({ refreshConfig = true, sessionNotice = '' } = {}) {
+    this.stopSessionHeartbeat();
     const keepCoupleSlug = this.state?.currentRoute === 'couple-view' ? this.state.activeCoupleSlug : '';
     const preservedSiteConfig = this.globalSiteConfig
       ? { ...DEFAULT_SITE_CONFIG, ...this.globalSiteConfig }
@@ -1653,6 +1735,7 @@ class WedHubStore {
       ...defaultState(),
       currentRoute: keepCoupleSlug ? 'couple-view' : 'landing',
       activeCoupleSlug: keepCoupleSlug,
+      sessionNotice: sessionNotice || '',
       siteConfig: preservedSiteConfig,
       taxonomies: preservedTaxonomies,
       filterSections: preservedFilterSections
@@ -1681,8 +1764,12 @@ class WedHubStore {
   }
 
   signOut() {
-    supabase.auth.signOut().catch(() => {});
-    this.resetToPublicLanding({ refreshConfig: true });
+    if (this.userId) {
+      this.sessionController.clearForUser(this.userId);
+    }
+    this.stopSessionHeartbeat();
+    supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+    this.resetToPublicLanding({ refreshConfig: true, sessionNotice: '' });
   }
 
   dismissPendingInvite() {
@@ -1721,6 +1808,28 @@ class WedHubStore {
     }
     this.toast('Feedback sent — thank you!');
     return { ok: true };
+  }
+
+  async submitSongRequest(input) {
+    const checked = validateSongRequestInput(input);
+    if (!checked.ok) {
+      return { ok: false, error: checked.error };
+    }
+    if (!this.userId) {
+      return { ok: false, error: 'Please sign in to request a song.' };
+    }
+    if (!isSupabaseConfigured) {
+      return { ok: true };
+    }
+    const res = await submitSongRequestRpc(checked.payload);
+    if (!res?.ok) {
+      return {
+        ok: false,
+        rateLimited: Boolean(res?.rateLimited),
+        error: res?.error || 'Could not submit song request.'
+      };
+    }
+    return { ok: true, id: res.id || null };
   }
 
   async fetchBetaCouponStats() {

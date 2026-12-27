@@ -92,6 +92,18 @@ export const supabase = isSupabaseConfigured
       }
     };
 
+export {
+  SESSION_REVOKED_MESSAGE,
+  buildDeviceHint,
+  clearLocalSessionId,
+  clearPendingFreshLogin,
+  createSessionController,
+  getLocalSessionId,
+  hasAuthCallbackInUrl,
+  markPendingFreshLogin,
+  setLocalSessionId
+} from './sessionGuard.js';
+
 /**
  * Headers that prove the signed-in user to WedHub's own /api routes.
  * Returns {} when nobody is signed in (the route will then answer 401).
