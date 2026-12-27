@@ -2144,12 +2144,12 @@ class WedHubStore {
   createPlaylist({ name, type, catalogStyle = 'both' }) {
     const limits = this.getLimits();
     if (type === 'shared' && !limits.sharedPlaylists) {
-      this.toast('Shared/Team playlists require a Studio Pro plan.');
-      return { error: 'Shared/Team playlists require a Studio Pro plan.' };
+      this.toast('Team playlists require a Studio Pro plan.');
+      return { error: 'Team playlists require a Studio Pro plan.' };
     }
     if (type === 'shared' && this.state.user.role === 'studio_editor') {
-      this.toast('Only Studio Managers can create Shared/Team playlists.');
-      return { error: 'Only Studio Managers can create Shared/Team playlists.' };
+      this.toast('Only Studio Managers can create Team playlists.');
+      return { error: 'Only Studio Managers can create Team playlists.' };
     }
     const personalCount = this.state.playlists.filter((p) => p.type === 'personal').length;
     if (type === 'personal' && personalCount >= limits.maxPlaylists) {

@@ -219,7 +219,7 @@ function renderTeamSectionHtml() {
           !limits.studioTeam
             ? `
           <div class="alert-banner alert-banner--info">
-            <div><strong>${icons.lock} Studio Team:</strong> Upgrade to <strong>Studio Pro</strong> to invite Studio Editors and use Shared/Team playlists.</div>
+            <div><strong>${icons.lock} Studio Team:</strong> Upgrade to <strong>Studio Pro</strong> to invite Studio Editors and use Team playlists.</div>
             <button type="button" class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
           </div>`
             : `

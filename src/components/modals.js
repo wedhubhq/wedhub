@@ -386,7 +386,7 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
                 effectiveRole === 'studio_admin'
                   ? 'This permanently removes your login, profile, studio workspace, personal playlists, and favourites. Any remaining Studio Editors will be automatically detached back to Solo (Basic).'
                   : effectiveRole === 'studio_editor'
-                  ? 'This permanently removes your login, profile, personal playlists, and favourites. Songs you added to Shared/Team Playlists and Studio Client logs remain intact for your Studio.'
+                  ? 'This permanently removes your login, profile, personal playlists, and favourites. Songs you added to Team Playlists and Studio Client logs remain intact for your Studio.'
                   : 'This permanently removes your login, profile, personal playlists, and favourites.'
               }
             </div>
@@ -1303,7 +1303,7 @@ export function openAddToPlaylistModal(trackId) {
                 <button type="button" class="open-list-row open-list-row--btn add-pl-pick" data-kind="user" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.name)}" style="padding:10px 8px;">
                   <div>
                     <div style="font-weight:600;font-size:13.5px;">${escapeHtml(pl.name)}</div>
-                    <div class="inline-meta-muted">${escapeHtml(pl.type === 'shared' ? 'Shared/Team' : pl.type)} · ${pl.trackIds.length} tracks</div>
+                    <div class="inline-meta-muted">${escapeHtml(pl.type === 'shared' ? 'Team' : pl.type)} · ${pl.trackIds.length} tracks</div>
                   </div>
                   <span class="mini-tag ${added ? 'mini-tag--repeat' : ''}">${added ? 'Added' : '+ Add'}</span>
                 </button>

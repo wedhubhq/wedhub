@@ -166,10 +166,10 @@ export function renderPlaylistsPage() {
     ...(canSeeShared
       ? shared.map((pl) => ({
           kind: 'shared',
-          badge: 'Shared/Team',
+          badge: 'Team',
           id: pl.id,
           title: pl.name,
-          sub: pl.collaborators?.length ? `Team: ${pl.collaborators.join(', ')}` : `Shared/Team Playlist`,
+          sub: pl.collaborators?.length ? `Team: ${pl.collaborators.join(', ')}` : `Team Playlist`,
           trackIds: pl.trackIds || [],
           createdAt: pl.createdAt || '',
           pl
@@ -232,7 +232,7 @@ export function renderPlaylistsPage() {
         <div class="segmented-tabs">
           <button class="segmented-tab ${activeTab === 'all' ? 'is-active' : ''}" data-pl-tab="all">All (${allEntries.length})</button>
           <button class="segmented-tab ${activeTab === 'personal' ? 'is-active' : ''}" data-pl-tab="personal">Personal (${personal.length})</button>
-          <button class="segmented-tab ${activeTab === 'shared' ? 'is-active' : ''}" data-pl-tab="shared">Shared/Team (${shared.length})</button>
+          <button class="segmented-tab ${activeTab === 'shared' ? 'is-active' : ''}" data-pl-tab="shared">Team (${shared.length})</button>
           <button class="segmented-tab ${activeTab === 'prebuilt' ? 'is-active' : ''}" data-pl-tab="prebuilt">Handcrafted (${prebuilt.length})</button>
         </div>
 
@@ -253,8 +253,8 @@ export function renderPlaylistsPage() {
         activeTab === 'personal' || (activeTab === 'shared' && isManager && canSeeShared)
           ? `
         <form id="create-playlist-form" class="card-surface" style="display:flex;gap:8px;align-items:center;padding:12px 14px;margin-bottom:14px;flex-wrap:wrap;">
-          <input class="field-input" id="new-pl-name" placeholder="New ${activeTab === 'shared' ? 'Shared/Team' : 'personal'} playlist name..." style="flex:1;min-width:200px;" required />
-          <button type="submit" class="btn-pill-dark btn-sm">+ Create ${activeTab === 'shared' ? 'Shared/Team' : 'Personal'} Playlist</button>
+          <input class="field-input" id="new-pl-name" placeholder="New ${activeTab === 'shared' ? 'Team' : 'personal'} playlist name..." style="flex:1;min-width:200px;" required />
+          <button type="submit" class="btn-pill-dark btn-sm">+ Create ${activeTab === 'shared' ? 'Team' : 'Personal'} Playlist</button>
         </form>`
           : activeTab === 'prebuilt' && store.isWedHubAdmin()
           ? `
@@ -295,9 +295,9 @@ export function renderPlaylistsPage() {
         activeTab === 'shared' && !canSeeShared
           ? `
         <div class="card-surface" style="text-align:center;padding:34px;">
-          <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Shared/Team Playlists</div>
+          <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Team Playlists</div>
           <p style="font-size:13.5px;color:var(--ink-soft);max-width:460px;margin:0 auto 18px;">
-            Shared/Team playlists let your studio team collaborate together. Switch to a Studio Pro plan to unlock.
+            Team playlists let your studio team collaborate together. Switch to a Studio Pro plan to unlock.
           </p>
           <button class="btn-pill-dark pl-upgrade-btn">View Studio Pro Plan</button>
         </div>`

@@ -10,7 +10,7 @@ export const FONT_OPTIONS = [
 
 export const SEO_LANDING_TITLE = 'WedHub Music';
 export const SEO_LANDING_DESCRIPTION =
-  'Discover curated wedding music and SFX across Spotify, SoundCloud and YouTube. Build Shared/Team playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
+  'Discover curated wedding music and SFX across Spotify, SoundCloud and YouTube. Build Team playlists, keep track of songs used for every client, and collaborate with couples through PIN-protected portals.';
 
 export const GENRE_OPTIONS = [
   'Bollywood',
@@ -64,7 +64,7 @@ export const DEFAULT_SITE_CONFIG = {
   featureChips: [
     'Curated Wedding Tracks',
     'Client Track History',
-    'Shared/Team & Personal Playlists',
+    'Team & Personal Playlists',
     'Couple Music Portals'
   ],
   footerLeft: 'ESTD. 2026',
@@ -170,7 +170,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
       summary:
-        'Everything in Solo (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, Shared/Team playlists, and 3 studio seats included (unlimited during Beta).'
+        'Everything in Solo (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, Team playlists, and 3 studio seats included (unlimited during Beta).'
     },
     studio_paid: {
       id: 'studio_paid',
@@ -196,7 +196,7 @@ export function buildPlans(freeLimits = DEFAULT_SITE_CONFIG.freeLimits) {
         betaUnlimitedSeats: BETA_UNLIMITED_STUDIO_SEATS
       },
       summary:
-        'Everything in Solo (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, Shared/Team playlists, and 3 studio seats included (unlimited during Beta).'
+        'Everything in Solo (Pro), plus unlimited clients and couples, shared song history with repeat warnings, PIN-protected couple portals, Team playlists, and 3 studio seats included (unlimited during Beta).'
     }
   };
 }
