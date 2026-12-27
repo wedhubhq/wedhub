@@ -2,6 +2,11 @@ import { escapeHtml } from '../components/trackRow.js';
 import { FONT_OPTIONS } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import {
+  deriveCouponStatus,
+  formatCouponDate,
+  formatRedemptionValidity
+} from '../utils/couponStatus.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 
 let draftLogoUrl = '';
@@ -412,48 +417,65 @@ function renderCouponsTab() {
         ${
           betaStats.coupons.length === 0
             ? `<div style="font-size:13px;color:var(--ink-soft);">No coupons created yet.</div>`
-            : `<div style="display:flex;flex-direction:column;">
+            : `<div class="coupon-list">
                 ${betaStats.coupons
                   .map((c) => {
                     const redemptions = Array.isArray(c.redemptions) ? c.redemptions : [];
                     const durationLabel = formatCouponDurationLabel(c.duration_days);
+                    const statusInfo = deriveCouponStatus(c);
+                    const metaParts = [`${statusInfo.usedCount} / ${statusInfo.maxUses} redeemed`];
+                    if (c.expires_at) {
+                      metaParts.push(`Code ${statusInfo.codeExpired ? 'expired' : 'expires'} ${formatCouponDate(c.expires_at)}`);
+                    }
+                    if (c.label) {
+                      metaParts.push(c.label);
+                    }
                     return `
-                  <div class="open-list-row" style="display:block;padding:12px 6px;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-                      <div>
-                        <div style="font-weight:700;font-size:13.5px;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                          <span>${escapeHtml(c.code)}</span>
+                  <article class="coupon-row-card" data-coupon-id="${escapeHtml(c.id || '')}" data-effective-status="${statusInfo.key}">
+                    <div class="coupon-row-top">
+                      <div class="coupon-row-main">
+                        <div class="coupon-code-line">
+                          <span class="coupon-code">${escapeHtml(c.code)}</span>
                           <span class="inline-meta-muted">· ${c.plan_unlocked === 'studio_paid' ? 'Studio Pro' : 'Individual Pro'} · ${escapeHtml(durationLabel)}</span>
-                          <span class="mini-tag ${c.active ? 'mini-tag--status-success' : ''}">${c.active ? 'Active' : 'Paused'}</span>
+                          <span class="coupon-status-badge is-${statusInfo.key}">${escapeHtml(statusInfo.label)}</span>
                         </div>
-                        <div class="inline-meta-muted" style="font-variant-numeric:tabular-nums;margin-top:3px;">
-                          ${Number(c.used_count || 0)} / ${Number(c.max_uses || 0)} redeemed${c.label ? ` · ${escapeHtml(c.label)}` : ''}
-                        </div>
+                        <div class="coupon-meta-line">${escapeHtml(metaParts.join(' · '))}</div>
                       </div>
-                      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                      <div class="coupon-row-actions">
                         <button type="button" class="btn-pill-outline btn-sm copy-cpn-code-btn" data-code="${escapeHtml(c.code)}">${icons.copy} Copy Code</button>
-                        <button type="button" class="btn-ghost-action toggle-cpn-btn" data-id="${c.id}" data-next-active="${c.active ? '0' : '1'}">${c.active ? 'Pause' : 'Activate'}</button>
+                        <button type="button" class="btn-ghost-action toggle-cpn-btn" data-id="${c.id}" data-next-active="${c.active ? '0' : '1'}">${c.active ? 'Revoke' : 'Reactivate'}</button>
                         <button type="button" class="btn-ghost-action btn-ghost-danger delete-cpn-btn" data-id="${c.id}">Remove</button>
                       </div>
                     </div>
                     ${
                       redemptions.length > 0
                         ? `
-                      <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line-soft);display:flex;flex-wrap:wrap;gap:6px;">
+                      <div class="coupon-redemptions-list">
                         ${redemptions
-                          .map(
-                            (r) => `
-                          <span class="mini-tag" style="display:inline-flex;align-items:center;gap:6px;text-transform:none;">
-                            ${escapeHtml(r.user_email || r.user_id)}${r.expires_at ? ` · exp ${escapeHtml(String(r.expires_at).slice(0, 10))}` : ''}
-                            <button type="button" class="revoke-redemption-btn" data-redemption-id="${r.id}" title="Revoke access for this email" style="background:none;border:none;color:var(--danger);font-weight:800;padding:0;cursor:pointer;">✕</button>
-                          </span>
-                        `
-                          )
+                          .map((r) => {
+                            const validity = formatRedemptionValidity(r, c.duration_days);
+                            const redeemerLabel =
+                              r.user_name && r.user_email
+                                ? `${r.user_name} (${r.user_email})`
+                                : r.user_name || r.user_email || r.user_id || 'Unknown user';
+                            return `
+                          <div class="coupon-redemption-row">
+                            <div class="coupon-redemption-who">
+                              <span class="coupon-redemption-label">Redeemed by</span>
+                              <span class="coupon-redemption-user">${escapeHtml(redeemerLabel)}</span>
+                            </div>
+                            <div class="coupon-redemption-dates">
+                              <span>Redeemed ${escapeHtml(formatCouponDate(r.redeemed_at))}</span>
+                              <span class="coupon-validity-pill is-${validity.state}">${escapeHtml(validity.label)}</span>
+                              <button type="button" class="revoke-redemption-btn" data-redemption-id="${r.id}" title="Revoke access for this user" aria-label="Revoke access for ${escapeHtml(redeemerLabel)}">✕</button>
+                            </div>
+                          </div>`;
+                          })
                           .join('')}
                       </div>`
                         : ''
                     }
-                  </div>
+                  </article>
                 `;
                   })
                   .join('')}

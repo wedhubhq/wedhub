@@ -6806,3 +6806,239 @@ body:not(.review-body) .song-request-handoff-dismiss:hover {
 :root[data-theme='light'] body:not(.review-body) .song-request-handoff-dismiss:hover {
   color: var(--text, #1f1a11);
 }
+
+/* Admin / Curator Coupons — Effective Status & Redemption History */
+body:not(.review-body) .coupon-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+body:not(.review-body) .coupon-row-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: #1c1c1c;
+  border: 1px solid #2a2a2a;
+}
+
+body:not(.review-body) .coupon-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .coupon-row-main {
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+body:not(.review-body) .coupon-code-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .coupon-code {
+  font-size: 14px;
+  font-weight: 700;
+  color: #ededed;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+body:not(.review-body) .coupon-meta-line {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #8a8a8a;
+  font-variant-numeric: tabular-nums;
+}
+
+body:not(.review-body) .coupon-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .coupon-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.35;
+}
+
+body:not(.review-body) .coupon-status-badge.is-active {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.34);
+}
+
+body:not(.review-body) .coupon-status-badge.is-redeemed_active {
+  color: #fac741;
+  background: rgba(250, 199, 65, 0.12);
+  border: 1px solid rgba(250, 199, 65, 0.36);
+}
+
+body:not(.review-body) .coupon-status-badge.is-redeemed_expired {
+  color: #d8d2c5;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+body:not(.review-body) .coupon-status-badge.is-expired {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+body:not(.review-body) .coupon-status-badge.is-revoked {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+body:not(.review-body) .coupon-redemptions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+body:not(.review-body) .coupon-redemption-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #8a8a8a;
+  font-variant-numeric: tabular-nums;
+}
+
+body:not(.review-body) .coupon-redemption-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .coupon-redemption-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #8a8a8a;
+}
+
+body:not(.review-body) .coupon-redemption-user {
+  color: #ededed;
+  font-weight: 500;
+}
+
+body:not(.review-body) .coupon-redemption-dates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .coupon-validity-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+body:not(.review-body) .coupon-validity-pill.is-active,
+body:not(.review-body) .coupon-validity-pill.is-lifetime {
+  color: #fac741;
+  background: rgba(250, 199, 65, 0.1);
+  border: 1px solid rgba(250, 199, 65, 0.28);
+}
+
+body:not(.review-body) .coupon-validity-pill.is-expired {
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.24);
+}
+
+body:not(.review-body) .coupon-redemption-row .revoke-redemption-btn {
+  background: none;
+  border: none;
+  color: #8a8a8a;
+  font-weight: 700;
+  padding: 2px 4px;
+  cursor: pointer;
+  line-height: 1;
+}
+
+body:not(.review-body) .coupon-redemption-row .revoke-redemption-btn:hover {
+  color: #fca5a5;
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-row-card {
+  background: var(--surface, #fffdf9);
+  border-color: var(--border, #e6dfd2);
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-code,
+:root[data-theme='light'] body:not(.review-body) .coupon-redemption-user {
+  color: var(--text, #1f1a11);
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-meta-line,
+:root[data-theme='light'] body:not(.review-body) .coupon-redemption-row,
+:root[data-theme='light'] body:not(.review-body) .coupon-redemption-label {
+  color: var(--text-muted, #6e6556);
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-redemptions-list {
+  border-top-color: var(--border-subtle, rgba(31, 26, 17, 0.08));
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-status-badge.is-active {
+  color: #0f6b4a;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-status-badge.is-redeemed_active,
+:root[data-theme='light'] body:not(.review-body) .coupon-validity-pill.is-active,
+:root[data-theme='light'] body:not(.review-body) .coupon-validity-pill.is-lifetime {
+  color: #8a640b;
+  background: rgba(212, 160, 23, 0.14);
+  border-color: rgba(212, 160, 23, 0.38);
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-status-badge.is-redeemed_expired {
+  color: #5b5346;
+  background: rgba(31, 26, 17, 0.05);
+  border-color: rgba(31, 26, 17, 0.16);
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-status-badge.is-expired {
+  color: #92400e;
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(217, 119, 6, 0.32);
+}
+
+:root[data-theme='light'] body:not(.review-body) .coupon-status-badge.is-revoked,
+:root[data-theme='light'] body:not(.review-body) .coupon-validity-pill.is-expired {
+  color: #a12626;
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+}
