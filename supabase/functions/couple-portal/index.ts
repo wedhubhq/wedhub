@@ -1,6 +1,12 @@
 // Supabase Edge Function: couple-portal (verify_jwt = false)
 // Serves PIN-protected Couple Portals. PIN verification and attempt limits live in the database function
 // verify_couple_portal_pin (5 wrong PINs pauses that visitor 15 min; 30 wrong from all visitors pauses the portal 1 h).
+// Phase 1 hardening:
+// - header is rate-limited (30 req / 10 min per IP)
+// - unlock returns ONLY tracks in proposed_tracks / wishlist_track_ids (no full catalog dump)
+// - mutate returns ONLY updated portal selection arrays (no full tracks dump)
+// - search provides paginated, rate-limited (30 req / min per portal+IP) lookup capped to 20 rows & portal.catalog_style
+// - all track responses use strict display/player column projection (zero hidden_tags/notes/events/feels/gemini_* leaks)
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -10,6 +16,30 @@ const corsHeaders = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
   'Cache-Control': 'no-store, no-cache, must-revalidate'
 };
+
+const COUPLE_TRACK_SELECT =
+  'id, title, artist, duration, length_bucket, source, url, spotify_url, soundcloud_url, youtube_url, language, pace, vocal_type, release_year, catalog_style, content_type';
+
+function projectCoupleTrack(row: any) {
+  return {
+    id: row?.id,
+    title: row?.title ?? '',
+    artist: row?.artist ?? '',
+    duration: row?.duration ?? '',
+    length_bucket: row?.length_bucket ?? '',
+    source: row?.source ?? '',
+    url: row?.url ?? '',
+    spotify_url: row?.spotify_url ?? '',
+    soundcloud_url: row?.soundcloud_url ?? '',
+    youtube_url: row?.youtube_url ?? '',
+    language: row?.language ?? [],
+    pace: row?.pace ?? '',
+    vocal_type: row?.vocal_type ?? '',
+    release_year: row?.release_year ?? null,
+    catalog_style: row?.catalog_style ?? '',
+    content_type: row?.content_type ?? 'music'
+  };
+}
 
 async function sha256Hex(input: string): Promise<string> {
   const bytes = new TextEncoder().encode(input);
@@ -47,12 +77,39 @@ Deno.serve(async (req) => {
     const action = String(body?.action || '');
     const slug = String(body?.slug || '').trim();
     const pin = String(body?.pin || '').trim();
+    const ip = getClientIp(req);
 
     if (!slug) {
       return new Response(JSON.stringify({ error: 'Missing portal slug' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
+    }
+
+    if (action === 'header') {
+      const headerKey = `portal_header:${await sha256Hex(ip)}`;
+      const { data: rl } = await admin.rpc('api_rate_limit_hit', {
+        p_key: headerKey,
+        p_limit: 30,
+        p_window_seconds: 600
+      });
+      if (rl && rl.allowed === false) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            rate_limited: true,
+            error: 'Too many requests. Please wait a few minutes and try again.'
+          }),
+          {
+            status: 429,
+            headers: {
+              ...corsHeaders,
+              'Content-Type': 'application/json',
+              'Retry-After': String(rl.retry_after_seconds || 600)
+            }
+          }
+        );
+      }
     }
 
     const { data: portal } = await admin
@@ -94,7 +151,7 @@ Deno.serve(async (req) => {
     // PIN check + attempt limits happen in ONE database call (verify_couple_portal_pin).
     // The database serialises attempts per portal, so parallel guesses cannot slip past the limit,
     // and a wrong-PIN streak from one visitor only pauses that visitor, not the couple.
-    const visitorKey = await sha256Hex(`${slug}:${getClientIp(req)}`);
+    const visitorKey = await sha256Hex(`${slug}:${ip}`);
     const { data: check, error: checkErr } = await admin.rpc('verify_couple_portal_pin', {
       p_slug: slug,
       p_pin: pin,
@@ -128,9 +185,78 @@ Deno.serve(async (req) => {
       });
     }
 
-    let proposedTracks = portal.proposed_tracks || [];
-    let wishlistTrackIds = portal.wishlist_track_ids || [];
-    let customLinks = portal.custom_links || [];
+    let proposedTracks = Array.isArray(portal.proposed_tracks) ? portal.proposed_tracks : [];
+    let wishlistTrackIds = Array.isArray(portal.wishlist_track_ids) ? portal.wishlist_track_ids : [];
+    let customLinks = Array.isArray(portal.custom_links) ? portal.custom_links : [];
+
+    if (action === 'search') {
+      const searchKey = `portal_search:${await sha256Hex(`${slug}:${ip}`)}`;
+      const { data: rl } = await admin.rpc('api_rate_limit_hit', {
+        p_key: searchKey,
+        p_limit: 30,
+        p_window_seconds: 60
+      });
+      if (rl && rl.allowed === false) {
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            rate_limited: true,
+            error: 'Too many searches. Please wait a moment and try again.'
+          }),
+          {
+            status: 429,
+            headers: {
+              ...corsHeaders,
+              'Content-Type': 'application/json',
+              'Retry-After': String(rl.retry_after_seconds || 60)
+            }
+          }
+        );
+      }
+
+      const limit = Math.min(20, Math.max(1, Number.parseInt(String(body?.limit ?? 20), 10) || 20));
+      const offset = Math.min(200, Math.max(0, Number.parseInt(String(body?.offset ?? 0), 10) || 0));
+      const rawQuery = String(body?.query || '').trim().slice(0, 100);
+      const safeQuery = rawQuery.replace(/[,()%*\\]/g, ' ').replace(/\s+/g, ' ').trim();
+      const portalStyle = String(portal.catalog_style || 'western').trim().toLowerCase();
+
+      let queryBuilder = admin
+        .from('tracks')
+        .select(COUPLE_TRACK_SELECT, { count: 'exact' })
+        .neq('content_type', 'sfx');
+
+      if (portalStyle === 'western' || portalStyle === 'south_asian') {
+        queryBuilder = queryBuilder.in('catalog_style', [portalStyle, 'both']);
+      }
+      if (safeQuery) {
+        queryBuilder = queryBuilder.or(`title.ilike.%${safeQuery}%,artist.ilike.%${safeQuery}%`);
+      }
+
+      const { data: rows, count, error: searchErr } = await queryBuilder
+        .order('created_at', { ascending: false })
+        .range(offset, offset + limit - 1);
+
+      if (searchErr) {
+        return new Response(JSON.stringify({ ok: false, error: 'Could not search songs right now.' }), {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+        });
+      }
+
+      const projected = (rows || []).map(projectCoupleTrack);
+      const total = typeof count === 'number' ? count : offset + projected.length;
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          tracks: projected,
+          total,
+          limit,
+          offset,
+          hasMore: offset + projected.length < total && offset + limit < 220
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
 
     if (action === 'mutate') {
       const mut = String(body?.mutation || '');
@@ -232,24 +358,42 @@ Deno.serve(async (req) => {
           .update({ custom_links: customLinks })
           .eq('id', portal.id);
       }
+
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          portal: {
+            id: portal.id,
+            slug: portal.slug,
+            proposedTracks,
+            wishlistTrackIds,
+            customLinks
+          }
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
     }
 
-    const [{ data: trackRows }, { data: configRow }, { data: filterSectionRows }] = await Promise.all([
-      admin
-        .from('tracks')
-        .select('id, title, artist, duration, length_bucket, source, url, spotify_url, soundcloud_url, youtube_url, events, feels, genre, culture, language, video_types, pace, era, vocal_type, notes, catalog_style, hidden_tags, content_type, sfx_category, custom_filters')
-        .neq('content_type', 'sfx')
-        .order('created_at', { ascending: false }),
-      admin.from('app_config').select('taxonomies').eq('id', 'global').maybeSingle(),
-      admin
-        .from('filter_sections')
-        .select('id, key, label, content_type, is_visible, is_builtin, sort_order, options')
-        .eq('content_type', 'music')
-        .order('sort_order', { ascending: true })
-        .order('created_at', { ascending: true })
-    ]);
+    // unlock: return ONLY tracks explicitly referenced by this portal's proposed_tracks / wishlist_track_ids
+    const portalTrackIds = Array.from(
+      new Set(
+        [
+          ...proposedTracks.map((p: any) => String(p?.trackId || '').trim()),
+          ...wishlistTrackIds.map((id: any) => String(id || '').trim())
+        ].filter(Boolean)
+      )
+    );
 
-    const taxonomies = configRow?.taxonomies || {};
+    let trackRows: any[] = [];
+    if (portalTrackIds.length > 0) {
+      const { data: rows } = await admin
+        .from('tracks')
+        .select(COUPLE_TRACK_SELECT)
+        .in('id', portalTrackIds)
+        .neq('content_type', 'sfx')
+        .order('created_at', { ascending: false });
+      trackRows = Array.isArray(rows) ? rows : [];
+    }
 
     return new Response(
       JSON.stringify({
@@ -267,9 +411,7 @@ Deno.serve(async (req) => {
           wishlistTrackIds,
           customLinks
         },
-        tracks: trackRows || [],
-        taxonomies,
-        filterSections: filterSectionRows || []
+        tracks: trackRows.map(projectCoupleTrack)
       }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );

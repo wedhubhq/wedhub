@@ -40,6 +40,7 @@ const INITIAL_HAS_AUTH_CALLBACK =
 const SESSION_HEARTBEAT_MS = 60000;
 import {
   BUILTIN_TAX_KEY_MAP,
+  PUBLIC_TRACK_SELECT,
   acceptInviteTokenRpc,
   adminListFeedbackRpc,
   adminListUsersRpc,
@@ -67,6 +68,7 @@ import {
   mutatePublicCoupleRpc,
   normalizeFilterSections,
   redeemCouponRpc,
+  searchPublicCoupleCatalogRpc,
   submitFeedbackRpc,
   submitSongRequestRpc,
   toggleBetaCouponRpc,
@@ -524,7 +526,7 @@ class WedHubStore {
         tasks.push(
           supabase
             .from('tracks')
-            .select('*')
+            .select(this.isCurator() ? '*' : PUBLIC_TRACK_SELECT)
             .order('created_at', { ascending: false })
             .then(({ data, error }) => {
               if (error) trackAuthErr(error);
@@ -967,7 +969,7 @@ class WedHubStore {
         }
         if (this.userId) {
           const [tracksRes, portalsRes] = await Promise.all([
-            supabase.from('tracks').select('*').order('created_at', { ascending: false }),
+            supabase.from('tracks').select(this.isCurator() ? '*' : PUBLIC_TRACK_SELECT).order('created_at', { ascending: false }),
             this.workspaceId ? supabase.rpc('get_workspace_couple_portals') : Promise.resolve({ data: [] })
           ]);
           if (Array.isArray(tracksRes?.data)) {
@@ -1131,7 +1133,7 @@ class WedHubStore {
         curatorConsoleLoading: false,
         curatorConsoleError: '',
         songRequests: [],
-        tracks: parsed.isAuthenticated && Array.isArray(parsed.tracks) ? parsed.tracks : [],
+        tracks: [],
         siteConfig: (() => {
           const merged = { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) };
           if (merged.tagline === 'helping wedding filmmakers tell stories better') {
@@ -1175,7 +1177,7 @@ class WedHubStore {
               nowPlayingPaused: true
             }
           : {}),
-        tracks: this.state.isAuthenticated ? this.state.tracks : []
+        tracks: []
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));
     } catch {
@@ -3157,12 +3159,15 @@ class WedHubStore {
       if (res?.ok && res.portal) {
         this.setSavedCouplePin(cleanSlug, cleanPin);
         if (Array.isArray(res.tracks)) {
-          const freshMusicTracks = res.tracks.map(dbToTrack);
+          const freshPortalTracks = res.tracks.map(dbToTrack);
           if (this.userId) {
-            const sfxTracks = (this.state.tracks || []).filter((t) => t.contentType === 'sfx');
-            this.state.tracks = [...freshMusicTracks, ...sfxTracks];
+            const byId = new Map((this.state.tracks || []).map((t) => [t.id, t]));
+            freshPortalTracks.forEach((t) => {
+              if (!byId.has(t.id)) byId.set(t.id, t);
+            });
+            this.state.tracks = Array.from(byId.values());
           } else {
-            this.state.tracks = freshMusicTracks;
+            this.state.tracks = freshPortalTracks;
           }
         }
         if (res.taxonomies && typeof res.taxonomies === 'object') {
@@ -3211,6 +3216,42 @@ class WedHubStore {
       return { ok: false, locked: Boolean(res?.locked), error: res?.error || 'Incorrect PIN.' };
     } catch {
       return { ok: false, error: 'Could not reach portal verification service.' };
+    }
+  }
+
+  async searchPublicCoupleCatalog(slug, { query = '', limit = 20, offset = 0 } = {}) {
+    const cleanSlug = String(slug || '').trim();
+    const savedPin = this.getSavedCouplePin(cleanSlug);
+    if (!cleanSlug || !savedPin) {
+      return { ok: false, tracks: [], total: 0, hasMore: false, error: 'Portal PIN session expired. Please re-enter PIN.' };
+    }
+    try {
+      const res = await searchPublicCoupleCatalogRpc(cleanSlug, savedPin, { query, limit, offset });
+      if (!res?.ok) {
+        return {
+          ok: false,
+          rateLimited: Boolean(res?.rate_limited),
+          tracks: [],
+          total: 0,
+          hasMore: false,
+          error: res?.error || 'Could not search songs right now.'
+        };
+      }
+      const mapped = (Array.isArray(res.tracks) ? res.tracks : []).map(dbToTrack);
+      // Merge into in-memory state so Play & Add to Wishlist can look up tracks by ID (never persisted to localStorage)
+      const byId = new Map((this.state.tracks || []).map((t) => [t.id, t]));
+      mapped.forEach((t) => byId.set(t.id, t));
+      this.state.tracks = Array.from(byId.values());
+      return {
+        ok: true,
+        tracks: mapped,
+        total: typeof res.total === 'number' ? res.total : offset + mapped.length,
+        limit: Number(res.limit || limit),
+        offset: Number(res.offset || offset),
+        hasMore: Boolean(res.hasMore)
+      };
+    } catch {
+      return { ok: false, tracks: [], total: 0, hasMore: false, error: 'Could not reach song search service.' };
     }
   }
 

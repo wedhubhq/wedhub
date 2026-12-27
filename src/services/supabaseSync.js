@@ -14,6 +14,9 @@ import {
 } from '../utils/searchMatcher.js';
 import { SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL, isSupabaseConfigured, supabase } from './supabaseClient.js';
 
+export const PUBLIC_TRACK_SELECT =
+  'id, title, artist, source, duration, length_bucket, url, spotify_url, soundcloud_url, youtube_url, language, genre, culture, pace, vocal_type, era, events, feels, video_types, trending, created_at, catalog_style, content_type, sfx_category, custom_filters, release_year';
+
 export function genUuid() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -635,7 +638,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     cfg
   ] = await Promise.all([
     wsId ? supabase.from('workspaces').select('*').eq('id', wsId).maybeSingle() : Promise.resolve({ data: null }),
-    supabase.from('tracks').select('*').order('created_at', { ascending: false }),
+    supabase.from('tracks').select(isCurator ? '*' : PUBLIC_TRACK_SELECT).order('created_at', { ascending: false }),
     supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false }),
     supabase.from('playlists').select('*').order('created_at', { ascending: true }),
     supabase.from('liked_tracks').select('track_id').eq('user_id', authUser.id),
@@ -879,23 +882,30 @@ export async function checkAuthProviderForOtp(email) {
 }
 
 export async function fetchPublicCoupleHeader(slug) {
+  if (!slug) return null;
   try {
     const data = await invokeCouplePortalEdge({ action: 'header', slug });
-    if (data?.portal) return data.portal;
+    return data?.portal || null;
   } catch {
-    // Fallback below
+    return null;
   }
-  if (!isSupabaseConfigured || !slug) return null;
-  const { data, error } = await supabase.rpc('get_public_couple_portal_header', {
-    p_slug: String(slug).trim()
-  });
-  if (error) return null;
-  return data?.portal || null;
 }
 
 export async function unlockPublicCoupleRpc(slug, pin) {
   const data = await invokeCouplePortalEdge({ action: 'unlock', slug, pin });
   return data || { ok: false };
+}
+
+export async function searchPublicCoupleCatalogRpc(slug, pin, { query = '', limit = 20, offset = 0 } = {}) {
+  const data = await invokeCouplePortalEdge({
+    action: 'search',
+    slug,
+    pin,
+    query: String(query || '').trim(),
+    limit,
+    offset
+  });
+  return data || { ok: false, tracks: [], total: 0, hasMore: false };
 }
 
 export async function mutatePublicCoupleRpc(slug, pin, mutation, payload) {

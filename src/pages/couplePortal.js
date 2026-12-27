@@ -74,11 +74,110 @@ let coupleFilters = {
 };
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const COUPLE_DEFAULT_EVENTS = [
+  'General',
+  'Ceremony',
+  'Reception',
+  'First Dance',
+  'Cocktail Hour',
+  'Sangeet',
+  'Haldi',
+  'Mehendi',
+  'Baraat',
+  'Vidaai',
+  'Afterparty'
+];
+
+// Public guest Edge-Function paginated search state (used when !isAuthenticated)
+let cvRemoteState = {
+  slug: '',
+  query: '',
+  tracks: [],
+  total: 0,
+  offset: 0,
+  hasMore: false,
+  loading: false,
+  loadedOnce: false,
+  error: ''
+};
+let cvRemoteSeq = 0;
+let cvRemoteDebounceTimer = null;
+
+function resetCvRemoteState(nextSlug = '') {
+  if (cvRemoteDebounceTimer) {
+    clearTimeout(cvRemoteDebounceTimer);
+    cvRemoteDebounceTimer = null;
+  }
+  cvRemoteSeq += 1;
+  cvRemoteState = {
+    slug: nextSlug,
+    query: '',
+    tracks: [],
+    total: 0,
+    offset: 0,
+    hasMore: false,
+    loading: false,
+    loadedOnce: false,
+    error: ''
+  };
+}
+
+async function runCoupleRemoteSearch(slug, { query = '', offset = 0, append = false } = {}) {
+  const cleanSlug = String(slug || '').trim();
+  const cleanQuery = String(query || '').trim();
+  if (!cleanSlug) return;
+  const seq = ++cvRemoteSeq;
+  cvRemoteState = {
+    ...cvRemoteState,
+    slug: cleanSlug,
+    query: cleanQuery,
+    loading: true,
+    error: ''
+  };
+  store.notify();
+  const res = await store.searchPublicCoupleCatalog(cleanSlug, {
+    query: cleanQuery,
+    limit: 20,
+    offset
+  });
+  if (seq !== cvRemoteSeq || cvRemoteState.slug !== cleanSlug) return;
+  if (!res?.ok) {
+    cvRemoteState = {
+      ...cvRemoteState,
+      loading: false,
+      loadedOnce: true,
+      error: res?.error || 'Could not load songs right now.'
+    };
+    store.notify();
+    return;
+  }
+  const merged = append ? [...cvRemoteState.tracks] : [];
+  const seen = new Set(merged.map((t) => t.id));
+  (res.tracks || []).forEach((t) => {
+    if (!seen.has(t.id)) {
+      seen.add(t.id);
+      merged.push(t);
+    }
+  });
+  cvRemoteState = {
+    slug: cleanSlug,
+    query: cleanQuery,
+    tracks: merged,
+    total: typeof res.total === 'number' ? res.total : merged.length,
+    offset: offset + (res.tracks?.length || 0),
+    hasMore: Boolean(res.hasMore),
+    loading: false,
+    loadedOnce: true,
+    error: ''
+  };
+  store.notify();
+}
 
 export function resetCoupleInlinePlayer() {
   playingInlineId = null;
   coupleCatalogVisible = 20;
   cvLangMenuOpen = false;
+  resetCvRemoteState('');
 }
 
 function emptyCoupleFilters() {
@@ -879,7 +978,10 @@ export function renderCoupleViewPage() {
     .map((id) => tracks.find((t) => t.id === id))
     .filter((t) => t && (t.contentType || 'music') !== 'sfx');
 
-  const defaultEventId = taxonomies.events?.[0]?.id || 'General';
+  const isRemoteGuestMode = !isAuthenticated;
+  const taxEventNames = Array.from(new Set((taxonomies.events || []).map((ev) => String(ev?.id || '').trim()).filter(Boolean)));
+  const eventSelectOptions = taxEventNames.length ? taxEventNames : COUPLE_DEFAULT_EVENTS;
+  const defaultEventId = eventSelectOptions[0] || 'General';
   if (coupleCustomDraft.portalSlug !== portal.slug) {
     coupleCustomDraft = {
       portalSlug: portal.slug,
@@ -899,35 +1001,50 @@ export function renderCoupleViewPage() {
   const portalStyle = portal.catalogStyle || 'western';
   const q = coupleSearchText.trim().toLowerCase();
   const parsedQ = q ? parseSearchQuery(q) : null;
-  const activeCount = countCoupleActiveFilters();
-  const coupleSig = buildShuffleSignature('couple', {
-    focus: portalStyle,
-    filters: coupleFilters,
-    query: `${portal.slug || ''}:${q}`
-  });
-  const seed = coupleCatalogSeedManager.getSeedForSignature(coupleSig);
+  const activeCount = isRemoteGuestMode ? 0 : countCoupleActiveFilters();
+  let visibleCatalog = [];
+  let remainingCount = 0;
+  let totalCatalogCount = 0;
+  let filterOpts = { sections: [], byKey: {} };
 
-  const portalMusicTracks = (tracks || []).filter((t) => (t.contentType || 'music') !== 'sfx');
-  const styleBaseTracks = q ? portalMusicTracks : portalMusicTracks.filter((t) => matchesStyle(t.catalogStyle, portalStyle));
-  const filterOpts = buildExploreFilterOptions(
-    styleBaseTracks.length ? styleBaseTracks : portalMusicTracks,
-    taxonomies,
-    filterSections,
-    'music',
-    { catalogFocus: portalStyle }
-  );
-  const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
-  const filteredCatalog = sortTracksWithTieredShuffle(
-    filterExploreTracks(styleBaseTracks, coupleFilters, q, [], { visibleFilterKeys }),
-    {
-      seed,
-      parsedQuery: parsedQ,
-      selectedLanguages: coupleFilters.language
+  if (isRemoteGuestMode) {
+    if (cvRemoteState.slug !== portal.slug) {
+      resetCvRemoteState(portal.slug);
     }
-  );
+    visibleCatalog = cvRemoteState.tracks;
+    totalCatalogCount = cvRemoteState.total;
+    remainingCount = cvRemoteState.hasMore ? Math.max(0, cvRemoteState.total - cvRemoteState.tracks.length) : 0;
+  } else {
+    const coupleSig = buildShuffleSignature('couple', {
+      focus: portalStyle,
+      filters: coupleFilters,
+      query: `${portal.slug || ''}:${q}`
+    });
+    const seed = coupleCatalogSeedManager.getSeedForSignature(coupleSig);
 
-  const visibleCatalog = filteredCatalog.slice(0, coupleCatalogVisible);
-  const remainingCount = Math.max(0, filteredCatalog.length - coupleCatalogVisible);
+    const portalMusicTracks = (tracks || []).filter((t) => (t.contentType || 'music') !== 'sfx');
+    const styleBaseTracks = q ? portalMusicTracks : portalMusicTracks.filter((t) => matchesStyle(t.catalogStyle, portalStyle));
+    filterOpts = buildExploreFilterOptions(
+      styleBaseTracks.length ? styleBaseTracks : portalMusicTracks,
+      taxonomies,
+      filterSections,
+      'music',
+      { catalogFocus: portalStyle }
+    );
+    const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
+    const filteredCatalog = sortTracksWithTieredShuffle(
+      filterExploreTracks(styleBaseTracks, coupleFilters, q, [], { visibleFilterKeys }),
+      {
+        seed,
+        parsedQuery: parsedQ,
+        selectedLanguages: coupleFilters.language
+      }
+    );
+
+    visibleCatalog = filteredCatalog.slice(0, coupleCatalogVisible);
+    totalCatalogCount = filteredCatalog.length;
+    remainingCount = Math.max(0, filteredCatalog.length - coupleCatalogVisible);
+  }
   const cleanClientName = String(portal.clientName || '').trim();
   const portalHeading = cleanClientName
     ? `${cleanClientName} · ${portal.coupleNames} · Music Wishlist`
@@ -975,7 +1092,7 @@ export function renderCoupleViewPage() {
                             <button type="button" class="play-circle-btn" data-cv-play="${item.trackId}" title="${isPlay ? 'Pause' : 'Play in Now Playing'}">${isPlay ? icons.pause : icons.play}</button>
                             <div class="track-main-info">
                               <div class="track-title">${escapeHtml(item.track.title)}</div>
-                              <div class="track-artist">${escapeHtml(item.track.artist)} · ${escapeHtml((item.track.events || []).join(', '))}</div>
+                              ${renderTrackSublineHtml(item.track)}
                             </div>
                           </div>
                           <div class="track-row-right">
@@ -1050,7 +1167,7 @@ export function renderCoupleViewPage() {
                   </div>
                   <div class="grid-2" style="gap:8px;margin-top:8px;">
                     <select class="field-select" id="cl-event">
-                      ${Array.from(new Set((taxonomies.events || []).map((ev) => String(ev?.id || '').trim()).filter(Boolean)))
+                      ${eventSelectOptions
                         .map((evName) => `<option value="${escapeHtml(evName)}" ${coupleCustomDraft.event === evName ? 'selected' : ''}>${escapeHtml(evName)}</option>`)
                         .join('')}
                     </select>
@@ -1069,7 +1186,7 @@ export function renderCoupleViewPage() {
                 <div>
                   <h2 class="section-title" style="font-size:18px;">Explore Music</h2>
                   <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
-                    ${filteredCatalog.length} song${filteredCatalog.length === 1 ? '' : 's'}
+                    ${isRemoteGuestMode && cvRemoteState.loading && !cvRemoteState.loadedOnce ? 'Loading songs...' : `${totalCatalogCount} song${totalCatalogCount === 1 ? '' : 's'}`}
                     ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
                   </div>
                 </div>
@@ -1080,21 +1197,25 @@ export function renderCoupleViewPage() {
                       class="search-pill-input"
                       id="couple-catalogue-search"
                       type="text"
-                      placeholder="Search songs, artists, moods, or events..."
+                      placeholder="${isRemoteGuestMode ? 'Search songs or artists...' : 'Search songs, artists, moods, or events...'}"
                       value="${escapeHtml(coupleSearchText)}"
                     />
                     ${coupleSearchText ? `<button type="button" class="search-clear-btn" id="clear-cv-search" aria-label="Clear search">✕</button>` : ''}
                   </div>
                   ${activeCount > 0 || q ? `<button type="button" class="btn-pill-outline btn-sm" id="cv-clear-all-filters">Clear</button>` : ''}
-                  <button type="button" class="${coupleFiltersOpen || activeCount > 0 ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'}" id="toggle-cv-filters">
-                    ${icons.filter}
-                    <span>Filters${activeCount > 0 ? ` (${activeCount})` : ''}</span>
-                  </button>
+                  ${
+                    isRemoteGuestMode
+                      ? ''
+                      : `<button type="button" class="${coupleFiltersOpen || activeCount > 0 ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'}" id="toggle-cv-filters">
+                          ${icons.filter}
+                          <span>Filters${activeCount > 0 ? ` (${activeCount})` : ''}</span>
+                        </button>`
+                  }
                 </div>
               </div>
 
               ${
-                coupleFiltersOpen
+                !isRemoteGuestMode && coupleFiltersOpen
                   ? `
                 <div class="filter-panel">
                   ${renderExploreFilterGridHtml(coupleFilters, filterOpts, { idPrefix: 'cv-flt', includeLiked: false, langMenuOpen: cvLangMenuOpen })}
@@ -1104,20 +1225,36 @@ export function renderCoupleViewPage() {
 
               <div class="track-list" id="couple-catalogue-list">
                 ${
-                  visibleCatalog.length === 0
+                  isRemoteGuestMode && cvRemoteState.error
+                    ? `
+                  <div class="card-surface" style="text-align:center;padding:28px;">
+                    <div style="font-weight:700;font-size:14px;margin-bottom:6px;">${escapeHtml(cvRemoteState.error)}</div>
+                    <button type="button" class="btn-pill-outline btn-sm" id="cv-retry-remote-search">Retry</button>
+                  </div>`
+                    : isRemoteGuestMode && cvRemoteState.loading && !visibleCatalog.length
+                    ? `<div class="card-surface" style="text-align:center;padding:30px;font-size:13px;color:var(--ink-soft);">Loading songs...</div>`
+                    : visibleCatalog.length === 0
                     ? `
                   <div class="card-surface" style="text-align:center;padding:34px;">
                     <div style="font-weight:700;font-size:15px;margin-bottom:6px;">
-                      ${tracks.length === 0 ? 'No songs in the catalogue yet' : 'No songs match those filters'}
+                      ${!q && totalCatalogCount === 0 ? 'No songs in the catalogue yet' : 'No songs match that search'}
                     </div>
                     <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">
-                      ${tracks.length === 0 ? 'Paste your favorite YouTube, Spotify, or SoundCloud link above.' : 'Try clearing a filter or searching across all songs.'}
+                      ${!q && totalCatalogCount === 0 ? 'Paste your favorite YouTube, Spotify, or SoundCloud link above.' : 'Try clearing a filter or searching another song or artist.'}
                     </div>
-                    ${activeCount > 0 || q ? `<button type="button" class="btn-pill-dark btn-sm" id="cv-empty-clear-filters">Reset Filters</button>` : ''}
+                    ${activeCount > 0 || q ? `<button type="button" class="btn-pill-dark btn-sm" id="cv-empty-clear-filters">Reset</button>` : ''}
                   </div>`
                     : `${visibleCatalog.map((t) => renderCoupleTrackRow(t, portal)).join('')}
                        ${
-                         remainingCount > 0
+                         isRemoteGuestMode
+                           ? cvRemoteState.hasMore
+                             ? `<div style="text-align:center;margin-top:14px;">
+                                  <button type="button" class="btn-pill-outline btn-sm" id="cv-view-more-btn" ${cvRemoteState.loading ? 'disabled' : ''}>
+                                    ${cvRemoteState.loading ? 'Loading...' : `View More${remainingCount > 0 ? ` (${remainingCount} remaining)` : ''}`}
+                                  </button>
+                                </div>`
+                             : ''
+                           : remainingCount > 0
                            ? `<div style="text-align:center;margin-top:14px;">
                                 <button type="button" class="btn-pill-outline btn-sm" id="cv-view-more-btn">View More (${remainingCount} remaining)</button>
                               </div>`
@@ -1167,8 +1304,20 @@ export function bindCoupleViewEvents() {
 
   if (!portal) return;
 
+  const isRemoteGuestMode = !store.state.isAuthenticated;
+  const isUnlocked = store.state.unlockedCoupleSlugs.includes(portal.slug);
+
+  if (isRemoteGuestMode && isUnlocked && (!cvRemoteState.loadedOnce || cvRemoteState.slug !== portal.slug) && !cvRemoteState.loading) {
+    runCoupleRemoteSearch(portal.slug, { query: coupleSearchText.trim(), offset: 0, append: false });
+  }
+
+  document.getElementById('cv-retry-remote-search')?.addEventListener('click', () => {
+    runCoupleRemoteSearch(portal.slug, { query: coupleSearchText.trim(), offset: 0, append: false });
+  });
+
   document.getElementById('couple-pin-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    resetCvRemoteState(portal.slug);
     const res = await store.unlockCouplePortal(portal.slug, document.getElementById('couple-pin-input').value);
     if (!res?.ok) {
       store.toast(res?.error || 'Incorrect PIN.');
@@ -1411,6 +1560,10 @@ export function bindCoupleViewEvents() {
     coupleSearchText = '';
     coupleFilters = emptyCoupleFilters();
     coupleCatalogVisible = 20;
+    if (isRemoteGuestMode) {
+      runCoupleRemoteSearch(portal.slug, { query: '', offset: 0, append: false });
+      return;
+    }
     store.notify();
   });
   document.getElementById('cv-empty-clear-filters')?.addEventListener('click', () => {
@@ -1418,11 +1571,19 @@ export function bindCoupleViewEvents() {
     coupleSearchText = '';
     coupleFilters = emptyCoupleFilters();
     coupleCatalogVisible = 20;
+    if (isRemoteGuestMode) {
+      runCoupleRemoteSearch(portal.slug, { query: '', offset: 0, append: false });
+      return;
+    }
     store.notify();
   });
   document.getElementById('clear-cv-search')?.addEventListener('click', () => {
     coupleSearchText = '';
     coupleCatalogVisible = 20;
+    if (isRemoteGuestMode) {
+      runCoupleRemoteSearch(portal.slug, { query: '', offset: 0, append: false });
+      return;
+    }
     store.notify();
   });
 
@@ -1430,6 +1591,13 @@ export function bindCoupleViewEvents() {
     const val = e.target.value;
     coupleSearchText = val;
     coupleCatalogVisible = 20;
+    if (isRemoteGuestMode) {
+      if (cvRemoteDebounceTimer) clearTimeout(cvRemoteDebounceTimer);
+      cvRemoteDebounceTimer = setTimeout(() => {
+        runCoupleRemoteSearch(portal.slug, { query: val.trim(), offset: 0, append: false });
+      }, 300);
+      return;
+    }
     store.notify();
     requestAnimationFrame(() => {
       const next = document.getElementById('couple-catalogue-search');
@@ -1441,6 +1609,15 @@ export function bindCoupleViewEvents() {
   });
 
   document.getElementById('cv-view-more-btn')?.addEventListener('click', () => {
+    if (isRemoteGuestMode) {
+      if (cvRemoteState.loading || !cvRemoteState.hasMore) return;
+      runCoupleRemoteSearch(portal.slug, {
+        query: cvRemoteState.query,
+        offset: cvRemoteState.offset,
+        append: true
+      });
+      return;
+    }
     coupleCatalogVisible += 20;
     store.notify();
   });
