@@ -15,6 +15,10 @@ import {
   SFX_CATEGORIES
 } from '../data/seed.js';
 import { normalizeMediaUrl } from '../utils/metadataFetcher.js';
+import {
+  getCouplePortalGraceState as computeCouplePortalGraceState,
+  getPlaylistEntitlements as computePlaylistEntitlements
+} from '../utils/planEntitlements.js';
 import { validateSongRequestInput } from '../utils/songRequest.js';
 import {
   durationToLengthBucket,
@@ -42,9 +46,11 @@ import {
   BUILTIN_TAX_KEY_MAP,
   PUBLIC_TRACK_SELECT,
   acceptInviteTokenRpc,
+  adminListCustomerHistoriesRpc,
   adminListFeedbackRpc,
   adminListUsersRpc,
   adminMarkRefundResolvedRpc,
+  adminRecordManualPlanEventRpc,
   adminRevokeCouponRedemptionRpc,
   completeOnboardingRpc,
   dbToClientsList,
@@ -55,6 +61,7 @@ import {
   deleteBetaCouponRpc,
   deleteFilterSectionDb,
   deleteSongRequestDb,
+  dismissBetaEndedModalRpc,
   ensureFreshSession,
   fetchBetaCouponStatsRpc,
   fetchGlobalConfig,
@@ -62,6 +69,7 @@ import {
   fetchSongRequestsDb,
   fetchUserBundle,
   genUuid,
+  getMyPlanHistoryRpc,
   getPrebuiltPlaylistsForUserRpc,
   getTrackHistoryRpc,
   getTracksByIdsRpc,
@@ -278,7 +286,21 @@ function defaultState() {
       agency: '',
       role: 'individual_editor',
       plan: 'individual_free',
+      currentPlan: 'individual_free',
+      billingCycle: 'free',
+      planStartedAt: null,
       planExpiresAt: null,
+      planStatus: 'active',
+      extraSeats: 0,
+      lastPlanName: null,
+      lastPlanEndedAt: null,
+      gracePeriodEndsAt: null,
+      joinedAt: null,
+      betaStartedAt: null,
+      betaEndedAt: null,
+      betaCodeUsed: '',
+      betaFeedbackSubmitted: false,
+      betaEndedModalDismissedAt: null,
       weddingFocus: loadSavedDiscoveryFocus() || 'both',
       avatar: {
         type: 'character',
@@ -1244,6 +1266,54 @@ class WedHubStore {
 
   isFreePlan() {
     return this.getEffectivePlanId() === 'individual_free';
+  }
+
+  getPlaylistEntitlements() {
+    const limits = this.getLimits();
+    return computePlaylistEntitlements(this.state.playlists || [], {
+      plan: this.getEffectivePlanId(),
+      maxPersonalPlaylists: limits.maxPlaylists,
+      isCurator: this.isCurator()
+    });
+  }
+
+  getCouplePortalGraceState() {
+    const u = this.state.user || {};
+    return computeCouplePortalGraceState({
+      plan: this.getEffectivePlanId(),
+      planExpiresAt: u.planExpiresAt,
+      lastPlanName: u.lastPlanName,
+      lastPlanEndedAt: u.lastPlanEndedAt,
+      gracePeriodEndsAt: u.gracePeriodEndsAt,
+      hasExistingPortals: (this.state.couplePortals || []).length > 0,
+      isCurator: this.isCurator()
+    });
+  }
+
+  async dismissBetaEndedModal() {
+    const nowIso = new Date().toISOString();
+    this.state.user = {
+      ...this.state.user,
+      betaEndedModalDismissedAt: this.state.user?.betaEndedModalDismissedAt || nowIso
+    };
+    this.notify({ backgroundSync: true });
+    if (!this.userId) return { ok: true };
+    return dismissBetaEndedModalRpc();
+  }
+
+  async fetchMyPlanHistory() {
+    if (!this.userId) return { ok: false, error: 'Not signed in.', events: [] };
+    return getMyPlanHistoryRpc();
+  }
+
+  async fetchAdminCustomerHistories() {
+    if (!this.isWedHubAdmin()) return { error: 'WedHub Admin only.' };
+    return adminListCustomerHistoriesRpc();
+  }
+
+  async adminRecordManualPlanEvent(payload) {
+    if (!this.isWedHubAdmin()) return { ok: false, error: 'WedHub Admin only.' };
+    return adminRecordManualPlanEventRpc(payload);
   }
 
   getEffectiveRole() {
@@ -2263,6 +2333,16 @@ class WedHubStore {
   addTrackToPlaylist(playlistId, trackId, { allowRepeat = false } = {}) {
     const targetPl = this.state.playlists.find((p) => p.id === playlistId);
     const limits = this.getLimits();
+    const plEnt = this.getPlaylistEntitlements();
+    const lockedPersonal = plEnt.personalWithState.some((x) => x.playlist.id === playlistId && x.locked);
+    const lockedShared = plEnt.sharedWithState.some((x) => x.playlist.id === playlistId && x.locked);
+    if (lockedPersonal || lockedShared) {
+      const msg = lockedShared
+        ? 'Team playlists are read-only on Solo (Basic). Upgrade to Studio Pro to unlock.'
+        : 'This playlist is locked on Solo (Basic). Upgrade to Solo (Pro) to unlock.';
+      this.toast(msg);
+      return { error: msg };
+    }
     if (
       targetPl?.type === 'personal' &&
       limits.maxTracksPerPlaylist !== Infinity &&
@@ -2820,7 +2900,8 @@ class WedHubStore {
     editorMessage
   }) {
     const limits = this.getLimits();
-    if (!limits.couplePortal && !this.isCurator()) {
+    const grace = this.getCouplePortalGraceState();
+    if ((!limits.couplePortal || !grace.canCreate) && !this.isCurator()) {
       return { error: 'Couple Portals are exclusive to the Studio Pro plan. Upgrade to Studio Pro to share portals with couples.' };
     }
     const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -2996,6 +3077,10 @@ class WedHubStore {
   async editCouplePortal(portalId, { coupleNames, weddingMonth, weddingYear, editorMessage, catalogStyle, pin }) {
     if (!this.canEditCouplePortal()) {
       return { error: 'Only authorized studio members can edit couple portals.' };
+    }
+    const grace = this.getCouplePortalGraceState();
+    if (!grace.canEdit && !this.isCurator()) {
+      return { error: 'This Couple Music Portal is read-only until your Studio Pro plan is reactivated.' };
     }
     const portal = this.state.couplePortals.find((p) => p.id === portalId);
     if (!portal) return { error: 'Couple portal not found.' };
@@ -3331,6 +3416,12 @@ class WedHubStore {
   }
 
   proposeTrackForCouple(portalId, trackId, { allowRepeat = false } = {}) {
+    const grace = this.getCouplePortalGraceState();
+    if (!grace.canEdit && !this.isCurator()) {
+      const msg = 'Couple Music Portals are read-only until your Studio Pro plan is reactivated.';
+      this.toast(msg);
+      return { error: msg };
+    }
     const targetTrack = this.state.tracks.find((t) => t.id === trackId);
     if (targetTrack?.contentType === 'sfx') {
       const msg = 'Sound effects (SFX) cannot be added to Couple Portals.';

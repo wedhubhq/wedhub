@@ -114,7 +114,7 @@ Deno.serve(async (req) => {
 
     const { data: portal } = await admin
       .from('couple_portals')
-      .select('id, slug, client_id, couple_id, client_name, catalog_style, wedding_month, wedding_year, editor_message, proposed_tracks, wishlist_track_ids, custom_links')
+      .select('id, workspace_id, slug, client_id, couple_id, client_name, catalog_style, wedding_month, wedding_year, editor_message, proposed_tracks, wishlist_track_ids, custom_links')
       .eq('slug', slug)
       .maybeSingle();
 
@@ -123,6 +123,37 @@ Deno.serve(async (req) => {
         status: 404,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' }
       });
+    }
+
+    // Determine whether the owning Studio workspace is currently active (non-destructive read-only mode on downgrade).
+    // Never expose billing or downgrade status details to the couple.
+    let portalReadOnly = false;
+    if (portal.workspace_id) {
+      const { data: ws } = await admin
+        .from('workspaces')
+        .select('plan, plan_expires_at, trial_ends_at, grace_period_ends_at, last_plan_ended_at, owner_id')
+        .eq('id', portal.workspace_id)
+        .maybeSingle();
+      if (ws) {
+        let ownerIsStaff = false;
+        if (ws.owner_id) {
+          const { data: ownerProf } = await admin
+            .from('profiles')
+            .select('role')
+            .eq('id', ws.owner_id)
+            .maybeSingle();
+          ownerIsStaff = ownerProf?.role === 'wedhub_admin' || ownerProf?.role === 'wedhub_team';
+        }
+        const nowMs = Date.now();
+        const planExpMs = ws.plan_expires_at ? new Date(ws.plan_expires_at).getTime() : null;
+        const trialEndMs = ws.trial_ends_at ? new Date(ws.trial_ends_at).getTime() : null;
+        const isPlanActive =
+          (ws.plan === 'studio_paid' && (!planExpMs || planExpMs > nowMs)) ||
+          (ws.plan === 'studio_trial' && (!planExpMs || planExpMs > nowMs) && (!trialEndMs || trialEndMs > nowMs));
+        if (!ownerIsStaff && !isPlanActive) {
+          portalReadOnly = true;
+        }
+      }
     }
 
     const [{ data: cli }, { data: cpl }] = await Promise.all([
@@ -259,6 +290,15 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'mutate') {
+      if (portalReadOnly) {
+        return new Response(
+          JSON.stringify({ ok: false, readOnly: true, error: 'This wishlist is currently read-only.' }),
+          {
+            status: 403,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' }
+          }
+        );
+      }
       const mut = String(body?.mutation || '');
       const payload = body?.payload || {};
 
@@ -407,6 +447,7 @@ Deno.serve(async (req) => {
           weddingMonth: portal.wedding_month,
           weddingYear: portal.wedding_year,
           editorMessage: portal.editor_message || '',
+          readOnly: portalReadOnly,
           proposedTracks,
           wishlistTrackIds,
           customLinks

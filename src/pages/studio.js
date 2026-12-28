@@ -57,13 +57,39 @@ function renderClientsSectionHtml() {
   const canManageClients = store.canManageClientsAndCouples();
 
   if (!canTrackClients) {
+    const preservedHtml =
+      (clients || []).length > 0
+        ? `
+          <div class="card-surface preserved-readonly-card" style="padding:16px;margin-top:12px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;flex-wrap:wrap;">
+              <strong style="font-size:14px;">Preserved Clients &amp; Couples (${clients.length})</strong>
+              <span class="plan-status-badge is-muted">${icons.lock} Preserved · Read-only</span>
+            </div>
+            <div style="display:flex;flex-direction:column;">
+              ${clients
+                .map(
+                  (c) => `
+                <div class="open-list-row" style="opacity:0.78;">
+                  <div>
+                    <strong style="font-size:13.5px;">${escapeHtml(c.name)}</strong>
+                    <span class="inline-meta-muted">· ${(c.couples || []).length} ${(c.couples || []).length === 1 ? 'Couple' : 'Couples'}${(c.couples || []).length ? ` (${escapeHtml((c.couples || []).map((cp) => cp.names).join(', '))})` : ''}</span>
+                  </div>
+                  <span class="inline-meta-muted">${icons.lock}</span>
+                </div>`
+                )
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
     return `
       <div class="alert-banner alert-banner--warn" style="margin-bottom:18px;">
         <div>
-          <strong>${icons.lock} Clients &amp; Couples:</strong> Upgrade to <strong>Solo (Pro)</strong> to manage clients &amp; couples and avoid repeat songs, or <strong>Studio Pro</strong> to also share PIN-protected Couple Portals and invite editors.
+          <strong>${icons.lock} Clients &amp; Couples:</strong> ${(clients || []).length > 0 ? 'All existing clients, couples, and song history are safely preserved. ' : ''}Upgrade to <strong>Solo (Pro)</strong> to manage clients &amp; couples and avoid repeat songs, or <strong>Studio Pro</strong> to also share PIN-protected Couple Portals and invite editors.
         </div>
         <button type="button" class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
       </div>
+      ${preservedHtml}
     `;
   }
 
@@ -218,10 +244,28 @@ function renderTeamSectionHtml() {
         ${
           !limits.studioTeam
             ? `
-          <div class="alert-banner alert-banner--info">
-            <div><strong>${icons.lock} Studio Team:</strong> Upgrade to <strong>Studio Pro</strong> to invite Studio Editors and use Team playlists.</div>
+          <div class="alert-banner alert-banner--info" style="margin-bottom:${team.length > 0 ? '14px' : '0'};">
+            <div><strong>${icons.lock} Studio Team:</strong> ${team.length > 0 ? 'You keep your Studio workspace, while invited editor seats have reverted to <strong>Solo (Basic)</strong> (their personal logins stay intact). Upgrade to <strong>Studio Pro</strong> to restore team access.' : 'Upgrade to <strong>Studio Pro</strong> to invite Studio Editors and use Team playlists.'}</div>
             <button type="button" class="btn-pill-dark btn-sm studio-upgrade-btn">Upgrade</button>
-          </div>`
+          </div>
+          ${
+            team.length > 0
+              ? `<div style="display:flex;flex-direction:column;">
+                  ${team
+                    .map(
+                      (m) => `
+                    <div class="open-list-row" style="opacity:0.78;">
+                      <div>
+                        <div style="font-weight:600;font-size:13.5px;">${escapeHtml(m.name)} <span class="inline-meta-muted">· ${escapeHtml(m.role === 'Studio Admin' ? 'Studio Manager' : m.role)}</span></div>
+                        <div class="inline-meta-muted">${escapeHtml(m.email)}</div>
+                      </div>
+                      <span class="plan-status-badge is-muted">${escapeHtml(m.status === 'Active' ? 'Reverted to Solo (Basic)' : m.status)}</span>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }`
             : `
           ${
             team.length === 0

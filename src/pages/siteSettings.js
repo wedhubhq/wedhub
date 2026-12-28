@@ -1,4 +1,8 @@
 import { escapeHtml } from '../components/trackRow.js';
+import {
+  bindAdminCustomersEvents,
+  renderAdminCustomersPanel
+} from '../components/adminCustomersPanel.js';
 import { FONT_OPTIONS } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
@@ -502,7 +506,7 @@ export function renderSiteSettingsPage() {
         <h2 class="section-title" style="font-size:18px;">Site Settings</h2>
         <div class="segmented-tabs">
           <button type="button" class="segmented-tab ${activeAdminTab === 'settings' ? 'is-active' : ''}" data-admin-subtab="settings">General</button>
-          <button type="button" class="segmented-tab ${activeAdminTab === 'users' ? 'is-active' : ''}" data-admin-subtab="users">Users</button>
+          <button type="button" class="segmented-tab ${activeAdminTab === 'users' ? 'is-active' : ''}" data-admin-subtab="users">Customers</button>
           <button type="button" class="segmented-tab ${activeAdminTab === 'feedback' ? 'is-active' : ''}" data-admin-subtab="feedback">Feedback</button>
           <button type="button" class="segmented-tab ${activeAdminTab === 'coupons' ? 'is-active' : ''}" data-admin-subtab="coupons">Coupons</button>
         </div>
@@ -510,7 +514,7 @@ export function renderSiteSettingsPage() {
 
       ${
         activeAdminTab === 'users'
-          ? renderUsersTab()
+          ? renderAdminCustomersPanel()
           : activeAdminTab === 'feedback'
           ? renderFeedbackTab()
           : activeAdminTab === 'coupons'
@@ -525,7 +529,7 @@ export function bindSiteSettingsEvents() {
   if (!store.isWedHubAdmin()) return;
 
   if (activeAdminTab === 'coupons' && !betaStats.loaded && !betaStats.loading) loadBetaStats(false);
-  if (activeAdminTab === 'users' && !adminUsersState.loaded && !adminUsersState.loading) loadAdminUsers(false);
+  if (activeAdminTab === 'users') bindAdminCustomersEvents();
   if (activeAdminTab === 'feedback' && !adminFeedbackState.loaded && !adminFeedbackState.loading) loadAdminFeedback(false);
 
   document.querySelectorAll('[data-admin-subtab]').forEach((btn) => {

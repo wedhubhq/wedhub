@@ -307,9 +307,9 @@ export function renderExploreFilterGridHtml(
             });
             return `
               <div>
-                <label class="filter-label">${escapeHtml(sec.label)}</label>
+                <label class="filter-label">${escapeHtml(sec.label)}${disabled ? ` <span class="filter-lock-badge" aria-hidden="true">${icons.lock}</span>` : ''}</label>
                 <div
-                  class="multi-checklist-dropdown filter-lang-dropdown ${langMenuOpen && !disabled ? 'is-open' : ''}"
+                  class="multi-checklist-dropdown filter-lang-dropdown ${langMenuOpen && !disabled ? 'is-open' : ''} ${disabled ? 'is-filter-locked' : ''}"
                   id="${idPrefix}-language-dropdown"
                   data-filter-lang-dropdown="1"
                 >
@@ -351,8 +351,8 @@ export function renderExploreFilterGridHtml(
           }
           return `
             <div>
-              <label class="filter-label">${escapeHtml(sec.label)}</label>
-              <select class="filter-select ${currentVal ? 'has-selection' : ''}" id="${idPrefix}-${escapeHtml(sec.key)}" data-filter-key="${escapeHtml(sec.key)}" ${disabled ? 'disabled' : ''}>
+              <label class="filter-label">${escapeHtml(sec.label)}${disabled ? ` <span class="filter-lock-badge" aria-hidden="true">${icons.lock}</span>` : ''}</label>
+              <select class="filter-select ${currentVal ? 'has-selection' : ''} ${disabled ? 'is-filter-locked' : ''}" id="${idPrefix}-${escapeHtml(sec.key)}" data-filter-key="${escapeHtml(sec.key)}" ${disabled ? 'disabled' : ''}>
                 <option value="">All</option>
                 ${vals
                   .map((val) => {

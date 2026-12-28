@@ -15,7 +15,8 @@ import {
 import { escapeHtml, renderTrackSublineHtml } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { getAppOrigin } from '../services/supabaseClient.js';
-import { brandLogo, icons, renderThemeToggleBtn } from '../utils/icons.js';
+import { icons, brandLogo, renderThemeToggleBtn } from '../utils/icons.js';
+import { formatShortDate } from '../utils/planEntitlements.js';
 import { fetchTrackMetadata, getEmbedHtml } from '../utils/metadataFetcher.js';
 import {
   buildShuffleSignature,
@@ -208,7 +209,7 @@ function matchesStyle(itemStyle, targetStyle) {
   return style === targetStyle;
 }
 
-function renderCoupleTrackRow(track, portal) {
+function renderCoupleTrackRow(track, portal, { readOnly = false } = {}) {
   const isNowPlaying = store.state.nowPlayingTrackId === track.id;
   const isActivelyPlaying = isNowPlaying && !store.state.nowPlayingPaused;
   const inWish = (portal.wishlistTrackIds || []).includes(track.id);
@@ -228,9 +229,15 @@ function renderCoupleTrackRow(track, portal) {
       </div>
       <div class="track-row-right">
         <span class="track-duration">${escapeHtml(track.duration)}</span>
-        <button type="button" class="${inWish ? 'btn-pill-outline btn-sm couple-wish-remove' : 'btn-pill-dark btn-sm couple-wish-add-modal'}" data-track-id="${track.id}">
-          ${inWish ? 'In Wishlist ✓' : '+ Add to Wishlist'}
-        </button>
+        ${
+          readOnly
+            ? inWish
+              ? `<span class="inline-meta-muted">In Wishlist ✓</span>`
+              : ''
+            : `<button type="button" class="${inWish ? 'btn-pill-outline btn-sm couple-wish-remove' : 'btn-pill-dark btn-sm couple-wish-add-modal'}" data-track-id="${track.id}">
+                ${inWish ? 'In Wishlist ✓' : '+ Add to Wishlist'}
+              </button>`
+        }
         <button type="button" class="icon-action-btn" data-cv-open="${track.id}" title="Open player">
           ${icons.external}
         </button>
@@ -396,7 +403,7 @@ function renderCouplePortalBodyHtml(portal, tracks) {
   `;
 }
 
-function renderCoupleRowCardHtml(client, couple, portal, tracks) {
+function renderCoupleRowCardHtml(client, couple, portal, tracks, { readOnly = false } = {}) {
   const monthFromPortal = portal?.weddingMonth ? MONTH_LABELS[Number(portal.weddingMonth) - 1] || '' : '';
   const dateLabel = portal
     ? [monthFromPortal, portal.weddingYear].filter(Boolean).join(' ')
@@ -417,6 +424,7 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks) {
         <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;min-width:0;">
           <strong style="font-size:15px;">${escapeHtml(couple.names)}</strong>
           ${metaLine ? `<span class="inline-meta-muted">${escapeHtml(metaLine)}</span>` : ''}
+          ${readOnly ? `<span class="plan-status-badge is-muted">Read-only</span>` : ''}
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           ${
@@ -425,7 +433,11 @@ function renderCoupleRowCardHtml(client, couple, portal, tracks) {
               : `<button type="button" class="btn-pill-outline btn-sm" disabled>PIN: Protected</button>`
           }
           <button type="button" class="btn-pill-outline btn-sm copy-portal-link-btn" data-slug="${escapeHtml(portal.slug)}" data-default-label="Copy Link">${icons.copy} <span>Copy Link</span></button>
-          <button type="button" class="btn-ghost-action edit-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" data-portal-id="${portal.id}">Edit</button>
+          ${
+            readOnly
+              ? ''
+              : `<button type="button" class="btn-ghost-action edit-portal-btn" data-client-id="${client.id}" data-couple-id="${couple.id}" data-portal-id="${portal.id}">Edit</button>`
+          }
         </div>
       </div>
       ${renderCouplePortalBodyHtml(portal, tracks)}
@@ -438,7 +450,9 @@ export function renderCouplePortalManagerPage() {
   const limits = store.getLimits();
   const isCurator = store.isCurator();
   const canTrackClients = limits.clientTracking || isCurator;
-  const canUseCouplePortals = limits.couplePortal || isCurator;
+  const grace = store.getCouplePortalGraceState();
+  const isGraceReadOnly = !isCurator && (grace.mode === 'grace_period' || grace.mode === 'frozen');
+  const canUseCouplePortals = limits.couplePortal || isCurator || isGraceReadOnly;
 
   if (!canUseCouplePortals) {
     return `
@@ -587,7 +601,7 @@ export function renderCouplePortalManagerPage() {
             showList
               ? `<div style="display:flex;flex-direction:column;border-top:1px solid var(--border-subtle);">
                   ${entries
-                    .map(({ couple, portal }) => renderCoupleRowCardHtml(client, couple, portal, tracks))
+                    .map(({ couple, portal }) => renderCoupleRowCardHtml(client, couple, portal, tracks, { readOnly: isGraceReadOnly }))
                     .join('')}
                 </div>`
               : ''
@@ -649,7 +663,7 @@ export function renderCouplePortalManagerPage() {
             : ''
         }
         ${
-          visibleReadyCouples.length > 0
+          !isGraceReadOnly && visibleReadyCouples.length > 0
             ? `
           <div>
             <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
@@ -666,20 +680,47 @@ export function renderCouplePortalManagerPage() {
         }
       `;
 
+  const editorGraceBannerHtml =
+    isGraceReadOnly && grace.showEditorGraceBanner
+      ? `<div class="alert-banner alert-banner--warn couple-grace-banner" style="margin-bottom:16px;">
+          <div>
+            <strong>${icons.lock} ${
+              grace.mode === 'grace_period'
+                ? `30-Day Grace Period · ${grace.graceDaysLeft} day${grace.graceDaysLeft === 1 ? '' : 's'} left${grace.graceEndsAt ? ` (ends ${escapeHtml(formatShortDate(grace.graceEndsAt))})` : ''}`
+                : 'Grace Period Ended · Portals Frozen (Read-Only)'
+            }</strong>
+            <div style="font-size:12.5px;margin-top:3px;">
+              ${
+                grace.mode === 'grace_period'
+                  ? 'Your existing couple links remain live and read-only for couples (no warning is shown to them). Creating new portals and editing existing ones are paused until you re-upgrade.'
+                  : 'Your existing couple portals and wishlists are safely preserved in read-only mode. Re-upgrade to Studio Pro to resume edits and create new portals.'
+              }
+            </div>
+          </div>
+          <button type="button" class="btn-pill-dark btn-sm portal-upgrade-btn">Re-upgrade to Studio Pro</button>
+        </div>`
+      : '';
+
   return `
     <div>
       <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;gap:12px;">
         <div>
           <h2 class="section-title" style="font-size:18px;">Couple Music Portal</h2>
           <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
-            ${portals.length} Active Portal${portals.length === 1 ? '' : 's'}${allReadyCouples.length > 0 ? ` · ${allReadyCouples.length} Ready to Create` : ''}
+            ${portals.length} Active Portal${portals.length === 1 ? '' : 's'}${!isGraceReadOnly && allReadyCouples.length > 0 ? ` · ${allReadyCouples.length} Ready to Create` : ''}
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn-pill-outline btn-sm" id="cp-goto-studio-btn">Manage Clients in Studio →</button>
-          <button type="button" class="btn-pill-dark btn-sm" id="open-create-couple-portal-btn">Create Couple Music Portal</button>
+          ${
+            isGraceReadOnly
+              ? `<button type="button" class="btn-pill-dark btn-sm portal-upgrade-btn">Re-upgrade to Studio Pro</button>`
+              : `<button type="button" class="btn-pill-dark btn-sm" id="open-create-couple-portal-btn">Create Couple Music Portal</button>`
+          }
         </div>
       </div>
+
+      ${editorGraceBannerHtml}
 
       ${
         portals.length > 0 || allReadyCouples.length > 0
@@ -1096,8 +1137,12 @@ export function renderCoupleViewPage() {
                             </div>
                           </div>
                           <div class="track-row-right">
-                            <button type="button" class="${item.status === 'approved' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="approved">Approve ✓</button>
-                            <button type="button" class="${item.status === 'rejected' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="rejected">Decline ✕</button>
+                            ${
+                              portal.readOnly
+                                ? `<span class="inline-meta-muted">${item.status === 'approved' ? 'Approved' : item.status === 'rejected' ? 'Declined' : 'Suggested'}</span>`
+                                : `<button type="button" class="${item.status === 'approved' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="approved">Approve ✓</button>
+                                   <button type="button" class="${item.status === 'rejected' ? 'btn-pill-dark btn-sm' : 'btn-pill-outline btn-sm'} cv-respond-btn" data-track-id="${item.trackId}" data-status="rejected">Decline ✕</button>`
+                            }
                           </div>
                         </div>
                       `;
@@ -1108,7 +1153,7 @@ export function renderCoupleViewPage() {
                 : ''
             }
 
-            <div class="grid-2" style="margin-bottom:24px;align-items:start;">
+            <div class="grid-2" style="margin-bottom:24px;${portal.readOnly ? 'display:block;' : 'align-items:start;'}">
               <div class="card-surface">
                 <h3 style="margin:0 0 12px;font-size:15px;font-weight:700;">Your Wishlist (${wishlistTracks.length + portal.customLinks.length})</h3>
                 ${
@@ -1128,7 +1173,11 @@ export function renderCoupleViewPage() {
                                     <div class="track-artist">${escapeHtml(t.artist)}${note ? ` · "${escapeHtml(note)}"` : ''}</div>
                                   </div>
                                 </div>
-                                <button type="button" class="btn-pill-outline btn-sm couple-wish-remove" data-track-id="${t.id}">Remove</button>
+                                ${
+                                  portal.readOnly
+                                    ? ''
+                                    : `<button type="button" class="btn-pill-outline btn-sm couple-wish-remove" data-track-id="${t.id}">Remove</button>`
+                                }
                               </div>
                             `;
                           })
@@ -1154,6 +1203,10 @@ export function renderCoupleViewPage() {
                 }
               </div>
 
+              ${
+                portal.readOnly
+                  ? ''
+                  : `
               <div class="card-surface">
                 <h3 style="margin:0 0 10px;font-size:15px;font-weight:700;">Add Your Own Song Link (YouTube / SoundCloud / Spotify)</h3>
                 <form id="couple-custom-link-form">
@@ -1177,7 +1230,8 @@ export function renderCoupleViewPage() {
                     <button type="submit" id="cl-submit-btn" class="btn-pill-dark btn-sm">Add to Wishlist</button>
                   </div>
                 </form>
-              </div>
+              </div>`
+              }
             </div>
 
             <!-- Explore Music section (Music only — SFX excluded) -->
@@ -1244,7 +1298,7 @@ export function renderCoupleViewPage() {
                     </div>
                     ${activeCount > 0 || q ? `<button type="button" class="btn-pill-dark btn-sm" id="cv-empty-clear-filters">Reset</button>` : ''}
                   </div>`
-                    : `${visibleCatalog.map((t) => renderCoupleTrackRow(t, portal)).join('')}
+                    : `${visibleCatalog.map((t) => renderCoupleTrackRow(t, portal, { readOnly: Boolean(portal.readOnly) })).join('')}
                        ${
                          isRemoteGuestMode
                            ? cvRemoteState.hasMore

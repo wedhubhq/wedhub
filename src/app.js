@@ -3,6 +3,7 @@ import {
   openAccountModal,
   openAddToCoupleListModal,
   openAddToPlaylistModal,
+  openBetaEndedModal,
   openFeedbackModal,
   openRequestSongModal,
   openSignInModal,
@@ -50,6 +51,7 @@ import { SEO_LANDING_DESCRIPTION, SEO_LANDING_TITLE } from './data/seed.js';
 import { store } from './services/store.js';
 import { renderUserAvatar } from './utils/avatars.js';
 import { brandLogo, icons, renderThemeToggleBtn } from './utils/icons.js';
+import { shouldShowBetaEndedModal } from './utils/planEntitlements.js';
 import { getActiveTheme, initThemeListener, toggleTheme } from './utils/theme.js';
 
 let profileMenuOpen = false;
@@ -66,6 +68,7 @@ function syncMobileDrawerClasses() {
 let lastRenderedRoute = '';
 let lastPromptedInviteToken = '';
 let lastPromptedCouponCode = '';
+let lastPromptedBetaEndedForUser = '';
 let quickAddState = (() => {
   try {
     const params = new URLSearchParams(window.location.search);
@@ -145,6 +148,23 @@ function maybePromptPendingInvite() {
       // Ignore
     }
     setTimeout(() => openAccountModal('billing', pendingCoupon), 120);
+    return;
+  }
+
+  if (
+    store.state.isAuthenticated &&
+    !store.state.needsOnboarding &&
+    store.state.currentRoute !== 'couple-view' &&
+    store.userId &&
+    lastPromptedBetaEndedForUser !== store.userId &&
+    shouldShowBetaEndedModal(store.state.user)
+  ) {
+    lastPromptedBetaEndedForUser = store.userId;
+    setTimeout(() => {
+      if (shouldShowBetaEndedModal(store.state.user) && !document.getElementById('modal-card')) {
+        openBetaEndedModal();
+      }
+    }, 180);
   }
 }
 

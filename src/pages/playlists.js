@@ -3,6 +3,7 @@ import { escapeHtml, renderTrackRow } from '../components/trackRow.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import { renderRequestSongInlinePrompt } from '../utils/songRequest.js';
+import { getPlaylistTracksEntitlement } from '../utils/planEntitlements.js';
 import { matchesTrackSearch, parseSearchQuery } from '../utils/searchMatcher.js';
 import { renderHandcraftedTileHtml } from './home.js';
 
@@ -46,6 +47,10 @@ export function renderPlaylistsPage() {
   const sortAsc = (arr) =>
     arr.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
 
+  const plEntitlements = store.getPlaylistEntitlements();
+  const personalLockedMap = new Map(plEntitlements.personalWithState.map((x) => [x.playlist.id, x]));
+  const sharedLockedMap = new Map(plEntitlements.sharedWithState.map((x) => [x.playlist.id, x]));
+
   const personal = sortAsc(playlists.filter((p) => p.type === 'personal'));
   const shared = sortAsc(playlists.filter((p) => p.type === 'shared'));
   const prebuilt = sortAsc(prebuiltPlaylists.filter((p) => matchesFocus(plStyle(p), focus)));
@@ -53,6 +58,33 @@ export function renderPlaylistsPage() {
     return p.catalogStyle || 'both';
   }
   const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId);
+  const activePlLockState = activePlaylist
+    ? activePlaylist.type === 'shared'
+      ? sharedLockedMap.get(activePlaylist.id)
+      : personalLockedMap.get(activePlaylist.id)
+    : null;
+
+  if (activePlaylist && activePlLockState?.locked) {
+    return `
+      <div>
+        <button class="see-all-link" id="back-to-playlists" style="margin-bottom:12px;">← Back to Playlists</button>
+        <div class="card-surface" style="text-align:center;padding:38px 20px;">
+          <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} ${escapeHtml(activePlaylist.name)}</div>
+          <p style="font-size:13.5px;color:var(--ink-soft);max-width:460px;margin:0 auto 18px;">
+            ${escapeHtml(activePlLockState.lockReason || 'Your playlist and songs are safely preserved. Upgrade to unlock.')}
+          </p>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn-pill-dark pl-upgrade-btn">Upgrade Plan</button>
+            ${
+              store.canManageSharedPlaylist(activePlaylist) && activePlaylist.type === 'personal'
+                ? `<button type="button" class="btn-pill-outline btn-sm" id="delete-active-pl-btn" style="color:var(--danger);">Delete Playlist</button>`
+                : ''
+            }
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
   if (activePlaylist) {
     const items = Array.isArray(activePlaylist.trackItems)
@@ -74,14 +106,47 @@ export function renderPlaylistsPage() {
     const resolvedItems = items
       .map((item, idx) => ({ item, idx, track: tracks.find((t) => t.id === item.trackId) }))
       .filter((x) => Boolean(x.track));
+    const tracksEnt = getPlaylistTracksEntitlement(resolvedItems, {
+      plan: store.getEffectivePlanId(),
+      playlistType: activePlaylist.type,
+      maxTracksPerPlaylist: limits.maxTracksPerPlaylist,
+      isCurator
+    });
     const canManage = store.canManageSharedPlaylist(activePlaylist);
+
+    const renderPlItem = ({ item, idx, track }, { locked = false } = {}) => `
+      <div class="${locked ? 'playlist-track-locked-row' : ''}">
+        ${
+          locked
+            ? `<div class="playlist-track-blur-inner" aria-hidden="true">${renderTrackRow(track)}</div>`
+            : renderTrackRow(track)
+        }
+        ${
+          activePlaylist.type === 'shared' || store.canRemovePlaylistItem(activePlaylist, item)
+            ? `
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 12px 0;position:relative;z-index:2;">
+            ${
+              activePlaylist.type === 'shared'
+                ? `<span style="font-size:11px;color:var(--ink-muted);">Added by ${escapeHtml(item.addedByName || (item.addedBy ? 'Studio Member' : 'Former Member'))}</span>`
+                : '<span></span>'
+            }
+            ${
+              store.canRemovePlaylistItem(activePlaylist, item)
+                ? `<button class="see-all-link remove-pl-track" data-track-id="${track.id}" data-idx="${idx}" style="font-size:11.5px;color:var(--danger);">Remove</button>`
+                : ''
+            }
+          </div>`
+            : ''
+        }
+      </div>
+    `;
 
     return `
       <div>
         <button class="see-all-link" id="back-to-playlists" style="margin-bottom:12px;">← Back to Playlists</button>
         <div class="card-surface" style="margin-bottom:18px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;">
           <div style="flex:1;min-width:220px;">
-            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);">${escapeHtml(activePlaylist.type)} Playlist</div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);">${escapeHtml(activePlaylist.type === 'shared' ? 'Team' : activePlaylist.type)} Playlist</div>
             ${
               renamingPlaylist && canManage
                 ? `
@@ -122,32 +187,19 @@ export function renderPlaylistsPage() {
                      <span class="tlh-actions">Actions</span>
                    </div>
                  </div>` +
-                resolvedItems
-                  .map(
-                    ({ item, idx, track }) => `
-                  <div>
-                    ${renderTrackRow(track)}
-                    ${
-                      activePlaylist.type === 'shared' || store.canRemovePlaylistItem(activePlaylist, item)
-                        ? `
-                      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 12px 0;">
-                        ${
-                          activePlaylist.type === 'shared'
-                            ? `<span style="font-size:11px;color:var(--ink-muted);">Added by ${escapeHtml(item.addedByName || (item.addedBy ? 'Studio Member' : 'Former Member'))}</span>`
-                            : '<span></span>'
-                        }
-                        ${
-                          store.canRemovePlaylistItem(activePlaylist, item)
-                            ? `<button class="see-all-link remove-pl-track" data-track-id="${track.id}" data-idx="${idx}" style="font-size:11.5px;color:var(--danger);">Remove</button>`
-                            : ''
-                        }
-                      </div>`
-                        : ''
-                    }
-                  </div>
-                `
-                  )
-                  .join('')
+                tracksEnt.playableItems.map((entry) => renderPlItem(entry, { locked: false })).join('') +
+                (tracksEnt.lockedCount > 0
+                  ? `<div class="playlist-locked-tracks-wrap">
+                       <div class="playlist-locked-overlay-banner">
+                         <div>
+                           <strong>${icons.lock} Upgrade to Pro to unlock ${tracksEnt.lockedCount} more track${tracksEnt.lockedCount === 1 ? '' : 's'}</strong>
+                           <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">Your songs are safely preserved. Remove tracks to drop under ${tracksEnt.cap} or upgrade to play all ${resolvedItems.length}.</div>
+                         </div>
+                         <button type="button" class="btn-pill-dark btn-sm pl-upgrade-btn">Upgrade to Pro</button>
+                       </div>
+                       ${tracksEnt.lockedItems.map((entry) => renderPlItem(entry, { locked: true })).join('')}
+                     </div>`
+                  : '')
               : `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">This playlist is empty. Open Explore and click "+" on any track.</div>`
           }
           ${renderRequestSongInlinePrompt({ count: resolvedItems.length })}
@@ -162,28 +214,36 @@ export function renderPlaylistsPage() {
   const canSeePrebuilt = limits.prebuiltPlaylists || isCurator;
 
   const allEntries = [
-    ...personal.map((pl) => ({
-      kind: 'personal',
-      badge: 'Personal',
-      id: pl.id,
-      title: pl.name,
-      sub: `Updated ${pl.updatedAt}`,
-      trackIds: pl.trackIds || [],
-      createdAt: pl.createdAt || '',
-      pl
-    })),
-    ...(canSeeShared
-      ? shared.map((pl) => ({
-          kind: 'shared',
-          badge: 'Team',
-          id: pl.id,
-          title: pl.name,
-          sub: pl.collaborators?.length ? `Team: ${pl.collaborators.join(', ')}` : `Team Playlist`,
-          trackIds: pl.trackIds || [],
-          createdAt: pl.createdAt || '',
-          pl
-        }))
-      : []),
+    ...personal.map((pl) => {
+      const lockInfo = personalLockedMap.get(pl.id);
+      return {
+        kind: 'personal',
+        badge: 'Personal',
+        locked: Boolean(lockInfo?.locked),
+        lockReason: lockInfo?.lockReason || '',
+        id: pl.id,
+        title: pl.name,
+        sub: `Updated ${pl.updatedAt}`,
+        trackIds: pl.trackIds || [],
+        createdAt: pl.createdAt || '',
+        pl
+      };
+    }),
+    ...shared.map((pl) => {
+      const lockInfo = sharedLockedMap.get(pl.id);
+      return {
+        kind: 'shared',
+        badge: 'Team',
+        locked: Boolean(lockInfo?.locked),
+        lockReason: lockInfo?.lockReason || '',
+        id: pl.id,
+        title: pl.name,
+        sub: pl.collaborators?.length ? `Team: ${pl.collaborators.join(', ')}` : `Team Playlist`,
+        trackIds: pl.trackIds || [],
+        createdAt: pl.createdAt || '',
+        pl
+      };
+    }),
     ...prebuilt.map((pl) => ({
       kind: 'prebuilt',
       badge: 'Handcrafted',
@@ -215,6 +275,27 @@ export function renderPlaylistsPage() {
 
   const renderCustomRowCard = (row) => {
     const canManageRow = store.canManageSharedPlaylist(row.pl);
+    if (row.locked) {
+      return `
+        <div class="open-list-row playlist-row-locked" style="padding:12px 10px;">
+          <div class="playlist-row-locked-content" style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;">
+              <strong style="font-size:14.5px;">${escapeHtml(row.title)}</strong>
+              <span class="inline-meta-muted">${showOriginBadge ? `${escapeHtml(row.badge)} · ` : ''}${row.trackIds.length} tracks · ${escapeHtml(row.sub)}</span>
+            </div>
+          </div>
+          <div class="playlist-row-locked-actions">
+            <span class="plan-status-badge is-muted">${icons.lock} ${row.kind === 'shared' ? 'Preserved · Studio Pro' : 'Locked'}</span>
+            <button type="button" class="btn-pill-outline btn-sm pl-upgrade-btn">Upgrade</button>
+            ${
+              canManageRow && row.kind === 'personal'
+                ? `<button type="button" class="btn-ghost-action btn-ghost-danger delete-row-pl-btn" data-pl-id="${row.id}">Delete</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    }
     return `
       <div class="open-list-row" style="padding:12px 8px;">
         <div style="min-width:0;flex:1;">
@@ -281,6 +362,16 @@ export function renderPlaylistsPage() {
       }
 
       ${
+        activeTab === 'shared' && !canSeeShared && shared.length > 0
+          ? `
+        <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
+          <div><strong>${icons.lock} Team Playlists Preserved:</strong> Your ${shared.length} existing Team playlist${shared.length === 1 ? ' is' : 's are'} safely saved. Upgrade to <strong>Studio Pro</strong> to unlock editing and playback.</div>
+          <button class="btn-pill-dark btn-sm pl-upgrade-btn">Upgrade to Studio Pro</button>
+        </div>`
+          : ''
+      }
+
+      ${
         activeTab === 'personal' && limits.maxPlaylists !== Infinity
           ? `
         <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
@@ -301,7 +392,7 @@ export function renderPlaylistsPage() {
       }
 
       ${
-        activeTab === 'shared' && !canSeeShared
+        activeTab === 'shared' && !canSeeShared && shared.length === 0
           ? `
         <div class="card-surface" style="text-align:center;padding:34px;">
           <div style="font-size:17px;font-weight:700;margin-bottom:6px;">${icons.lock} Team Playlists</div>

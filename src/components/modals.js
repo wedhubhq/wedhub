@@ -4,6 +4,15 @@ import { clearPendingFreshLogin, getAppOrigin, markPendingFreshLogin, supabase }
 import { checkAuthProviderForOtp } from '../services/supabaseSync.js';
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
 import { icons } from '../utils/icons.js';
+import {
+  formatBillingCycle,
+  formatBillingEventLabel,
+  formatInr,
+  formatPaymentMethodLabel,
+  formatPlanLabel,
+  formatPlanStatus,
+  formatShortDate
+} from '../utils/planEntitlements.js';
 import { validateSongRequestInput } from '../utils/songRequest.js';
 import { escapeHtml } from './trackRow.js';
 
@@ -303,12 +312,41 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
   let betaCodeInput = String(initialBetaCode || '').trim().toUpperCase();
   let betaCodeStatus = null;
   let redeemingCode = false;
+  let planHistoryState = { loaded: false, loading: false, error: '', snapshot: null, events: [] };
+
+  const loadPlanHistory = async (force = false) => {
+    if (!store.userId || planHistoryState.loading) return;
+    if (planHistoryState.loaded && !force) return;
+    planHistoryState = { ...planHistoryState, loading: true, error: '' };
+    const res = await store.fetchMyPlanHistory();
+    planHistoryState = {
+      loaded: true,
+      loading: false,
+      error: res?.ok ? '' : res?.error || 'Could not load billing history.',
+      snapshot: res?.snapshot || null,
+      events: Array.isArray(res?.events) ? res.events : []
+    };
+    if (document.getElementById('acc-tab-billing')?.classList.contains('is-active')) {
+      render();
+    }
+  };
 
   const render = () => {
     const { user } = store.state;
     const plan = store.getPlan();
     const plans = store.getAllPlans();
     const effectiveRole = store.getEffectiveRole();
+    const snap = planHistoryState.snapshot || {};
+    const effStatus = formatPlanStatus(snap.plan_status || user.planStatus || 'active');
+    const effCycle = snap.billing_cycle || user.billingCycle || (store.isFreePlan() ? 'free' : 'beta');
+    const effExpiresAt = snap.plan_expires_at || user.planExpiresAt || null;
+    const effLastPlanName = snap.last_plan_name || user.lastPlanName || null;
+    const effLastPlanEndedAt = snap.last_plan_ended_at || user.lastPlanEndedAt || null;
+    const effBetaCode = snap.beta_code_used || user.betaCodeUsed || user.couponCodeUsed || '';
+
+    if (tab === 'billing' && !planHistoryState.loaded && !planHistoryState.loading && store.userId) {
+      loadPlanHistory(false);
+    }
 
     mountModal(
       `
@@ -403,25 +441,31 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
         }
         `
           : `
-        <div class="card-surface" style="margin-bottom:14px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div class="card-surface manage-plan-summary" style="margin-bottom:14px;">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
             <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);">Active Plan</div>
-              <div style="font-size:17px;font-weight:700;margin-top:2px;">${escapeHtml(plan.name)}</div>
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);">Manage Plan</div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
+                <span style="font-size:18px;font-weight:700;">${escapeHtml(plan.name)}</span>
+                <span class="plan-status-badge is-${effStatus.tone}">${escapeHtml(effStatus.label)}</span>
+              </div>
               <div style="font-size:12.5px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(plan.summary)}</div>
-              ${
-                !store.isFreePlan() && !store.isCurator() && user.planExpiresAt
-                  ? `<div style="font-size:12px;font-weight:600;color:var(--ink-soft);margin-top:6px;">Expires on ${escapeHtml(
-                      new Date(user.planExpiresAt).toLocaleDateString('en-US', {
-                        year: 'numeric',
-                        month: 'short',
-                        day: 'numeric'
-                      })
-                    )}</div>`
-                  : ''
-              }
             </div>
-            <span class="mini-tag">${escapeHtml(store.isFreePlan() ? 'Solo (Basic)' : user.billing?.status || plan.shortLabel)}</span>
+            <span class="mini-tag">${escapeHtml(formatBillingCycle(effCycle))}</span>
+          </div>
+          <div class="manage-plan-meta-grid">
+            <div>
+              <div class="manage-plan-meta-label">Expiry Date</div>
+              <div class="manage-plan-meta-value">${!store.isFreePlan() && !store.isCurator() && effExpiresAt ? escapeHtml(formatShortDate(effExpiresAt)) : store.isFreePlan() ? 'No expiry' : 'Lifetime / Active'}</div>
+            </div>
+            <div>
+              <div class="manage-plan-meta-label">Last Plan</div>
+              <div class="manage-plan-meta-value">${effLastPlanName ? `${escapeHtml(effLastPlanName)}${effLastPlanEndedAt ? ` · ended ${escapeHtml(formatShortDate(effLastPlanEndedAt))}` : ''}` : '—'}</div>
+            </div>
+            <div>
+              <div class="manage-plan-meta-label">Beta Code Used</div>
+              <div class="manage-plan-meta-value">${effBetaCode ? escapeHtml(effBetaCode) : '—'}</div>
+            </div>
           </div>
         </div>
 
@@ -444,7 +488,7 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
             : ''
         }
 
-        <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;">
           ${Object.values(plans)
             .filter((p) => !p.hiddenInBilling)
             .map((p) => {
@@ -452,7 +496,7 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
               const isActive =
                 effPlanId === p.id || (p.id === 'studio_paid' && effPlanId === 'studio_trial');
               return `
-            <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:var(--ink);background:var(--surface-strong);' : ''}">
+            <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:var(--accent);background:var(--surface-strong);' : ''}">
               <div>
                 <div style="font-weight:700;font-size:14px;">${escapeHtml(p.name)}</div>
                 <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(p.summary)}</div>
@@ -469,6 +513,41 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
             })
             .join('')}
         </div>
+
+        <div class="card-surface manage-plan-history-card">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
+            <div style="font-weight:700;font-size:13.5px;">Plan &amp; Payment History</div>
+            <button type="button" class="btn-ghost-action" id="refresh-plan-history-btn">${planHistoryState.loading ? 'Refreshing...' : 'Refresh'}</button>
+          </div>
+          ${
+            planHistoryState.loading && !planHistoryState.loaded
+              ? `<div style="font-size:12.5px;color:var(--ink-soft);">Loading plan history...</div>`
+              : planHistoryState.error
+              ? `<div style="font-size:12.5px;color:var(--danger);">${escapeHtml(planHistoryState.error)}</div>`
+              : planHistoryState.events.length === 0
+              ? `<div style="font-size:12.5px;color:var(--ink-soft);">No plan or payment events recorded yet.</div>`
+              : `<div class="plan-history-list">
+                  ${planHistoryState.events
+                    .map(
+                      (ev) => `
+                    <div class="billing-event-row">
+                      <div class="billing-event-main">
+                        <strong>${escapeHtml(formatBillingEventLabel(ev.event_type))}</strong>
+                        <span class="inline-meta-muted">· ${escapeHtml(ev.plan_label || formatPlanLabel(ev.plan))} · ${escapeHtml(formatBillingCycle(ev.billing_cycle))}</span>
+                        ${ev.admin_note ? `<div class="billing-event-note">${escapeHtml(ev.admin_note)}</div>` : ''}
+                      </div>
+                      <div class="billing-event-meta">
+                        <span style="font-variant-numeric:tabular-nums;">${escapeHtml(formatInr(ev.amount_inr))}</span>
+                        <span>${escapeHtml(formatPaymentMethodLabel(ev.payment_method_type))}</span>
+                        ${ev.gateway_payment_id || ev.discount_code ? `<span class="billing-event-ref">${escapeHtml(ev.gateway_payment_id || ev.discount_code)}</span>` : ''}
+                        <span style="font-variant-numeric:tabular-nums;">${escapeHtml(formatShortDate(ev.created_at))}</span>
+                      </div>
+                    </div>`
+                    )
+                    .join('')}
+                </div>`
+          }
+        </div>
         `
       }
       `,
@@ -482,6 +561,10 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
     document.getElementById('acc-tab-billing')?.addEventListener('click', () => {
       tab = 'billing';
       render();
+    });
+
+    document.getElementById('refresh-plan-history-btn')?.addEventListener('click', () => {
+      loadPlanHistory(true);
     });
 
     document.getElementById('acc-name')?.addEventListener('input', (e) => {
@@ -564,6 +647,7 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
       }
       if (res?.ok) {
         betaCodeInput = '';
+        planHistoryState = { loaded: false, loading: false, error: '', snapshot: null, events: [] };
         const expText = res.expires_at
           ? ` (active until ${new Date(res.expires_at).toLocaleDateString('en-US', {
               year: 'numeric',
@@ -580,6 +664,77 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
   };
 
   render();
+}
+
+export function openBetaEndedModal() {
+  const user = store.state.user || {};
+  const endedLabel = user.betaEndedAt ? formatShortDate(user.betaEndedAt) : '';
+  const lastPlanLabel = user.lastPlanName || 'Beta Pro';
+  let dismissed = false;
+
+  const dismissOnce = () => {
+    if (dismissed) return;
+    dismissed = true;
+    store.dismissBetaEndedModal().catch(() => {});
+  };
+
+  const closeAndDismiss = () => {
+    dismissOnce();
+    closeModal();
+  };
+
+  mountModal(
+    `
+    <div class="beta-ended-modal-body">
+      <div class="beta-ended-badge">BETA ACCESS ENDED</div>
+      <h2 style="margin:8px 0 8px;font-size:21px;font-weight:700;color:var(--text);">Thank you for joining the WedHub Beta</h2>
+      <p style="margin:0 0 14px;font-size:13.5px;line-height:1.55;color:var(--ink-soft);">
+        Your <strong>${escapeHtml(lastPlanLabel)}</strong> access${endedLabel ? ` ended on <strong>${escapeHtml(endedLabel)}</strong>` : ' has ended'}.
+        Your account is now on <strong>Solo (Basic)</strong> — every playlist, client record, and couple portal you created is safely preserved.
+      </p>
+
+      <div class="beta-ended-offer-box">
+        <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:var(--accent-text);">Founding Member Offer</div>
+        <div style="font-size:13px;color:var(--text);margin-top:4px;">Special Founding Member discount for beta users coming soon. Keep an eye on your email or open Manage Plan anytime.</div>
+      </div>
+
+      <div class="beta-ended-actions">
+        <button type="button" class="btn-pill-outline" id="beta-ended-continue-btn">Continue on Solo (Basic)</button>
+        <button type="button" class="btn-pill-dark" id="beta-ended-view-plans-btn">View Plans / Claim Beta Offer</button>
+      </div>
+    </div>
+    `,
+    { dark: true }
+  );
+
+  // Override close handlers so Esc, backdrop click, and X all dismiss persistently
+  const closeBtn = document.getElementById('modal-close-x');
+  if (closeBtn) {
+    closeBtn.replaceWith(closeBtn.cloneNode(true));
+    document.getElementById('modal-close-x')?.addEventListener('click', closeAndDismiss);
+  }
+  const backdrop = document.getElementById('modal-backdrop');
+  backdrop?.addEventListener('click', (e) => {
+    if (e.target.id === 'modal-backdrop') dismissOnce();
+  });
+  if (activeModalEscHandler && typeof document !== 'undefined') {
+    document.removeEventListener('keydown', activeModalEscHandler);
+  }
+  if (typeof document !== 'undefined') {
+    activeModalEscHandler = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeAndDismiss();
+      }
+    };
+    document.addEventListener('keydown', activeModalEscHandler);
+  }
+
+  document.getElementById('beta-ended-continue-btn')?.addEventListener('click', closeAndDismiss);
+  document.getElementById('beta-ended-view-plans-btn')?.addEventListener('click', () => {
+    dismissOnce();
+    openAccountModal('billing');
+  });
 }
 
 // PLACEHOLDER DRAFT LEGAL TEXT — have legal counsel review before general release.
@@ -1037,6 +1192,11 @@ export function openUseTrackModal(trackIdOrObj, presetClient = null) {
           <p style="margin:0 0 14px;font-size:13.5px;color:var(--ink-soft);">
             Upgrade to <strong>Solo (Pro)</strong> or <strong>Studio Pro</strong> to track songs used per client and avoid repeat tracks across films.
           </p>
+          ${
+            allUsages.length > 0
+              ? `<div style="font-size:12px;color:var(--ink-muted);margin-bottom:14px;">${allUsages.length} past usage record${allUsages.length === 1 ? ' is' : 's are'} preserved safely — upgrade to view &amp; log client song history.</div>`
+              : ''
+          }
           <button type="button" class="btn-pill-dark btn-sm" id="use-upgrade-btn">Upgrade Plan</button>
         </div>`
           : !loggedEntry
@@ -1268,6 +1428,11 @@ export function openAddToPlaylistModal(trackId) {
     const limits = store.getLimits();
     const isCurator = store.isCurator();
     const isAdmin = store.isWedHubAdmin();
+    const plEnt = store.getPlaylistEntitlements();
+    const lockMap = new Map([
+      ...plEnt.personalWithState.map((x) => [x.playlist.id, x]),
+      ...plEnt.sharedWithState.map((x) => [x.playlist.id, x])
+    ]);
     const available = store.state.playlists.filter(
       (p) => p.type === 'personal' || (p.type === 'shared' && limits.sharedPlaylists)
     );
@@ -1299,13 +1464,20 @@ export function openAddToPlaylistModal(trackId) {
           ${available
             .map((pl) => {
               const added = pl.trackIds.includes(track.id);
+              const isLockedPl = Boolean(lockMap.get(pl.id)?.locked);
+              const isAtCap =
+                !isCurator &&
+                pl.type === 'personal' &&
+                Number.isFinite(limits.maxTracksPerPlaylist) &&
+                pl.trackIds.length >= limits.maxTracksPerPlaylist;
+              const isDisabled = isLockedPl || isAtCap;
               return `
-                <button type="button" class="open-list-row open-list-row--btn add-pl-pick" data-kind="user" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.name)}" style="padding:10px 8px;">
+                <button type="button" class="open-list-row open-list-row--btn add-pl-pick ${isDisabled ? 'is-pl-disabled' : ''}" data-kind="user" data-pl-id="${pl.id}" data-pl-name="${escapeHtml(pl.name)}" style="padding:10px 8px;" ${isDisabled ? 'disabled' : ''}>
                   <div>
                     <div style="font-weight:600;font-size:13.5px;">${escapeHtml(pl.name)}</div>
-                    <div class="inline-meta-muted">${escapeHtml(pl.type === 'shared' ? 'Team' : pl.type)} · ${pl.trackIds.length} tracks</div>
+                    <div class="inline-meta-muted">${escapeHtml(pl.type === 'shared' ? 'Team' : pl.type)} · ${pl.trackIds.length}${!isCurator && pl.type === 'personal' && Number.isFinite(limits.maxTracksPerPlaylist) ? ` / ${limits.maxTracksPerPlaylist}` : ''} tracks</div>
                   </div>
-                  <span class="mini-tag ${added ? 'mini-tag--repeat' : ''}">${added ? 'Added' : '+ Add'}</span>
+                  <span class="mini-tag ${added ? 'mini-tag--repeat' : ''}">${isLockedPl ? `${icons.lock} Locked` : isAtCap ? `${icons.lock} Full (${limits.maxTracksPerPlaylist})` : added ? 'Added' : '+ Add'}</span>
                 </button>
               `;
             })

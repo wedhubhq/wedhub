@@ -258,9 +258,15 @@ const call = (handler, body, ip) =>
 test('Edge Function end-to-end: right PIN, wrong PIN, stranger lock-out cannot hurt the couple, parallel burst is capped', async () => {
   await pool.query(`
     alter table public.couple_portals
-      add column client_id uuid, add column couple_id uuid, add column client_name text, add column catalog_style text,
+      add column workspace_id uuid, add column client_id uuid, add column couple_id uuid, add column client_name text, add column catalog_style text,
       add column wedding_month text, add column wedding_year int, add column editor_message text,
       add column proposed_tracks jsonb default '[]', add column wishlist_track_ids jsonb default '[]', add column custom_links jsonb default '[]';
+    create table public.workspaces (
+      id uuid primary key default gen_random_uuid(), plan text not null default 'studio_paid',
+      plan_expires_at timestamptz, trial_ends_at timestamptz, grace_period_ends_at timestamptz,
+      last_plan_ended_at timestamptz, owner_id uuid
+    );
+    create table public.profiles (id uuid primary key default gen_random_uuid(), role text not null default 'studio_admin');
     create table public.clients (id uuid primary key default gen_random_uuid(), name text);
     create table public.couples (id uuid primary key default gen_random_uuid(), names text);
     create table public.tracks (

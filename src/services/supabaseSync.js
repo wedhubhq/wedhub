@@ -912,7 +912,27 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       studioLogoUrl: wsRes.data?.logo_url || '',
       role: derivedRole,
       plan: effectivePlan,
+      currentPlan: effectivePlan,
+      billingCycle: isPlanExpired
+        ? 'free'
+        : wsRes.data?.billing_cycle || profile.billing_cycle || 'free',
+      planStartedAt: wsRes.data?.plan_started_at || profile.plan_started_at || null,
       planExpiresAt: effectivePlanExpiresAt,
+      planStatus: isPlanExpired
+        ? (wsRes.data?.plan_status && wsRes.data.plan_status !== 'active'
+            ? wsRes.data.plan_status
+            : 'expired')
+        : wsRes.data?.plan_status || profile.plan_status || 'active',
+      extraSeats: Number(wsRes.data?.extra_seats ?? profile.extra_seats ?? 0) || 0,
+      lastPlanName: wsRes.data?.last_plan_name || profile.last_plan_name || null,
+      lastPlanEndedAt: wsRes.data?.last_plan_ended_at || profile.last_plan_ended_at || null,
+      gracePeriodEndsAt: wsRes.data?.grace_period_ends_at || null,
+      joinedAt: profile.joined_at || profile.created_at || null,
+      betaStartedAt: profile.beta_started_at || null,
+      betaEndedAt: profile.beta_ended_at || null,
+      betaCodeUsed: profile.beta_code_used || profile.coupon_code_used || '',
+      betaFeedbackSubmitted: Boolean(profile.beta_feedback_submitted),
+      betaEndedModalDismissedAt: profile.beta_ended_modal_dismissed_at || null,
       workspaceKind: wsRes.data?.kind || (isIndividualWorkspace ? 'individual' : 'studio'),
       weddingFocus: ['western', 'south_asian', 'both'].includes(profile.wedding_focus)
         ? profile.wedding_focus
@@ -1305,5 +1325,59 @@ export async function adminMarkRefundResolvedRpc(userId) {
     p_user_id: userId
   });
   if (error) return { error: error.message };
+  return data || { ok: true };
+}
+
+export async function dismissBetaEndedModalRpc() {
+  const { data, error } = await supabase.rpc('dismiss_beta_ended_modal');
+  if (error) return { ok: false, error: error.message };
+  return data || { ok: true };
+}
+
+export async function getMyPlanHistoryRpc() {
+  const { data, error } = await supabase.rpc('get_my_plan_history');
+  if (error) return { ok: false, error: error.message, events: [] };
+  if (data && data.ok === false) {
+    return { ok: false, error: data.error || 'Could not load plan history.', events: [] };
+  }
+  return {
+    ok: true,
+    snapshot: data?.snapshot || null,
+    events: Array.isArray(data?.events) ? data.events : []
+  };
+}
+
+export async function adminListCustomerHistoriesRpc() {
+  const res = await runAdminRpcWithSessionRetry('admin_list_customer_histories');
+  if (res.error) return { error: res.error, authExpired: Boolean(res.authExpired) };
+  return { customers: Array.isArray(res.data) ? res.data : [] };
+}
+
+export async function adminRecordManualPlanEventRpc({
+  userId,
+  eventType,
+  plan = null,
+  billingCycle = null,
+  durationDays = null,
+  amountInr = null,
+  paymentMethodType = null,
+  gatewayPaymentId = null,
+  discountCode = null,
+  adminNote = null
+} = {}) {
+  const { data, error } = await supabase.rpc('admin_record_manual_plan_event', {
+    p_user_id: userId,
+    p_event_type: eventType,
+    p_plan: plan || null,
+    p_billing_cycle: billingCycle || null,
+    p_duration_days: durationDays !== null && durationDays !== '' ? Number(durationDays) : null,
+    p_amount_inr: amountInr !== null && amountInr !== '' ? Number(amountInr) : null,
+    p_payment_method_type: paymentMethodType || null,
+    p_gateway_payment_id: gatewayPaymentId || null,
+    p_discount_code: discountCode || null,
+    p_admin_note: adminNote || null
+  });
+  if (error) return { ok: false, error: error.message };
+  if (data && data.ok === false) return { ok: false, error: data.error || 'Could not record plan event.' };
   return data || { ok: true };
 }
