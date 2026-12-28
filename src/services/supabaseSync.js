@@ -39,6 +39,9 @@ export function dbToTrack(row) {
   const rawVocalType = normalizeVocalTypeValue(row.vocal_type || '');
   const cleanCustomFilters =
     row.custom_filters && typeof row.custom_filters === 'object' ? { ...row.custom_filters } : {};
+  if (rawVocalType !== 'Instrumental' && row.vocals && !cleanCustomFilters.custom_vocal_gender && !/^n\/?a$/i.test(String(row.vocals))) {
+    cleanCustomFilters.custom_vocal_gender = String(row.vocals).trim();
+  }
   if (rawVocalType === 'Instrumental' || /^n\/?a$/i.test(String(cleanCustomFilters.custom_vocal_gender || ''))) {
     delete cleanCustomFilters.custom_vocal_gender;
   }
@@ -145,6 +148,7 @@ export function dbToPrebuilt(row, idx = 0) {
     'linear-gradient(135deg, #5e3852 0%, #9c5b82 55%, #2b1625 100%)'
   ];
   const trackIds = row.track_ids || row.trackIds || [];
+  const trackCount = typeof row.track_count === 'number' ? row.track_count : trackIds.length;
   const rawThumb = row.thumbnail || '/assets/thumbnails/ev-teaser.jpg';
   const normalizedThumb = rawThumb.startsWith('./assets/') ? `/${rawThumb.slice(2)}` : rawThumb;
   return {
@@ -154,8 +158,10 @@ export function dbToPrebuilt(row, idx = 0) {
     catalogStyle: row.catalog_style || 'both',
     thumbnail: normalizedThumb,
     gradient: gradients[idx % gradients.length],
-    subtitle: `Curated by WedHub · ${trackIds.length} tracks`,
-    trackIds
+    subtitle: `Curated by WedHub · ${trackCount} tracks`,
+    trackIds,
+    trackCount,
+    locked: Boolean(row.locked)
   };
 }
 
@@ -420,7 +426,117 @@ export function syncTaxonomiesFromFilterSections(taxonomies = {}, filterSections
   return next;
 }
 
-export async function fetchGlobalConfig() {
+export async function fetchPublicSiteBranding() {
+  try {
+    const { data, error } = await supabase.rpc('get_public_site_branding');
+    if (error || !data || typeof data !== 'object') return null;
+    const rawCfg = { ...data };
+    if (rawCfg.tagline === 'helping wedding filmmakers tell stories better') {
+      rawCfg.tagline = DEFAULT_SITE_CONFIG.tagline;
+    }
+    return {
+      siteConfig: { ...DEFAULT_SITE_CONFIG, ...rawCfg },
+      taxonomies: normalizeTaxonomies({}),
+      filterSections: normalizeFilterSections([], DEFAULT_TAXONOMIES)
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function searchCatalogTracksRpc({
+  query = '',
+  contentType = 'music',
+  focus = 'both',
+  filters = {},
+  likedOnly = false,
+  limit = 20,
+  offset = 0,
+  seed = '',
+  sort = 'seeded'
+} = {}) {
+  const safeLimit = Math.max(1, Math.min(25, Number(limit) || 20));
+  const safeOffset = Math.max(0, Math.min(500, Number(offset) || 0));
+  const { data, error } = await supabase.rpc('search_catalog_tracks', {
+    p_query: String(query || '').trim().slice(0, 120),
+    p_content_type: contentType || 'music',
+    p_focus: focus || 'both',
+    p_filters: filters && typeof filters === 'object' ? filters : {},
+    p_liked_only: Boolean(likedOnly),
+    p_limit: safeLimit,
+    p_offset: safeOffset,
+    p_seed: String(seed || '').slice(0, 120),
+    p_sort: sort === 'recent' ? 'recent' : 'seeded'
+  });
+  if (error) {
+    return { ok: false, tracks: [], total: 0, limit: safeLimit, offset: safeOffset, hasMore: false, error: error.message };
+  }
+  if (!data || data.ok === false) {
+    return {
+      ok: false,
+      rateLimited: Boolean(data?.rate_limited),
+      retryAfterSeconds: Number(data?.retry_after_seconds || 0),
+      tracks: [],
+      total: 0,
+      limit: safeLimit,
+      offset: safeOffset,
+      hasMore: false,
+      error: data?.error || 'Could not load catalog tracks.'
+    };
+  }
+  return {
+    ok: true,
+    tier: data.tier || 'free',
+    tracks: Array.isArray(data.tracks) ? data.tracks : [],
+    total: typeof data.total === 'number' ? data.total : 0,
+    limit: Number(data.limit || safeLimit),
+    offset: Number(data.offset || safeOffset),
+    hasMore: Boolean(data.hasMore)
+  };
+}
+
+export async function getTracksByIdsRpc(ids = []) {
+  const cleanIds = Array.from(new Set((Array.isArray(ids) ? ids : []).filter((id) => isUuid(id))));
+  if (!cleanIds.length) return { ok: true, tracks: [] };
+  const merged = [];
+  for (let i = 0; i < cleanIds.length; i += 50) {
+    const chunk = cleanIds.slice(i, i + 50);
+    const { data, error } = await supabase.rpc('get_tracks_by_ids', { p_ids: chunk });
+    if (error) {
+      return { ok: false, tracks: merged, error: error.message };
+    }
+    if (!data || data.ok === false) {
+      return {
+        ok: false,
+        rateLimited: Boolean(data?.rate_limited),
+        tracks: merged,
+        error: data?.error || 'Could not load tracks.'
+      };
+    }
+    if (Array.isArray(data.tracks)) {
+      merged.push(...data.tracks);
+    }
+  }
+  return { ok: true, tracks: merged };
+}
+
+export async function getPrebuiltPlaylistsForUserRpc() {
+  const { data, error } = await supabase.rpc('get_prebuilt_playlists_for_user');
+  if (error) return { ok: false, playlists: [], error: error.message };
+  if (!data || data.ok === false) {
+    return { ok: false, playlists: [], error: data?.error || 'Could not load handcrafted playlists.' };
+  }
+  return {
+    ok: true,
+    tier: data.tier || 'free',
+    playlists: Array.isArray(data.playlists) ? data.playlists : []
+  };
+}
+
+export async function fetchGlobalConfig({ isAuthenticated = true } = {}) {
+  if (!isAuthenticated) {
+    return fetchPublicSiteBranding();
+  }
   const [cfgRes, fsRes] = await Promise.all([
     supabase.from('app_config').select('site_config, taxonomies').eq('id', 'global').maybeSingle(),
     supabase
@@ -638,8 +754,12 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     cfg
   ] = await Promise.all([
     wsId ? supabase.from('workspaces').select('*').eq('id', wsId).maybeSingle() : Promise.resolve({ data: null }),
-    supabase.from('tracks').select(isCurator ? '*' : PUBLIC_TRACK_SELECT).order('created_at', { ascending: false }),
-    supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false }),
+    isCurator
+      ? supabase.from('tracks').select('*').order('created_at', { ascending: false })
+      : Promise.resolve({ data: null }),
+    isCurator
+      ? supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false })
+      : getPrebuiltPlaylistsForUserRpc(),
     supabase.from('playlists').select('*').order('created_at', { ascending: true }),
     supabase.from('liked_tracks').select('track_id').eq('user_id', authUser.id),
     wsId ? supabase.from('clients').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
@@ -651,10 +771,46 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     isCurator ? supabase.from('curator_team').select('*').order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
     supabase.from('playlist_items').select('*').order('position', { ascending: true }),
     wsId ? supabase.from('profiles').select('id, name').eq('workspace_id', wsId) : Promise.resolve({ data: [] }),
-    fetchGlobalConfig()
+    fetchGlobalConfig({ isAuthenticated: true })
   ]);
 
-  const tracks = (tracksRes.data || []).map(dbToTrack);
+  const rawPrebuiltRows = isCurator
+    ? (preRes?.data || [])
+    : (Array.isArray(preRes?.playlists) ? preRes.playlists : []);
+
+  let tracks = [];
+  if (isCurator) {
+    tracks = (tracksRes?.data || []).map(dbToTrack);
+  } else {
+    const referencedIds = new Set();
+    (plItemsRes?.data || []).forEach((it) => { if (it?.track_id) referencedIds.add(it.track_id); });
+    (likedRes?.data || []).forEach((l) => { if (l?.track_id) referencedIds.add(l.track_id); });
+    (usageRes?.data || []).forEach((u) => { if (u?.track_id) referencedIds.add(u.track_id); });
+    (portalsRes?.data || []).forEach((p) => {
+      (Array.isArray(p?.proposed_tracks) ? p.proposed_tracks : []).forEach((it) => {
+        if (it?.trackId) referencedIds.add(it.trackId);
+      });
+      (Array.isArray(p?.wishlist_track_ids) ? p.wishlist_track_ids : []).forEach((id) => {
+        if (id) referencedIds.add(id);
+      });
+    });
+    rawPrebuiltRows.forEach((p) => {
+      if (!p?.locked && Array.isArray(p?.track_ids)) {
+        p.track_ids.forEach((id) => { if (id) referencedIds.add(id); });
+      }
+    });
+
+    const userFocus = ['western', 'south_asian', 'both'].includes(profile.wedding_focus) ? profile.wedding_focus : 'both';
+    const [byIdsRes, recentRes] = await Promise.all([
+      referencedIds.size ? getTracksByIdsRpc(Array.from(referencedIds)) : Promise.resolve({ ok: true, tracks: [] }),
+      searchCatalogTracksRpc({ contentType: 'music', focus: userFocus, limit: 10, offset: 0, sort: 'recent' })
+    ]);
+    const byIdMap = new Map();
+    [...(byIdsRes?.tracks || []), ...(recentRes?.tracks || [])].forEach((row) => {
+      if (row?.id && !byIdMap.has(row.id)) byIdMap.set(row.id, dbToTrack(row));
+    });
+    tracks = Array.from(byIdMap.values());
+  }
   const clients = dbToClientsList(clientsRes.data || [], couplesRes.data || [], profile.plan);
 
   const inviteTokensByEmail = new Map();
@@ -784,7 +940,7 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     },
     needsOnboarding: Boolean(profile.needs_onboarding),
     tracks,
-    prebuiltPlaylists: (preRes.data || []).map((r, i) => dbToPrebuilt(r, i)),
+    prebuiltPlaylists: rawPrebuiltRows.map((r, i) => dbToPrebuilt(r, i)),
     playlists,
     likedTrackIds: (likedRes.data || []).map((l) => l.track_id),
     clients,

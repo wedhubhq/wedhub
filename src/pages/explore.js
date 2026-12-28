@@ -31,6 +31,75 @@ const exploreSeedManager = createRepeatVisitSeedManager({
   storageKey: 'wedhub_explore_shuffle_seeds_v1'
 });
 
+// Remote RPC state for non-curators (curators keep direct in-memory reads)
+let exploreRemoteState = {
+  key: '',
+  tracks: [],
+  total: 0,
+  offset: 0,
+  hasMore: false,
+  loading: false,
+  error: '',
+  lastParams: null
+};
+let exploreRemoteSeq = 0;
+let exploreRemoteDebounceTimer = null;
+
+function fetchExploreRemotePage(key, params, { append = false, debounce = false } = {}) {
+  const seq = ++exploreRemoteSeq;
+  if (exploreRemoteDebounceTimer) {
+    clearTimeout(exploreRemoteDebounceTimer);
+    exploreRemoteDebounceTimer = null;
+  }
+  exploreRemoteState = {
+    ...exploreRemoteState,
+    key,
+    tracks: append ? exploreRemoteState.tracks : [],
+    offset: append ? exploreRemoteState.offset : 0,
+    loading: true,
+    error: '',
+    lastParams: params
+  };
+  const execute = () => {
+    store.searchCatalogTracks(params).then((res) => {
+      if (seq !== exploreRemoteSeq || exploreRemoteState.key !== key) return;
+      if (!res?.ok) {
+        exploreRemoteState = {
+          ...exploreRemoteState,
+          loading: false,
+          error: res?.error || 'Could not load catalog tracks.'
+        };
+        store.notify({ backgroundSync: true });
+        return;
+      }
+      const nextTracks = append ? [...exploreRemoteState.tracks] : [];
+      const seen = new Set(nextTracks.map((t) => t.id));
+      (res.tracks || []).forEach((t) => {
+        if (t?.id && !seen.has(t.id)) {
+          seen.add(t.id);
+          nextTracks.push(t);
+        }
+      });
+      exploreRemoteState = {
+        key,
+        tracks: nextTracks,
+        total: typeof res.total === 'number' ? res.total : nextTracks.length,
+        offset: Number(params.offset || 0) + (res.tracks?.length || 0),
+        hasMore: Boolean(res.hasMore),
+        loading: false,
+        error: '',
+        lastParams: params
+      };
+      store.notify({ backgroundSync: true });
+    });
+  };
+  if (debounce) {
+    exploreRemoteDebounceTimer = setTimeout(execute, 250);
+  } else {
+    execute();
+  }
+}
+
 export function resetExplorePagination() {
   exploreVisibleLimit = 20;
 }
@@ -333,6 +402,7 @@ export function renderExplorePage() {
   });
   const sessionSeed = exploreSeedManager.getSeedForSignature(viewSignature);
 
+  const useRemote = !isCurator && Boolean(store.userId);
   const allOfContentType = (tracks || []).filter((t) =>
     isSfxView ? t.contentType === 'sfx' : (t.contentType || 'music') !== 'sfx'
   );
@@ -344,21 +414,60 @@ export function renderExplorePage() {
     catalogFocus: isSfxView ? 'both' : focus
   });
   const visibleFilterKeys = new Set(filterOpts.sections.map((s) => s.key));
-  const filtered = filterExploreTracks(typeTracks, filters, q, likedTrackIds, {
-    titleArtistOnly: isFreeSearchOnly,
-    visibleFilterKeys
-  });
 
-  // Search ranks highest relevance tiers first, then shuffles within equal tiers; filters shuffle per repeat visit with a stable active seed.
-  const selectedLangFilter = filters?.language;
-  const sequenced = sortTracksWithTieredShuffle(filtered, {
-    seed: sessionSeed,
-    parsedQuery: parsedQ,
-    titleArtistOnly: isFreeSearchOnly,
-    selectedLanguages: selectedLangFilter
-  });
+  let sequenced = [];
+  let visibleList = [];
+  let totalCount = 0;
+  let remaining = 0;
+  let isRemoteLoading = false;
+  let remoteError = '';
 
-  const remaining = Math.max(0, sequenced.length - exploreVisibleLimit);
+  if (useRemote) {
+    const remoteKey = `${store.userId || ''}|${viewSignature}|${sessionSeed}`;
+    const rpcFilters = filtersLocked ? {} : { ...filters };
+    const likedOnlyFlag = !filtersLocked && Boolean(filters?.likedOnly);
+    const baseParams = {
+      query: q,
+      contentType,
+      focus: isSfxView ? 'both' : focus,
+      filters: rpcFilters,
+      likedOnly: likedOnlyFlag,
+      limit: 20,
+      offset: 0,
+      seed: sessionSeed,
+      sort: 'seeded'
+    };
+    if (exploreRemoteState.key !== remoteKey) {
+      const prevQuery = exploreRemoteState.lastParams?.query ?? '';
+      const isQueryOnlyChange =
+        exploreRemoteState.lastParams &&
+        prevQuery !== q &&
+        exploreRemoteState.lastParams.contentType === baseParams.contentType &&
+        exploreRemoteState.lastParams.focus === baseParams.focus;
+      fetchExploreRemotePage(remoteKey, baseParams, { append: false, debounce: isQueryOnlyChange });
+    }
+    sequenced = exploreRemoteState.tracks;
+    visibleList = exploreRemoteState.tracks;
+    totalCount = exploreRemoteState.total;
+    remaining = exploreRemoteState.hasMore ? Math.max(0, totalCount - visibleList.length) : 0;
+    isRemoteLoading = exploreRemoteState.loading;
+    remoteError = exploreRemoteState.error;
+  } else {
+    const filtered = filterExploreTracks(typeTracks, filters, q, likedTrackIds, {
+      titleArtistOnly: isFreeSearchOnly,
+      visibleFilterKeys
+    });
+    const selectedLangFilter = filters?.language;
+    sequenced = sortTracksWithTieredShuffle(filtered, {
+      seed: sessionSeed,
+      parsedQuery: parsedQ,
+      titleArtistOnly: isFreeSearchOnly,
+      selectedLanguages: selectedLangFilter
+    });
+    visibleList = sequenced.slice(0, exploreVisibleLimit);
+    totalCount = sequenced.length;
+    remaining = Math.max(0, sequenced.length - exploreVisibleLimit);
+  }
 
   return `
     <div>
@@ -367,7 +476,13 @@ export function renderExplorePage() {
           <div>
             <h2 class="section-title" style="font-size:18px;">Explore</h2>
             <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
-              ${sequenced.length} of ${typeTracks.length} ${isSfxView ? 'SFX' : 'tracks'}
+              ${
+                useRemote
+                  ? isRemoteLoading && !visibleList.length
+                    ? `Loading ${isSfxView ? 'SFX' : 'tracks'}...`
+                    : `${totalCount} ${isSfxView ? 'SFX' : 'tracks'}`
+                  : `${sequenced.length} of ${typeTracks.length} ${isSfxView ? 'SFX' : 'tracks'}`
+              }
               ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
             </div>
           </div>
@@ -425,7 +540,15 @@ export function renderExplorePage() {
 
       <div class="track-list">
         ${
-          typeTracks.length === 0
+          useRemote && remoteError
+            ? `
+          <div class="card-surface" style="text-align:center;padding:30px;">
+            <div style="font-weight:700;font-size:14.5px;margin-bottom:8px;">${escapeHtml(remoteError)}</div>
+            <button type="button" class="btn-pill-outline btn-sm" id="explore-retry-remote">Retry</button>
+          </div>`
+            : useRemote && isRemoteLoading && !visibleList.length
+            ? `<div class="card-surface" style="text-align:center;padding:34px;font-size:13px;color:var(--ink-soft);">Loading ${isSfxView ? 'SFX' : 'tracks'}...</div>`
+            : !useRemote && typeTracks.length === 0
             ? `
           <div class="card-surface" style="text-align:center;padding:34px;">
             <div style="font-weight:700;font-size:15px;margin-bottom:6px;">${
@@ -456,7 +579,7 @@ export function renderExplorePage() {
                 : ''
             }
           </div>`
-            : sequenced.length
+            : visibleList.length
             ? `<div class="track-list-header" aria-hidden="true">
                  <div class="track-list-header-left">
                    <span class="tlh-play">#</span>
@@ -467,9 +590,17 @@ export function renderExplorePage() {
                    <span class="tlh-actions">Actions</span>
                  </div>
                </div>
-               ${sequenced.slice(0, exploreVisibleLimit).map((t) => renderTrackRow(t)).join('')}
+               ${visibleList.map((t) => renderTrackRow(t)).join('')}
                ${
-                 remaining > 0
+                 useRemote
+                   ? exploreRemoteState.hasMore
+                     ? `<div style="text-align:center;margin-top:14px;">
+                          <button type="button" class="btn-pill-outline btn-sm" id="explore-load-more" ${isRemoteLoading ? 'disabled' : ''}>
+                            ${isRemoteLoading ? 'Loading...' : `View More${remaining > 0 ? ` (${remaining} remaining)` : ''}`}
+                          </button>
+                        </div>`
+                     : ''
+                   : remaining > 0
                    ? `<div style="text-align:center;margin-top:14px;">
                         <button type="button" class="btn-pill-outline btn-sm" id="explore-load-more">
                           View More (${remaining} remaining)
@@ -499,7 +630,7 @@ export function renderExplorePage() {
           </div>`
         }
         ${renderRequestSongInlinePrompt({
-          count: typeTracks.length === 0 ? 0 : sequenced.length,
+          count: useRemote ? totalCount : typeTracks.length === 0 ? 0 : sequenced.length,
           searchQuery
         })}
       </div>
@@ -616,7 +747,24 @@ export function bindExploreEvents() {
     openAccountModal('billing');
   });
 
+  document.getElementById('explore-retry-remote')?.addEventListener('click', () => {
+    if (exploreRemoteState.lastParams && exploreRemoteState.key) {
+      fetchExploreRemotePage(exploreRemoteState.key, { ...exploreRemoteState.lastParams, offset: 0 }, { append: false });
+      store.notify();
+    }
+  });
+
   document.getElementById('explore-load-more')?.addEventListener('click', () => {
+    if (!store.isCurator() && store.userId) {
+      if (exploreRemoteState.loading || !exploreRemoteState.hasMore || !exploreRemoteState.lastParams) return;
+      fetchExploreRemotePage(
+        exploreRemoteState.key,
+        { ...exploreRemoteState.lastParams, offset: exploreRemoteState.offset },
+        { append: true }
+      );
+      store.notify();
+      return;
+    }
     exploreVisibleLimit += 20;
     store.notify();
   });

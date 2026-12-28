@@ -16,6 +16,50 @@ const homeSearchSeedManager = createRepeatVisitSeedManager({
   storageKey: 'wedhub_home_search_shuffle_seeds_v1'
 });
 
+// Remote RPC state for non-curators (curators keep direct in-memory reads)
+let homeRecentRemote = { key: '', tracks: [], total: 0, loading: false, error: '' };
+let homeRecentSeq = 0;
+let homeSearchRemote = { key: '', tracks: [], total: 0, loading: false, error: '' };
+let homeSearchSeq = 0;
+let homeSearchDebounceTimer = null;
+
+function ensureHomeRecentRemote(focus) {
+  const key = `${store.userId || ''}|${focus}`;
+  if (homeRecentRemote.key === key && (homeRecentRemote.loading || !homeRecentRemote.error)) {
+    if (!homeRecentRemote.loading && homeRecentRemote.tracks.length >= 0) return;
+  }
+  const seq = ++homeRecentSeq;
+  homeRecentRemote = { key, tracks: homeRecentRemote.key === key ? homeRecentRemote.tracks : [], total: 0, loading: true, error: '' };
+  store.searchCatalogTracks({ contentType: 'music', focus, limit: 10, offset: 0, sort: 'recent' }).then((res) => {
+    if (seq !== homeRecentSeq || homeRecentRemote.key !== key) return;
+    if (!res?.ok) {
+      homeRecentRemote = { key, tracks: [], total: 0, loading: false, error: res?.error || 'Could not load recent songs.' };
+    } else {
+      homeRecentRemote = { key, tracks: res.tracks || [], total: res.total || 0, loading: false, error: '' };
+    }
+    store.notify({ backgroundSync: true });
+  });
+}
+
+function scheduleHomeSearchRemote(focus, query, seed) {
+  const key = `${store.userId || ''}|${focus}|${query}`;
+  if (homeSearchRemote.key === key) return;
+  const seq = ++homeSearchSeq;
+  if (homeSearchDebounceTimer) clearTimeout(homeSearchDebounceTimer);
+  homeSearchRemote = { key, tracks: [], total: 0, loading: true, error: '' };
+  homeSearchDebounceTimer = setTimeout(() => {
+    store.searchCatalogTracks({ query, contentType: 'all', focus, limit: 25, offset: 0, seed }).then((res) => {
+      if (seq !== homeSearchSeq || homeSearchRemote.key !== key) return;
+      if (!res?.ok) {
+        homeSearchRemote = { key, tracks: [], total: 0, loading: false, error: res?.error || 'Could not search tracks.' };
+      } else {
+        homeSearchRemote = { key, tracks: res.tracks || [], total: res.total || 0, loading: false, error: '' };
+      }
+      store.notify({ backgroundSync: true });
+    });
+  }, 250);
+}
+
 function matchesFocus(itemStyle, userFocus) {
   if (userFocus === 'both') return true;
   const style = itemStyle || 'both';
@@ -31,7 +75,12 @@ function formatPlaylistTitleCase(raw = '') {
 }
 
 export function renderHandcraftedTileHtml(pl, { locked = false } = {}) {
-  const trackCount = Array.isArray(pl?.trackIds) ? pl.trackIds.length : 0;
+  const trackCount =
+    typeof pl?.trackCount === 'number'
+      ? pl.trackCount
+      : Array.isArray(pl?.trackIds)
+      ? pl.trackIds.length
+      : 0;
   return `
     <button
       type="button"
@@ -77,29 +126,55 @@ export function renderHomePage() {
   const q = searchQuery.trim().toLowerCase();
   const parsedQ = q ? parseSearchQuery(q) : null;
   const isSearchActive = Boolean(parsedQ && parsedQ.tokenGroups.length > 0);
-  const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !store.isCurator());
-  const eventCardsLocked = Boolean(!limits.homeEventCards && !store.isCurator());
-  const recentTracks = focusTracks.slice(0, 10);
+  const isCurator = store.isCurator();
+  const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !isCurator);
+  const eventCardsLocked = Boolean(!limits.homeEventCards && !isCurator);
+  const useRemote = !isCurator && Boolean(store.userId);
+  let recentTracks = focusTracks.slice(0, 10);
+  let recentTotal = focusTracks.length;
+  if (useRemote) {
+    const recentKey = `${store.userId || ''}|${focus}`;
+    if (homeRecentRemote.key !== recentKey) {
+      ensureHomeRecentRemote(focus);
+    }
+    if (homeRecentRemote.key === recentKey) {
+      recentTracks = homeRecentRemote.tracks;
+      recentTotal = homeRecentRemote.total;
+    }
+  }
 
   if (isSearchActive) {
-    const searchPool = (tracks || []).filter(
-      (t) => t.contentType === 'sfx' || matchesFocus(t.catalogStyle, focus)
-    );
     const searchSig = buildShuffleSignature('home-search', { focus, query: q });
     const searchSeed = homeSearchSeedManager.getSeedForSignature(searchSig);
-    const searchResults = sortTracksWithTieredShuffle(
-      searchPool.filter((t) => matchesTrackSearch(t, parsedQ, { titleArtistOnly: isFreeSearchOnly })),
-      {
-        seed: searchSeed,
-        parsedQuery: parsedQ,
-        titleArtistOnly: isFreeSearchOnly
+    let searchResults = [];
+    let isLoadingSearch = false;
+    let searchError = '';
+    if (useRemote) {
+      const sKey = `${store.userId || ''}|${focus}|${q}`;
+      if (homeSearchRemote.key !== sKey) {
+        scheduleHomeSearchRemote(focus, q, searchSeed);
       }
-    );
+      searchResults = homeSearchRemote.tracks;
+      isLoadingSearch = homeSearchRemote.loading;
+      searchError = homeSearchRemote.error;
+    } else {
+      const searchPool = (tracks || []).filter(
+        (t) => t.contentType === 'sfx' || matchesFocus(t.catalogStyle, focus)
+      );
+      searchResults = sortTracksWithTieredShuffle(
+        searchPool.filter((t) => matchesTrackSearch(t, parsedQ, { titleArtistOnly: isFreeSearchOnly })),
+        {
+          seed: searchSeed,
+          parsedQuery: parsedQ,
+          titleArtistOnly: isFreeSearchOnly
+        }
+      );
+    }
     return `
       <div>
         <section class="section-block">
           <div class="section-header" style="flex-wrap:wrap;gap:10px;">
-            <h2 class="section-title">Search Results (${searchResults.length})</h2>
+            <h2 class="section-title">Search Results (${isLoadingSearch && !searchResults.length ? '...' : searchResults.length})</h2>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn-pill-outline btn-sm home-clear-search-btn">Clear search</button>
               <button type="button" class="see-all-link" id="home-open-explore-search">Open in Explore →</button>
@@ -116,7 +191,11 @@ export function renderHomePage() {
           }
           <div class="track-list">
             ${
-              searchResults.length
+              searchError
+                ? `<div class="card-surface" style="text-align:center;padding:24px;color:var(--ink-soft);">${escapeHtml(searchError)}</div>`
+                : isLoadingSearch && !searchResults.length
+                ? `<div class="card-surface" style="text-align:center;padding:24px;color:var(--ink-soft);">Searching...</div>`
+                : searchResults.length
                 ? searchResults.map((t) => renderTrackRow(t)).join('')
                 : `<div class="card-surface" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                     <span>No tracks match "${escapeHtml(searchQuery)}".</span>
@@ -194,10 +273,14 @@ export function renderHomePage() {
       <section class="section-block">
         <div class="section-header">
           <h2 class="section-title">Recently Added Songs</h2>
-          ${musicTracks.length > 0 ? `<button class="see-all-link" id="home-see-all-tracks">explore all →</button>` : ''}
+          ${recentTracks.length > 0 || musicTracks.length > 0 ? `<button class="see-all-link" id="home-see-all-tracks">explore all →</button>` : ''}
         </div>
         ${
-          focusTracks.length === 0
+          useRemote && homeRecentRemote.loading && !recentTracks.length
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">Loading recent songs...</div>`
+            : useRemote && homeRecentRemote.error && !recentTracks.length
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">${escapeHtml(homeRecentRemote.error)}</div>`
+            : recentTracks.length === 0
             ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                 <span>${
                   musicTracks.length > 0 && focus !== 'both'
@@ -207,7 +290,7 @@ export function renderHomePage() {
                     : 'No tracks available yet.'
                 }</span>
                 ${
-                  musicTracks.length > 0 && focus !== 'both'
+                  focus !== 'both'
                     ? `<button type="button" class="btn-pill-dark btn-sm home-search-all-btn">No matches in ${escapeHtml(focusLabel)} — Search in All?</button>`
                     : ''
                 }
@@ -215,7 +298,7 @@ export function renderHomePage() {
             : `
           <div class="track-list">
             ${recentTracks.map((t) => renderTrackRow(t)).join('')}
-            ${renderRequestSongInlinePrompt({ count: focusTracks.length, searchQuery })}
+            ${renderRequestSongInlinePrompt({ count: recentTotal || recentTracks.length, searchQuery })}
           </div>`
         }
       </section>

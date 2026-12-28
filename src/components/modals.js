@@ -2523,12 +2523,23 @@ export function openDeleteClientModal(client) {
 export function openPrebuiltPlaylistModal(playlistId) {
   const pl = store.state.prebuiltPlaylists.find((p) => p.id === playlistId);
   if (!pl) return;
+  let lastHydrationKey = '';
 
   const render = () => {
     const current = store.state.prebuiltPlaylists.find((p) => p.id === playlistId);
     if (!current) {
       closeModal();
       return;
+    }
+    const missingIds = (current.trackIds || []).filter((id) => id && !store.state.tracks.some((t) => t.id === id));
+    if (missingIds.length && !store.isCurator() && store.userId) {
+      const hKey = `${playlistId}:${missingIds.slice().sort().join(',')}`;
+      if (lastHydrationKey !== hKey) {
+        lastHydrationKey = hKey;
+        store.ensureTracksByIds(missingIds).then((res) => {
+          if (res?.added > 0) render();
+        }).catch(() => {});
+      }
     }
     const tracks = current.trackIds.map((id) => store.state.tracks.find((t) => t.id === id)).filter(Boolean);
     const isCurator = store.isCurator();

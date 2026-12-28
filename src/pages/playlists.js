@@ -33,6 +33,7 @@ function focusBadgeLabel(style) {
   return 'Both';
 }
 
+let requestedHydrationKey = '';
 export function renderPlaylistsPage() {
   const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks, user } = store.state;
   const limits = store.getLimits();
@@ -62,6 +63,14 @@ export function renderPlaylistsPage() {
           addedBy: activePlaylist.ownerId || null,
           addedByName: activePlaylist.owner || 'Studio'
         }));
+    const missingIds = items.map((it) => it.trackId).filter((id) => id && !tracks.some((t) => t.id === id));
+    if (missingIds.length && !isCurator && store.userId) {
+      const hydKey = `${activePlaylist.id}:${missingIds.slice().sort().join(',')}`;
+      if (requestedHydrationKey !== hydKey) {
+        requestedHydrationKey = hydKey;
+        store.ensureTracksByIds(missingIds).catch(() => {});
+      }
+    }
     const resolvedItems = items
       .map((item, idx) => ({ item, idx, track: tracks.find((t) => t.id === item.trackId) }))
       .filter((x) => Boolean(x.track));

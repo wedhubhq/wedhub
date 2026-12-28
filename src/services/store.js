@@ -62,12 +62,15 @@ import {
   fetchSongRequestsDb,
   fetchUserBundle,
   genUuid,
+  getPrebuiltPlaylistsForUserRpc,
   getTrackHistoryRpc,
+  getTracksByIdsRpc,
   isAuthExpiredError,
   isUuid,
   mutatePublicCoupleRpc,
   normalizeFilterSections,
   redeemCouponRpc,
+  searchCatalogTracksRpc,
   searchPublicCoupleCatalogRpc,
   submitFeedbackRpc,
   submitSongRequestRpc,
@@ -501,7 +504,7 @@ class WedHubStore {
 
     if (!this.userId) {
       if (flags.config) {
-        const cfg = await fetchGlobalConfig().catch(() => null);
+        const cfg = await fetchGlobalConfig({ isAuthenticated: false }).catch(() => null);
         if (cfg) {
           this.globalSiteConfig = cfg.siteConfig;
           this.globalTaxonomies = cfg.taxonomies;
@@ -522,11 +525,11 @@ class WedHubStore {
       const trackAuthErr = (err) => {
         if (isAuthExpiredError(err)) authErrFound = true;
       };
-      if (flags.tracks) {
+      if (flags.tracks && this.isCurator()) {
         tasks.push(
           supabase
             .from('tracks')
-            .select(this.isCurator() ? '*' : PUBLIC_TRACK_SELECT)
+            .select('*')
             .order('created_at', { ascending: false })
             .then(({ data, error }) => {
               if (error) trackAuthErr(error);
@@ -538,23 +541,34 @@ class WedHubStore {
         );
       }
       if (flags.prebuilt) {
-        tasks.push(
-          supabase
-            .from('prebuilt_playlists')
-            .select('*')
-            .order('created_at', { ascending: false })
-            .then(({ data, error }) => {
-              if (error) trackAuthErr(error);
-              if (Array.isArray(data)) {
-                this.state.prebuiltPlaylists = data.map((r, i) => dbToPrebuilt(r, i));
+        if (this.isCurator()) {
+          tasks.push(
+            supabase
+              .from('prebuilt_playlists')
+              .select('*')
+              .order('created_at', { ascending: false })
+              .then(({ data, error }) => {
+                if (error) trackAuthErr(error);
+                if (Array.isArray(data)) {
+                  this.state.prebuiltPlaylists = data.map((r, i) => dbToPrebuilt(r, i));
+                  changed = true;
+                }
+              })
+          );
+        } else {
+          tasks.push(
+            getPrebuiltPlaylistsForUserRpc().then((res) => {
+              if (res?.ok && Array.isArray(res.playlists)) {
+                this.state.prebuiltPlaylists = res.playlists.map((r, i) => dbToPrebuilt(r, i));
                 changed = true;
               }
             })
-        );
+          );
+        }
       }
       if (flags.config) {
         tasks.push(
-          fetchGlobalConfig().then((cfg) => {
+          fetchGlobalConfig({ isAuthenticated: Boolean(this.userId) }).then((cfg) => {
             if (cfg) {
               this.globalSiteConfig = cfg.siteConfig;
               this.globalTaxonomies = cfg.taxonomies;
@@ -640,12 +654,6 @@ class WedHubStore {
 
     const channel = supabase
       .channel(`wedhub-live-${this.userId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tracks' }, () => {
-        this.scheduleRealtimeSync({ tracks: true });
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'prebuilt_playlists' }, () => {
-        this.scheduleRealtimeSync({ prebuilt: true });
-      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'filter_sections' }, () => {
         this.scheduleRealtimeSync({ config: true });
       })
@@ -809,7 +817,7 @@ class WedHubStore {
     }
 
     try {
-      const cfg = await fetchGlobalConfig();
+      const cfg = await fetchGlobalConfig({ isAuthenticated: false });
       if (cfg) {
         this.globalSiteConfig = cfg.siteConfig;
         this.globalTaxonomies = cfg.taxonomies;
@@ -960,7 +968,7 @@ class WedHubStore {
           const res = await this.unlockCouplePortal(slug, pin, { silentRefresh: true });
           if (res?.ok) return true;
         }
-        const cfg = await fetchGlobalConfig();
+        const cfg = await fetchGlobalConfig({ isAuthenticated: Boolean(this.userId) });
         if (cfg) {
           this.globalTaxonomies = cfg.taxonomies;
           this.globalFilterSections = cfg.filterSections;
@@ -969,10 +977,12 @@ class WedHubStore {
         }
         if (this.userId) {
           const [tracksRes, portalsRes] = await Promise.all([
-            supabase.from('tracks').select(this.isCurator() ? '*' : PUBLIC_TRACK_SELECT).order('created_at', { ascending: false }),
+            this.isCurator()
+              ? supabase.from('tracks').select('*').order('created_at', { ascending: false })
+              : Promise.resolve({ data: null }),
             this.workspaceId ? supabase.rpc('get_workspace_couple_portals') : Promise.resolve({ data: [] })
           ]);
-          if (Array.isArray(tracksRes?.data)) {
+          if (this.isCurator() && Array.isArray(tracksRes?.data)) {
             this.state.tracks = tracksRes.data.map(dbToTrack);
           }
           if (Array.isArray(portalsRes?.data)) {
@@ -1764,7 +1774,7 @@ class WedHubStore {
     this.notify({ playerChanged: true });
 
     if (refreshConfig) {
-      fetchGlobalConfig()
+      fetchGlobalConfig({ isAuthenticated: false })
         .then((cfg) => {
           if (!cfg || this.userId) return;
           this.globalSiteConfig = cfg.siteConfig;
@@ -3253,6 +3263,71 @@ class WedHubStore {
     } catch {
       return { ok: false, tracks: [], total: 0, hasMore: false, error: 'Could not reach song search service.' };
     }
+  }
+
+  mergeTracksInMemory(mappedTracks = []) {
+    if (!Array.isArray(mappedTracks) || !mappedTracks.length) return;
+    const byId = new Map((this.state.tracks || []).map((t) => [t.id, t]));
+    mappedTracks.forEach((t) => {
+      if (t?.id) byId.set(t.id, t);
+    });
+    this.state.tracks = Array.from(byId.values());
+  }
+
+  async searchCatalogTracks(params = {}) {
+    if (!isSupabaseConfigured || !this.userId) {
+      return { ok: false, tracks: [], total: 0, limit: 20, offset: 0, hasMore: false, error: 'Not signed in.' };
+    }
+    const sessionCheck = await ensureFreshSession();
+    if (!sessionCheck.ok) {
+      return { ok: false, tracks: [], total: 0, limit: 20, offset: 0, hasMore: false, error: 'Session expired — please sign in again.' };
+    }
+    this.session = sessionCheck.session;
+    const res = await searchCatalogTracksRpc(params);
+    if (!res?.ok) {
+      return {
+        ok: false,
+        rateLimited: Boolean(res?.rateLimited),
+        retryAfterSeconds: Number(res?.retryAfterSeconds || 0),
+        tracks: [],
+        total: 0,
+        limit: Number(params.limit || 20),
+        offset: Number(params.offset || 0),
+        hasMore: false,
+        error: res?.error || 'Could not load catalog tracks.'
+      };
+    }
+    const mapped = (Array.isArray(res.tracks) ? res.tracks : []).map(dbToTrack);
+    this.mergeTracksInMemory(mapped);
+    return {
+      ok: true,
+      tier: res.tier || 'free',
+      tracks: mapped,
+      total: typeof res.total === 'number' ? res.total : mapped.length,
+      limit: Number(res.limit || params.limit || 20),
+      offset: Number(res.offset || params.offset || 0),
+      hasMore: Boolean(res.hasMore)
+    };
+  }
+
+  async ensureTracksByIds(ids = []) {
+    if (!isSupabaseConfigured || !this.userId || this.isCurator()) return { ok: true, added: 0 };
+    const have = new Set((this.state.tracks || []).map((t) => t.id));
+    const missing = Array.from(new Set((Array.isArray(ids) ? ids : []).filter((id) => isUuid(id) && !have.has(id))));
+    if (!missing.length) return { ok: true, added: 0 };
+    const sessionCheck = await ensureFreshSession();
+    if (!sessionCheck.ok) return { ok: false, added: 0, error: 'Session expired.' };
+    this.session = sessionCheck.session;
+    const res = await getTracksByIdsRpc(missing);
+    if (!res?.ok) {
+      return { ok: false, added: 0, rateLimited: Boolean(res?.rateLimited), error: res?.error || 'Could not load tracks.' };
+    }
+    const mapped = (Array.isArray(res.tracks) ? res.tracks : []).map(dbToTrack);
+    this.mergeTracksInMemory(mapped);
+    if (mapped.length > 0) {
+      this.notify({ backgroundSync: true });
+    }
+    return { ok: true, added: mapped.length };
   }
 
   proposeTrackForCouple(portalId, trackId, { allowRepeat = false } = {}) {

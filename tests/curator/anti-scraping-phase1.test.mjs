@@ -39,7 +39,7 @@ test('PUBLIC_TRACK_SELECT excludes all curator/internal columns and keeps requir
   assert.ok(!syncSrc.includes("rpc('get_public_couple_portal_header'"), 'fetchPublicCoupleHeader must not fall back to unthrottled direct RPC');
 });
 
-test('store.js never persists or hydrates tracks from localStorage and restricts select(*) to curators', () => {
+test('store.js never persists or hydrates tracks from localStorage and gates direct tracks/prebuilt reads to curators', () => {
   const storeSrc = fs.readFileSync(path.join(root, 'src/services/store.js'), 'utf8');
 
   // save() must write tracks: []
@@ -48,9 +48,9 @@ test('store.js never persists or hydrates tracks from localStorage and restricts
   // load() must initialize tracks: []
   assert.match(storeSrc, /songRequests:\s*\[\],\s*tracks:\s*\[\],/);
 
-  // Non-curator tracks queries must use PUBLIC_TRACK_SELECT; only refreshCuratorConsoleData may use unconditional select('*')
-  const directStarMatches = storeSrc.match(/\.from\('tracks'\)\s*\.select\('\*'\)/g) || [];
-  assert.equal(directStarMatches.length, 1, 'Only refreshCuratorConsoleData should use unconditional tracks .select("*")');
-  const conditionalMatches = storeSrc.match(/\.from\('tracks'\)\s*\.select\(this\.isCurator\(\)\s*\?\s*'\*'\s*:\s*PUBLIC_TRACK_SELECT\)/g) || [];
-  assert.equal(conditionalMatches.length, 2, 'Realtime sync and couple refresh must gate tracks columns by isCurator()');
+  // Phase 2: direct .from('tracks').select('*') only happens inside curator-gated paths
+  assert.ok(storeSrc.includes('if (flags.tracks && this.isCurator())'), 'Realtime sync tracks fetch must be curator-only');
+  assert.ok(storeSrc.includes('this.isCurator()\n              ? supabase.from(\'tracks\').select(\'*\')'), 'Couple refresh tracks fetch must be curator-only');
+  assert.ok(storeSrc.includes('async searchCatalogTracks('), 'store.js must expose searchCatalogTracks RPC wrapper');
+  assert.ok(storeSrc.includes('async ensureTracksByIds('), 'store.js must expose ensureTracksByIds RPC wrapper');
 });
