@@ -264,6 +264,9 @@ function defaultState() {
     sessionNotice: '',
     curatorConsoleLoading: false,
     curatorConsoleError: '',
+    configLoaded: !isSupabaseConfigured,
+    bundleLoaded: !isSupabaseConfigured,
+    homeRecentLoading: false,
     searchQuery: '',
     coupleSearchQuery: '',
     filters: emptyFilters(),
@@ -839,21 +842,6 @@ class WedHubStore {
     }
 
     try {
-      const cfg = await fetchGlobalConfig({ isAuthenticated: false });
-      if (cfg) {
-        this.globalSiteConfig = cfg.siteConfig;
-        this.globalTaxonomies = cfg.taxonomies;
-        this.globalFilterSections = cfg.filterSections;
-        this.state.siteConfig = cfg.siteConfig;
-        this.state.taxonomies = cfg.taxonomies;
-        this.state.filterSections = cfg.filterSections;
-        this.notify();
-      }
-    } catch {
-      // Optional on cold offline start
-    }
-
-    try {
       let { data } = await supabase.auth.getSession();
       if (!data?.session?.user?.id && typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
         const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -879,11 +867,34 @@ class WedHubStore {
         const isFreshLogin = Boolean(INITIAL_HAS_AUTH_CALLBACK && !this._initialAuthCallbackConsumed);
         if (isFreshLogin) this._initialAuthCallbackConsumed = true;
         await this.hydrateFromSupabase(data.session, { isFreshLogin });
+      } else if (!this.userId) {
+        try {
+          const cfg = await fetchGlobalConfig({ isAuthenticated: false });
+          if (cfg && !this.userId) {
+            this.globalSiteConfig = cfg.siteConfig;
+            this.globalTaxonomies = cfg.taxonomies;
+            this.globalFilterSections = cfg.filterSections;
+            this.state.siteConfig = cfg.siteConfig;
+            this.state.taxonomies = cfg.taxonomies;
+            this.state.filterSections = cfg.filterSections;
+          }
+        } catch {
+          // Optional on cold offline start
+        } finally {
+          if (!this.userId) {
+            this.state.configLoaded = true;
+            this.state.bundleLoaded = true;
+          }
+        }
       }
     } catch (err) {
       console.warn('[WedHub init session]', err);
     } finally {
       this.authReady = true;
+      if (!this._hydratingPromise) {
+        this.state.configLoaded = true;
+        this.state.bundleLoaded = true;
+      }
       this.notify();
     }
 
@@ -1042,6 +1053,10 @@ class WedHubStore {
         const token = this.pendingInviteToken;
         const bundle = await fetchUserBundle(session, token);
         if (!bundle || bundle.error || !bundle.profile) {
+          this.state.configLoaded = true;
+          this.state.bundleLoaded = true;
+          this.state.homeRecentLoading = false;
+          this.notify();
           this.toast(`Sign-in issue: ${bundle?.error || 'Could not load your user profile.'}`);
           return false;
         }
@@ -1096,6 +1111,9 @@ class WedHubStore {
           needsOnboarding: effectiveNeedsOnboarding,
           pendingStudioInvite: bundle.pendingStudioInvite || null,
           currentRoute: targetRoute,
+          configLoaded: true,
+          bundleLoaded: true,
+          homeRecentLoading: false,
           user: hydratedProfile,
           siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
           taxonomies: nextTax,
@@ -1135,6 +1153,10 @@ class WedHubStore {
         return true;
       } catch (err) {
         console.warn('[WedHub hydrate]', err);
+        this.state.configLoaded = true;
+        this.state.bundleLoaded = true;
+        this.state.homeRecentLoading = false;
+        this.notify();
         this.toast(`Sign-in error: ${err?.message || 'Failed to load workspace.'}`);
         return false;
       } finally {
@@ -1164,6 +1186,11 @@ class WedHubStore {
         sessionExpiredError: '',
         curatorConsoleLoading: false,
         curatorConsoleError: '',
+        configLoaded: !isSupabaseConfigured,
+        bundleLoaded: !isSupabaseConfigured,
+        homeRecentLoading: false,
+        showAllEvents: false,
+        showAllPrebuilt: false,
         songRequests: [],
         tracks: [],
         siteConfig: (() => {
@@ -1199,6 +1226,11 @@ class WedHubStore {
         sessionExpiredError: '',
         curatorConsoleLoading: false,
         curatorConsoleError: '',
+        configLoaded: false,
+        bundleLoaded: false,
+        homeRecentLoading: false,
+        showAllEvents: false,
+        showAllPrebuilt: false,
         songRequests: [],
         nowPlayingPreviewTrack: null,
         ...(isPreviewActive
@@ -1215,6 +1247,10 @@ class WedHubStore {
     } catch {
       // Ignore storage quota errors
     }
+  }
+
+  setHomeRecentLoading(isLoading) {
+    this.state.homeRecentLoading = Boolean(isLoading);
   }
 
   subscribe(fn) {
@@ -1832,6 +1868,9 @@ class WedHubStore {
       currentRoute: keepCoupleSlug ? 'couple-view' : 'landing',
       activeCoupleSlug: keepCoupleSlug,
       sessionNotice: sessionNotice || '',
+      configLoaded: Boolean(this.globalSiteConfig),
+      bundleLoaded: true,
+      homeRecentLoading: false,
       siteConfig: preservedSiteConfig,
       taxonomies: preservedTaxonomies,
       filterSections: preservedFilterSections
@@ -1846,16 +1885,23 @@ class WedHubStore {
     if (refreshConfig) {
       fetchGlobalConfig({ isAuthenticated: false })
         .then((cfg) => {
-          if (!cfg || this.userId) return;
-          this.globalSiteConfig = cfg.siteConfig;
-          this.globalTaxonomies = cfg.taxonomies;
-          this.globalFilterSections = cfg.filterSections;
-          this.state.siteConfig = cfg.siteConfig;
-          this.state.taxonomies = cfg.taxonomies;
-          this.state.filterSections = cfg.filterSections;
+          if (this.userId) return;
+          if (cfg) {
+            this.globalSiteConfig = cfg.siteConfig;
+            this.globalTaxonomies = cfg.taxonomies;
+            this.globalFilterSections = cfg.filterSections;
+            this.state.siteConfig = cfg.siteConfig;
+            this.state.taxonomies = cfg.taxonomies;
+            this.state.filterSections = cfg.filterSections;
+          }
+          this.state.configLoaded = true;
           this.notify();
         })
-        .catch(() => {});
+        .catch(() => {
+          if (this.userId) return;
+          this.state.configLoaded = true;
+          this.notify();
+        });
     }
   }
 

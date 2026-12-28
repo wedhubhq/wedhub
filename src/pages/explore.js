@@ -4,6 +4,7 @@ import { store } from '../services/store.js';
 import { normalizeFilterSections } from '../services/supabaseSync.js';
 import { icons } from '../utils/icons.js';
 import { renderRequestSongInlinePrompt } from '../utils/songRequest.js';
+import { renderTrackListSkeletonHtml } from './home.js';
 import {
   buildShuffleSignature,
   createRepeatVisitSeedManager,
@@ -382,7 +383,17 @@ export function renderExploreFilterGridHtml(
 }
 
 export function renderExplorePage() {
-  const { tracks, filters, searchQuery, likedTrackIds, exploreFiltersOpen, exploreContentType, taxonomies, filterSections, user } = store.state;
+  const {
+    tracks,
+    filters,
+    searchQuery,
+    likedTrackIds,
+    exploreFiltersOpen,
+    exploreContentType,
+    taxonomies,
+    filterSections,
+    bundleLoaded
+  } = store.state;
   const limits = store.getLimits();
   const isCurator = store.isCurator();
   const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !isCurator);
@@ -422,7 +433,7 @@ export function renderExplorePage() {
   let isRemoteLoading = false;
   let remoteError = '';
 
-  if (useRemote) {
+  if (useRemote && bundleLoaded) {
     const remoteKey = `${store.userId || ''}|${viewSignature}|${sessionSeed}`;
     const rpcFilters = filtersLocked ? {} : { ...filters };
     const likedOnlyFlag = !filtersLocked && Boolean(filters?.likedOnly);
@@ -452,7 +463,7 @@ export function renderExplorePage() {
     remaining = exploreRemoteState.hasMore ? Math.max(0, totalCount - visibleList.length) : 0;
     isRemoteLoading = exploreRemoteState.loading;
     remoteError = exploreRemoteState.error;
-  } else {
+  } else if (!useRemote && bundleLoaded) {
     const filtered = filterExploreTracks(typeTracks, filters, q, likedTrackIds, {
       titleArtistOnly: isFreeSearchOnly,
       visibleFilterKeys
@@ -468,6 +479,7 @@ export function renderExplorePage() {
     totalCount = sequenced.length;
     remaining = Math.max(0, sequenced.length - exploreVisibleLimit);
   }
+  const isInitialLoading = !bundleLoaded || (useRemote && isRemoteLoading && !visibleList.length);
 
   return `
     <div>
@@ -477,10 +489,10 @@ export function renderExplorePage() {
             <h2 class="section-title" style="font-size:18px;">Explore</h2>
             <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
               ${
-                useRemote
-                  ? isRemoteLoading && !visibleList.length
-                    ? `Loading ${isSfxView ? 'SFX' : 'tracks'}...`
-                    : `${totalCount} ${isSfxView ? 'SFX' : 'tracks'}`
+                isInitialLoading
+                  ? `Loading ${isSfxView ? 'SFX' : 'tracks'}...`
+                  : useRemote
+                  ? `${totalCount} ${isSfxView ? 'SFX' : 'tracks'}`
                   : `${sequenced.length} of ${typeTracks.length} ${isSfxView ? 'SFX' : 'tracks'}`
               }
               ${activeCount > 0 ? `· ${activeCount} filter${activeCount > 1 ? 's' : ''} active` : ''}
@@ -546,8 +558,8 @@ export function renderExplorePage() {
             <div style="font-weight:700;font-size:14.5px;margin-bottom:8px;">${escapeHtml(remoteError)}</div>
             <button type="button" class="btn-pill-outline btn-sm" id="explore-retry-remote">Retry</button>
           </div>`
-            : useRemote && isRemoteLoading && !visibleList.length
-            ? `<div class="card-surface" style="text-align:center;padding:34px;font-size:13px;color:var(--ink-soft);">Loading ${isSfxView ? 'SFX' : 'tracks'}...</div>`
+            : isInitialLoading
+            ? renderTrackListSkeletonHtml(8)
             : !useRemote && typeTracks.length === 0
             ? `
           <div class="card-surface" style="text-align:center;padding:34px;">
@@ -629,10 +641,14 @@ export function renderExplorePage() {
             </div>
           </div>`
         }
-        ${renderRequestSongInlinePrompt({
-          count: useRemote ? totalCount : typeTracks.length === 0 ? 0 : sequenced.length,
-          searchQuery
-        })}
+        ${
+          isInitialLoading
+            ? ''
+            : renderRequestSongInlinePrompt({
+                count: useRemote ? totalCount : typeTracks.length === 0 ? 0 : sequenced.length,
+                searchQuery
+              })
+        }
       </div>
     </div>
   `;

@@ -30,6 +30,7 @@ function ensureHomeRecentRemote(focus) {
   }
   const seq = ++homeRecentSeq;
   homeRecentRemote = { key, tracks: homeRecentRemote.key === key ? homeRecentRemote.tracks : [], total: 0, loading: true, error: '' };
+  store.setHomeRecentLoading(true);
   store.searchCatalogTracks({ contentType: 'music', focus, limit: 10, offset: 0, sort: 'recent' }).then((res) => {
     if (seq !== homeRecentSeq || homeRecentRemote.key !== key) return;
     if (!res?.ok) {
@@ -37,8 +38,50 @@ function ensureHomeRecentRemote(focus) {
     } else {
       homeRecentRemote = { key, tracks: res.tracks || [], total: res.total || 0, loading: false, error: '' };
     }
+    store.setHomeRecentLoading(false);
     store.notify({ backgroundSync: true });
   });
+}
+
+export function renderTileSkeletonGridHtml(count = 6) {
+  const safeCount = Math.max(1, Number(count) || 6);
+  return `
+    <div class="tile-grid-compact skeleton-tile-grid" aria-busy="true" aria-label="Loading cards">
+      ${Array.from(
+        { length: safeCount },
+        () => `
+        <div class="square-tile square-tile--compact skeleton-tile" aria-hidden="true">
+          <div class="skeleton-bar skeleton-bar--title"></div>
+          <div class="skeleton-bar skeleton-bar--sub"></div>
+        </div>`
+      ).join('')}
+    </div>
+  `;
+}
+
+export function renderTrackListSkeletonHtml(count = 6) {
+  const safeCount = Math.max(1, Number(count) || 6);
+  return `
+    <div class="track-list skeleton-track-list" aria-busy="true" aria-label="Loading tracks">
+      ${Array.from(
+        { length: safeCount },
+        () => `
+        <div class="skeleton-track-row" aria-hidden="true">
+          <div class="skeleton-track-left">
+            <span class="skeleton-circle"></span>
+            <div class="skeleton-track-meta">
+              <div class="skeleton-bar skeleton-bar--track-title"></div>
+              <div class="skeleton-bar skeleton-bar--meta"></div>
+            </div>
+          </div>
+          <div class="skeleton-track-right">
+            <div class="skeleton-bar skeleton-bar--time"></div>
+            <div class="skeleton-bar skeleton-bar--action"></div>
+          </div>
+        </div>`
+      ).join('')}
+    </div>
+  `;
 }
 
 function scheduleHomeSearchRemote(focus, query, seed) {
@@ -101,11 +144,24 @@ export function renderHandcraftedTileHtml(pl, { locked = false } = {}) {
 }
 
 export function renderHomePage() {
-  const { tracks, prebuiltPlaylists, searchQuery, showAllPrebuilt, showAllEvents, taxonomies, siteConfig } = store.state;
+  const {
+    tracks,
+    prebuiltPlaylists,
+    searchQuery,
+    showAllPrebuilt,
+    showAllEvents,
+    taxonomies,
+    siteConfig,
+    configLoaded,
+    bundleLoaded,
+    homeRecentLoading
+  } = store.state;
   const limits = store.getLimits();
   const limitCount = Math.max(6, Number(siteConfig.homeInitialCount) || 6);
   const focus = store.getDiscoveryFocus();
   const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
+  const isEventsLoading = !configLoaded;
+  const isPrebuiltLoading = !bundleLoaded;
 
   const focusPrebuilt = (prebuiltPlaylists || []).filter((pl) => matchesFocus(pl.catalogStyle, focus));
   const seenEventNames = new Set();
@@ -130,10 +186,10 @@ export function renderHomePage() {
   const isFreeSearchOnly = Boolean(limits.searchTitleArtistOnly && !isCurator);
   const eventCardsLocked = Boolean(!limits.homeEventCards && !isCurator);
   const useRemote = !isCurator && Boolean(store.userId);
+  const recentKey = `${store.userId || ''}|${focus}`;
   let recentTracks = focusTracks.slice(0, 10);
   let recentTotal = focusTracks.length;
-  if (useRemote) {
-    const recentKey = `${store.userId || ''}|${focus}`;
+  if (useRemote && bundleLoaded) {
     if (homeRecentRemote.key !== recentKey) {
       ensureHomeRecentRemote(focus);
     }
@@ -142,6 +198,9 @@ export function renderHomePage() {
       recentTotal = homeRecentRemote.total;
     }
   }
+  const isRecentLoading =
+    !bundleLoaded ||
+    (useRemote && (homeRecentRemote.loading || homeRecentLoading || homeRecentRemote.key !== recentKey));
 
   if (isSearchActive) {
     const searchSig = buildShuffleSignature('home-search', { focus, query: q });
@@ -149,7 +208,7 @@ export function renderHomePage() {
     let searchResults = [];
     let isLoadingSearch = false;
     let searchError = '';
-    if (useRemote) {
+    if (useRemote && bundleLoaded) {
       const sKey = `${store.userId || ''}|${focus}|${q}`;
       if (homeSearchRemote.key !== sKey) {
         scheduleHomeSearchRemote(focus, q, searchSeed);
@@ -157,7 +216,7 @@ export function renderHomePage() {
       searchResults = homeSearchRemote.tracks;
       isLoadingSearch = homeSearchRemote.loading;
       searchError = homeSearchRemote.error;
-    } else {
+    } else if (!useRemote && bundleLoaded) {
       const searchPool = (tracks || []).filter(
         (t) => t.contentType === 'sfx' || matchesFocus(t.catalogStyle, focus)
       );
@@ -170,11 +229,12 @@ export function renderHomePage() {
         }
       );
     }
+    const isSearchHydrating = (!bundleLoaded || isLoadingSearch) && !searchResults.length;
     return `
       <div>
         <section class="section-block">
           <div class="section-header" style="flex-wrap:wrap;gap:10px;">
-            <h2 class="section-title">Search Results (${isLoadingSearch && !searchResults.length ? '...' : searchResults.length})</h2>
+            <h2 class="section-title">Search Results (${isSearchHydrating ? '...' : searchResults.length})</h2>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <button type="button" class="btn-pill-outline btn-sm home-clear-search-btn">Clear search</button>
               <button type="button" class="see-all-link" id="home-open-explore-search">Open in Explore →</button>
@@ -193,8 +253,8 @@ export function renderHomePage() {
             ${
               searchError
                 ? `<div class="card-surface" style="text-align:center;padding:24px;color:var(--ink-soft);">${escapeHtml(searchError)}</div>`
-                : isLoadingSearch && !searchResults.length
-                ? `<div class="card-surface" style="text-align:center;padding:24px;color:var(--ink-soft);">Searching...</div>`
+                : isSearchHydrating
+                ? renderTrackListSkeletonHtml(5)
                 : searchResults.length
                 ? searchResults.map((t) => renderTrackRow(t)).join('')
                 : `<div class="card-surface" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
@@ -209,7 +269,7 @@ export function renderHomePage() {
                     </div>
                   </div>`
             }
-            ${renderRequestSongInlinePrompt({ count: searchResults.length, searchQuery })}
+            ${isSearchHydrating ? '' : renderRequestSongInlinePrompt({ count: searchResults.length, searchQuery })}
           </div>
         </section>
       </div>
@@ -222,20 +282,22 @@ export function renderHomePage() {
         <div class="section-header">
           <h2 class="section-title">Handcrafted Playlists</h2>
           ${
-            focusPrebuilt.length > limitCount
+            !isPrebuiltLoading && focusPrebuilt.length > limitCount
               ? `<button class="see-all-link" id="home-toggle-prebuilt">${showAllPrebuilt ? 'see less' : 'see all'}</button>`
               : ''
           }
         </div>
         ${
-          focusPrebuilt.length === 0
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No handcrafted playlists for this focus yet.${store.isCurator() ? ' Create one in Curator Console.' : ''}</div>`
+          isPrebuiltLoading
+            ? renderTileSkeletonGridHtml(6)
+            : focusPrebuilt.length === 0
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No handcrafted playlists for this focus yet.${isCurator ? ' Create one in Curator Console.' : ''}</div>`
             : `
           <div class="tile-grid-compact">
             ${visiblePrebuilt
               .map((pl) =>
                 renderHandcraftedTileHtml(pl, {
-                  locked: !limits.prebuiltPlaylists && !store.isCurator()
+                  locked: !limits.prebuiltPlaylists && !isCurator
                 })
               )
               .join('')}
@@ -247,37 +309,44 @@ export function renderHomePage() {
         <div class="section-header">
           <h2 class="section-title">Explore Events</h2>
           ${
-            focusEvents.length > limitCount
+            !isEventsLoading && focusEvents.length > limitCount
               ? `<button class="see-all-link" id="home-toggle-events">${showAllEvents ? 'see less' : 'see all'}</button>`
               : ''
           }
         </div>
-        <div class="tile-grid-compact">
-          ${visibleEvents
-            .map((ev) => {
-              const cleanEvName = normalizeEventLabel(ev.id);
-              const cleanEvLabel = cleanEvName ? cleanEvName.toUpperCase() : escapeHtml(ev.label);
-              return `
-            <button class="square-tile square-tile--compact event-card ${eventCardsLocked ? 'is-locked' : ''}" data-event="${escapeHtml(cleanEvName || ev.id)}" style="background:${ev.gradient};">
-              ${ev.thumbnail ? `<img src="${escapeHtml(ev.thumbnail)}" alt="${escapeHtml(cleanEvLabel)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
-              <div class="square-tile-overlay"></div>
-              ${eventCardsLocked ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
-              <div class="square-tile-center">${escapeHtml(cleanEvLabel)}</div>
-            </button>
-          `;
-            })
-            .join('')}
-        </div>
+        ${
+          isEventsLoading
+            ? renderTileSkeletonGridHtml(6)
+            : focusEvents.length === 0
+            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">No events configured for this focus yet.${isCurator ? ' Add events in Curator Console.' : ''}</div>`
+            : `
+          <div class="tile-grid-compact">
+            ${visibleEvents
+              .map((ev) => {
+                const cleanEvName = normalizeEventLabel(ev.id);
+                const cleanEvLabel = cleanEvName ? cleanEvName.toUpperCase() : escapeHtml(ev.label);
+                return `
+              <button class="square-tile square-tile--compact event-card ${eventCardsLocked ? 'is-locked' : ''}" data-event="${escapeHtml(cleanEvName || ev.id)}" style="background:${ev.gradient};">
+                ${ev.thumbnail ? `<img src="${escapeHtml(ev.thumbnail)}" alt="${escapeHtml(cleanEvLabel)}" class="square-tile-img" loading="lazy" decoding="async" />` : ''}
+                <div class="square-tile-overlay"></div>
+                ${eventCardsLocked ? `<span class="lock-badge">${icons.lock} Pro</span>` : ''}
+                <div class="square-tile-center">${escapeHtml(cleanEvLabel)}</div>
+              </button>
+            `;
+              })
+              .join('')}
+          </div>`
+        }
       </section>
 
       <section class="section-block">
         <div class="section-header">
           <h2 class="section-title">Recently Added Songs</h2>
-          ${recentTracks.length > 0 || musicTracks.length > 0 ? `<button class="see-all-link" id="home-see-all-tracks">explore all →</button>` : ''}
+          ${!(isRecentLoading && !recentTracks.length) && (recentTracks.length > 0 || musicTracks.length > 0) ? `<button class="see-all-link" id="home-see-all-tracks">explore all →</button>` : ''}
         </div>
         ${
-          useRemote && homeRecentRemote.loading && !recentTracks.length
-            ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">Loading recent songs...</div>`
+          isRecentLoading && !recentTracks.length
+            ? renderTrackListSkeletonHtml(6)
             : useRemote && homeRecentRemote.error && !recentTracks.length
             ? `<div class="card-surface" style="font-size:13px;color:var(--ink-soft);">${escapeHtml(homeRecentRemote.error)}</div>`
             : recentTracks.length === 0
@@ -285,7 +354,7 @@ export function renderHomePage() {
                 <span>${
                   musicTracks.length > 0 && focus !== 'both'
                     ? `No ${escapeHtml(focusLabel)} tracks available yet.`
-                    : store.isCurator()
+                    : isCurator
                     ? 'Catalogue is empty. Add tracks in Curator Console.'
                     : 'No tracks available yet.'
                 }</span>

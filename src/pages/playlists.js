@@ -5,7 +5,11 @@ import { icons } from '../utils/icons.js';
 import { renderRequestSongInlinePrompt } from '../utils/songRequest.js';
 import { getPlaylistTracksEntitlement } from '../utils/planEntitlements.js';
 import { matchesTrackSearch, parseSearchQuery } from '../utils/searchMatcher.js';
-import { renderHandcraftedTileHtml } from './home.js';
+import {
+  renderHandcraftedTileHtml,
+  renderTileSkeletonGridHtml,
+  renderTrackListSkeletonHtml
+} from './home.js';
 
 let playlistSearchQuery = '';
 let renamingPlaylist = false;
@@ -36,13 +40,14 @@ function focusBadgeLabel(style) {
 
 let requestedHydrationKey = '';
 export function renderPlaylistsPage() {
-  const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks, user } = store.state;
+  const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks, bundleLoaded } = store.state;
   const limits = store.getLimits();
   const isCurator = store.isCurator();
   const isManager = store.state.user.role === 'studio_admin' || isCurator;
   const activeTab = ['all', 'personal', 'shared', 'prebuilt'].includes(playlistTab) ? playlistTab : 'all';
   const focus = store.getDiscoveryFocus();
   const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
+  const isPlaylistsLoading = !bundleLoaded;
 
   const sortAsc = (arr) =>
     arr.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
@@ -176,7 +181,9 @@ export function renderPlaylistsPage() {
 
         <div class="track-list">
           ${
-            resolvedItems.length
+            missingIds.length > 0 && !resolvedItems.length
+              ? renderTrackListSkeletonHtml(Math.min(6, Math.max(3, items.length)))
+              : resolvedItems.length
               ? `<div class="track-list-header" aria-hidden="true">
                    <div class="track-list-header-left">
                      <span class="tlh-play">#</span>
@@ -362,6 +369,12 @@ export function renderPlaylistsPage() {
       }
 
       ${
+        isPlaylistsLoading
+          ? activeTab === 'prebuilt'
+            ? renderTileSkeletonGridHtml(6)
+            : renderTrackListSkeletonHtml(5)
+          : `
+      ${
         activeTab === 'shared' && !canSeeShared && shared.length > 0
           ? `
         <div class="alert-banner alert-banner--info" style="margin-bottom:14px;">
@@ -443,6 +456,7 @@ export function renderPlaylistsPage() {
               : ''
           }
         </div>`
+      }`
       }
     </div>
   `;
