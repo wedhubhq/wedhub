@@ -40,14 +40,14 @@ function focusBadgeLabel(style) {
 
 let requestedHydrationKey = '';
 export function renderPlaylistsPage() {
-  const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks, bundleLoaded } = store.state;
+  const { playlistTab, playlists, prebuiltPlaylists, selectedPlaylistId, tracks, bundleLoaded, prebuiltLoaded } = store.state;
   const limits = store.getLimits();
   const isCurator = store.isCurator();
   const isManager = store.state.user.role === 'studio_admin' || isCurator;
   const activeTab = ['all', 'personal', 'shared', 'prebuilt'].includes(playlistTab) ? playlistTab : 'all';
   const focus = store.getDiscoveryFocus();
   const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
-  const isPlaylistsLoading = !bundleLoaded;
+  const isPlaylistsLoading = activeTab === 'prebuilt' ? !prebuiltLoaded && !bundleLoaded : !bundleLoaded;
 
   const sortAsc = (arr) =>
     arr.slice().sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));

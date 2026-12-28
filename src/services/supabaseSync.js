@@ -682,59 +682,101 @@ export async function uploadStudioLogoDataUrl(dataUrl, workspaceId) {
   }
 }
 
-export async function fetchUserBundle(session, pendingInviteToken = '') {
+export async function fetchUserBundle(session, pendingInviteToken = '', options = {}) {
   const authUser = session?.user;
   if (!authUser) return { error: 'Missing authenticated user session.' };
 
-  let { profile, error: profileErr } = await fetchProfileWithRetry(authUser.id);
+  const {
+    configPromise = null,
+    prebuiltPromise = null,
+    recentPromise = null,
+    cachedFocus = '',
+    deferFullCuratorTracks = false
+  } = options || {};
+
+  // Wave 1: run profile lookup + maintenance RPCs in parallel instead of 4 sequential round-trips
+  const [profileRes, syncInvRes, syncPlanRes, pendingInvRes] = await Promise.allSettled([
+    fetchProfileWithRetry(authUser.id),
+    supabase.rpc('sync_my_pending_invites'),
+    supabase.rpc('sync_my_plan_entitlement'),
+    supabase.rpc('get_pending_invite_details', { p_token: pendingInviteToken || '' })
+  ]);
+
+  const profileOutcome = profileRes.status === 'fulfilled' ? profileRes.value : { profile: null, error: profileRes.reason };
+  let profile = profileOutcome?.profile || null;
   if (!profile) {
-    return { error: profileErr?.message || 'Profile could not be loaded.' };
+    return { error: profileOutcome?.error?.message || 'Profile could not be loaded.' };
   }
 
   let inviteResult = null;
   let pendingStudioInvite = null;
-  try {
-    await supabase.rpc('sync_my_pending_invites');
-    await supabase.rpc('sync_my_plan_entitlement');
-    const { data: refreshedProfile } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', authUser.id)
-      .maybeSingle();
-    if (refreshedProfile) profile = refreshedProfile;
-  } catch {
-    // Optional fallback
+  let needsProfileRefetch = false;
+
+  if (syncInvRes.status === 'fulfilled') {
+    const syncInvData = syncInvRes.value?.data;
+    if (syncInvData?.role || syncInvData?.workspaceId || syncInvData?.accepted) {
+      needsProfileRefetch = true;
+    }
+  }
+  if (syncPlanRes.status === 'fulfilled') {
+    if (syncPlanRes.value?.data?.downgraded === true) {
+      needsProfileRefetch = true;
+    }
   }
 
-  try {
-    const { data: pendingData } = await supabase.rpc('get_pending_invite_details', {
-      p_token: pendingInviteToken || ''
-    });
+  if (pendingInvRes.status === 'fulfilled') {
+    const pendingData = pendingInvRes.value?.data;
     if (pendingData?.mismatchError) {
       inviteResult = { error: pendingData.mismatchError };
     } else if (pendingData?.pending) {
       const inv = pendingData.pending;
       if (!profile.needs_onboarding && (inv.role === 'wedhub_admin' || inv.role === 'wedhub_team')) {
-        inviteResult = await acceptInviteTokenRpc(inv.token);
-        if (inviteResult?.ok) {
-          const { data: refreshedProfile } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', authUser.id)
-            .maybeSingle();
-          if (refreshedProfile) profile = refreshedProfile;
+        try {
+          inviteResult = await acceptInviteTokenRpc(inv.token);
+          if (inviteResult?.ok) {
+            needsProfileRefetch = true;
+          }
+        } catch {
+          // Ignore invite accept error; UI can retry
         }
       } else {
         // Explicit invite acceptance during streamlined onboarding (new users) or confirmation modal (existing users)
         pendingStudioInvite = inv;
       }
     }
-  } catch {
-    // Ignore if RPC not yet loaded
+  }
+
+  if (needsProfileRefetch) {
+    try {
+      const { data: refreshedProfile } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', authUser.id)
+        .maybeSingle();
+      if (refreshedProfile) profile = refreshedProfile;
+    } catch {
+      // Keep initial profile snapshot
+    }
   }
 
   const wsId = profile.workspace_id;
   const isCurator = profile.role === 'wedhub_admin' || profile.role === 'wedhub_team';
+
+  const tracksQueryPromise = isCurator
+    ? deferFullCuratorTracks
+      ? supabase.from('tracks').select('*').order('created_at', { ascending: false }).limit(20)
+      : supabase.from('tracks').select('*').order('created_at', { ascending: false })
+    : Promise.resolve({ data: null });
+
+  const resolvedConfigPromise = configPromise
+    ? configPromise.catch(() => null)
+    : fetchGlobalConfig({ isAuthenticated: true }).catch(() => null);
+
+  const resolvedPrebuiltPromise = isCurator
+    ? supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false })
+    : prebuiltPromise
+    ? prebuiltPromise.catch(() => ({ ok: false, playlists: [] }))
+    : getPrebuiltPlaylistsForUserRpc();
 
   const [
     wsRes,
@@ -754,12 +796,8 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     cfg
   ] = await Promise.all([
     wsId ? supabase.from('workspaces').select('*').eq('id', wsId).maybeSingle() : Promise.resolve({ data: null }),
-    isCurator
-      ? supabase.from('tracks').select('*').order('created_at', { ascending: false })
-      : Promise.resolve({ data: null }),
-    isCurator
-      ? supabase.from('prebuilt_playlists').select('*').order('created_at', { ascending: false })
-      : getPrebuiltPlaylistsForUserRpc(),
+    tracksQueryPromise,
+    resolvedPrebuiltPromise,
     supabase.from('playlists').select('*').order('created_at', { ascending: true }),
     supabase.from('liked_tracks').select('track_id').eq('user_id', authUser.id),
     wsId ? supabase.from('clients').select('*').eq('workspace_id', wsId).order('created_at', { ascending: false }) : Promise.resolve({ data: [] }),
@@ -771,16 +809,31 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     isCurator ? supabase.from('curator_team').select('*').order('created_at', { ascending: true }) : Promise.resolve({ data: [] }),
     supabase.from('playlist_items').select('*').order('position', { ascending: true }),
     wsId ? supabase.from('profiles').select('id, name').eq('workspace_id', wsId) : Promise.resolve({ data: [] }),
-    fetchGlobalConfig({ isAuthenticated: true })
+    resolvedConfigPromise
   ]);
 
   const rawPrebuiltRows = isCurator
     ? (preRes?.data || [])
     : (Array.isArray(preRes?.playlists) ? preRes.playlists : []);
 
+  const userFocus = ['western', 'south_asian', 'both'].includes(profile.wedding_focus) ? profile.wedding_focus : 'both';
   let tracks = [];
+  let homeRecentTracks = [];
+  let homeRecentTotal = 0;
+  let homeRecentFocus = '';
+  const needsFullCuratorTracks = Boolean(isCurator && deferFullCuratorTracks);
+
   if (isCurator) {
     tracks = (tracksRes?.data || []).map(dbToTrack);
+    const focusMusic = tracks.filter((t) => {
+      if (t.contentType === 'sfx') return false;
+      if (userFocus === 'both') return true;
+      const style = t.catalogStyle || 'both';
+      return style === 'both' || style === (userFocus === 'south_asian' ? 'south_asian' : 'western');
+    });
+    homeRecentTracks = focusMusic.slice(0, 10);
+    homeRecentTotal = focusMusic.length;
+    homeRecentFocus = userFocus;
   } else {
     const referencedIds = new Set();
     (plItemsRes?.data || []).forEach((it) => { if (it?.track_id) referencedIds.add(it.track_id); });
@@ -800,11 +853,19 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
       }
     });
 
-    const userFocus = ['western', 'south_asian', 'both'].includes(profile.wedding_focus) ? profile.wedding_focus : 'both';
+    const canReuseRecent = Boolean(recentPromise && cachedFocus === userFocus);
     const [byIdsRes, recentRes] = await Promise.all([
       referencedIds.size ? getTracksByIdsRpc(Array.from(referencedIds)) : Promise.resolve({ ok: true, tracks: [] }),
-      searchCatalogTracksRpc({ contentType: 'music', focus: userFocus, limit: 10, offset: 0, sort: 'recent' })
+      canReuseRecent
+        ? recentPromise.catch(() => ({ ok: false, tracks: [], total: 0 }))
+        : searchCatalogTracksRpc({ contentType: 'music', focus: userFocus, limit: 10, offset: 0, sort: 'recent' })
     ]);
+    const recentMapped = Array.isArray(recentRes?.tracks) ? recentRes.tracks.map(dbToTrack) : [];
+    if (recentRes?.ok) {
+      homeRecentTracks = recentMapped;
+      homeRecentTotal = typeof recentRes.total === 'number' ? recentRes.total : recentMapped.length;
+      homeRecentFocus = userFocus;
+    }
     const byIdMap = new Map();
     [...(byIdsRes?.tracks || []), ...(recentRes?.tracks || [])].forEach((row) => {
       if (row?.id && !byIdMap.has(row.id)) byIdMap.set(row.id, dbToTrack(row));
@@ -960,6 +1021,10 @@ export async function fetchUserBundle(session, pendingInviteToken = '') {
     },
     needsOnboarding: Boolean(profile.needs_onboarding),
     tracks,
+    needsFullCuratorTracks,
+    homeRecentTracks,
+    homeRecentTotal,
+    homeRecentFocus,
     prebuiltPlaylists: rawPrebuiltRows.map((r, i) => dbToPrebuilt(r, i)),
     playlists,
     likedTrackIds: (likedRes.data || []).map((l) => l.track_id),

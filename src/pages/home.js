@@ -153,15 +153,20 @@ export function renderHomePage() {
     taxonomies,
     siteConfig,
     configLoaded,
+    prebuiltLoaded,
+    recentTracksLoaded,
     bundleLoaded,
-    homeRecentLoading
+    homeRecentLoading,
+    homeRecentTracks,
+    homeRecentTotal,
+    homeRecentFocus
   } = store.state;
   const limits = store.getLimits();
   const limitCount = Math.max(6, Number(siteConfig.homeInitialCount) || 6);
   const focus = store.getDiscoveryFocus();
   const focusLabel = focus === 'south_asian' ? 'Indian' : focus === 'western' ? 'Western' : 'All';
   const isEventsLoading = !configLoaded;
-  const isPrebuiltLoading = !bundleLoaded;
+  const isPrebuiltLoading = !prebuiltLoaded && !bundleLoaded;
 
   const focusPrebuilt = (prebuiltPlaylists || []).filter((pl) => matchesFocus(pl.catalogStyle, focus));
   const seenEventNames = new Set();
@@ -187,20 +192,35 @@ export function renderHomePage() {
   const eventCardsLocked = Boolean(!limits.homeEventCards && !isCurator);
   const useRemote = !isCurator && Boolean(store.userId);
   const recentKey = `${store.userId || ''}|${focus}`;
-  let recentTracks = focusTracks.slice(0, 10);
-  let recentTotal = focusTracks.length;
-  if (useRemote && bundleLoaded) {
-    if (homeRecentRemote.key !== recentKey) {
-      ensureHomeRecentRemote(focus);
+  const hasSeededRecentForFocus = Boolean(
+    recentTracksLoaded &&
+      homeRecentFocus === focus &&
+      Array.isArray(homeRecentTracks)
+  );
+  let recentTracks = hasSeededRecentForFocus ? homeRecentTracks : focusTracks.slice(0, 10);
+  let recentTotal = hasSeededRecentForFocus
+    ? homeRecentTotal || homeRecentTracks.length
+    : focusTracks.length;
+  let isRecentLoading = false;
+
+  if (useRemote) {
+    if (hasSeededRecentForFocus && homeRecentRemote.key !== recentKey) {
+      isRecentLoading = false;
+    } else if (bundleLoaded) {
+      if (homeRecentRemote.key !== recentKey) {
+        ensureHomeRecentRemote(focus);
+      }
+      if (homeRecentRemote.key === recentKey) {
+        recentTracks = homeRecentRemote.tracks;
+        recentTotal = homeRecentRemote.total;
+      }
+      isRecentLoading = Boolean(homeRecentRemote.loading || homeRecentLoading);
+    } else {
+      isRecentLoading = !hasSeededRecentForFocus;
     }
-    if (homeRecentRemote.key === recentKey) {
-      recentTracks = homeRecentRemote.tracks;
-      recentTotal = homeRecentRemote.total;
-    }
+  } else {
+    isRecentLoading = !hasSeededRecentForFocus && !bundleLoaded;
   }
-  const isRecentLoading =
-    !bundleLoaded ||
-    (useRemote && (homeRecentRemote.loading || homeRecentLoading || homeRecentRemote.key !== recentKey));
 
   if (isSearchActive) {
     const searchSig = buildShuffleSignature('home-search', { focus, query: q });

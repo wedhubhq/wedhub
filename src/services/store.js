@@ -144,8 +144,55 @@ function randomShortSuffix() {
 }
 
 const STORAGE_KEY = 'wedhub_build_v07_state';
+const DB_CONFIG_CACHE_KEY = 'wedhub_db_config_cache_v1';
 const COUPLE_PIN_SESSION_KEY = 'wedhub_couple_pin_session';
 const DISCOVERY_FOCUS_STORAGE_KEY = 'wedhub_discovery_focus';
+
+function loadDbConfigCache() {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(DB_CONFIG_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.taxonomies || !Array.isArray(parsed.taxonomies.events) || !parsed.taxonomies.events.length) {
+      return null;
+    }
+    return {
+      siteConfig: { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) },
+      taxonomies: parsed.taxonomies,
+      filterSections: normalizeFilterSections(parsed.filterSections || [], parsed.taxonomies)
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveDbConfigCache(cfg) {
+  if (typeof localStorage === 'undefined' || !cfg || !cfg.taxonomies) return;
+  try {
+    localStorage.setItem(
+      DB_CONFIG_CACHE_KEY,
+      JSON.stringify({
+        siteConfig: cfg.siteConfig || DEFAULT_SITE_CONFIG,
+        taxonomies: cfg.taxonomies,
+        filterSections: Array.isArray(cfg.filterSections) ? cfg.filterSections : [],
+        savedAt: Date.now()
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearDbConfigCache() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(DB_CONFIG_CACHE_KEY);
+  } catch {
+    // Ignore
+  }
+}
 
 function isValidDiscoveryFocus(val) {
   return val === 'western' || val === 'south_asian' || val === 'both';
@@ -265,8 +312,13 @@ function defaultState() {
     curatorConsoleLoading: false,
     curatorConsoleError: '',
     configLoaded: !isSupabaseConfigured,
+    prebuiltLoaded: !isSupabaseConfigured,
+    recentTracksLoaded: !isSupabaseConfigured,
     bundleLoaded: !isSupabaseConfigured,
     homeRecentLoading: false,
+    homeRecentTracks: [],
+    homeRecentTotal: 0,
+    homeRecentFocus: '',
     searchQuery: '',
     coupleSearchQuery: '',
     filters: emptyFilters(),
@@ -883,6 +935,8 @@ class WedHubStore {
         } finally {
           if (!this.userId) {
             this.state.configLoaded = true;
+            this.state.prebuiltLoaded = true;
+            this.state.recentTracksLoaded = true;
             this.state.bundleLoaded = true;
           }
         }
@@ -893,6 +947,8 @@ class WedHubStore {
       this.authReady = true;
       if (!this._hydratingPromise) {
         this.state.configLoaded = true;
+        this.state.prebuiltLoaded = true;
+        this.state.recentTracksLoaded = true;
         this.state.bundleLoaded = true;
       }
       this.notify();
@@ -1035,25 +1091,101 @@ class WedHubStore {
     return this._refreshingCouplePromise;
   }
 
+  async loadFullCuratorCatalogInBackground(expectedUserId) {
+    if (!isSupabaseConfigured || !expectedUserId) return;
+    try {
+      const { data, error } = await supabase
+        .from('tracks')
+        .select('*')
+        .order('created_at', { ascending: false });
+      if (error || !Array.isArray(data)) return;
+      if (this.userId !== expectedUserId || !this.isCurator()) return;
+      this.state.tracks = data.map(dbToTrack);
+      this.notify({ backgroundSync: true });
+    } catch {
+      // Non-fatal background hydration
+    }
+  }
+
   async hydrateFromSupabase(session, { isFreshLogin = false } = {}) {
     if (this._hydratingPromise) {
       return this._hydratingPromise;
     }
     this._hydratingPromise = (async () => {
+      let hydrationAborted = false;
       try {
-        if (session?.user?.id) {
-          const sessionCheck = await this.sessionController.handleSessionEstablished(
-            session.user.id,
-            { isFreshLogin }
-          );
-          if (sessionCheck?.kicked) {
-            return false;
-          }
-        }
         const token = this.pendingInviteToken;
-        const bundle = await fetchUserBundle(session, token);
+        const earlyFocus = this.getDiscoveryFocus();
+
+        // Wave 1: fire session check, DB config, prebuilt playlists, recent songs, and user bundle in parallel
+        const sessionCheckPromise = session?.user?.id
+          ? this.sessionController.handleSessionEstablished(session.user.id, { isFreshLogin })
+          : Promise.resolve({ status: 'noop' });
+
+        const configPromise = fetchGlobalConfig({ isAuthenticated: true }).catch(() => null);
+        configPromise.then((cfg) => {
+          if (hydrationAborted || !cfg) return;
+          saveDbConfigCache(cfg);
+          this.globalSiteConfig = cfg.siteConfig;
+          this.globalTaxonomies = cfg.taxonomies;
+          this.globalFilterSections = cfg.filterSections;
+          this.state.siteConfig = cfg.siteConfig;
+          this.state.taxonomies = cfg.taxonomies;
+          this.state.filterSections = cfg.filterSections;
+          this.state.configLoaded = true;
+          this.notify({ backgroundSync: true });
+        });
+
+        const earlyPrebuiltPromise = getPrebuiltPlaylistsForUserRpc().catch(() => ({ ok: false, playlists: [] }));
+        earlyPrebuiltPromise.then((res) => {
+          if (hydrationAborted || this.state.bundleLoaded) return;
+          if (res?.ok && Array.isArray(res.playlists)) {
+            this.state.prebuiltPlaylists = res.playlists.map((r, i) => dbToPrebuilt(r, i));
+          }
+          this.state.prebuiltLoaded = true;
+          this.notify({ backgroundSync: true });
+        });
+
+        const earlyRecentPromise = searchCatalogTracksRpc({
+          contentType: 'music',
+          focus: earlyFocus,
+          limit: 10,
+          offset: 0,
+          sort: 'recent'
+        }).catch(() => ({ ok: false, tracks: [], total: 0 }));
+        earlyRecentPromise.then((res) => {
+          if (hydrationAborted || this.state.bundleLoaded) return;
+          if (res?.ok && Array.isArray(res.tracks)) {
+            const mapped = res.tracks.map(dbToTrack);
+            this.state.homeRecentTracks = mapped;
+            this.state.homeRecentTotal = typeof res.total === 'number' ? res.total : mapped.length;
+            this.state.homeRecentFocus = earlyFocus;
+            if (!this.state.tracks.length) {
+              this.state.tracks = mapped;
+            }
+          }
+          this.state.recentTracksLoaded = true;
+          this.state.homeRecentLoading = false;
+          this.notify({ backgroundSync: true });
+        });
+
+        const bundlePromise = fetchUserBundle(session, token, {
+          configPromise,
+          prebuiltPromise: earlyPrebuiltPromise,
+          recentPromise: earlyRecentPromise,
+          cachedFocus: earlyFocus,
+          deferFullCuratorTracks: true
+        });
+
+        const [sessionCheck, bundle] = await Promise.all([sessionCheckPromise, bundlePromise]);
+        if (sessionCheck?.kicked) {
+          hydrationAborted = true;
+          return false;
+        }
         if (!bundle || bundle.error || !bundle.profile) {
           this.state.configLoaded = true;
+          this.state.prebuiltLoaded = true;
+          this.state.recentTracksLoaded = true;
           this.state.bundleLoaded = true;
           this.state.homeRecentLoading = false;
           this.notify();
@@ -1091,6 +1223,9 @@ class WedHubStore {
             ? 'home'
             : this.state.currentRoute;
 
+        if (bundle.config) {
+          saveDbConfigCache(bundle.config);
+        }
         if (bundle.config?.siteConfig) {
           this.globalSiteConfig = bundle.config.siteConfig;
         }
@@ -1112,8 +1247,13 @@ class WedHubStore {
           pendingStudioInvite: bundle.pendingStudioInvite || null,
           currentRoute: targetRoute,
           configLoaded: true,
+          prebuiltLoaded: true,
+          recentTracksLoaded: true,
           bundleLoaded: true,
           homeRecentLoading: false,
+          homeRecentTracks: Array.isArray(bundle.homeRecentTracks) ? bundle.homeRecentTracks : [],
+          homeRecentTotal: typeof bundle.homeRecentTotal === 'number' ? bundle.homeRecentTotal : 0,
+          homeRecentFocus: bundle.homeRecentFocus || '',
           user: hydratedProfile,
           siteConfig: bundle.config?.siteConfig || this.state.siteConfig,
           taxonomies: nextTax,
@@ -1138,6 +1278,9 @@ class WedHubStore {
         this.startSessionHeartbeat();
 
         if (isStaffProfile) {
+          if (bundle.needsFullCuratorTracks) {
+            this.loadFullCuratorCatalogInBackground(session.user.id);
+          }
           this.fetchDiscoveryQueue().catch(() => {});
           this.fetchSongRequests().catch(() => {});
         }
@@ -1152,8 +1295,11 @@ class WedHubStore {
         }
         return true;
       } catch (err) {
+        hydrationAborted = true;
         console.warn('[WedHub hydrate]', err);
         this.state.configLoaded = true;
+        this.state.prebuiltLoaded = true;
+        this.state.recentTracksLoaded = true;
         this.state.bundleLoaded = true;
         this.state.homeRecentLoading = false;
         this.notify();
@@ -1167,12 +1313,27 @@ class WedHubStore {
   }
 
   load() {
+    const cachedDbConfig = loadDbConfigCache();
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return defaultState();
+      if (!raw) {
+        const base = defaultState();
+        if (cachedDbConfig) {
+          return {
+            ...base,
+            siteConfig: cachedDbConfig.siteConfig,
+            taxonomies: cachedDbConfig.taxonomies,
+            filterSections: cachedDbConfig.filterSections,
+            configLoaded: true
+          };
+        }
+        return base;
+      }
       const parsed = JSON.parse(raw);
       const restoredRoute = parsed.currentRoute === 'couple-view' ? 'landing' : parsed.currentRoute;
-      const mergedTax = { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) };
+      const mergedTax = cachedDbConfig?.taxonomies
+        ? cachedDbConfig.taxonomies
+        : { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) };
       const isStalePreview = String(parsed.nowPlayingTrackId || '').startsWith('__preview_');
       return {
         ...defaultState(),
@@ -1186,29 +1347,48 @@ class WedHubStore {
         sessionExpiredError: '',
         curatorConsoleLoading: false,
         curatorConsoleError: '',
-        configLoaded: !isSupabaseConfigured,
+        configLoaded: Boolean(cachedDbConfig) || !isSupabaseConfigured,
+        prebuiltLoaded: !isSupabaseConfigured,
+        recentTracksLoaded: !isSupabaseConfigured,
         bundleLoaded: !isSupabaseConfigured,
         homeRecentLoading: false,
+        homeRecentTracks: [],
+        homeRecentTotal: 0,
+        homeRecentFocus: '',
         showAllEvents: false,
         showAllPrebuilt: false,
         songRequests: [],
         tracks: [],
-        siteConfig: (() => {
-          const merged = { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) };
-          if (merged.tagline === 'helping wedding filmmakers tell stories better') {
-            merged.tagline = DEFAULT_SITE_CONFIG.tagline;
-          }
-          return merged;
-        })(),
+        siteConfig: cachedDbConfig?.siteConfig
+          ? cachedDbConfig.siteConfig
+          : (() => {
+              const merged = { ...DEFAULT_SITE_CONFIG, ...(parsed.siteConfig || {}) };
+              if (merged.tagline === 'helping wedding filmmakers tell stories better') {
+                merged.tagline = DEFAULT_SITE_CONFIG.tagline;
+              }
+              return merged;
+            })(),
         taxonomies: mergedTax,
-        filterSections: normalizeFilterSections(parsed.filterSections || [], mergedTax),
+        filterSections: cachedDbConfig?.filterSections
+          ? cachedDbConfig.filterSections
+          : normalizeFilterSections(parsed.filterSections || [], mergedTax),
         filters: { ...emptyFilters(), ...(parsed.filters || {}) },
         nowPlayingTrackId: isStalePreview ? null : parsed.nowPlayingTrackId || null,
         nowPlayingPreviewTrack: null,
         nowPlayingPaused: isStalePreview ? true : Boolean(parsed.nowPlayingTrackId)
       };
     } catch {
-      return defaultState();
+      const base = defaultState();
+      if (cachedDbConfig) {
+        return {
+          ...base,
+          siteConfig: cachedDbConfig.siteConfig,
+          taxonomies: cachedDbConfig.taxonomies,
+          filterSections: cachedDbConfig.filterSections,
+          configLoaded: true
+        };
+      }
+      return base;
     }
   }
 
@@ -1227,8 +1407,13 @@ class WedHubStore {
         curatorConsoleLoading: false,
         curatorConsoleError: '',
         configLoaded: false,
+        prebuiltLoaded: false,
+        recentTracksLoaded: false,
         bundleLoaded: false,
         homeRecentLoading: false,
+        homeRecentTracks: [],
+        homeRecentTotal: 0,
+        homeRecentFocus: '',
         showAllEvents: false,
         showAllPrebuilt: false,
         songRequests: [],
@@ -1869,8 +2054,13 @@ class WedHubStore {
       activeCoupleSlug: keepCoupleSlug,
       sessionNotice: sessionNotice || '',
       configLoaded: Boolean(this.globalSiteConfig),
+      prebuiltLoaded: true,
+      recentTracksLoaded: true,
       bundleLoaded: true,
       homeRecentLoading: false,
+      homeRecentTracks: [],
+      homeRecentTotal: 0,
+      homeRecentFocus: '',
       siteConfig: preservedSiteConfig,
       taxonomies: preservedTaxonomies,
       filterSections: preservedFilterSections
@@ -1909,6 +2099,7 @@ class WedHubStore {
     if (this.userId) {
       this.sessionController.clearForUser(this.userId);
     }
+    clearDbConfigCache();
     this.stopSessionHeartbeat();
     supabase.auth.signOut({ scope: 'local' }).catch(() => {});
     this.resetToPublicLanding({ refreshConfig: true, sessionNotice: '' });
