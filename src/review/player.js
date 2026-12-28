@@ -2,7 +2,7 @@ import { createDriveAdapter } from './playerAdapters/driveAdapter.js';
 import { createHtml5Adapter } from './playerAdapters/html5Adapter.js';
 import { createVimeoAdapter } from './playerAdapters/vimeoAdapter.js';
 import { createYouTubeAdapter } from './playerAdapters/youtubeAdapter.js';
-import { escapeHtml, formatTimecode, parseStreamVideoUrl } from './utils.js';
+import { escapeHtml, formatTimecode, formatTimecodeRange, parseStreamVideoUrl } from './utils.js';
 
 const PLAYBACK_RATES = [0.5, 1, 1.25, 1.5, 2];
 
@@ -162,7 +162,8 @@ export function createPlayerController({
         const pct = computeScrubberPercent(c.timecode_seconds, duration);
         const kind = classifyPinDot(c);
         const code = c.short_code ? `#${c.short_code} · ` : '';
-        const label = `${code}${formatTimecode(c.timecode_seconds)} — ${c.author_name || 'Note'}`;
+        const tcLabel = formatTimecodeRange(c.timecode_seconds, c.end_time_seconds);
+        const label = `${code}${tcLabel} — ${c.author_name || 'Note'}`;
         return `<button type="button" class="review-pin-dot review-pin-dot--${kind}" data-pin-id="${escapeHtml(c.id)}" data-pin-tc="${escapeHtml(c.timecode_seconds)}" style="left:${pct.toFixed(3)}%;" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"></button>`;
       })
       .join('');

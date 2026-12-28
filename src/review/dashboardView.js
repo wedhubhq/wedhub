@@ -3,13 +3,16 @@ import { closeReviewModal, mountReviewModal, renderStatusBadge, reviewIcons, sho
 import {
   buildDeliverableSlug,
   escapeHtml,
+  extractGalleryPrefix,
+  formatDraftVersionLabel,
   formatExpiryInfo,
   formatProviderLabel,
   formatShareRoleLabel,
   generateFourDigitPin,
   getDeliverableTypesFromSettings,
   matchesExactQuery,
-  parseStreamVideoUrl
+  parseStreamVideoUrl,
+  slugify
 } from './utils.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -31,13 +34,11 @@ export function focusCoupleInPortal({ clientId = '', coupleNames = '' } = {}) {
 }
 
 function renderDeliverableRow(project, latestVer) {
-  const shareUrl = `${window.location.origin}/r/${project.slug}`;
+  const shareUrl = `${window.location.origin}/${String(project.slug || '').replace(/^\/+|\/+$/g, '')}`;
   const shareRole = project.share_role === 'team_view' ? 'team_view' : 'client_view';
   const shareRoleLabel = formatShareRoleLabel(shareRole);
   const expiry = formatExpiryInfo(project.expires_at);
-  const versionText = latestVer
-    ? `${latestVer.video_label ? `${latestVer.video_label} · ` : ''}${latestVer.version_label}`
-    : 'No cut yet';
+  const versionText = latestVer ? formatDraftVersionLabel(latestVer) : 'No cut yet';
   const hasVisiblePin = project.pin_mode === 'custom' && project.pin && project.pin !== '****';
   const pinLabel =
     project.pin_mode === 'none'
@@ -81,6 +82,10 @@ function renderDeliverableRow(project, latestVer) {
 
 function renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate) {
   const dateLabel = [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ') || couple.wedding_date || '';
+  const detectedPrefix = deliverables.map((p) => extractGalleryPrefix(p.slug)).find(Boolean) || '';
+  const masterSlug = detectedPrefix || `${slugify(client.name) || 'client'}/${slugify(couple.names) || 'couple'}`;
+  const masterUrl = `${window.location.origin}/${masterSlug}`;
+
   return `
     <div class="review-couple-group-card" data-couple-portal-card="${escapeHtml(couple.id)}">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
@@ -89,11 +94,14 @@ function renderCouplePortalCard(client, couple, deliverables, latestVersionByPro
           ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
           <span class="mini-tag">${deliverables.length} Deliverable${deliverables.length === 1 ? '' : 's'}</span>
         </div>
-        ${
-          canCreate
-            ? `<button type="button" class="btn-pill-outline btn-sm rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">+ New Deliverable</button>`
-            : ''
-        }
+        <div class="review-couple-header-actions">
+          <button type="button" class="btn-pill-outline btn-sm" data-copy-share="${escapeHtml(masterUrl)}" title="Copy Master Couple Gallery link">${reviewIcons.copy} <span>Copy Master Link</span></button>
+          ${
+            canCreate
+              ? `<button type="button" class="btn-pill-outline btn-sm rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">+ New Deliverable</button>`
+              : ''
+          }
+        </div>
       </div>
       <div class="review-deliverable-list">
         ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id))).join('')}

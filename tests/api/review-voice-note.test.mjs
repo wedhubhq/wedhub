@@ -58,11 +58,17 @@ beforeEach(() => {
       couple_id: 'cpl-1',
       share_role: 'client_view',
       expires_at: new Date(Date.now() + 86400000 * 30).toISOString(),
-      max_voice_note_seconds: 60
+      max_voice_note_seconds: 60,
+      comments_enabled: true,
+      feedback_closed_at: null
     },
+    workspace: { plan: 'studio_paid', plan_status: 'active', plan_expires_at: null, last_plan_name: null, grace_period_ends_at: null },
+    collaborators: [],
+    versionApprovedAt: '2026-12-20T00:00:00Z',
     users: {
-      'tok-ws-a': { id: 'u1', email: 'editor@ws-a.test' },
-      'tok-ws-b': { id: 'u2', email: 'evil@ws-b.test' }
+      'tok-ws-a': { id: 'u1', email: 'editor@ws-a.test', email_confirmed_at: '2026-12-01T00:00:00Z' },
+      'tok-ws-b': { id: 'u2', email: 'evil@ws-b.test', email_confirmed_at: '2026-12-01T00:00:00Z' },
+      'tok-collab': { id: 'u3', email: 'freelancer@ext.test', email_confirmed_at: '2026-12-01T00:00:00Z' }
     },
     profiles: {
       u1: { id: 'u1', name: 'Rohan Editor', email: 'editor@ws-a.test', role: 'studio_editor', workspace_id: WS_A },
@@ -96,11 +102,18 @@ beforeEach(() => {
     if (u.includes('/rest/v1/rpc/verify_review_project_pin')) {
       return json(world.pinVerdict);
     }
+    if (u.includes('/rest/v1/workspaces?')) {
+      return json(world.workspace ? [world.workspace] : []);
+    }
+    if (u.includes('/rest/v1/review_collaborators?')) {
+      const em = decodeURIComponent((u.match(/[?&]email=eq\.([^&]+)/) || [])[1] || '');
+      return json((world.collaborators || []).filter((c) => c.email === em));
+    }
     if (u.includes('/rest/v1/review_projects?')) {
       return json(world.project ? [world.project] : []);
     }
     if (u.includes('/rest/v1/review_versions?')) {
-      return json([{ id: VER_ID }]);
+      return json([{ id: VER_ID, approved_for_client_at: world.versionApprovedAt }]);
     }
     if (u.includes('/rest/v1/couples?')) {
       return json([{ names: 'Asha & Dev' }]);
@@ -377,4 +390,67 @@ test('voice-note: shared Postgres rate limits block IP (15/10m) and project (40/
   assert.equal(projCall.p_window_seconds, 3600);
   assert.equal(calls.some((c) => c.url.includes('/storage/v1/object/')), false);
   assert.equal(calls.some((c) => c.url.includes('generativelanguage.googleapis.com')), false);
+});
+
+test('voice-note Pass 2: audio/x-m4a normalized for Gemini, octet-stream fallback, collaborator auth, and neutral 403 on closed/downgraded feedback', async () => {
+  // Safari audio/x-m4a -> sent as audio/mp4 to Gemini
+  calls = [];
+  const m4aRes = await voicePost(
+    makeFormReq(
+      { mode: 'transcribe', projectId: PROJ_ID, versionId: VER_ID, durationSec: '6' },
+      { token: 'tok-ws-a', audioMime: 'audio/x-m4a' }
+    )
+  );
+  assert.equal(m4aRes.status, 200);
+  const m4aBody = await m4aRes.json();
+  assert.equal(m4aBody.transcriptionCode, 'ok');
+  const gemCall = calls.find((c) => c.url.includes('gemini-2.5-flash'));
+  assert.ok(gemCall.body.includes('"mime_type":"audio/mp4"'));
+
+  // application/octet-stream falls back to explicit mimeType field
+  const fd = new FormData();
+  fd.append('audio', new Blob([Buffer.from('WEBM')], { type: 'application/octet-stream' }), 'note.webm');
+  fd.append('mimeType', 'audio/webm');
+  fd.append('mode', 'transcribe');
+  fd.append('projectId', PROJ_ID);
+  fd.append('versionId', VER_ID);
+  fd.append('durationSec', '4');
+  const octetRes = await voicePost(
+    new Request('https://review.test/api/review/voice-note', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer tok-ws-a', 'x-real-ip': '4.4.4.4' },
+      body: fd
+    })
+  );
+  assert.equal(octetRes.status, 200);
+
+  // Confirmed collaborator on invited project succeeds; non-invited fails 403
+  world.collaborators = [];
+  const collabBlocked = await voicePost(
+    makeFormReq({ mode: 'transcribe', projectId: PROJ_ID, versionId: VER_ID, durationSec: '5' }, { token: 'tok-collab' })
+  );
+  assert.equal(collabBlocked.status, 403);
+
+  world.collaborators = [{ email: 'freelancer@ext.test', role: 'freelancer' }];
+  const collabOk = await voicePost(
+    makeFormReq({ mode: 'transcribe', projectId: PROJ_ID, versionId: VER_ID, durationSec: '5' }, { token: 'tok-collab' })
+  );
+  assert.equal(collabOk.status, 200);
+
+  // Guest voice note blocked with neutral 403 when comments_enabled = false or workspace downgraded
+  world.project.comments_enabled = false;
+  const closedGuest = await voicePost(
+    makeFormReq({ slug: 'asha-dev', pin: '4821', versionId: VER_ID, durationSec: '5', authorName: 'Asha' })
+  );
+  assert.equal(closedGuest.status, 403);
+  const closedJson = await closedGuest.json();
+  assert.equal(closedJson.feedbackClosed, true);
+  assert.equal(/upgrade|billing|plan|downgrad/i.test(closedJson.error), false);
+
+  world.project.comments_enabled = true;
+  world.workspace = { plan: 'individual_free', plan_status: 'expired', last_plan_name: 'Studio Pro' };
+  const downGuest = await voicePost(
+    makeFormReq({ slug: 'asha-dev', pin: '4821', versionId: VER_ID, durationSec: '5', authorName: 'Asha' })
+  );
+  assert.equal(downGuest.status, 403);
 });

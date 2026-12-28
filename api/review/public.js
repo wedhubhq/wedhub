@@ -3,11 +3,68 @@ import { checkRateLimit, jsonResponse } from '../_lib/curatorAuth.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const GALLERY_SLUG_RE = /^[a-z0-9][a-z0-9-]*\/[a-z0-9][a-z0-9-]*$/;
 const ALLOWED_GUEST_ROLES = new Set(['couple', 'client', 'guest']);
 const ALLOWED_APPROVAL_STATUSES = new Set(['approved', 'changes_requested']);
 const ALLOWED_VISIBILITIES = new Set(['public', 'team_only']);
 const VOICE_BUCKET = 'review-voice-notes';
 const VOICE_SIGN_TTL_SECONDS = 3600;
+const FEEDBACK_CLOSED_MSG = 'Feedback is closed for this film. You can continue watching it here.';
+
+function normalizeSlug(raw = '') {
+  return String(raw || '').trim().replace(/^\/+|\/+$/g, '');
+}
+
+function normalizeGallerySlug(raw = '') {
+  return normalizeSlug(raw).toLowerCase();
+}
+
+function isWorkspacePlanDowngraded(workspace) {
+  if (!workspace || typeof workspace !== 'object') return false;
+  const plan = String(workspace.plan || '').trim().toLowerCase();
+  const status = String(workspace.plan_status || '').trim().toLowerCase();
+  const now = Date.now();
+
+  if (status === 'expired' || status === 'cancelled') return true;
+  if (status === 'grace_period' && workspace.grace_period_ends_at) {
+    const graceMs = new Date(workspace.grace_period_ends_at).getTime();
+    if (Number.isFinite(graceMs) && graceMs < now) return true;
+  }
+  if (plan === 'individual_free' && workspace.last_plan_name) return true;
+  if (
+    (plan === 'individual_paid' || plan === 'studio_trial' || plan === 'studio_paid') &&
+    workspace.plan_expires_at
+  ) {
+    const expMs = new Date(workspace.plan_expires_at).getTime();
+    if (Number.isFinite(expMs) && expMs <= now) {
+      if (status === 'grace_period' && workspace.grace_period_ends_at) {
+        const graceMs = new Date(workspace.grace_period_ends_at).getTime();
+        if (Number.isFinite(graceMs) && graceMs >= now) return false;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFeedbackClosed(project, workspace = null) {
+  if (!project) return true;
+  if (project.comments_enabled === false) return true;
+  if (project.feedback_closed_at) return true;
+  if (isWorkspacePlanDowngraded(workspace)) return true;
+  return false;
+}
+
+function feedbackClosedResponse() {
+  return jsonResponse(
+    {
+      ok: false,
+      feedbackClosed: true,
+      error: FEEDBACK_CLOSED_MSG
+    },
+    403
+  );
+}
 
 function readConfig() {
   return {
@@ -83,7 +140,9 @@ async function restPatch(config, path, patch) {
   return { ok: res.ok, status: res.status, data };
 }
 
-function serializePublicProject(row, clientName = '', coupleNames = '') {
+function serializePublicProject(row, clientName = '', coupleNames = '', workspace = null) {
+  const closed = isFeedbackClosed(row, workspace);
+  // Intentionally omit workspace_id, plan_tier, plan_status, and billing fields.
   return {
     id: row.id,
     slug: row.slug,
@@ -92,10 +151,11 @@ function serializePublicProject(row, clientName = '', coupleNames = '') {
     status: row.status || 'in_review',
     pinMode: row.pin_mode || 'custom',
     shareRole: row.share_role === 'team_view' ? 'team_view' : 'client_view',
-    planTier: row.plan_tier || 'free',
     expiresAt: row.expires_at || null,
     maxVoiceNoteSeconds: Number(row.max_voice_note_seconds) || 60,
     allowDownloads: Boolean(row.allow_downloads),
+    commentsEnabled: !closed,
+    feedbackClosed: closed,
     clientName: clientName || '',
     coupleNames: coupleNames || ''
   };
@@ -193,22 +253,57 @@ async function attachSignedVoiceUrls(config, comments, expectedPrefix = '') {
   });
 }
 
+function filterApprovedVersionsForClient(versions = []) {
+  const approved = (Array.isArray(versions) ? versions : []).filter((v) => Boolean(v?.approved_for_client_at));
+  // Keep latest approved snapshot per draft_number so couple switches cleanly between Draft 01, Draft 02, etc.
+  const byDraft = new Map();
+  for (const v of approved) {
+    const draftNum = Math.max(1, Number(v.draft_number) || 1);
+    const verNum = Math.max(1, Number(v.version_number) || 1);
+    const prev = byDraft.get(draftNum);
+    if (
+      !prev ||
+      verNum > (Number(prev.version_number) || 1) ||
+      (verNum === (Number(prev.version_number) || 1) &&
+        new Date(v.approved_for_client_at).getTime() > new Date(prev.approved_for_client_at).getTime())
+    ) {
+      byDraft.set(draftNum, v);
+    }
+  }
+  return Array.from(byDraft.values()).sort((a, b) => {
+    const dDiff = (Number(b.draft_number) || 1) - (Number(a.draft_number) || 1);
+    if (dDiff !== 0) return dDiff;
+    return (Number(b.version_number) || 1) - (Number(a.version_number) || 1);
+  });
+}
+
+async function loadWorkspaceEntitlement(config, workspaceId) {
+  if (!workspaceId) return null;
+  const wsRes = await restGet(
+    config,
+    `workspaces?id=eq.${encodeURIComponent(workspaceId)}&select=plan,plan_status,plan_expires_at,last_plan_name,grace_period_ends_at&limit=1`
+  );
+  if (!wsRes.ok || !Array.isArray(wsRes.data) || !wsRes.data[0]) return null;
+  return wsRes.data[0];
+}
+
 async function loadProjectHeaderData(config, slug) {
   const projRes = await restGet(
     config,
-    `review_projects?slug=eq.${encodeURIComponent(slug)}&select=id,workspace_id,slug,title,description,status,pin_mode,share_role,plan_tier,expires_at,max_voice_note_seconds,allow_downloads,client_id,couple_id&limit=1`
+    `review_projects?slug=eq.${encodeURIComponent(slug)}&select=id,workspace_id,slug,title,description,status,pin_mode,share_role,expires_at,max_voice_note_seconds,allow_downloads,comments_enabled,feedback_closed_at,client_id,couple_id&limit=1`
   );
   if (!projRes.ok) return { error: 'Could not load review project.', status: 500 };
   const project = Array.isArray(projRes.data) ? projRes.data[0] : null;
   if (!project) return { error: 'Review project not found.', status: 404 };
 
-  const [cliRes, cplRes, settingsRes] = await Promise.all([
+  const [cliRes, cplRes, wsData, settingsRes] = await Promise.all([
     project.client_id
       ? restGet(config, `clients?id=eq.${encodeURIComponent(project.client_id)}&select=name&limit=1`)
       : Promise.resolve({ ok: true, data: [] }),
     project.couple_id
       ? restGet(config, `couples?id=eq.${encodeURIComponent(project.couple_id)}&select=names&limit=1`)
       : Promise.resolve({ ok: true, data: [] }),
+    loadWorkspaceEntitlement(config, project.workspace_id),
     restRpc(config, 'get_public_review_site_settings', {})
   ]);
 
@@ -216,7 +311,80 @@ async function loadProjectHeaderData(config, slug) {
   const coupleNames = Array.isArray(cplRes.data) ? cplRes.data[0]?.names || '' : '';
   const settings = settingsRes.ok && settingsRes.data && typeof settingsRes.data === 'object' ? settingsRes.data : null;
 
-  return { project, clientName, coupleNames, settings };
+  return { project, clientName, coupleNames, workspace: wsData, settings };
+}
+
+async function loadGalleryContext(config, gallerySlug) {
+  const prefix = `${gallerySlug}/`;
+  const projRes = await restGet(
+    config,
+    `review_projects?slug=like.${encodeURIComponent(`${prefix}%`)}&select=id,workspace_id,client_id,couple_id,slug,title,expires_at,updated_at,created_at&order=created_at.asc`
+  );
+  if (!projRes.ok) return { error: 'Could not load gallery.', status: 500 };
+  const matching = (Array.isArray(projRes.data) ? projRes.data : []).filter(
+    (p) => typeof p?.slug === 'string' && p.slug.toLowerCase().startsWith(prefix) && p.couple_id
+  );
+  if (!matching.length) return { error: 'Gallery not found.', status: 404 };
+
+  const coupleId = matching[0].couple_id;
+  const workspaceId = matching[0].workspace_id;
+  const clientId = matching[0].client_id;
+  const coupleProjects = matching.filter((p) => p.couple_id === coupleId && p.workspace_id === workspaceId);
+
+  const [cliRes, cplRes, settingsRes] = await Promise.all([
+    clientId
+      ? restGet(config, `clients?id=eq.${encodeURIComponent(clientId)}&select=name&limit=1`)
+      : Promise.resolve({ ok: true, data: [] }),
+    restGet(config, `couples?id=eq.${encodeURIComponent(coupleId)}&select=names&limit=1`),
+    restRpc(config, 'get_public_review_site_settings', {})
+  ]);
+
+  const clientName = Array.isArray(cliRes.data) ? cliRes.data[0]?.name || '' : '';
+  const coupleNames = Array.isArray(cplRes.data) ? cplRes.data[0]?.names || '' : '';
+  const settings = settingsRes.ok && settingsRes.data && typeof settingsRes.data === 'object' ? settingsRes.data : null;
+
+  return { coupleId, workspaceId, clientName, coupleNames, projects: coupleProjects, settings };
+}
+
+async function verifyGalleryPinOrResponse(config, coupleId, gallerySlug, pin, request) {
+  const visitor = visitorHash(`gallery:${gallerySlug}`, getClientIp(request));
+  const rpc = await restRpc(config, 'verify_couple_gallery_pin', {
+    p_couple_id: coupleId,
+    p_pin: String(pin ?? '').trim(),
+    p_visitor: visitor
+  });
+  if (!rpc.ok || !rpc.data) {
+    return { response: jsonResponse({ ok: false, error: 'Could not verify PIN right now.' }, 500) };
+  }
+  const check = rpc.data;
+  if (check.locked) {
+    return {
+      response: jsonResponse(
+        {
+          ok: false,
+          locked: true,
+          scope: check.scope || 'visitor',
+          error: check.error || 'Too many incorrect PIN attempts. Please try again later.'
+        },
+        429,
+        { 'Retry-After': String(Number(check.retry_after_seconds) || 900) }
+      )
+    };
+  }
+  if (!check.ok) {
+    const isNotFound = check.error === 'Gallery not found';
+    return {
+      response: jsonResponse(
+        {
+          ok: false,
+          error: check.error || 'Incorrect PIN.',
+          ...(typeof check.attempts_left === 'number' ? { attemptsLeft: check.attempts_left } : {})
+        },
+        isNotFound ? 404 : 401
+      )
+    };
+  }
+  return { check };
 }
 
 async function verifyPinOrResponse(config, slug, pin, request) {
@@ -303,7 +471,32 @@ export async function GET(request) {
   if (blocked) return blocked;
 
   const reqUrl = new URL(request.url);
-  const slug = String(reqUrl.searchParams.get('slug') || '').trim();
+  const rawGallery = reqUrl.searchParams.get('gallery');
+  if (rawGallery !== null) {
+    const gallerySlug = normalizeGallerySlug(rawGallery);
+    if (!GALLERY_SLUG_RE.test(gallerySlug) || gallerySlug.length > 160) {
+      return jsonResponse({ ok: false, error: 'Missing or invalid gallery path.' }, 400);
+    }
+    try {
+      const ctx = await loadGalleryContext(config, gallerySlug);
+      if (ctx.error) return jsonResponse({ ok: false, error: ctx.error }, ctx.status);
+      return jsonResponse({
+        ok: true,
+        gallery: {
+          path: `/${gallerySlug}`,
+          clientName: ctx.clientName,
+          coupleNames: ctx.coupleNames,
+          pinRequired: true
+        },
+        settings: ctx.settings
+      });
+    } catch (err) {
+      console.error('[review/public] GET gallery error:', err?.message || err);
+      return jsonResponse({ ok: false, error: 'Could not load gallery.' }, 500);
+    }
+  }
+
+  const slug = normalizeSlug(reqUrl.searchParams.get('slug') || '');
   if (!slug || slug.length > 160) {
     return jsonResponse({ ok: false, error: 'Missing or invalid review slug.' }, 400);
   }
@@ -316,7 +509,7 @@ export async function GET(request) {
     }
     return jsonResponse({
       ok: true,
-      project: serializePublicProject(loaded.project, loaded.clientName, loaded.coupleNames),
+      project: serializePublicProject(loaded.project, loaded.clientName, loaded.coupleNames, loaded.workspace),
       settings: loaded.settings
     });
   } catch (err) {
@@ -342,9 +535,107 @@ export async function POST(request) {
   }
 
   const action = String(body?.action || '').trim();
-  const slug = String(body?.slug || '').trim();
   const pin = String(body?.pin ?? '').trim();
 
+  // Master Couple Gallery actions (/<client-slug>/<couple-slug>)
+  if (action === 'gallery_header' || action === 'gallery' || action === 'gallery_unlock') {
+    const gallerySlug = normalizeGallerySlug(body?.gallerySlug || body?.slug || '');
+    if (!GALLERY_SLUG_RE.test(gallerySlug) || gallerySlug.length > 160) {
+      return jsonResponse({ ok: false, error: 'Missing or invalid gallery path.' }, 400);
+    }
+    try {
+      const ctx = await loadGalleryContext(config, gallerySlug);
+      if (ctx.error) return jsonResponse({ ok: false, error: ctx.error }, ctx.status);
+
+      if (action === 'gallery_header') {
+        return jsonResponse({
+          ok: true,
+          gallery: {
+            path: `/${gallerySlug}`,
+            clientName: ctx.clientName,
+            coupleNames: ctx.coupleNames,
+            pinRequired: true
+          },
+          settings: ctx.settings
+        });
+      }
+
+      const pinRes = await verifyGalleryPinOrResponse(config, ctx.coupleId, gallerySlug, pin, request);
+      if (pinRes.response) return pinRes.response;
+
+      const activeProjects = ctx.projects.filter((p) => !isProjectExpired(p));
+      if (!activeProjects.length) {
+        return jsonResponse({
+          ok: true,
+          gallery: { path: `/${gallerySlug}`, clientName: ctx.clientName, coupleNames: ctx.coupleNames },
+          deliverables: [],
+          settings: ctx.settings
+        });
+      }
+
+      const idFilter = `in.(${activeProjects.map((p) => encodeURIComponent(p.id)).join(',')})`;
+      const verRes = await restGet(
+        config,
+        `review_versions?project_id=${idFilter}&approved_for_client_at=not.is.null&select=id,project_id,draft_number,version_number,approved_for_client_at&order=draft_number.desc,version_number.desc`
+      );
+      if (!verRes.ok) {
+        return jsonResponse({ ok: false, error: 'Could not load approved deliverables.' }, 500);
+      }
+
+      // Double-check approved_for_client_at in JS so unapproved internal cuts can never leak.
+      const approvedByProject = new Map();
+      for (const v of Array.isArray(verRes.data) ? verRes.data : []) {
+        if (!v?.approved_for_client_at || !v?.project_id) continue;
+        if (!approvedByProject.has(v.project_id)) approvedByProject.set(v.project_id, []);
+        approvedByProject.get(v.project_id).push(v);
+      }
+
+      const deliverables = [];
+      for (const p of activeProjects) {
+        const approvedList = approvedByProject.get(p.id);
+        if (!approvedList || !approvedList.length) continue;
+        const latestApprovedDraftNumber = approvedList.reduce(
+          (max, v) => Math.max(max, Math.max(1, Number(v.draft_number) || 1)),
+          1
+        );
+        const latestApprovedAt = approvedList.reduce((latest, v) => {
+          const ts = new Date(v.approved_for_client_at).getTime();
+          return Number.isFinite(ts) && ts > latest ? ts : latest;
+        }, 0);
+        const projUpdatedMs = new Date(p.updated_at || p.created_at || 0).getTime();
+        const updatedAt = new Date(
+          Math.max(latestApprovedAt || 0, Number.isFinite(projUpdatedMs) ? projUpdatedMs : 0) || Date.now()
+        ).toISOString();
+
+        // Strictly minimal public metadata — no internal cuts, notes, PINs, or billing copy.
+        deliverables.push({
+          title: p.title || '',
+          path: `/${p.slug}`,
+          slug: p.slug,
+          latestApprovedDraftNumber,
+          updatedAt
+        });
+      }
+
+      deliverables.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+
+      return jsonResponse({
+        ok: true,
+        gallery: {
+          path: `/${gallerySlug}`,
+          clientName: ctx.clientName,
+          coupleNames: ctx.coupleNames
+        },
+        deliverables,
+        settings: ctx.settings
+      });
+    } catch (err) {
+      console.error('[review/public] POST gallery error:', err?.message || err);
+      return jsonResponse({ ok: false, error: 'Could not load gallery.' }, 500);
+    }
+  }
+
+  const slug = normalizeSlug(body?.slug || '');
   if (!slug || slug.length > 160) {
     return jsonResponse({ ok: false, error: 'Missing or invalid review slug.' }, 400);
   }
@@ -358,7 +649,7 @@ export async function POST(request) {
       }
       return jsonResponse({
         ok: true,
-        project: serializePublicProject(loaded.project, loaded.clientName, loaded.coupleNames),
+        project: serializePublicProject(loaded.project, loaded.clientName, loaded.coupleNames, loaded.workspace),
         settings: loaded.settings
       });
     }
@@ -372,7 +663,7 @@ export async function POST(request) {
 
     const loaded = await loadProjectHeaderData(config, slug);
     if (loaded.error) return jsonResponse({ ok: false, error: loaded.error }, loaded.status);
-    const { project, clientName, coupleNames, settings } = loaded;
+    const { project, clientName, coupleNames, workspace, settings } = loaded;
 
     if (isProjectExpired(project)) {
       return expiredResponse(project, clientName, coupleNames);
@@ -382,35 +673,48 @@ export async function POST(request) {
 
     if (action === 'unlock') {
       const visFilter = isTeamView ? '' : '&visibility=eq.public';
+      const approvedFilter = isTeamView ? '' : '&approved_for_client_at=not.is.null';
       const [verRes, cmtRes] = await Promise.all([
         restGet(
           config,
-          `review_versions?project_id=eq.${encodeURIComponent(project.id)}&select=id,project_id,version_number,version_label,video_label,default_fps,timeline_start_tc,source_type,source_provider,source_url,storage_key,thumbnail_url,duration_seconds,status,approved_at,approved_by_name,notes,created_at&order=version_number.desc`
+          `review_versions?project_id=eq.${encodeURIComponent(project.id)}${approvedFilter}&select=id,project_id,draft_number,version_number,version_label,video_label,default_fps,timeline_start_tc,source_type,source_provider,source_url,storage_key,thumbnail_url,duration_seconds,status,approved_at,approved_for_client_at,approved_by_name,notes,created_at&order=draft_number.desc,version_number.desc`
         ),
         restGet(
           config,
-          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,author_name,author_role,author_type,guest_name,guest_email,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
+          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,end_time_seconds,author_name,author_role,author_type,guest_name,guest_email,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
         )
       ]);
       if (!verRes.ok || !cmtRes.ok) {
         return jsonResponse({ ok: false, error: 'Could not load project versions or comments.' }, 500);
       }
+
+      const rawVersions = Array.isArray(verRes.data) ? verRes.data : [];
+      const versions = isTeamView ? rawVersions : filterApprovedVersionsForClient(rawVersions);
+      const approvedVersionIds = new Set(versions.map((v) => v.id));
+
       const rawComments = Array.isArray(cmtRes.data) ? cmtRes.data : [];
-      const scopedComments = isTeamView ? rawComments : rawComments.filter((c) => c?.visibility !== 'team_only');
+      const scopedComments = isTeamView
+        ? rawComments
+        : rawComments.filter((c) => c?.visibility !== 'team_only' && approvedVersionIds.has(c?.version_id));
       const expectedPrefix =
         project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
       const comments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
 
       return jsonResponse({
         ok: true,
-        project: serializePublicProject(project, clientName, coupleNames),
-        versions: Array.isArray(verRes.data) ? verRes.data : [],
+        project: serializePublicProject(project, clientName, coupleNames, workspace),
+        versions,
         comments,
         settings
       });
     }
 
     if (action === 'comment') {
+      // Neutral HTTP 403 when feedback is closed/disabled or workspace plan is downgraded.
+      if (isFeedbackClosed(project, workspace)) {
+        return feedbackClosedResponse();
+      }
+
       const versionId = String(body?.versionId || '').trim();
       const parentId = body?.parentId ? String(body.parentId).trim() : null;
       const authorName = String(body?.authorName || '').trim().slice(0, 120);
@@ -430,6 +734,21 @@ export async function POST(request) {
         timecodeSeconds = Number(parsed.toFixed(3));
       }
 
+      let endTimeSeconds = null;
+      if (body?.endTimeSeconds !== null && body?.endTimeSeconds !== undefined && body?.endTimeSeconds !== '') {
+        const parsedEnd = Number(body.endTimeSeconds);
+        if (
+          !Number.isInteger(parsedEnd) ||
+          parsedEnd < 0 ||
+          parsedEnd > 864000 ||
+          timecodeSeconds === null ||
+          parsedEnd < timecodeSeconds
+        ) {
+          return jsonResponse({ ok: false, error: 'Invalid end time range.' }, 400);
+        }
+        endTimeSeconds = parsedEnd;
+      }
+
       if (!UUID_RE.test(versionId)) {
         return jsonResponse({ ok: false, error: 'Valid versionId is required.' }, 400);
       }
@@ -445,9 +764,13 @@ export async function POST(request) {
 
       const verCheck = await restGet(
         config,
-        `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id&limit=1`
+        `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id,approved_for_client_at&limit=1`
       );
-      if (!verCheck.ok || !Array.isArray(verCheck.data) || !verCheck.data[0]) {
+      const verRow = Array.isArray(verCheck.data) ? verCheck.data[0] : null;
+      if (!verCheck.ok || !verRow) {
+        return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
+      }
+      if (!isTeamView && !verRow.approved_for_client_at) {
         return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
       }
 
@@ -477,6 +800,7 @@ export async function POST(request) {
         workspace_id: project.workspace_id,
         parent_id: parentId,
         timecode_seconds: parentId ? null : timecodeSeconds,
+        end_time_seconds: parentId ? null : endTimeSeconds,
         author_user_id: null,
         author_name: authorName,
         author_role: authorRole,
@@ -493,6 +817,10 @@ export async function POST(request) {
     }
 
     // action === 'approve'
+    if (isFeedbackClosed(project, workspace)) {
+      return feedbackClosedResponse();
+    }
+
     const requirePin = Boolean(settings?.feature_flags?.requirePinForGuests);
     if (requirePin && (project.pin_mode === 'none' || pinResult.check?.pin_mode === 'none' || !pin)) {
       return jsonResponse(
@@ -517,9 +845,13 @@ export async function POST(request) {
 
     const verCheck = await restGet(
       config,
-      `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id&limit=1`
+      `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id,approved_for_client_at&limit=1`
     );
-    if (!verCheck.ok || !Array.isArray(verCheck.data) || !verCheck.data[0]) {
+    const verRow = Array.isArray(verCheck.data) ? verCheck.data[0] : null;
+    if (!verCheck.ok || !verRow) {
+      return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
+    }
+    if (!isTeamView && !verRow.approved_for_client_at) {
       return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
     }
 

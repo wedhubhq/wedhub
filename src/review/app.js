@@ -3,18 +3,27 @@ import { bindAdminEvents, renderAdminView } from './adminView.js';
 import {
   fetchAdminState,
   fetchProjectDetail,
+  fetchPublicGalleryHeader,
   fetchPublicHeader,
   fetchPublicReviewSiteSettings,
   fetchSessionAndProfile,
-  fetchWorkspaceReviewBundle
+  fetchWorkspaceReviewBundle,
+  unlockPublicGallery,
+  unlockPublicProject
 } from './api.js';
 import { openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from './components.js';
 import { bindDashboardEvents, focusCoupleInPortal, renderDashboardView } from './dashboardView.js';
 import { bindProjectEvents, destroyProjectPlayer, renderProjectView } from './projectView.js';
 import { bindProjectsEvents, renderProjectsView } from './projectsView.js';
-import { bindPublicEvents, destroyPublicPlayer, renderPublicView } from './publicView.js';
+import {
+  bindGalleryEvents,
+  bindPublicEvents,
+  destroyPublicPlayer,
+  renderGalleryView,
+  renderPublicView
+} from './publicView.js';
 import { bindStudioEvents, renderStudioView } from './studioView.js';
-import { escapeHtml, safeHttpUrl } from './utils.js';
+import { escapeHtml, parseReviewPathname, safeHttpUrl, sortVersionsByDraftDesc } from './utils.js';
 
 let sidebarCollapsed = false;
 let mobileSidebarOpen = false;
@@ -44,21 +53,49 @@ function isUserActivelyEditing() {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(active.isContentEditable);
 }
 
+function renderWorkspaceSkeleton() {
+  return `
+    <div class="review-skeleton-wrap" aria-busy="true" aria-label="Loading workspace">
+      <div class="review-skeleton review-skeleton-line" style="width:180px;height:22px;"></div>
+      <div class="review-skeleton review-skeleton-line" style="width:280px;"></div>
+      <div class="review-skeleton-row"><div class="review-skeleton review-skeleton-line" style="width:45%;"></div><div class="review-skeleton review-skeleton-line" style="width:84px;height:28px;"></div></div>
+      <div class="review-skeleton-row"><div class="review-skeleton review-skeleton-line" style="width:55%;"></div><div class="review-skeleton review-skeleton-line" style="width:84px;height:28px;"></div></div>
+      <div class="review-skeleton-row"><div class="review-skeleton review-skeleton-line" style="width:38%;"></div><div class="review-skeleton review-skeleton-line" style="width:84px;height:28px;"></div></div>
+    </div>
+  `;
+}
+
+function renderTheaterSkeleton() {
+  return `
+    <main class="review-shell review-shell--theater" aria-busy="true" aria-label="Loading review theater">
+      <div class="review-skeleton review-skeleton-line" style="width:260px;height:22px;margin-bottom:16px;"></div>
+      <div class="review-skeleton-theater">
+        <div class="review-skeleton review-skeleton-player"></div>
+        <div class="review-skeleton review-skeleton-sidebar"></div>
+      </div>
+    </main>
+  `;
+}
+
 const state = {
-  route: 'projects', // projects | couple-portal | studio | project | public | admin
+  route: 'projects', // projects | couple-portal | studio | project | public | gallery | admin
   projectId: '',
   publicSlug: '',
+  gallerySlug: '',
   loading: true,
   session: null,
   profile: null,
   settings: null,
   bundle: {
     projects: [],
+    collaboratorProjects: [],
+    isCollaboratorOnly: false,
     clients: [],
     couples: [],
     couplePortals: [],
     latestVersionByProject: new Map(),
-    versionCountByProject: new Map()
+    versionCountByProject: new Map(),
+    approvedDraftByProject: new Map()
   },
   detail: null,
   publicState: {
@@ -68,35 +105,26 @@ const state = {
     error: '',
     locked: false,
     expired: false,
+    feedbackClosed: false,
     header: null,
     data: null,
+    settings: null
+  },
+  galleryState: {
+    loading: false,
+    unlocked: false,
+    pin: '',
+    error: '',
+    locked: false,
+    header: null,
+    deliverables: [],
     settings: null
   },
   adminState: { loading: false, error: '', admin: null, settings: null, stats: null }
 };
 
 function parseRouteFromUrl() {
-  const url = new URL(window.location.href);
-  const qReview = (url.searchParams.get('review') || '').trim();
-  if (qReview) return { route: 'public', publicSlug: qReview };
-  const qView = (url.searchParams.get('view') || '').trim().toLowerCase();
-  if (qView === 'admin' || url.pathname === '/admin') return { route: 'admin' };
-  if (qView === 'studio' || url.pathname === '/studio') return { route: 'studio' };
-  if (qView === 'portals' || url.pathname === '/portals') return { route: 'couple-portal' };
-  if (qView === 'projects' || url.pathname === '/projects') return { route: 'projects' };
-  const pubMatch = url.pathname.match(/^\/r\/(.+?)\/?$/);
-  if (pubMatch) {
-    let decoded = pubMatch[1];
-    try {
-      decoded = decodeURIComponent(pubMatch[1]);
-    } catch {
-      decoded = pubMatch[1];
-    }
-    return { route: 'public', publicSlug: decoded };
-  }
-  const projMatch = url.pathname.match(/^\/project\/([^/]+)\/?$/);
-  if (projMatch) return { route: 'project', projectId: decodeURIComponent(projMatch[1]) };
-  return { route: 'projects' };
+  return parseReviewPathname(window.location.pathname, window.location.search);
 }
 
 function applySiteMeta() {
@@ -132,7 +160,7 @@ function renderTopbar() {
     ? state.settings.nav_links.filter((l) => l && l.visible !== false && safeHttpUrl(l.href) && !isCrossPromoNavItem(l))
     : [{ label: 'Projects', href: '/', external: false }];
 
-  const isPublic = state.route === 'public';
+  const isPublic = state.route === 'public' || state.route === 'gallery';
 
   return `
     <header class="review-topbar">
@@ -283,31 +311,42 @@ function syncSidebarClasses() {
 }
 
 function renderSidebarNav() {
+  const isCollabOnly = Boolean(state.bundle?.isCollaboratorOnly);
   const isProjectFromPortals = state.route === 'project' && returnRoute === 'couple-portal';
-  const navItems = [
-    {
-      id: 'projects',
-      label: 'PROJECTS',
-      path: '/projects',
-      icon: reviewIcons.film,
-      active: state.route === 'projects' || (state.route === 'project' && !isProjectFromPortals)
-    },
-    {
-      id: 'couple-portal',
-      label: 'COUPLE REVIEW PORTAL',
-      path: '/portals',
-      icon: reviewIcons.couple,
-      active: state.route === 'couple-portal' || isProjectFromPortals
-    },
-    {
-      id: 'studio',
-      label: 'STUDIO',
-      path: '/studio',
-      icon: reviewIcons.users,
-      active: state.route === 'studio'
-    }
-  ];
-  if (state.profile?.role === 'wedhub_admin') {
+  const navItems = isCollabOnly
+    ? [
+        {
+          id: 'projects',
+          label: 'PROJECTS',
+          path: '/projects',
+          icon: reviewIcons.film,
+          active: true
+        }
+      ]
+    : [
+        {
+          id: 'projects',
+          label: 'PROJECTS',
+          path: '/projects',
+          icon: reviewIcons.film,
+          active: state.route === 'projects' || (state.route === 'project' && !isProjectFromPortals)
+        },
+        {
+          id: 'couple-portal',
+          label: 'COUPLE REVIEW PORTAL',
+          path: '/portals',
+          icon: reviewIcons.couple,
+          active: state.route === 'couple-portal' || isProjectFromPortals
+        },
+        {
+          id: 'studio',
+          label: 'STUDIO',
+          path: '/studio',
+          icon: reviewIcons.users,
+          active: state.route === 'studio'
+        }
+      ];
+  if (!isCollabOnly && state.profile?.role === 'wedhub_admin') {
     navItems.push({ id: 'admin', label: 'ADMIN', path: '/admin', icon: reviewIcons.shield, active: state.route === 'admin' });
   }
   return `
@@ -415,32 +454,48 @@ function render({ focusId = '', caret = null } = {}) {
   const root = document.getElementById('review-app');
   if (!root) return;
 
-  const isSignedOutLanding = !state.loading && !state.session && state.route !== 'public' && state.route !== 'admin';
+  const isPublicOrGallery = state.route === 'public' || state.route === 'gallery';
+  const isSignedOutLanding = !state.loading && !state.session && !isPublicOrGallery && state.route !== 'admin';
   if (isSignedOutLanding) {
     root.innerHTML = renderLanding();
     bindLanding();
     return;
   }
 
-  // Public screening link (/r/<slug>) and signed-out Admin gate keep minimal topbar
-  if (state.route === 'public' || (!state.session && state.route === 'admin')) {
+  // Public screening link (/r/<slug>, /<client>/<couple>/<year>/<deliverable>), Master Gallery (/<client>/<couple>), and signed-out Admin gate
+  if (isPublicOrGallery || (!state.session && state.route === 'admin')) {
     const bodyHtml = state.loading
-      ? `<main class="review-shell review-shell--narrow"><div class="review-empty">Loading WedHub Review...</div></main>`
-      : state.route === 'public'
-        ? renderPublicView({ state: state.publicState })
-        : renderAdminView({ session: state.session, adminState: state.adminState });
+      ? renderTheaterSkeleton()
+      : state.route === 'gallery'
+        ? renderGalleryView({ galleryState: state.galleryState })
+        : state.route === 'public'
+          ? renderPublicView({ state: state.publicState, gallerySlug: state.gallerySlug })
+          : renderAdminView({ session: state.session, adminState: state.adminState });
     root.innerHTML = `${renderTopbar()}${bodyHtml}`;
     bindTopbar();
     if (state.loading) return;
-    if (state.route === 'public') {
+    if (state.route === 'gallery') {
+      bindGalleryEvents({
+        gallerySlug: state.gallerySlug,
+        galleryState: state.galleryState,
+        onStateChange: (next) => {
+          state.galleryState = next;
+          if (next.settings) state.settings = next.settings;
+          render();
+        },
+        onNavigate: (path) => navigate(path)
+      });
+    } else if (state.route === 'public') {
       bindPublicEvents({
         slug: state.publicSlug,
+        gallerySlug: state.gallerySlug,
         state: state.publicState,
         onStateChange: (next) => {
           state.publicState = next;
           if (next.settings) state.settings = next.settings;
           render();
-        }
+        },
+        onNavigate: (path) => navigate(path)
       });
     } else {
       bindAdminEvents({
@@ -460,19 +515,20 @@ function render({ focusId = '', caret = null } = {}) {
   }
 
   // Authenticated workspace uses Music's exact .app-shell + .sidebar layout
+  const isCollabOnly = Boolean(state.bundle?.isCollaboratorOnly);
   let bodyHtml = '';
   if (state.loading) {
-    bodyHtml = `<div class="review-empty">Loading WedHub Review...</div>`;
-  } else if (state.route === 'admin') {
+    bodyHtml = state.route === 'project' ? renderTheaterSkeleton() : renderWorkspaceSkeleton();
+  } else if (!isCollabOnly && state.route === 'admin') {
     bodyHtml = renderAdminView({ session: state.session, adminState: state.adminState });
-  } else if (state.route === 'studio') {
+  } else if (!isCollabOnly && state.route === 'studio') {
     bodyHtml = renderStudioView({ profile: state.profile, bundle: state.bundle });
-  } else if (state.route === 'couple-portal') {
+  } else if (!isCollabOnly && state.route === 'couple-portal') {
     bodyHtml = renderDashboardView({ profile: state.profile, bundle: state.bundle, settings: state.settings });
   } else if (state.route === 'project' && state.detail) {
     bodyHtml = renderProjectView({
       detail: state.detail,
-      backLabel: returnRoute === 'couple-portal' ? 'Couple Review Portal' : 'Projects'
+      backLabel: !isCollabOnly && returnRoute === 'couple-portal' ? 'Couple Review Portal' : 'Projects'
     });
   } else {
     bodyHtml = renderProjectsView({ profile: state.profile, bundle: state.bundle });
@@ -498,7 +554,7 @@ function render({ focusId = '', caret = null } = {}) {
 
   if (state.loading) return;
 
-  if (state.route === 'admin') {
+  if (state.route === 'admin' && !isCollabOnly) {
     bindAdminEvents({
       onBack: () => navigate('/'),
       onReloadAdmin: ({ renderOnly = false } = {}) => {
@@ -511,7 +567,7 @@ function render({ focusId = '', caret = null } = {}) {
         render();
       }
     });
-  } else if (state.route === 'studio') {
+  } else if (state.route === 'studio' && !isCollabOnly) {
     bindStudioEvents({
       profile: state.profile,
       bundle: state.bundle,
@@ -525,7 +581,7 @@ function render({ focusId = '', caret = null } = {}) {
         else loadDashboard({ force: true });
       }
     });
-  } else if (state.route === 'couple-portal') {
+  } else if (state.route === 'couple-portal' && !isCollabOnly) {
     bindDashboardEvents({
       profile: state.profile,
       bundle: state.bundle,
@@ -551,14 +607,20 @@ function render({ focusId = '', caret = null } = {}) {
           projectDetailCache.set(nextDetail.project.id, { detail: nextDetail, fetchedAt: Date.now() });
           if (syncBundle && bundleFetchedAt > 0) {
             const pid = nextDetail.project.id;
-            const latestVer = (nextDetail.versions || []).reduce(
-              (best, v) => (!best || (Number(v.version_number) || 0) > (Number(best.version_number) || 0) ? v : best),
-              null
-            );
+            const latestVer = sortVersionsByDraftDesc(nextDetail.versions || [])[0] || null;
             state.bundle = {
               ...state.bundle,
               projects: (state.bundle.projects || []).map((p) =>
-                p.id === pid ? { ...p, status: nextDetail.project.status } : p
+                p.id === pid
+                  ? {
+                      ...p,
+                      title: nextDetail.project.title ?? p.title,
+                      status: nextDetail.project.status ?? p.status,
+                      share_role: nextDetail.project.share_role ?? p.share_role,
+                      comments_enabled: nextDetail.project.comments_enabled ?? p.comments_enabled,
+                      feedback_closed_at: nextDetail.project.feedback_closed_at ?? p.feedback_closed_at
+                    }
+                  : p
               ),
               latestVersionByProject: new Map(state.bundle.latestVersionByProject || []).set(pid, latestVer),
               versionCountByProject: new Map(state.bundle.versionCountByProject || []).set(
@@ -615,6 +677,10 @@ function isDashboardRoute(route) {
 }
 
 function formatSidebarCounts() {
+  if (state.bundle?.isCollaboratorOnly) {
+    const prj = state.bundle.projects?.length || 0;
+    return `${prj} Invited Deliverable${prj === 1 ? '' : 's'}`;
+  }
   const cli = state.bundle.clients?.length || 0;
   const cpl = state.bundle.couples?.length || 0;
   const prj = state.bundle.projects?.length || 0;
@@ -628,7 +694,7 @@ function updateSidebarCountsInPlace() {
 
 function fetchBundleOnce() {
   if (bundleInFlight) return bundleInFlight;
-  bundleInFlight = fetchWorkspaceReviewBundle()
+  bundleInFlight = fetchWorkspaceReviewBundle({ profile: state.profile })
     .then((bundle) => {
       if (!bundle.error) {
         state.bundle = bundle;
@@ -720,6 +786,77 @@ async function loadProject(projectId, { force = false } = {}) {
   if (state.route === 'project' && state.projectId === projectId) render();
 }
 
+async function loadGallery(gallerySlug) {
+  destroyPublicPlayer();
+  state.galleryState = {
+    loading: true,
+    unlocked: false,
+    pin: '',
+    error: '',
+    locked: false,
+    header: null,
+    deliverables: [],
+    settings: state.settings
+  };
+  state.loading = false;
+  render();
+
+  const res = await fetchPublicGalleryHeader(gallerySlug);
+  if (!res.ok) {
+    state.galleryState = {
+      ...state.galleryState,
+      loading: false,
+      error: res.error || 'Gallery not found.'
+    };
+    render();
+    return;
+  }
+  if (res.settings) state.settings = res.settings;
+
+  let storedPin = '';
+  try {
+    storedPin = sessionStorage.getItem(`wedhub_review_pin:${gallerySlug}`) || '';
+  } catch {
+    storedPin = '';
+  }
+  if (storedPin) {
+    const unlocked = await unlockPublicGallery(gallerySlug, storedPin);
+    if (unlocked.ok) {
+      state.galleryState = {
+        loading: false,
+        unlocked: true,
+        pin: storedPin,
+        error: '',
+        locked: false,
+        header: unlocked.gallery || res.gallery,
+        deliverables: Array.isArray(unlocked.deliverables) ? unlocked.deliverables : [],
+        settings: unlocked.settings || state.settings
+      };
+      render();
+      return;
+    }
+    if (unlocked.status === 401) {
+      try {
+        sessionStorage.removeItem(`wedhub_review_pin:${gallerySlug}`);
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  state.galleryState = {
+    loading: false,
+    unlocked: false,
+    pin: '',
+    error: '',
+    locked: false,
+    header: res.gallery,
+    deliverables: [],
+    settings: res.settings || state.settings
+  };
+  render();
+}
+
 async function loadPublic(slug) {
   destroyPublicPlayer();
   state.publicState = {
@@ -729,6 +866,7 @@ async function loadPublic(slug) {
     error: '',
     locked: false,
     expired: false,
+    feedbackClosed: false,
     header: null,
     data: null,
     settings: state.settings
@@ -751,24 +889,40 @@ async function loadPublic(slug) {
 
   if (res.settings) state.settings = res.settings;
 
-  // Auto-unlock link-only projects without prompting for a PIN
-  if (res.project?.pinMode === 'none') {
-    const { unlockPublicProject } = await import('./api.js');
-    const unlocked = await unlockPublicProject(slug, '');
+  // Auto-unlock via sessionStorage gallery PIN (when navigating from Master Couple Gallery) or link-only mode
+  let storedPin = '';
+  if (state.gallerySlug) {
+    try {
+      storedPin = sessionStorage.getItem(`wedhub_review_pin:${state.gallerySlug}`) || '';
+    } catch {
+      storedPin = '';
+    }
+  }
+
+  if (res.project?.pinMode === 'none' || storedPin) {
+    const unlocked = await unlockPublicProject(slug, res.project?.pinMode === 'none' ? '' : storedPin);
     if (unlocked.ok) {
       state.publicState = {
         loading: false,
         unlocked: true,
-        pin: '',
+        pin: res.project?.pinMode === 'none' ? '' : storedPin,
         error: '',
         locked: false,
         expired: false,
+        feedbackClosed: false,
         header: res.project,
         data: { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] },
         settings: unlocked.settings || state.settings
       };
       render();
       return;
+    }
+    if (storedPin && unlocked.status === 401) {
+      try {
+        sessionStorage.removeItem(`wedhub_review_pin:${state.gallerySlug}`);
+      } catch {
+        // ignore
+      }
     }
     if (unlocked.expired || unlocked.status === 410) {
       state.publicState = {
@@ -778,6 +932,7 @@ async function loadPublic(slug) {
         error: unlocked.error || 'This review link has expired.',
         locked: false,
         expired: true,
+        feedbackClosed: false,
         header: res.project,
         data: null,
         settings: res.settings || state.settings
@@ -794,6 +949,7 @@ async function loadPublic(slug) {
     error: '',
     locked: false,
     expired: false,
+    feedbackClosed: false,
     header: res.project,
     data: null,
     settings: res.settings || state.settings
@@ -852,10 +1008,12 @@ function navigate(path) {
   state.route = parsed.route;
   state.projectId = parsed.projectId || '';
   state.publicSlug = parsed.publicSlug || '';
+  state.gallerySlug = parsed.gallerySlug || '';
   routeCurrent();
 }
 
 function routeCurrent() {
+  if (state.route === 'gallery') return loadGallery(state.gallerySlug);
   if (state.route === 'public') return loadPublic(state.publicSlug);
   if (state.route === 'admin') return loadAdmin();
   if (state.route === 'project' && state.session) return loadProject(state.projectId);
@@ -867,11 +1025,14 @@ async function boot() {
   state.route = parsed.route;
   state.projectId = parsed.projectId || '';
   state.publicSlug = parsed.publicSlug || '';
+  state.gallerySlug = parsed.gallerySlug || '';
 
-  const [siteSettings, authRes] = await Promise.all([
-    fetchPublicReviewSiteSettings().catch(() => null),
-    fetchSessionAndProfile().catch(() => ({ session: null, profile: null }))
+  const [siteSettled, authSettled] = await Promise.allSettled([
+    fetchPublicReviewSiteSettings(),
+    fetchSessionAndProfile()
   ]);
+  const siteSettings = siteSettled.status === 'fulfilled' ? siteSettled.value : null;
+  const authRes = authSettled.status === 'fulfilled' ? authSettled.value : { session: null, profile: null };
   if (siteSettings) state.settings = siteSettings;
   state.session = authRes.session || null;
   state.profile = authRes.profile || null;
@@ -885,6 +1046,7 @@ window.addEventListener('popstate', () => {
   state.route = parsed.route;
   state.projectId = parsed.projectId || '';
   state.publicSlug = parsed.publicSlug || '';
+  state.gallerySlug = parsed.gallerySlug || '';
   routeCurrent();
 });
 

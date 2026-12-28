@@ -51,47 +51,73 @@ export async function fetchSessionAndProfile() {
   return { session, profile };
 }
 
-export async function fetchWorkspaceReviewBundle() {
-  const [projectsRes, clientsRes, couplesRes, portalsRes] = await Promise.all([
+export async function fetchWorkspaceReviewBundle({ profile = null } = {}) {
+  const [projectsRes, collabRes, clientsRes, couplesRes, portalsRes] = await Promise.allSettled([
     supabase.rpc('get_workspace_review_projects'),
+    supabase.rpc('get_my_collaborator_review_projects'),
     supabase.from('clients').select('id, name, contact_email, created_at').order('created_at', { ascending: false }),
     supabase.from('couples').select('id, client_id, names, wedding_date, created_at').order('created_at', { ascending: true }),
     supabase.rpc('get_workspace_couple_portals')
   ]);
 
-  if (projectsRes.error) return { error: projectsRes.error.message };
+  const wsProjectsData = projectsRes.status === 'fulfilled' ? projectsRes.value : { data: [], error: projectsRes.reason };
+  const collabData = collabRes.status === 'fulfilled' ? collabRes.value : { data: [], error: collabRes.reason };
+  const clientsData = clientsRes.status === 'fulfilled' ? clientsRes.value : { data: [] };
+  const couplesData = couplesRes.status === 'fulfilled' ? couplesRes.value : { data: [] };
+  const portalsData = portalsRes.status === 'fulfilled' ? portalsRes.value : { data: [] };
 
-  const projects = Array.isArray(projectsRes.data) ? projectsRes.data : [];
+  const wsProjects = Array.isArray(wsProjectsData?.data) ? wsProjectsData.data : [];
+  const collaboratorProjects = Array.isArray(collabData?.data) ? collabData.data : [];
+  const clients = Array.isArray(clientsData?.data) ? clientsData.data : [];
+  const couplePortals = Array.isArray(portalsData?.data) ? portalsData.data : [];
+
+  if (wsProjectsData?.error && !collaboratorProjects.length) {
+    return { error: wsProjectsData.error.message || 'Could not load workspace review projects.' };
+  }
+
+  const isCollaboratorOnly =
+    (!profile?.workspace_id && collaboratorProjects.length > 0) ||
+    (wsProjects.length === 0 && clients.length === 0 && collaboratorProjects.length > 0);
+
+  const projects = isCollaboratorOnly ? collaboratorProjects : wsProjects;
   const projectIds = projects.map((p) => p.id);
 
   let latestVersionByProject = new Map();
   let versionCountByProject = new Map();
+  let approvedDraftByProject = new Map();
   if (projectIds.length) {
     const { data: verRows } = await supabase
       .from('review_versions')
-      .select('project_id, version_number, version_label, video_label, status')
+      .select('project_id, draft_number, version_number, version_label, video_label, status, approved_for_client_at')
       .in('project_id', projectIds)
+      .order('draft_number', { ascending: false })
       .order('version_number', { ascending: false });
     for (const v of verRows || []) {
       versionCountByProject.set(v.project_id, (versionCountByProject.get(v.project_id) || 0) + 1);
       if (!latestVersionByProject.has(v.project_id)) {
         latestVersionByProject.set(v.project_id, v);
       }
+      if (v.approved_for_client_at && !approvedDraftByProject.has(v.project_id)) {
+        approvedDraftByProject.set(v.project_id, v);
+      }
     }
   }
 
-  const couples = (Array.isArray(couplesRes.data) ? couplesRes.data : []).map((cp) => ({
+  const couples = (Array.isArray(couplesData?.data) ? couplesData.data : []).map((cp) => ({
     ...cp,
     ...parseWeddingDateParts(cp.wedding_date)
   }));
 
   return {
     projects,
-    clients: Array.isArray(clientsRes.data) ? clientsRes.data : [],
+    collaboratorProjects,
+    isCollaboratorOnly,
+    clients,
     couples,
-    couplePortals: Array.isArray(portalsRes.data) ? portalsRes.data : [],
+    couplePortals,
     latestVersionByProject,
-    versionCountByProject
+    versionCountByProject,
+    approvedDraftByProject
   };
 }
 
@@ -178,7 +204,7 @@ export async function createReviewProject(payload) {
     .from('review_projects')
     .insert(payload)
     .select(
-      'id, slug, title, status, pin_mode, pin, share_role, plan_tier, expires_at, max_voice_note_seconds, client_id, couple_id, couple_portal_id, created_at, updated_at'
+      'id, slug, title, status, pin_mode, pin, share_role, plan_tier, expires_at, max_voice_note_seconds, comments_enabled, feedback_closed_at, client_id, couple_id, couple_portal_id, created_at, updated_at'
     )
     .single();
   if (error) return { error: error.message };
@@ -190,13 +216,80 @@ export async function updateReviewProjectStatus(projectId, status) {
   return error ? { error: error.message } : { ok: true };
 }
 
+export async function updateReviewProjectSettings(projectId, patch = {}) {
+  const { data, error } = await supabase
+    .from('review_projects')
+    .update(patch)
+    .eq('id', projectId)
+    .select('id, title, status, share_role, comments_enabled, feedback_closed_at, updated_at')
+    .single();
+  if (error) return { error: error.message };
+  return { project: data };
+}
+
+export async function approveVersionAsClientDraft({ versionId, projectId, approverName = '' }) {
+  const now = new Date().toISOString();
+  const { data: version, error } = await supabase
+    .from('review_versions')
+    .update({
+      status: 'approved',
+      approved_at: now,
+      approved_by_name: approverName,
+      approved_for_client_at: now
+    })
+    .eq('id', versionId)
+    .select('*')
+    .single();
+  if (error) return { error: error.message };
+
+  let projectErr = null;
+  if (projectId) {
+    const pRes = await supabase
+      .from('review_projects')
+      .update({ status: 'approved', share_role: 'client_view' })
+      .eq('id', projectId);
+    projectErr = pRes.error || null;
+  }
+  return { version, ...(projectErr ? { warning: projectErr.message } : {}) };
+}
+
+export async function fetchProjectCollaborators(projectId) {
+  const { data, error } = await supabase
+    .from('review_collaborators')
+    .select('id, project_id, email, role, created_at')
+    .eq('project_id', projectId)
+    .order('created_at', { ascending: true });
+  if (error) return { error: error.message, collaborators: [] };
+  return { collaborators: Array.isArray(data) ? data : [] };
+}
+
+export async function inviteProjectCollaborator({ projectId, email, role = 'freelancer' }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !cleanEmail.includes('@')) return { error: 'Enter a valid email address.' };
+  const safeRole = role === 'senior_reviewer' ? 'senior_reviewer' : 'freelancer';
+  const { data, error } = await supabase
+    .from('review_collaborators')
+    .insert({ project_id: projectId, email: cleanEmail, role: safeRole })
+    .select('id, project_id, email, role, created_at')
+    .single();
+  if (error) return { error: error.message };
+  return { collaborator: data };
+}
+
+export async function removeProjectCollaborator(collaboratorId) {
+  const { error } = await supabase.from('review_collaborators').delete().eq('id', collaboratorId);
+  return error ? { error: error.message } : { ok: true };
+}
+
 export async function fetchProjectDetail(projectId) {
-  const [projectsRes, versionsRes, commentsRes] = await Promise.all([
+  const [wsProjectsRes, collabProjectsRes, versionsRes, commentsRes] = await Promise.allSettled([
     supabase.rpc('get_workspace_review_projects'),
+    supabase.rpc('get_my_collaborator_review_projects'),
     supabase
       .from('review_versions')
       .select('*')
       .eq('project_id', projectId)
+      .order('draft_number', { ascending: false })
       .order('version_number', { ascending: false }),
     supabase
       .from('review_comments')
@@ -206,11 +299,30 @@ export async function fetchProjectDetail(projectId) {
       .order('created_at', { ascending: true })
   ]);
 
-  if (projectsRes.error) return { error: projectsRes.error.message };
-  const project = (projectsRes.data || []).find((p) => p.id === projectId) || null;
-  if (!project) return { error: 'Project not found or not accessible in your workspace.' };
+  const wsProjectsData = wsProjectsRes.status === 'fulfilled' ? wsProjectsRes.value : { data: [] };
+  const collabProjectsData = collabProjectsRes.status === 'fulfilled' ? collabProjectsRes.value : { data: [] };
+  const versionsData = versionsRes.status === 'fulfilled' ? versionsRes.value : { data: [] };
+  const commentsData = commentsRes.status === 'fulfilled' ? commentsRes.value : { data: [] };
 
-  let comments = Array.isArray(commentsRes.data) ? commentsRes.data : [];
+  const wsProject = (Array.isArray(wsProjectsData?.data) ? wsProjectsData.data : []).find((p) => p.id === projectId) || null;
+  const collabProject = !wsProject
+    ? (Array.isArray(collabProjectsData?.data) ? collabProjectsData.data : []).find((p) => p.id === projectId) || null
+    : null;
+
+  const project = wsProject || collabProject;
+  const isCollaborator = Boolean(!wsProject && collabProject);
+  if (!project) {
+    const errMsg = wsProjectsData?.error?.message || collabProjectsData?.error?.message;
+    return { error: errMsg || 'Project not found or not accessible in your workspace.' };
+  }
+
+  let collaborators = [];
+  if (!isCollaborator) {
+    const colRes = await fetchProjectCollaborators(projectId);
+    if (!colRes.error) collaborators = colRes.collaborators;
+  }
+
+  let comments = Array.isArray(commentsData?.data) ? commentsData.data : [];
   const voicePaths = [
     ...new Set(
       comments
@@ -238,7 +350,9 @@ export async function fetchProjectDetail(projectId) {
 
   return {
     project,
-    versions: Array.isArray(versionsRes.data) ? versionsRes.data : [],
+    isCollaborator,
+    collaborators,
+    versions: Array.isArray(versionsData?.data) ? versionsData.data : [],
     comments
   };
 }
@@ -331,6 +445,14 @@ export function postPublicComment(payload) {
 
 export function submitPublicApproval(payload) {
   return postPublic({ action: 'approve', ...payload });
+}
+
+export function fetchPublicGalleryHeader(gallerySlug) {
+  return postPublic({ action: 'gallery_header', gallerySlug });
+}
+
+export function unlockPublicGallery(gallerySlug, pin) {
+  return postPublic({ action: 'gallery_unlock', gallerySlug, pin });
 }
 
 // ---- Voice Note Upload & Transcription API (/api/review/voice-note) ----

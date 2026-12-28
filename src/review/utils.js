@@ -369,3 +369,148 @@ export function formatExpiryInfo(expiresAt, nowMs = Date.now()) {
     label: daysLeft === 0 ? 'Expires today' : `Expires in ${daysLeft}d`
   };
 }
+
+// ---- Pass 2: Draft-XXvY versioning, timecode ranges, and path routing ----
+
+const RESERVED_REVIEW_PREFIXES = new Set(['projects', 'portals', 'studio', 'admin', 'project', 'api', 'r']);
+
+export function formatDraftVersionLabel(version) {
+  const draftNum = Math.max(1, Number(version?.draft_number) || 1);
+  const verNum = Math.max(1, Number(version?.version_number) || 1);
+  return `Draft-${String(draftNum).padStart(2, '0')}v${verNum}`;
+}
+
+export function formatClientDraftLabel(versionOrNum) {
+  const raw =
+    typeof versionOrNum === 'object' && versionOrNum !== null
+      ? versionOrNum.draft_number
+      : versionOrNum;
+  const draftNum = Math.max(1, Number(raw) || 1);
+  return `Draft ${String(draftNum).padStart(2, '0')}`;
+}
+
+export function sortVersionsByDraftDesc(versions = []) {
+  return [...(Array.isArray(versions) ? versions : [])].sort((a, b) => {
+    const da = Math.max(1, Number(a?.draft_number) || 1);
+    const db = Math.max(1, Number(b?.draft_number) || 1);
+    if (db !== da) return db - da;
+    const va = Math.max(1, Number(a?.version_number) || 1);
+    const vb = Math.max(1, Number(b?.version_number) || 1);
+    return vb - va;
+  });
+}
+
+export function sortVersionsByDraftAsc(versions = []) {
+  return sortVersionsByDraftDesc(versions).reverse();
+}
+
+export function computeNextDraftVersion(versions = []) {
+  const sorted = sortVersionsByDraftDesc(versions);
+  if (!sorted.length) {
+    return {
+      draftNumber: 1,
+      versionNumber: 1,
+      label: formatDraftVersionLabel({ draft_number: 1, version_number: 1 })
+    };
+  }
+  const latest = sorted[0];
+  const latestDraft = Math.max(1, Number(latest?.draft_number) || 1);
+  const latestVer = Math.max(1, Number(latest?.version_number) || 1);
+  if (latest?.approved_for_client_at) {
+    const draftNumber = latestDraft + 1;
+    const versionNumber = 1;
+    return {
+      draftNumber,
+      versionNumber,
+      label: formatDraftVersionLabel({ draft_number: draftNumber, version_number: versionNumber })
+    };
+  }
+  const versionNumber = latestVer + 1;
+  return {
+    draftNumber: latestDraft,
+    versionNumber,
+    label: formatDraftVersionLabel({ draft_number: latestDraft, version_number: versionNumber })
+  };
+}
+
+export function formatTimecodeRange(startSec, endSec = null) {
+  const startLabel = formatTimecode(startSec);
+  if (startLabel === '--:--') return startLabel;
+  if (endSec === null || endSec === undefined || endSec === '') return startLabel;
+  const s = Number(startSec);
+  const e = Number(endSec);
+  if (!Number.isFinite(e) || !Number.isFinite(s) || e <= s) return startLabel;
+  return `${startLabel} – ${formatTimecode(e)}`;
+}
+
+export function extractGalleryPrefix(slug = '') {
+  const clean = String(slug || '').trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (!clean) return '';
+  const segs = clean.split('/').filter(Boolean);
+  if (segs.length < 2) return '';
+  if (RESERVED_REVIEW_PREFIXES.has(segs[0])) return '';
+  return `${segs[0]}/${segs[1]}`;
+}
+
+export function parseReviewPathname(pathname = '/', search = '') {
+  const cleanSearch = String(search || '');
+  const params = new URLSearchParams(cleanSearch.startsWith('?') ? cleanSearch.slice(1) : cleanSearch);
+
+  const qReview = String(params.get('review') || '').trim().replace(/^\/+|\/+$/g, '');
+  if (qReview) {
+    return { route: 'public', publicSlug: qReview, gallerySlug: extractGalleryPrefix(qReview) };
+  }
+
+  const qView = String(params.get('view') || '').trim().toLowerCase();
+  const cleanPath = String(pathname || '/').trim() || '/';
+  if (qView === 'admin' || cleanPath === '/admin' || cleanPath === '/admin/') return { route: 'admin' };
+  if (qView === 'studio' || cleanPath === '/studio' || cleanPath === '/studio/') return { route: 'studio' };
+  if (qView === 'portals' || cleanPath === '/portals' || cleanPath === '/portals/') return { route: 'couple-portal' };
+  if (qView === 'projects' || cleanPath === '/projects' || cleanPath === '/projects/') return { route: 'projects' };
+
+  const pubMatch = cleanPath.match(/^\/r\/(.+?)\/?$/);
+  if (pubMatch) {
+    let decoded = pubMatch[1];
+    try {
+      decoded = decodeURIComponent(pubMatch[1]);
+    } catch {
+      decoded = pubMatch[1];
+    }
+    const cleanSlug = decoded.replace(/^\/+|\/+$/g, '');
+    return { route: 'public', publicSlug: cleanSlug, gallerySlug: extractGalleryPrefix(cleanSlug) };
+  }
+
+  const projMatch = cleanPath.match(/^\/project\/([^/]+)\/?$/);
+  if (projMatch) {
+    let decodedId = projMatch[1];
+    try {
+      decodedId = decodeURIComponent(projMatch[1]);
+    } catch {
+      decodedId = projMatch[1];
+    }
+    return { route: 'project', projectId: decodedId };
+  }
+
+  const segs = cleanPath
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter(Boolean)
+    .map((s) => {
+      try {
+        return decodeURIComponent(s).toLowerCase();
+      } catch {
+        return s.toLowerCase();
+      }
+    });
+
+  if (segs.length === 2 && !RESERVED_REVIEW_PREFIXES.has(segs[0])) {
+    return { route: 'gallery', gallerySlug: `${segs[0]}/${segs[1]}` };
+  }
+
+  if (segs.length === 4 && !RESERVED_REVIEW_PREFIXES.has(segs[0])) {
+    const publicSlug = segs.join('/');
+    return { route: 'public', publicSlug, gallerySlug: `${segs[0]}/${segs[1]}` };
+  }
+
+  return { route: 'projects' };
+}

@@ -8,7 +8,8 @@ const ALLOWED_VISIBILITIES = new Set(['public', 'team_only']);
 const VOICE_BUCKET = 'review-voice-notes';
 const VOICE_SIGN_TTL_SECONDS = 3600;
 const MAX_VOICE_BYTES = 5 * 1024 * 1024;
-const GEMINI_TIMEOUT_MS = 15000;
+const GEMINI_TIMEOUT_MS = 25000;
+const FEEDBACK_CLOSED_MSG = 'Feedback is closed for this film. You can continue watching it here.';
 
 const ALLOWED_AUDIO_MIMES = new Map([
   ['audio/webm', 'webm'],
@@ -58,6 +59,41 @@ function adminHeaders(serviceKey, extra = {}) {
   };
 }
 
+function isWorkspacePlanDowngraded(workspace) {
+  if (!workspace || typeof workspace !== 'object') return false;
+  const plan = String(workspace.plan || '').trim().toLowerCase();
+  const status = String(workspace.plan_status || '').trim().toLowerCase();
+  const now = Date.now();
+  if (status === 'expired' || status === 'cancelled') return true;
+  if (status === 'grace_period' && workspace.grace_period_ends_at) {
+    const graceMs = new Date(workspace.grace_period_ends_at).getTime();
+    if (Number.isFinite(graceMs) && graceMs < now) return true;
+  }
+  if (plan === 'individual_free' && workspace.last_plan_name) return true;
+  if (
+    (plan === 'individual_paid' || plan === 'studio_trial' || plan === 'studio_paid') &&
+    workspace.plan_expires_at
+  ) {
+    const expMs = new Date(workspace.plan_expires_at).getTime();
+    if (Number.isFinite(expMs) && expMs <= now) {
+      if (status === 'grace_period' && workspace.grace_period_ends_at) {
+        const graceMs = new Date(workspace.grace_period_ends_at).getTime();
+        if (Number.isFinite(graceMs) && graceMs >= now) return false;
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFeedbackClosed(project, workspace = null) {
+  if (!project) return true;
+  if (project.comments_enabled === false) return true;
+  if (project.feedback_closed_at) return true;
+  if (isWorkspacePlanDowngraded(workspace)) return true;
+  return false;
+}
+
 function normalizeAudioMime(rawMime = '') {
   const base = String(rawMime || '')
     .split(';')[0]
@@ -68,6 +104,11 @@ function normalizeAudioMime(rawMime = '') {
   if (base === 'video/mp4') return 'audio/mp4';
   if (base === 'video/webm') return 'audio/webm';
   return ALLOWED_AUDIO_MIMES.has(base) ? base : '';
+}
+
+function toGeminiAudioMime(mimeType = '') {
+  if (mimeType === 'audio/x-m4a') return 'audio/mp4';
+  return mimeType;
 }
 
 function encodeStoragePath(objectPath = '') {
@@ -122,13 +163,17 @@ async function parsePayload(request) {
     }
     const ab = await audioField.arrayBuffer();
     const buffer = Buffer.from(ab);
-    const rawMime = String(audioField.type || fd.get('mimeType') || '').trim();
+    // Safari/iOS Blobs can arrive as application/octet-stream; fall back to explicit mimeType field.
+    const fieldMimeNormalized = normalizeAudioMime(audioField.type || '');
+    const rawMime = fieldMimeNormalized
+      ? String(audioField.type).trim()
+      : String(fd.get('mimeType') || audioField.type || '').trim();
     return {
       mode: String(fd.get('mode') || '').trim().toLowerCase(),
       buffer,
       rawMime,
       projectId: String(fd.get('projectId') || '').trim(),
-      slug: String(fd.get('slug') || '').trim(),
+      slug: String(fd.get('slug') || '').trim().replace(/^\/+|\/+$/g, ''),
       pin: String(fd.get('pin') ?? '').trim(),
       versionId: String(fd.get('versionId') || '').trim(),
       parentId: String(fd.get('parentId') || '').trim() || null,
@@ -161,7 +206,7 @@ async function parsePayload(request) {
     buffer,
     rawMime: String(body?.mimeType || '').trim(),
     projectId: String(body?.projectId || '').trim(),
-    slug: String(body?.slug || '').trim(),
+    slug: String(body?.slug || '').trim().replace(/^\/+|\/+$/g, ''),
     pin: String(body?.pin ?? '').trim(),
     versionId: String(body?.versionId || '').trim(),
     parentId: body?.parentId ? String(body.parentId).trim() : null,
@@ -186,7 +231,9 @@ async function uploadAndSignVoiceNote(config, objectPath, buffer, mimeType) {
     body: buffer
   });
   if (!uploadRes.ok) {
-    return { ok: false, error: 'Could not store voice note audio.' };
+    const errText = await uploadRes.text().catch(() => '');
+    console.warn(`[review/voice-note] storage upload failed: HTTP ${uploadRes.status} ${errText.slice(0, 160)}`);
+    return { ok: false, code: 'storage_upload_failed', error: 'Could not store voice note audio.' };
   }
 
   let signedUrl = '';
@@ -230,12 +277,21 @@ function buildTranscriptionPrompt({ projectTitle = '', coupleNames = '' } = {}) 
 
 async function transcribeWithGemini(config, buffer, mimeType, context) {
   const keys = [config.geminiPaidKey, config.geminiFreeKey].filter(Boolean);
-  if (!keys.length) return { status: 'skipped', transcript: '', error: 'Gemini API key is not configured.' };
+  if (!keys.length) {
+    return {
+      status: 'skipped',
+      code: 'missing_api_key',
+      transcript: '',
+      error: 'Gemini API key is not configured.'
+    };
+  }
 
   const uniqueKeys = [...new Set(keys)];
   const prompt = buildTranscriptionPrompt(context);
   const b64 = buffer.toString('base64');
+  const geminiMime = toGeminiAudioMime(mimeType);
   let lastError = '';
+  let lastCode = 'api_error';
 
   for (let i = 0; i < uniqueKeys.length; i++) {
     const key = uniqueKeys[i];
@@ -253,7 +309,7 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
               {
                 parts: [
                   { text: prompt },
-                  { inline_data: { mime_type: mimeType, data: b64 } }
+                  { inline_data: { mime_type: geminiMime, data: b64 } }
                 ]
               }
             ],
@@ -270,19 +326,22 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
         )
           .trim()
           .slice(0, 4000);
-        if (text) return { status: 'ok', transcript: text, error: '' };
+        if (text) return { status: 'ok', code: 'ok', transcript: text, error: '' };
         const reason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'empty';
+        lastCode = 'empty_transcript';
         lastError = `Empty transcript (${reason})`;
         console.warn(`[review/voice-note] gemini empty transcript on key #${i + 1}: ${reason}`);
         continue;
       }
       const errJson = await res.json().catch(() => null);
       const safeDetail = String(errJson?.error?.message || '').slice(0, 120);
+      lastCode = 'api_error';
       lastError = `HTTP ${res.status}${safeDetail ? `: ${safeDetail}` : ''}`;
       console.warn(`[review/voice-note] gemini failed on key #${i + 1}: ${lastError}`);
       // Try next configured key on ANY non-ok response (invalid/restricted key, quota, or 5xx)
     } catch (err) {
       const isAbort = err?.name === 'AbortError';
+      lastCode = isAbort ? 'timeout' : 'network_error';
       lastError = isAbort ? 'Transcription timed out' : String(err?.message || 'Network error').slice(0, 120);
       console.warn(`[review/voice-note] gemini exception on key #${i + 1}: ${lastError}`);
     } finally {
@@ -290,7 +349,7 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
     }
   }
 
-  return { status: 'failed', transcript: '', error: lastError || 'Transcription failed.' };
+  return { status: 'failed', code: lastCode, transcript: '', error: lastError || 'Transcription failed.' };
 }
 
 export async function OPTIONS() {
@@ -381,9 +440,6 @@ export async function POST(request) {
         `profiles?id=eq.${encodeURIComponent(user.id)}&select=id,name,email,role,workspace_id&limit=1`
       );
       const profile = Array.isArray(profRes.data) ? profRes.data[0] : null;
-      if (!profile?.workspace_id) {
-        return jsonResponse({ ok: false, error: 'Workspace profile not found.' }, 403);
-      }
 
       const projFilter = payload.projectId && UUID_RE.test(payload.projectId)
         ? `id=eq.${encodeURIComponent(payload.projectId)}`
@@ -395,18 +451,36 @@ export async function POST(request) {
       }
       const projRes = await restGet(
         config,
-        `review_projects?${projFilter}&select=id,workspace_id,slug,title,couple_id,share_role,expires_at,max_voice_note_seconds&limit=1`
+        `review_projects?${projFilter}&select=id,workspace_id,slug,title,couple_id,share_role,expires_at,max_voice_note_seconds,comments_enabled,feedback_closed_at&limit=1`
       );
       project = Array.isArray(projRes.data) ? projRes.data[0] : null;
       if (!project) return jsonResponse({ ok: false, error: 'Review project not found.' }, 404);
-      if (project.workspace_id !== profile.workspace_id) {
-        return jsonResponse({ ok: false, error: 'Not authorized for this project.' }, 403);
+
+      const inWorkspace = Boolean(profile?.workspace_id && project.workspace_id === profile.workspace_id);
+      let collabRole = '';
+      if (!inWorkspace) {
+        const verifiedEmail =
+          user.email && user.email_confirmed_at ? String(user.email).trim().toLowerCase() : '';
+        if (verifiedEmail) {
+          const collabRes = await restGet(
+            config,
+            `review_collaborators?project_id=eq.${encodeURIComponent(project.id)}&email=eq.${encodeURIComponent(verifiedEmail)}&select=role&limit=1`
+          );
+          collabRole = Array.isArray(collabRes.data) ? collabRes.data[0]?.role || '' : '';
+        }
+        if (!collabRole) {
+          return jsonResponse({ ok: false, error: 'Not authorized for this project.' }, 403);
+        }
       }
 
       author = {
-        author_user_id: profile.id,
-        author_name: String(profile.name || profile.email || 'Studio').slice(0, 120),
-        author_role: profile.role === 'studio_editor' ? 'studio_editor' : 'studio_admin',
+        author_user_id: user.id,
+        author_name: String(profile?.name || user.email || 'Studio').slice(0, 120),
+        author_role: inWorkspace
+          ? profile.role === 'studio_editor'
+            ? 'studio_editor'
+            : 'studio_admin'
+          : 'studio_editor',
         author_type: 'team',
         guest_name: '',
         guest_email: ''
@@ -450,12 +524,21 @@ export async function POST(request) {
 
       const projRes = await restGet(
         config,
-        `review_projects?slug=eq.${encodeURIComponent(payload.slug)}&select=id,workspace_id,slug,title,couple_id,share_role,expires_at,max_voice_note_seconds&limit=1`
+        `review_projects?slug=eq.${encodeURIComponent(payload.slug)}&select=id,workspace_id,slug,title,couple_id,share_role,expires_at,max_voice_note_seconds,comments_enabled,feedback_closed_at&limit=1`
       );
       project = Array.isArray(projRes.data) ? projRes.data[0] : null;
       if (!project) return jsonResponse({ ok: false, error: 'Review project not found.' }, 404);
       if (isProjectExpired(project)) {
         return jsonResponse({ ok: false, expired: true, error: 'This review link has expired.' }, 410);
+      }
+
+      const wsRes = await restGet(
+        config,
+        `workspaces?id=eq.${encodeURIComponent(project.workspace_id)}&select=plan,plan_status,plan_expires_at,last_plan_name,grace_period_ends_at&limit=1`
+      );
+      const workspace = wsRes.ok && Array.isArray(wsRes.data) ? wsRes.data[0] || null : null;
+      if (isFeedbackClosed(project, workspace)) {
+        return jsonResponse({ ok: false, feedbackClosed: true, error: FEEDBACK_CLOSED_MSG }, 403);
       }
 
       isTeamView = project.share_role === 'team_view';
@@ -489,9 +572,13 @@ export async function POST(request) {
     // Verify version belongs to project
     const verCheck = await restGet(
       config,
-      `review_versions?id=eq.${encodeURIComponent(payload.versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id&limit=1`
+      `review_versions?id=eq.${encodeURIComponent(payload.versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id,approved_for_client_at&limit=1`
     );
-    if (!verCheck.ok || !Array.isArray(verCheck.data) || !verCheck.data[0]) {
+    const verRow = Array.isArray(verCheck.data) ? verCheck.data[0] : null;
+    if (!verCheck.ok || !verRow) {
+      return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
+    }
+    if (isGuest && !isTeamView && !verRow.approved_for_client_at) {
       return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
     }
 
@@ -518,7 +605,7 @@ export async function POST(request) {
     const objectPath = `${project.workspace_id}/${project.id}/${payload.versionId}/${crypto.randomUUID()}.${ext}`;
     const uploaded = await uploadAndSignVoiceNote(config, objectPath, payload.buffer, mimeType);
     if (!uploaded.ok) {
-      return jsonResponse({ ok: false, error: uploaded.error }, 500);
+      return jsonResponse({ ok: false, code: uploaded.code || 'storage_upload_failed', error: uploaded.error }, 500);
     }
 
     // Optional couple name context for Gemini 2.5 Flash Hinglish/Marathi transcription
@@ -547,6 +634,7 @@ export async function POST(request) {
           signedUrl: uploaded.signedUrl || '',
           transcript: tx.transcript,
           transcriptionStatus: tx.status,
+          transcriptionCode: tx.code || tx.status,
           ...(tx.error ? { transcriptionError: tx.error } : {})
         },
         200
@@ -572,7 +660,8 @@ export async function POST(request) {
     });
 
     if (!ins.ok || !Array.isArray(ins.data) || !ins.data[0]) {
-      return jsonResponse({ ok: false, error: 'Could not save voice note comment.' }, 500);
+      console.warn(`[review/voice-note] comment insert failed: HTTP ${ins.status}`);
+      return jsonResponse({ ok: false, code: 'comment_insert_failed', error: 'Could not save voice note comment.' }, 500);
     }
 
     const saved = ins.data[0];
@@ -580,6 +669,7 @@ export async function POST(request) {
       {
         ok: true,
         transcriptionStatus: tx.status,
+        transcriptionCode: tx.code || tx.status,
         ...(tx.error ? { transcriptionError: tx.error } : {}),
         comment: {
           ...saved,

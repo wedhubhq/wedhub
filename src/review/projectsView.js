@@ -1,6 +1,6 @@
 import { renderStatusBadge, reviewIcons } from './components.js';
 import { openCreateReviewPortalModal } from './dashboardView.js';
-import { escapeHtml, formatExpiryInfo, formatShareRoleLabel, matchesExactQuery } from './utils.js';
+import { escapeHtml, formatDraftVersionLabel, formatExpiryInfo, formatShareRoleLabel, matchesExactQuery } from './utils.js';
 
 let projSearchText = '';
 let projStatusTab = 'all'; // all | in_review | changes_requested | approved
@@ -15,12 +15,13 @@ function matchesStatusTab(status, tab) {
 export function renderProjectsView({ profile, bundle }) {
   const {
     projects = [],
+    isCollaboratorOnly = false,
     clients = [],
     couples = [],
     latestVersionByProject = new Map(),
     versionCountByProject = new Map()
   } = bundle;
-  const canCreate = profile?.role !== 'studio_editor';
+  const canCreate = !isCollaboratorOnly && profile?.role !== 'studio_editor';
 
   const clientMap = new Map(clients.map((c) => [c.id, c]));
   const coupleMap = new Map(couples.map((cp) => [cp.id, cp]));
@@ -53,11 +54,10 @@ export function renderProjectsView({ profile, bundle }) {
           const coupleName = p.couple_id ? coupleMap.get(p.couple_id)?.names || '' : '';
           const latestVer = latestVersionByProject.get(p.id);
           const versionCount = versionCountByProject.get(p.id) || 0;
-          const versionLabel = latestVer
-            ? `${latestVer.video_label ? `${latestVer.video_label} · ` : ''}${latestVer.version_label}`
-            : 'No cut yet';
+          const versionLabel = latestVer ? formatDraftVersionLabel(latestVer) : 'No cut yet';
           const shareRole = p.share_role === 'team_view' ? 'team_view' : 'client_view';
           const expiry = formatExpiryInfo(p.expires_at);
+          const collabRoleLabel = p.collaborator_role === 'senior_reviewer' ? 'Senior Reviewer' : 'Freelancer';
 
           return `
             <div class="review-project-row" data-open-project-row="${escapeHtml(p.id)}" role="button" tabindex="0">
@@ -67,12 +67,13 @@ export function renderProjectsView({ profile, bundle }) {
                   ${renderStatusBadge(p.status)}
                   <span class="mini-tag">${escapeHtml(versionLabel)}</span>
                   <span class="mini-tag">${versionCount} ${versionCount === 1 ? 'version' : 'versions'}</span>
+                  ${isCollaboratorOnly ? `<span class="review-collab-pill">${escapeHtml(collabRoleLabel)}</span>` : ''}
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:5px;font-size:12px;color:#9a9a9a;">
-                  <span>${escapeHtml(clientName)}${coupleName ? ` · ${escapeHtml(coupleName)}` : ''}</span>
-                  <span class="review-share-pill ${shareRole === 'team_view' ? 'is-team' : ''}">${escapeHtml(formatShareRoleLabel(shareRole))}</span>
+                  ${isCollaboratorOnly ? `<span>Invited review access</span>` : `<span>${escapeHtml(clientName)}${coupleName ? ` · ${escapeHtml(coupleName)}` : ''}</span>`}
+                  ${isCollaboratorOnly ? '' : `<span class="review-share-pill ${shareRole === 'team_view' ? 'is-team' : ''}">${escapeHtml(formatShareRoleLabel(shareRole))}</span>`}
                   ${
-                    expiry.label
+                    !isCollaboratorOnly && expiry.label
                       ? `<span class="review-expiry-pill ${expiry.isExpired ? 'review-expiry-pill--expired' : ''}">${escapeHtml(expiry.label)}</span>`
                       : ''
                   }
@@ -134,10 +135,14 @@ export function renderProjectsView({ profile, bundle }) {
             ${projSearchText ? `<button type="button" class="search-clear-btn" id="prj-clear-search">✕</button>` : ''}
           </div>
           <div class="review-filter-controls">
-            <select class="field-select review-toolbar-select" id="prj-client-filter" aria-label="Filter by client">
-              <option value="">All Clients</option>
-              ${clients.map((c) => `<option value="${escapeHtml(c.id)}" ${projClientFilter === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
-            </select>
+            ${
+              !isCollaboratorOnly
+                ? `<select class="field-select review-toolbar-select" id="prj-client-filter" aria-label="Filter by client">
+                    <option value="">All Clients</option>
+                    ${clients.map((c) => `<option value="${escapeHtml(c.id)}" ${projClientFilter === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
+                  </select>`
+                : ''
+            }
             ${hasFilter ? `<button type="button" class="btn-pill-outline btn-sm" id="prj-clear-filters">Clear</button>` : ''}
           </div>
         </div>`

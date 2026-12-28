@@ -18,17 +18,24 @@ const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curator
 const {
   DEFAULT_DELIVERABLE_TYPES,
   buildDeliverableSlug,
+  computeNextDraftVersion,
   escapeHtml,
+  extractGalleryPrefix,
+  formatClientDraftLabel,
+  formatDraftVersionLabel,
   formatExpiryInfo,
   formatShareRoleLabel,
   formatTimecode,
+  formatTimecodeRange,
   generateFourDigitPin,
   getDeliverableTypesFromSettings,
   matchesExactQuery,
   normalizeDeliverableTypes,
+  parseReviewPathname,
   parseStreamVideoUrl,
   parseTimecodeInput,
-  safeHttpUrl
+  safeHttpUrl,
+  sortVersionsByDraftDesc
 } = await import('../../src/review/utils.js');
 const {
   classifyPinDot,
@@ -70,6 +77,13 @@ beforeEach(() => {
     manuallyEdited: false,
     requirePinForGuests: false,
     pinMode: 'custom',
+    commentsEnabled: true,
+    feedbackClosedAt: null,
+    workspace: { plan: 'studio_paid', plan_status: 'active', plan_expires_at: null, last_plan_name: null, grace_period_ends_at: null },
+    versions: null,
+    galleryProjects: null,
+    galleryVersions: null,
+    galleryPinVerdict: { ok: true, couple_id: 'cp1', pin_source: 'couple_portal' },
     rateLimitVerdict: { allowed: true, retry_after_seconds: 10 },
     users: {
       'admin-ok': { id: 'u1', email: 'wedhubhq@gmail.com' },
@@ -119,8 +133,17 @@ beforeEach(() => {
     if (u.includes('/rest/v1/rpc/verify_review_project_pin')) {
       return json(world.pinVerdict);
     }
+    if (u.includes('/rest/v1/rpc/verify_couple_gallery_pin')) {
+      return json(world.galleryPinVerdict);
+    }
+    if (u.includes('/rest/v1/workspaces?')) {
+      return json(world.workspace ? [world.workspace] : []);
+    }
     if (u.includes('/rest/v1/review_projects?')) {
       if ((opts.method || 'GET') === 'PATCH') return json([{ id: PROJ_ID, status: 'approved' }]);
+      if (u.includes('slug=like.')) {
+        return json(world.galleryProjects || []);
+      }
       if (u.includes('slug=eq.missing')) return json([]);
       return json([
         {
@@ -136,6 +159,8 @@ beforeEach(() => {
           expires_at: world.expiresAt,
           max_voice_note_seconds: 60,
           allow_downloads: false,
+          comments_enabled: world.commentsEnabled,
+          feedback_closed_at: world.feedbackClosedAt,
           client_id: 'c1',
           couple_id: 'cp1'
         }
@@ -148,20 +173,32 @@ beforeEach(() => {
         const p = JSON.parse(opts.body);
         return json([{ id: VER_ID, project_id: PROJ_ID, version_label: 'v1', video_label: 'Highlight', ...p }]);
       }
-      return json([
+      if (u.includes('project_id=in.')) {
+        const list = world.galleryVersions || [];
+        return json(u.includes('approved_for_client_at=not.is.null') ? list.filter((v) => Boolean(v.approved_for_client_at)) : list);
+      }
+      const defaultVers = [
         {
           id: VER_ID,
           project_id: PROJ_ID,
+          draft_number: 1,
           version_number: 1,
-          version_label: 'v1',
+          version_label: 'Draft-01v1',
           video_label: 'Highlight',
           default_fps: 23.976,
           timeline_start_tc: '01:00:00:00',
           source_type: 'stream_link',
           source_provider: 'vimeo',
-          source_url: 'https://vimeo.com/123456'
+          source_url: 'https://vimeo.com/123456',
+          approved_for_client_at: '2026-12-20T00:00:00Z'
         }
-      ]);
+      ];
+      const base = world.versions || defaultVers;
+      if (/[?&]id=eq\./.test(u)) {
+        const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
+        return json(base.filter((v) => v.id === id));
+      }
+      return json(u.includes('approved_for_client_at=not.is.null') ? base.filter((v) => Boolean(v.approved_for_client_at)) : base);
     }
     if (u.includes('/storage/v1/object/sign/review-voice-notes/')) {
       const encoded = u.split('/storage/v1/object/sign/review-voice-notes/')[1];
@@ -874,4 +911,298 @@ test('MUS-02: send-invite allowlists origin and enforces 20/hr invite rate limit
     globalThis.Deno = prevDeno;
     fs.rmSync(tmpFile, { force: true });
   }
+});
+
+test('Pass 2: Master Couple Gallery PIN + approved-only deliverables + no leaks', async () => {
+  const P1 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11';
+  const P2 = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa22';
+  const P_OTHER_COUPLE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa33';
+  const P_EXPIRED = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa44';
+
+  world.galleryProjects = [
+    {
+      id: P1,
+      workspace_id: WS_ID,
+      client_id: 'c1',
+      couple_id: 'cp1',
+      slug: 'ishan-wadke/arjun-ananya/2026/highlightfilm',
+      title: 'Highlight Film',
+      expires_at: new Date(Date.now() + 86400000 * 30).toISOString(),
+      updated_at: '2026-12-20T10:00:00Z'
+    },
+    {
+      id: P2,
+      workspace_id: WS_ID,
+      client_id: 'c1',
+      couple_id: 'cp1',
+      slug: 'ishan-wadke/arjun-ananya/2026/teaser',
+      title: 'Teaser (Internal Only)',
+      expires_at: new Date(Date.now() + 86400000 * 30).toISOString(),
+      updated_at: '2026-12-21T10:00:00Z'
+    },
+    {
+      // Prefix collision guard: arjun-ananya-sharma must NEVER leak into arjun-ananya
+      id: P_OTHER_COUPLE,
+      workspace_id: WS_ID,
+      client_id: 'c1',
+      couple_id: 'cp9',
+      slug: 'ishan-wadke/arjun-ananya-sharma/2026/highlightfilm',
+      title: 'Wrong Couple Film',
+      expires_at: new Date(Date.now() + 86400000 * 30).toISOString(),
+      updated_at: '2026-12-22T10:00:00Z'
+    },
+    {
+      id: P_EXPIRED,
+      workspace_id: WS_ID,
+      client_id: 'c1',
+      couple_id: 'cp1',
+      slug: 'ishan-wadke/arjun-ananya/2025/reel',
+      title: 'Expired Reel',
+      expires_at: new Date(Date.now() - 86400000).toISOString(),
+      updated_at: '2025-12-22T10:00:00Z'
+    }
+  ];
+  world.galleryVersions = [
+    { id: 'v1', project_id: P1, draft_number: 1, version_number: 2, approved_for_client_at: '2026-12-20T09:00:00Z' },
+    { id: 'v2', project_id: P1, draft_number: 2, version_number: 1, approved_for_client_at: '2026-12-22T09:00:00Z' },
+    { id: 'v3', project_id: P1, draft_number: 3, version_number: 1, approved_for_client_at: null },
+    { id: 'v4', project_id: P2, draft_number: 1, version_number: 1, approved_for_client_at: null },
+    { id: 'v5', project_id: P_OTHER_COUPLE, draft_number: 1, version_number: 1, approved_for_client_at: '2026-12-22T09:00:00Z' }
+  ];
+
+  // Header only leaks zero deliverables
+  const hdrRes = await publicGet(req('GET', 'https://r.test/api/review/public?gallery=ishan-wadke/arjun-ananya'));
+  assert.equal(hdrRes.status, 200);
+  const hdrJson = await hdrRes.json();
+  assert.equal(hdrJson.gallery.path, '/ishan-wadke/arjun-ananya');
+  assert.equal(hdrJson.gallery.pinRequired, true);
+  assert.equal('deliverables' in hdrJson, false);
+
+  // Reject wildcard / invalid gallery slugs
+  const badSlug = await publicGet(req('GET', 'https://r.test/api/review/public?gallery=ishan-%25/arjun'));
+  assert.equal(badSlug.status, 400);
+
+  // Wrong PIN -> 401
+  world.galleryPinVerdict = { ok: false, error: 'Incorrect PIN.', attempts_left: 4 };
+  const badPin = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'gallery', gallerySlug: 'ishan-wadke/arjun-ananya', pin: '0000' }
+    })
+  );
+  assert.equal(badPin.status, 401);
+
+  // Locked -> 429
+  world.galleryPinVerdict = { ok: false, locked: true, scope: 'visitor', retry_after_seconds: 900, error: 'Locked' };
+  const locked = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'gallery', gallerySlug: 'ishan-wadke/arjun-ananya', pin: '0000' }
+    })
+  );
+  assert.equal(locked.status, 429);
+
+  // Valid PIN returns ONLY P1 with latestApprovedDraftNumber = 2 (unapproved Draft 3, P2, wrong couple, and expired excluded)
+  world.galleryPinVerdict = { ok: true, couple_id: 'cp1', pin_source: 'couple_portal' };
+  const okRes = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'gallery', gallerySlug: '/ishan-wadke/arjun-ananya/', pin: '7788' }
+    })
+  );
+  assert.equal(okRes.status, 200);
+  const okJson = await okRes.json();
+  assert.equal(okJson.deliverables.length, 1);
+  assert.deepEqual(Object.keys(okJson.deliverables[0]).sort(), [
+    'latestApprovedDraftNumber',
+    'path',
+    'slug',
+    'title',
+    'updatedAt'
+  ]);
+  assert.equal(okJson.deliverables[0].title, 'Highlight Film');
+  assert.equal(okJson.deliverables[0].path, '/ishan-wadke/arjun-ananya/2026/highlightfilm');
+  assert.equal(okJson.deliverables[0].latestApprovedDraftNumber, 2);
+});
+
+test('Pass 2: client_view filters to approved drafts only, blocks unapproved mutations, and enforces neutral 403 on closed/downgraded feedback', async () => {
+  const V_D1_APP = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb11';
+  const V_D1_OLD = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb12';
+  const V_D2_APP = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb21';
+  const V_D3_INT = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbb31';
+
+  world.versions = [
+    { id: V_D3_INT, project_id: PROJ_ID, draft_number: 3, version_number: 1, version_label: 'Draft-03v1', approved_for_client_at: null },
+    { id: V_D2_APP, project_id: PROJ_ID, draft_number: 2, version_number: 1, version_label: 'Draft-02v1', approved_for_client_at: '2026-12-22T00:00:00Z' },
+    { id: V_D1_APP, project_id: PROJ_ID, draft_number: 1, version_number: 2, version_label: 'Draft-01v2', approved_for_client_at: '2026-12-21T00:00:00Z' },
+    { id: V_D1_OLD, project_id: PROJ_ID, draft_number: 1, version_number: 1, version_label: 'Draft-01v1', approved_for_client_at: '2026-12-20T00:00:00Z' }
+  ];
+  world.comments = [
+    { id: 'c-pub-d2', version_id: V_D2_APP, project_id: PROJ_ID, visibility: 'public', body: 'Couple loves opening' },
+    { id: 'c-team-d2', version_id: V_D2_APP, project_id: PROJ_ID, visibility: 'team_only', body: 'Fix LUT internally' },
+    { id: 'c-pub-d3', version_id: V_D3_INT, project_id: PROJ_ID, visibility: 'public', body: 'Should stay hidden' }
+  ];
+  world.shareRole = 'client_view';
+  world.pinVerdict = { ok: true, project_id: PROJ_ID, pin_mode: 'custom', share_role: 'client_view' };
+
+  const unlock = await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } }));
+  assert.equal(unlock.status, 200);
+  const body = await unlock.json();
+  // Never exposes billing / planTier
+  assert.equal('planTier' in body.project, false);
+  assert.equal(body.project.commentsEnabled, true);
+  // Only latest approved snapshot per draft_number (Draft 02, then Draft 01) — Draft 03 internal excluded
+  assert.deepEqual(body.versions.map((v) => v.id), [V_D2_APP, V_D1_APP]);
+  // Only public comments on approved cuts
+  assert.deepEqual(body.comments.map((c) => c.id), ['c-pub-d2']);
+
+  // Cannot comment on or approve unapproved internal cut Draft 03
+  const intComment = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: V_D3_INT, authorName: 'Asha', body: 'Sneak' }
+    })
+  );
+  assert.equal(intComment.status, 404);
+  const intApprove = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'approve', slug: 'asha-dev', pin: '4821', versionId: V_D3_INT, status: 'approved', approverName: 'Asha' }
+    })
+  );
+  assert.equal(intApprove.status, 404);
+
+  // endTimeSeconds validation: valid range passes, invalid range returns 400
+  const okRange = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: V_D2_APP, authorName: 'Asha', timecodeSeconds: 10, endTimeSeconds: 18, body: 'Trim here' }
+    })
+  );
+  assert.equal(okRange.status, 201);
+  assert.equal((await okRange.json()).comment.end_time_seconds, 18);
+
+  const badRange = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: V_D2_APP, authorName: 'Asha', timecodeSeconds: 20, endTimeSeconds: 10, body: 'Bad range' }
+    })
+  );
+  assert.equal(badRange.status, 400);
+
+  // Neutral HTTP 403 guards for comments_enabled=false, feedback_closed_at set, and downgraded workspace
+  const neutralCheck = async (label) => {
+    const cRes = await publicPost(
+      req('POST', 'https://r.test/api/review/public', {
+        body: { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: V_D2_APP, authorName: 'Asha', body: 'Note' }
+      })
+    );
+    assert.equal(cRes.status, 403, `${label}: comment must be 403`);
+    const cJson = await cRes.json();
+    assert.equal(cJson.feedbackClosed, true);
+    assert.equal(/upgrade|billing|plan|downgrad|expired/i.test(cJson.error), false, `${label}: must not leak billing terms`);
+
+    const aRes = await publicPost(
+      req('POST', 'https://r.test/api/review/public', {
+        body: { action: 'approve', slug: 'asha-dev', pin: '4821', versionId: V_D2_APP, status: 'approved', approverName: 'Asha' }
+      })
+    );
+    assert.equal(aRes.status, 403, `${label}: approve must be 403`);
+  };
+
+  world.commentsEnabled = false;
+  await neutralCheck('comments_enabled=false');
+
+  world.commentsEnabled = true;
+  world.feedbackClosedAt = '2026-12-20T00:00:00Z';
+  await neutralCheck('feedback_closed_at set');
+
+  world.feedbackClosedAt = null;
+  world.workspace = { plan: 'individual_free', plan_status: 'expired', last_plan_name: 'Studio Pro' };
+  await neutralCheck('workspace downgraded');
+  const hdrClosed = await publicGet(req('GET', 'https://r.test/api/review/public?slug=asha-dev'));
+  assert.equal((await hdrClosed.json()).project.commentsEnabled, false);
+
+  // Active grace period remains open for couple feedback
+  world.workspace = {
+    plan: 'studio_paid',
+    plan_status: 'grace_period',
+    plan_expires_at: new Date(Date.now() - 86400000).toISOString(),
+    grace_period_ends_at: new Date(Date.now() + 86400000 * 3).toISOString()
+  };
+  const graceOk = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: V_D2_APP, authorName: 'Asha', body: 'Still open' }
+    })
+  );
+  assert.equal(graceOk.status, 201);
+});
+
+test('Pass 2 Step 2: Draft-XXvY helpers, timecode ranges, and parseReviewPathname', () => {
+  assert.equal(formatDraftVersionLabel({ draft_number: 1, version_number: 1 }), 'Draft-01v1');
+  assert.equal(formatDraftVersionLabel({ draft_number: 2, version_number: 3 }), 'Draft-02v3');
+  assert.equal(formatDraftVersionLabel({}), 'Draft-01v1');
+  assert.equal(formatClientDraftLabel({ draft_number: 1 }), 'Draft 01');
+  assert.equal(formatClientDraftLabel(3), 'Draft 03');
+
+  // Empty -> Draft-01v1
+  assert.deepEqual(computeNextDraftVersion([]), { draftNumber: 1, versionNumber: 1, label: 'Draft-01v1' });
+
+  // Unapproved latest increments version_number inside active draft
+  assert.deepEqual(
+    computeNextDraftVersion([{ draft_number: 1, version_number: 2, approved_for_client_at: null }]),
+    { draftNumber: 1, versionNumber: 3, label: 'Draft-01v3' }
+  );
+
+  // Approved latest auto-bumps to Draft-(XX+1)v1
+  const versions = [
+    { id: 'a', draft_number: 1, version_number: 2, approved_for_client_at: '2026-12-20T00:00:00Z' },
+    { id: 'b', draft_number: 1, version_number: 1, approved_for_client_at: null }
+  ];
+  assert.deepEqual(computeNextDraftVersion(versions), {
+    draftNumber: 2,
+    versionNumber: 1,
+    label: 'Draft-02v1'
+  });
+
+  // Draft-02v1 MUST sort newer than Draft-01v2
+  const sorted = sortVersionsByDraftDesc([
+    { id: 'd1v2', draft_number: 1, version_number: 2 },
+    { id: 'd2v1', draft_number: 2, version_number: 1 },
+    { id: 'd1v1', draft_number: 1, version_number: 1 }
+  ]);
+  assert.deepEqual(sorted.map((v) => v.id), ['d2v1', 'd1v2', 'd1v1']);
+
+  // Timecode range formatting
+  assert.equal(formatTimecodeRange(72, null), '01:12');
+  assert.equal(formatTimecodeRange(72, 72), '01:12');
+  assert.equal(formatTimecodeRange(72, 60), '01:12');
+  assert.equal(formatTimecodeRange(72, 88), '01:12 – 01:28');
+
+  // Gallery prefix extraction
+  assert.equal(extractGalleryPrefix('ishan-wadke/arjun-ananya/2026/highlightfilm'), 'ishan-wadke/arjun-ananya');
+  assert.equal(extractGalleryPrefix('/r/demo'), '');
+  assert.equal(extractGalleryPrefix('projects/foo'), '');
+  assert.equal(extractGalleryPrefix('solo-slug'), '');
+
+  // Path routing
+  assert.deepEqual(parseReviewPathname('/projects', ''), { route: 'projects' });
+  assert.deepEqual(parseReviewPathname('/portals', ''), { route: 'couple-portal' });
+  assert.deepEqual(parseReviewPathname('/studio', ''), { route: 'studio' });
+  assert.deepEqual(parseReviewPathname('/admin', ''), { route: 'admin' });
+  assert.deepEqual(parseReviewPathname('/project/abc-123', ''), { route: 'project', projectId: 'abc-123' });
+  assert.deepEqual(parseReviewPathname('/r/ishan-wadke/arjun-ananya/2026/film', ''), {
+    route: 'public',
+    publicSlug: 'ishan-wadke/arjun-ananya/2026/film',
+    gallerySlug: 'ishan-wadke/arjun-ananya'
+  });
+  assert.deepEqual(parseReviewPathname('/ishan-wadke/arjun-ananya', ''), {
+    route: 'gallery',
+    gallerySlug: 'ishan-wadke/arjun-ananya'
+  });
+  assert.deepEqual(parseReviewPathname('/ishan-wadke/arjun-ananya/2026/highlightfilm', ''), {
+    route: 'public',
+    publicSlug: 'ishan-wadke/arjun-ananya/2026/highlightfilm',
+    gallerySlug: 'ishan-wadke/arjun-ananya'
+  });
+  // Reserved 2-segment path must NOT become a gallery route
+  assert.deepEqual(parseReviewPathname('/projects/something', ''), { route: 'projects' });
+  assert.deepEqual(parseReviewPathname('/', '?review=ishan-wadke/arjun-ananya/2026/teaser'), {
+    route: 'public',
+    publicSlug: 'ishan-wadke/arjun-ananya/2026/teaser',
+    gallerySlug: 'ishan-wadke/arjun-ananya'
+  });
 });
