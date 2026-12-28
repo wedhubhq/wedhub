@@ -1090,6 +1090,11 @@ export function renderCoupleViewPage() {
   const portalHeading = cleanClientName
     ? `${cleanClientName} · ${portal.coupleNames} · Music Wishlist`
     : `${portal.coupleNames} · Music Wishlist`;
+  const coupleNpHtml =
+    nowPlayingTrackId && !isMobileInlineViewport()
+      ? renderNowPlayingPanelHtml({ couplePortal: portal })
+      : '';
+  const hasCoupleNp = Boolean(coupleNpHtml && coupleNpHtml.trim());
 
   return `
     <div class="app-shell couple-view-shell">
@@ -1108,7 +1113,7 @@ export function renderCoupleViewPage() {
         </div>
       </header>
 
-      <div class="app-body couple-view-body ${nowPlayingTrackId ? 'has-now-playing' : ''}">
+      <div class="app-body couple-view-body ${hasCoupleNp ? 'has-now-playing' : ''}">
         <div class="workspace-stage">
           <main class="main-content">
             <div class="card-surface" style="margin-bottom:20px;">
@@ -1319,8 +1324,8 @@ export function renderCoupleViewPage() {
             </div>
           </main>
 
-          <aside class="now-playing-host" id="couple-now-playing-slot" style="display:${nowPlayingTrackId && !isMobileInlineViewport() ? 'block' : 'none'};">
-            ${nowPlayingTrackId && !isMobileInlineViewport() ? renderNowPlayingPanelHtml({ couplePortal: portal }) : ''}
+          <aside class="now-playing-host" id="couple-now-playing-slot" style="display:${hasCoupleNp ? 'block' : 'none'};">
+            ${hasCoupleNp ? coupleNpHtml : ''}
           </aside>
         </div>
       </div>

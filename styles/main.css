@@ -7633,3 +7633,8 @@ body:not(.review-body) .skeleton-bar--action {
   }
 }
 
+/* Defensive guardrail: never reserve right column space when player host is empty */
+body:not(.review-body) .now-playing-host:empty {
+  display: none !important;
+}
+

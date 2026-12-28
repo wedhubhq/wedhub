@@ -1289,7 +1289,7 @@ class WedHubStore {
           this.persist(() => upsertGlobalConfig(this.state.siteConfig, this.state.taxonomies));
         }
 
-        this.notify({ playerChanged: true });
+        this.notify();
         if (!effectiveNeedsOnboarding && this.state.currentRoute !== 'couple-view') {
           this.toast(`Welcome back, ${this.state.user.name}!`);
         }
@@ -1334,7 +1334,6 @@ class WedHubStore {
       const mergedTax = cachedDbConfig?.taxonomies
         ? cachedDbConfig.taxonomies
         : { ...DEFAULT_TAXONOMIES, ...(parsed.taxonomies || {}) };
-      const isStalePreview = String(parsed.nowPlayingTrackId || '').startsWith('__preview_');
       return {
         ...defaultState(),
         ...parsed,
@@ -1373,9 +1372,11 @@ class WedHubStore {
           ? cachedDbConfig.filterSections
           : normalizeFilterSections(parsed.filterSections || [], mergedTax),
         filters: { ...emptyFilters(), ...(parsed.filters || {}) },
-        nowPlayingTrackId: isStalePreview ? null : parsed.nowPlayingTrackId || null,
+        nowPlayingTrackId: null,
         nowPlayingPreviewTrack: null,
-        nowPlayingPaused: isStalePreview ? true : Boolean(parsed.nowPlayingTrackId)
+        nowPlayingPlatform: 'auto',
+        nowPlayingQueuePlaylistId: null,
+        nowPlayingPaused: true
       };
     } catch {
       const base = defaultState();
@@ -1394,9 +1395,6 @@ class WedHubStore {
 
   save() {
     try {
-      const isPreviewActive =
-        Boolean(this.state.nowPlayingPreviewTrack) ||
-        String(this.state.nowPlayingTrackId || '').startsWith('__preview_');
       const stateToPersist = {
         ...this.state,
         couplePortals: [],
@@ -1417,15 +1415,11 @@ class WedHubStore {
         showAllEvents: false,
         showAllPrebuilt: false,
         songRequests: [],
+        nowPlayingTrackId: null,
         nowPlayingPreviewTrack: null,
-        ...(isPreviewActive
-          ? {
-              nowPlayingTrackId: null,
-              nowPlayingPlatform: 'auto',
-              nowPlayingQueuePlaylistId: null,
-              nowPlayingPaused: true
-            }
-          : {}),
+        nowPlayingPlatform: 'auto',
+        nowPlayingQueuePlaylistId: null,
+        nowPlayingPaused: true,
         tracks: []
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToPersist));

@@ -547,6 +547,7 @@ function bindPageEvents() {
 
 function syncNowPlayingSlot(forceReload = false, { skipOnMobile = true } = {}) {
   const slot = document.getElementById('now-playing-slot');
+  const bodySlot = document.getElementById('app-body-slot');
   if (!slot) return;
 
   const {
@@ -557,31 +558,39 @@ function syncNowPlayingSlot(forceReload = false, { skipOnMobile = true } = {}) {
     likedTrackIds
   } = store.state;
 
+  const resolvedTrack = nowPlayingTrackId ? resolveNowPlayingTrack() : null;
   const isPreviewTrack = Boolean(nowPlayingPreviewTrack && nowPlayingPreviewTrack.id === nowPlayingTrackId);
-  if (skipOnMobile && isMobileInlineViewport() && !isPreviewTrack) {
+  if (!resolvedTrack || (skipOnMobile && isMobileInlineViewport() && !isPreviewTrack)) {
     slot.innerHTML = '';
     slot.style.display = 'none';
     slot.classList.remove('has-queue', 'is-mobile-preview');
     renderedPlayerKey = '';
+    if (bodySlot) {
+      const mobileHasTrack = Boolean(resolvedTrack && isMobileInlineViewport() && !isPreviewTrack);
+      bodySlot.classList.toggle('has-now-playing', mobileHasTrack);
+    }
     return;
   }
 
   slot.classList.toggle('is-mobile-preview', Boolean(isPreviewTrack));
-  const nextKey = nowPlayingTrackId
-    ? `${nowPlayingTrackId}__${nowPlayingPlatform}__${nowPlayingQueuePlaylistId || ''}__${nowPlayingPreviewTrack?.url || ''}`
-    : '';
-  slot.classList.toggle('has-queue', Boolean(nowPlayingQueuePlaylistId));
+  const nextKey = `${nowPlayingTrackId}__${nowPlayingPlatform}__${nowPlayingQueuePlaylistId || ''}__${nowPlayingPreviewTrack?.url || ''}`;
 
-  if (forceReload || nextKey !== renderedPlayerKey) {
-    renderedPlayerKey = nextKey;
-    slot.innerHTML = renderNowPlayingPanelHtml();
-    slot.style.display = nextKey ? 'block' : 'none';
-    if (nextKey) {
+  if (forceReload || nextKey !== renderedPlayerKey || !slot.innerHTML.trim()) {
+    const html = renderNowPlayingPanelHtml();
+    const hasVisiblePanel = Boolean(html && html.trim());
+    renderedPlayerKey = hasVisiblePanel ? nextKey : '';
+    slot.innerHTML = hasVisiblePanel ? html : '';
+    slot.style.display = hasVisiblePanel ? 'block' : 'none';
+    slot.classList.toggle('has-queue', hasVisiblePanel && Boolean(nowPlayingQueuePlaylistId));
+    if (bodySlot) bodySlot.classList.toggle('has-now-playing', hasVisiblePanel);
+    if (hasVisiblePanel) {
       bindNowPlayingEvents();
     }
     return;
   }
 
+  slot.classList.toggle('has-queue', Boolean(nowPlayingQueuePlaylistId));
+  if (bodySlot) bodySlot.classList.toggle('has-now-playing', true);
   if (nowPlayingTrackId) {
     const likeBtn = document.getElementById('np-toggle-like');
     if (likeBtn) {
@@ -671,7 +680,18 @@ function render(state, meta = {}) {
       const portal = store.state.couplePortals.find((p) => p.slug === store.state.activeCoupleSlug);
       const bodySlot = document.querySelector('.couple-view-body');
       const npSlot = document.getElementById('couple-now-playing-slot');
-      if (bodySlot) bodySlot.classList.toggle('has-now-playing', Boolean(nowPlayingTrackId));
+      const coupleResolvedTrack = nowPlayingTrackId ? resolveNowPlayingTrack(portal) : null;
+      const coupleNpHtml =
+        coupleResolvedTrack && !isMobileInlineViewport()
+          ? renderNowPlayingPanelHtml({ couplePortal: portal })
+          : '';
+      const hasCoupleNp = Boolean(coupleNpHtml && coupleNpHtml.trim());
+      if (bodySlot) {
+        bodySlot.classList.toggle(
+          'has-now-playing',
+          isMobileInlineViewport() ? Boolean(coupleResolvedTrack) : hasCoupleNp
+        );
+      }
 
       document.querySelectorAll('.track-row').forEach((row) => {
         const isRowTrack = row.dataset.trackId === nowPlayingTrackId;
@@ -700,9 +720,9 @@ function render(state, meta = {}) {
         syncNowPlayingPauseState(Boolean(nowPlayingPaused));
       } else if (meta.playerChanged && npSlot) {
         resetMobileInlinePlayerState({ clearEmbeds: false });
-        npSlot.innerHTML = nowPlayingTrackId ? renderNowPlayingPanelHtml({ couplePortal: portal }) : '';
-        npSlot.style.display = nowPlayingTrackId ? 'block' : 'none';
-        if (nowPlayingTrackId) bindNowPlayingEvents({ couplePortal: portal });
+        npSlot.innerHTML = hasCoupleNp ? coupleNpHtml : '';
+        npSlot.style.display = hasCoupleNp ? 'block' : 'none';
+        if (hasCoupleNp) bindNowPlayingEvents({ couplePortal: portal });
       }
       return;
     }
@@ -853,7 +873,8 @@ function render(state, meta = {}) {
   const sidebarSlot = document.getElementById('sidebar-slot');
   const pageSlot = document.getElementById('page-slot');
 
-  if (bodySlot) bodySlot.classList.toggle('has-now-playing', Boolean(nowPlayingTrackId));
+  const hasResolvedNowPlaying = Boolean(nowPlayingTrackId && resolveNowPlayingTrack());
+  if (bodySlot) bodySlot.classList.toggle('has-now-playing', hasResolvedNowPlaying);
   if (sidebarSlot) {
     sidebarSlot.classList.toggle('is-collapsed', Boolean(sidebarCollapsed));
     sidebarSlot.innerHTML = renderSidebarSlot();
