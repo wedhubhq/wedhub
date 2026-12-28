@@ -37,8 +37,12 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { code } = await req.json();
-    const { data, error } = await userClient.rpc('redeem_coupon_code', { p_code: String(code || '') });
+    const { code, studioName = '', weddingFocus = '' } = await req.json();
+    const { data, error } = await userClient.rpc('redeem_coupon_code', {
+      p_code: String(code || '').trim().toUpperCase(),
+      p_studio_name: String(studioName || '').trim(),
+      p_wedding_focus: String(weddingFocus || '').trim()
+    });
     if (error) {
       return new Response(JSON.stringify({ error: error.message }), {
         status: 400,
