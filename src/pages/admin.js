@@ -1,8 +1,4 @@
 import { openPrebuiltPlaylistModal, openSignInModal } from '../components/modals.js';
-import {
-  bindAdminCustomersEvents,
-  renderAdminCustomersPanel
-} from '../components/adminCustomersPanel.js';
 import { getAuthHeaders } from '../services/supabaseClient.js';
 import { escapeHtml } from '../components/trackRow.js';
 import { SFX_CATEGORIES } from '../data/seed.js';
@@ -1178,7 +1174,6 @@ export function renderAdminPage() {
   ];
   if (isAdmin) {
     tabs.push({ id: 'taxonomies', label: 'Filters & Tags' });
-    tabs.push({ id: 'customers', label: 'Customers' });
   }
   tabs.push({ id: 'team', label: `Team (${curatorTeam.length})` });
 
@@ -1226,8 +1221,6 @@ export function renderAdminPage() {
           ? renderSongRequestsTab(songRequests)
           : activeTab === 'taxonomies' && isAdmin
           ? renderTaxonomiesTab(taxonomies)
-          : activeTab === 'customers' && isAdmin
-          ? renderAdminCustomersPanel()
           : renderTeamTab(curatorTeam, isAdmin)
       }
     </div>
@@ -6037,8 +6030,4 @@ export function bindAdminEvents() {
   document.querySelectorAll('.remove-curator-btn').forEach((btn) => {
     btn.addEventListener('click', () => store.removeCuratorMember(btn.dataset.id));
   });
-
-  if (store.state.adminTab === 'customers' && store.isWedHubAdmin()) {
-    bindAdminCustomersEvents();
-  }
 }
