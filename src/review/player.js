@@ -237,8 +237,14 @@ export function createPlayerController({
     }
     const curEl = controlsRoot.querySelector('#rev-ctrl-cur');
     const durEl = controlsRoot.querySelector('#rev-ctrl-dur');
-    if (curEl) curEl.textContent = formatTimecode(currentTime);
-    if (durEl) durEl.textContent = duration > 0 ? formatTimecode(duration) : '--:--';
+    const rulerCurEl = controlsRoot.querySelector('#rev-ruler-cur');
+    const rulerDurEl = controlsRoot.querySelector('#rev-ruler-dur');
+    const curStr = formatTimecode(currentTime);
+    const durStr = duration > 0 ? formatTimecode(duration) : '--:--';
+    if (curEl) curEl.textContent = curStr;
+    if (durEl) durEl.textContent = durStr;
+    if (rulerCurEl) rulerCurEl.textContent = curStr;
+    if (rulerDurEl) rulerDurEl.textContent = durStr;
 
     const pct = computeScrubberPercent(currentTime, duration);
     const fillEl = controlsRoot.querySelector('#rev-scrubber-fill');
@@ -318,6 +324,11 @@ export function createPlayerController({
         </div>
       </div>
       <div class="review-ruler-deck">
+        <div class="review-ruler-readout">
+          <span class="review-ruler-cur" id="rev-ruler-cur">${escapeHtml(formatTimecode(currentTime))}</span>
+          <span class="review-ruler-sep">/</span>
+          <span class="review-ruler-dur" id="rev-ruler-dur">${duration > 0 ? escapeHtml(formatTimecode(duration)) : '--:--'}</span>
+        </div>
         <div class="review-ruler-scroll ${timelineZoomed ? 'is-zoomed' : ''}" id="rev-ruler-scroll">
           <div class="review-scrubber review-ruler" id="rev-scrubber" role="slider" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="${Math.round(duration)}" aria-valuenow="${Math.round(currentTime)}" tabindex="0">
             <div class="review-ruler-ticks" aria-hidden="true">${renderRulerTicksHtml()}</div>
@@ -580,6 +591,15 @@ export function createPlayerController({
     getCurrentTime: () => adapter.getCurrentTime?.() ?? currentTime,
     getDuration: () => duration,
     getVideoInfo,
+    highlightPin(commentId) {
+      if (!controlsRoot || !commentId) return;
+      controlsRoot.querySelectorAll('.review-pin-dot.is-active-pin').forEach((el) => el.classList.remove('is-active-pin'));
+      const dot = controlsRoot.querySelector(`[data-pin-id="${CSS.escape(commentId)}"]`);
+      if (dot) {
+        dot.classList.add('is-active-pin');
+        setTimeout(() => dot.classList.remove('is-active-pin'), 1800);
+      }
+    },
     updateComments(nextComments) {
       currentComments = Array.isArray(nextComments) ? nextComments : [];
       updatePinsOnly();

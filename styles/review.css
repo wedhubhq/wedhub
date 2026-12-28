@@ -4003,3 +4003,432 @@ body.review-body {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================================
+   Pass 2 Follow-Up: Site-Wide #FAC741 Gold Polish, Toast Positioning,
+   Click-to-Seek Cards, Ruler Readout, Avatar Menu & Manage Plan Modal
+   (Strictly scoped under .review-body / #review-modal-root)
+   ========================================================================= */
+
+/* Site-wide primary CTAs in WedHub Gold (#FAC741) with #141414 dark text */
+.review-body .btn-pill-dark,
+.review-body .review-btn--primary,
+#review-modal-root .review-btn--primary,
+#review-modal-root .btn-pill-dark {
+  background: #FAC741 !important;
+  border-color: #FAC741 !important;
+  color: #141414 !important;
+  font-weight: 700 !important;
+}
+
+.review-body .btn-pill-dark:hover:not(:disabled),
+.review-body .review-btn--primary:hover:not(:disabled),
+#review-modal-root .review-btn--primary:hover:not(:disabled),
+#review-modal-root .btn-pill-dark:hover:not(:disabled) {
+  background: #f5bc29 !important;
+  border-color: #f5bc29 !important;
+  color: #141414 !important;
+}
+
+/* Keep signed-out landing CTA dark-bordered (calm editorial entry) */
+.review-body .landing-page .btn-pill-dark {
+  background: transparent !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  color: #f0f0f0 !important;
+}
+
+.review-body .landing-page .btn-pill-dark:hover:not(:disabled) {
+  border-color: #FAC741 !important;
+  color: #FAC741 !important;
+}
+
+/* Active sidebar item gold left bar & icon accent */
+.review-body .sidebar .nav-item.is-active {
+  position: relative;
+  color: #f5f5f5;
+  background: rgba(250, 199, 65, 0.08);
+}
+
+.review-body .sidebar .nav-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: #FAC741;
+}
+
+.review-body .sidebar .nav-item.is-active svg {
+  color: #FAC741;
+  stroke: #FAC741;
+}
+
+/* Active filter tabs & focus rings in gold */
+.review-body .segmented-tab.is-active {
+  background: #242426;
+  color: #FAC741;
+  box-shadow: inset 0 -2px 0 #FAC741;
+}
+
+.review-body .search-pill-input:focus,
+.review-body .field-input:focus,
+.review-body .field-select:focus,
+.review-body .review-textarea:focus,
+.review-body .review-select:focus,
+#review-modal-root .field-input:focus,
+#review-modal-root .field-select:focus,
+#review-modal-root .review-textarea:focus {
+  outline: none;
+  border-color: rgba(250, 199, 65, 0.6) !important;
+  box-shadow: 0 0 0 2px rgba(250, 199, 65, 0.14);
+}
+
+.review-body .review-portal-active-pill {
+  border-color: rgba(250, 199, 65, 0.42) !important;
+  color: #FAC741 !important;
+  background: rgba(250, 199, 65, 0.12) !important;
+}
+
+/* Move toasts to bottom-right so they NEVER overlap the bottom-left sidebar card */
+.review-body #review-toast-root {
+  position: fixed;
+  right: 20px;
+  bottom: 18px;
+  left: auto;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.review-body #review-toast-root .toast-item {
+  pointer-events: auto;
+}
+
+.review-body .review-drive-toast {
+  left: auto;
+  right: 20px;
+  bottom: 18px;
+}
+
+/* Ruler large #FAC741 timecode readout */
+.review-body .review-ruler-readout {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 2px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-body .review-ruler-cur {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #FAC741;
+}
+
+.review-body .review-ruler-sep,
+.review-body .review-ruler-dur {
+  font-size: 13px;
+  color: #7c7c84;
+}
+
+/* Active pin dot pulse when clicking a comment */
+.review-body .review-pin-dot.is-active-pin {
+  transform: translate(-50%, -50%) scale(1.65);
+  background: #FAC741 !important;
+  box-shadow: 0 0 0 4px rgba(250, 199, 65, 0.28);
+  z-index: 10;
+}
+
+/* Click-anywhere-to-seek timestamped note cards */
+.review-body .review-note-entry.is-clickable-seek {
+  cursor: pointer;
+  border-radius: 8px;
+  transition: background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.review-body .review-note-entry.is-clickable-seek:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.review-body .review-note-entry.is-active-seek {
+  background: rgba(250, 199, 65, 0.09);
+  box-shadow: inset 2px 0 0 #FAC741;
+}
+
+/* Top-right circular profile avatar button & dropdown menu */
+.review-body .topbar-right {
+  position: relative;
+}
+
+.review-body .review-avatar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 1px solid #2A2A2A;
+  background: #1C1C1C;
+  padding: 0;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.14s ease;
+}
+
+.review-body .review-avatar-btn:hover {
+  border-color: rgba(250, 199, 65, 0.65);
+}
+
+.review-body .review-profile-dropdown {
+  position: absolute;
+  top: 44px;
+  right: 0;
+  min-width: 224px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #1C1C1C;
+  border: 1px solid #2A2A2A;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.review-body .review-profile-dropdown-header {
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid #2A2A2A;
+  margin-bottom: 4px;
+}
+
+.review-body .review-profile-dropdown-item {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #e3e3e3;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.review-body .review-profile-dropdown-item:hover {
+  background: #262629;
+  color: #f5f5f5;
+}
+
+.review-body .review-profile-dropdown-item.is-danger {
+  color: #f87171;
+}
+
+.review-body .review-profile-dropdown-item.is-danger:hover {
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.review-body .sidebar-feedback-link {
+  background: none;
+  border: none;
+  color: #7c7c84;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 6px 2px 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.review-body .sidebar-feedback-link:hover {
+  color: #FAC741;
+}
+
+/* Account / Manage Plan modal styles */
+#review-modal-root .review-account-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #141414;
+  border: 1px solid #2A2A2A;
+  margin-bottom: 16px;
+}
+
+#review-modal-root .review-account-tab {
+  border: none;
+  background: none;
+  border-radius: 7px;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #9a9a9a;
+  cursor: pointer;
+}
+
+#review-modal-root .review-account-tab.is-active {
+  background: #FAC741;
+  color: #141414;
+}
+
+#review-modal-root .review-account-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+#review-modal-root .review-account-field {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: #141414;
+  border: 1px solid #2A2A2A;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+#review-modal-root .review-account-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #7c7c84;
+}
+
+#review-modal-root .review-account-val {
+  font-size: 13px;
+  color: #f0f0f0;
+  word-break: break-word;
+}
+
+#review-modal-root .review-plan-summary,
+#review-modal-root .review-plan-card {
+  padding: 14px;
+  border-radius: 10px;
+  background: #141414;
+  border: 1px solid #2A2A2A;
+  margin-bottom: 12px;
+}
+
+#review-modal-root .review-plan-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #2A2A2A;
+}
+
+#review-modal-root .review-plan-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background: #242426;
+  color: #b5b5b5;
+}
+
+#review-modal-root .review-plan-badge.is-ok {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+}
+
+#review-modal-root .review-plan-badge.is-gold,
+#review-modal-root .review-plan-badge.is-warn {
+  color: #FAC741;
+  background: rgba(250, 199, 65, 0.14);
+}
+
+#review-modal-root .review-plan-badge.is-danger {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+#review-modal-root .review-plan-tiers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+#review-modal-root .review-plan-tier-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #141414;
+  border: 1px solid #2A2A2A;
+}
+
+#review-modal-root .review-plan-tier-row.is-active {
+  border-color: rgba(250, 199, 65, 0.55);
+  background: rgba(250, 199, 65, 0.06);
+}
+
+#review-modal-root .review-plan-tier-state {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #7c7c84;
+  white-space: nowrap;
+}
+
+#review-modal-root .review-plan-tier-state.is-active {
+  color: #FAC741;
+}
+
+#review-modal-root .review-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#review-modal-root .review-billing-row {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: #1C1C1C;
+  border: 1px solid #2A2A2A;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#review-modal-root .review-billing-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: #9a9a9a;
+  font-variant-numeric: tabular-nums;
+}
+
+#review-modal-root .review-billing-ref {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #FAC741;
+}
+
+#review-modal-root .review-prev-account-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(250, 199, 65, 0.14);
+  color: #FAC741;
+  border: 1px solid rgba(250, 199, 65, 0.3);
+}
+
+@media (max-width: 640px) {
+  #review-modal-root .review-account-grid,
+  #review-modal-root .review-plan-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}

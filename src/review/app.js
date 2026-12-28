@@ -1,4 +1,11 @@
 import { supabase } from '../services/supabaseClient.js';
+import { renderUserAvatar } from '../utils/avatars.js';
+import {
+  formatReviewPlanName,
+  formatReviewRoleLabel,
+  openReviewAccountModal,
+  openReviewReportIssueModal
+} from './accountModal.js';
 import { bindAdminEvents, renderAdminView } from './adminView.js';
 import {
   fetchAdminState,
@@ -27,6 +34,7 @@ import { escapeHtml, parseReviewPathname, safeHttpUrl, sortVersionsByDraftDesc }
 
 let sidebarCollapsed = false;
 let mobileSidebarOpen = false;
+let profileMenuOpen = false;
 let returnRoute = 'projects';
 
 const CACHE_STALE_MS = 30_000;
@@ -368,17 +376,32 @@ function renderSidebarNav() {
     <div class="sidebar-bottom">
       <div class="sidebar-quota-card">
         <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
-          WedHub Review
+          ${escapeHtml(formatReviewPlanName(state.profile?.workspace?.plan || state.profile?.plan || 'individual_free'))}
         </div>
         <div id="rev-sidebar-counts" style="color:var(--ink-soft);line-height:1.45;font-size:12px;">
           ${formatSidebarCounts()}
         </div>
+        ${
+          state.session && !isCollabOnly
+            ? `<button type="button" class="btn-pill-dark btn-sm" id="rev-sidebar-plan-btn" style="width:100%;margin-top:10px;">
+                ${(state.profile?.workspace?.plan || state.profile?.plan || 'individual_free') === 'individual_free' ? 'Upgrade Plan' : 'Manage Plan'}
+              </button>`
+            : ''
+        }
       </div>
+      ${
+        state.session
+          ? `<button type="button" class="sidebar-feedback-link" id="rev-sidebar-feedback-btn">Report an issue</button>`
+          : ''
+      }
     </div>
   `;
 }
 
 function renderWorkspaceTopbar() {
+  const userName = state.profile?.name || state.session?.user?.email || 'Account';
+  const studioName = state.profile?.workspace?.name || state.profile?.agency || 'WedHub Review';
+  const avatarUser = { name: userName, avatar: state.profile?.avatar || null };
   return `
     <div class="topbar-left">
       <button type="button" class="hamburger-btn" id="rev-toggle-sidebar-btn" aria-label="Toggle navigation">${reviewIcons.menu}</button>
@@ -390,18 +413,65 @@ function renderWorkspaceTopbar() {
       ${
         state.session
           ? `
-        <span style="font-size:12px;color:#9a9a9a;">${escapeHtml(state.profile?.name || state.session.user.email)}</span>
-        <button type="button" class="review-btn review-btn--sm" id="rev-signout-btn">Log out</button>`
+        <button type="button" class="review-avatar-btn" id="rev-avatar-menu-btn" aria-label="Account menu" aria-expanded="${profileMenuOpen ? 'true' : 'false'}" title="${escapeHtml(userName)}">
+          ${renderUserAvatar(avatarUser, 36)}
+        </button>
+        ${
+          profileMenuOpen
+            ? `
+          <div class="review-profile-dropdown" id="rev-profile-dropdown" role="menu">
+            <div class="review-profile-dropdown-header">
+              <div style="font-weight:700;font-size:13.5px;color:#f5f5f5;">${escapeHtml(userName)}</div>
+              <div style="font-size:11.5px;color:#9a9a9a;margin-top:2px;">${escapeHtml(formatReviewRoleLabel(state.profile?.role))} · ${escapeHtml(studioName)}</div>
+            </div>
+            <button type="button" class="review-profile-dropdown-item" id="rev-dd-account" role="menuitem">Profile / Workspace</button>
+            <button type="button" class="review-profile-dropdown-item" id="rev-dd-billing" role="menuitem">Manage Plan</button>
+            <button type="button" class="review-profile-dropdown-item" id="rev-dd-issue" role="menuitem">Report an Issue</button>
+            <button type="button" class="review-profile-dropdown-item is-danger" id="rev-signout-btn" role="menuitem">Sign Out</button>
+          </div>`
+            : ''
+        }`
           : `<button type="button" class="review-btn review-btn--sm review-btn--primary" id="rev-signin-btn">Sign in</button>`
       }
     </div>
   `;
 }
 
+async function performSignOut() {
+  profileMenuOpen = false;
+  await supabase.auth.signOut();
+  state.session = null;
+  state.profile = null;
+  state.detail = null;
+  state.bundle = {
+    projects: [],
+    collaboratorProjects: [],
+    isCollaboratorOnly: false,
+    clients: [],
+    couples: [],
+    couplePortals: [],
+    latestVersionByProject: new Map(),
+    versionCountByProject: new Map(),
+    approvedDraftByProject: new Map()
+  };
+  resetWorkspaceCaches();
+  destroyProjectPlayer();
+  navigate('/');
+}
+
+async function refreshProfileFromDb() {
+  const authRes = await fetchSessionAndProfile().catch(() => ({ session: state.session, profile: state.profile }));
+  if (authRes?.profile) {
+    state.profile = authRes.profile;
+    render();
+  }
+}
+
 function bindShellEvents() {
   document.getElementById('rev-home-logo')?.addEventListener('click', (e) => {
     e.preventDefault();
     mobileSidebarOpen = false;
+    profileMenuOpen = false;
     navigate('/');
   });
   document.getElementById('rev-toggle-sidebar-btn')?.addEventListener('click', () => {
@@ -424,29 +494,57 @@ function bindShellEvents() {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       mobileSidebarOpen = false;
+      profileMenuOpen = false;
       navigate(btn.dataset.revSidePath || '/');
     });
   });
   document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
     openReviewSignInModal({ onSuccess: () => boot() });
   });
-  document.getElementById('rev-signout-btn')?.addEventListener('click', async () => {
-    await supabase.auth.signOut();
-    state.session = null;
-    state.profile = null;
-    state.detail = null;
-    state.bundle = {
-      projects: [],
-      clients: [],
-      couples: [],
-      couplePortals: [],
-      latestVersionByProject: new Map(),
-      versionCountByProject: new Map()
-    };
-    resetWorkspaceCaches();
-    destroyProjectPlayer();
-    navigate('/');
+  document.getElementById('rev-avatar-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    profileMenuOpen = !profileMenuOpen;
+    render();
   });
+  document.getElementById('rev-dd-account')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    render();
+    openReviewAccountModal({
+      profile: state.profile,
+      session: state.session,
+      initialTab: 'account',
+      onProfileRefresh: refreshProfileFromDb
+    });
+  });
+  document.getElementById('rev-dd-billing')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    render();
+    openReviewAccountModal({
+      profile: state.profile,
+      session: state.session,
+      initialTab: 'billing',
+      onProfileRefresh: refreshProfileFromDb
+    });
+  });
+  document.getElementById('rev-sidebar-plan-btn')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    openReviewAccountModal({
+      profile: state.profile,
+      session: state.session,
+      initialTab: 'billing',
+      onProfileRefresh: refreshProfileFromDb
+    });
+  });
+  document.getElementById('rev-dd-issue')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    render();
+    openReviewReportIssueModal({ session: state.session });
+  });
+  document.getElementById('rev-sidebar-feedback-btn')?.addEventListener('click', () => {
+    mobileSidebarOpen = false;
+    openReviewReportIssueModal({ session: state.session });
+  });
+  document.getElementById('rev-signout-btn')?.addEventListener('click', performSignOut);
 }
 
 function render({ focusId = '', caret = null } = {}) {
@@ -1038,6 +1136,21 @@ async function boot() {
   state.profile = authRes.profile || null;
   routeCurrent();
 }
+
+window.addEventListener('click', (e) => {
+  if (!profileMenuOpen) return;
+  if (!e.target?.closest?.('#rev-profile-dropdown') && !e.target?.closest?.('#rev-avatar-menu-btn')) {
+    profileMenuOpen = false;
+    render();
+  }
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && profileMenuOpen) {
+    profileMenuOpen = false;
+    render();
+  }
+});
 
 window.addEventListener('popstate', () => {
   destroyProjectPlayer();

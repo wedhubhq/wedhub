@@ -1,5 +1,6 @@
-// Google Drive unified HTML5 <video> adapter via drive.usercontent.google.com,
-// falling back automatically to /preview iframe only when <video> fires an error (e.g. private file).
+// Google Drive unified HTML5 <video> adapter via our Range-capable proxy
+// (/api/review/drive-stream?id=<FILE_ID>), falling back to /preview iframe ONLY
+// when the proxy returns an error (e.g. genuinely private unshared file).
 import { createHtml5Adapter } from './html5Adapter.js';
 
 export function createDriveAdapter(parsed) {
@@ -16,12 +17,9 @@ export function createDriveAdapter(parsed) {
   let fellBack = false;
   let destroyed = false;
 
-  const directUrl =
-    parsed?.directUrl ||
-    parsed?.embedUrl ||
-    (parsed?.videoId
-      ? `https://drive.usercontent.google.com/download?id=${parsed.videoId}&export=download&confirm=t`
-      : '');
+  const directUrl = parsed?.videoId
+    ? `/api/review/drive-stream?id=${encodeURIComponent(parsed.videoId)}`
+    : parsed?.directUrl || parsed?.embedUrl || '';
   const fallbackPreviewUrl =
     parsed?.fallbackEmbedUrl ||
     (parsed?.videoId ? `https://drive.google.com/file/d/${parsed.videoId}/preview` : '');

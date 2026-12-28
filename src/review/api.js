@@ -44,11 +44,55 @@ export async function fetchSessionAndProfile() {
 
   const { data: profile, error } = await supabase
     .from('profiles')
-    .select('id, email, name, role, plan, workspace_id')
+    .select(
+      'id, email, name, role, agency, phone, avatar, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, beta_code_used, workspace_id'
+    )
     .eq('id', session.user.id)
     .maybeSingle();
   if (error) return { session, profile: null, error: error.message };
+  if (profile?.workspace_id) {
+    const { data: ws } = await supabase
+      .from('workspaces')
+      .select('id, name, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, beta_code_used, grace_period_ends_at')
+      .eq('id', profile.workspace_id)
+      .maybeSingle();
+    if (ws) profile.workspace = ws;
+  }
   return { session, profile };
+}
+
+export async function getMyPlanHistory() {
+  const { data, error } = await supabase.rpc('get_my_plan_history');
+  if (error) return { ok: false, error: error.message, events: [] };
+  if (data && data.ok === false) {
+    return { ok: false, error: data.error || 'Could not load plan history.', events: [] };
+  }
+  return {
+    ok: true,
+    snapshot: data?.snapshot || null,
+    events: Array.isArray(data?.events) ? data.events : []
+  };
+}
+
+export async function redeemReviewCoupon({ code, studioName = '', weddingFocus = '' }) {
+  const { data, error } = await supabase.rpc('redeem_coupon_code', {
+    p_code: String(code || '').trim().toUpperCase(),
+    p_studio_name: String(studioName || '').trim(),
+    p_wedding_focus: weddingFocus || ''
+  });
+  if (error) return { ok: false, error: error.message };
+  if (data && data.ok === false) return { ok: false, error: data.error || 'Invalid or inactive coupon code.' };
+  return data || { ok: true };
+}
+
+export async function submitReviewFeedback({ userId, comment, pageUrl }) {
+  const { error } = await supabase.from('feedback').insert({
+    user_id: userId,
+    page_url: String(pageUrl || '').slice(0, 260),
+    comment: String(comment || '').trim()
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
 }
 
 export async function fetchWorkspaceReviewBundle({ profile = null } = {}) {

@@ -724,6 +724,34 @@ export async function POST(request) {
       const rawVis = String(body?.visibility || 'public').trim().toLowerCase();
       let visibility = isTeamView && ALLOWED_VISIBILITIES.has(rawVis) ? rawVis : 'public';
       const commentBody = String(body?.body || '').trim().slice(0, 4000);
+      const rawVoiceUrl = String(body?.voiceNoteUrl ?? body?.voice_note_url ?? '').trim();
+      const rawVoiceDur = body?.voiceNoteDurationSec ?? body?.voice_note_duration_sec;
+      const voiceNoteTranscript = String(body?.voiceNoteTranscript ?? body?.voice_note_transcript ?? '')
+        .trim()
+        .slice(0, 4000);
+
+      const expectedVoicePrefix =
+        project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
+      let voiceNoteUrl = '';
+      let voiceNoteDurationSec = null;
+      if (rawVoiceUrl) {
+        if (
+          !expectedVoicePrefix ||
+          rawVoiceUrl.startsWith('/') ||
+          rawVoiceUrl.includes('..') ||
+          /^https?:/i.test(rawVoiceUrl) ||
+          !rawVoiceUrl.startsWith(expectedVoicePrefix)
+        ) {
+          return jsonResponse({ ok: false, error: 'Invalid voice note path.' }, 400);
+        }
+        voiceNoteUrl = rawVoiceUrl;
+        if (rawVoiceDur !== null && rawVoiceDur !== undefined && rawVoiceDur !== '') {
+          const parsedDur = Number(rawVoiceDur);
+          if (Number.isFinite(parsedDur) && parsedDur > 0 && parsedDur <= 305) {
+            voiceNoteDurationSec = Number(parsedDur.toFixed(2));
+          }
+        }
+      }
 
       let timecodeSeconds = null;
       if (body?.timecodeSeconds !== null && body?.timecodeSeconds !== undefined && body?.timecodeSeconds !== '') {
@@ -758,7 +786,8 @@ export async function POST(request) {
       if (guestEmail && !EMAIL_RE.test(guestEmail)) {
         return jsonResponse({ ok: false, error: 'Please enter a valid email address or leave it blank.' }, 400);
       }
-      if (!commentBody) {
+      const effectiveBody = commentBody || (voiceNoteUrl ? voiceNoteTranscript || 'Voice note' : '');
+      if (!effectiveBody) {
         return jsonResponse({ ok: false, error: 'Comment text cannot be empty.' }, 400);
       }
 
@@ -794,7 +823,7 @@ export async function POST(request) {
         }
       }
 
-      const ins = await restInsert(config, 'review_comments', {
+      const insRow = {
         version_id: versionId,
         project_id: project.id,
         workspace_id: project.workspace_id,
@@ -808,12 +837,24 @@ export async function POST(request) {
         guest_name: authorName,
         guest_email: guestEmail,
         visibility,
-        body: commentBody
-      });
+        body: effectiveBody
+      };
+      if (voiceNoteUrl) {
+        insRow.voice_note_url = voiceNoteUrl;
+        insRow.voice_note_duration_sec = voiceNoteDurationSec;
+        insRow.voice_note_transcript = voiceNoteTranscript;
+      }
+
+      const ins = await restInsert(config, 'review_comments', insRow);
       if (!ins.ok || !Array.isArray(ins.data) || !ins.data[0]) {
         return jsonResponse({ ok: false, error: 'Could not save comment.' }, 500);
       }
-      return jsonResponse({ ok: true, comment: ins.data[0] }, 201);
+      const savedComment = ins.data[0];
+      if (voiceNoteUrl && expectedVoicePrefix) {
+        const signed = await signVoiceNoteUrl(config, voiceNoteUrl, expectedVoicePrefix);
+        if (signed) savedComment.voice_note_signed_url = signed;
+      }
+      return jsonResponse({ ok: true, comment: savedComment }, 201);
     }
 
     // action === 'approve'

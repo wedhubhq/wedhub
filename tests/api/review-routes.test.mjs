@@ -1129,6 +1129,46 @@ test('Pass 2: client_view filters to approved drafts only, blocks unapproved mut
     })
   );
   assert.equal(graceOk.status, 201);
+
+  // Voice note attach via /api/review/public (allows empty body -> defaults to transcript or 'Voice note')
+  const validPath = `${WS_ID}/${PROJ_ID}/${V_D2_APP}/note-1.webm`;
+  const vOk = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: {
+        action: 'comment',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: V_D2_APP,
+        authorName: 'Asha',
+        timecodeSeconds: 18,
+        voiceNoteUrl: validPath,
+        voiceNoteDurationSec: 4.5,
+        voiceNoteTranscript: '',
+        body: ''
+      }
+    })
+  );
+  assert.equal(vOk.status, 201);
+  const vJson = await vOk.json();
+  assert.equal(vJson.comment.body, 'Voice note');
+  assert.equal(vJson.comment.voice_note_url, validPath);
+  assert.equal(vJson.comment.voice_note_duration_sec, 4.5);
+
+  // Reject cross-project voiceNoteUrl (REV-01)
+  const vBad = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: {
+        action: 'comment',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: V_D2_APP,
+        authorName: 'Asha',
+        voiceNoteUrl: `${WS_ID}/other-proj/${V_D2_APP}/steal.webm`,
+        body: 'Steal'
+      }
+    })
+  );
+  assert.equal(vBad.status, 400);
 });
 
 test('Pass 2 Step 2: Draft-XXvY helpers, timecode ranges, and parseReviewPathname', () => {

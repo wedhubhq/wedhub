@@ -51,9 +51,30 @@ let lastBoundVersionId = '';
 let lastProjectId = '';
 let driveNoticeDismissedForVersionId = '';
 let attachedVoice = null; // { objectPath, durationSec, signedUrl, transcript, previewUrl }
+const retainedPreviewUrls = new Set();
 let isTranscribingVoice = false;
 let currentMiniAudio = null;
 let fallbackManualMode = false;
+
+function safeAudioPlaySrc(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('blob:')) return s;
+  return safeHttpUrl(s, { allowRelative: false });
+}
+
+function revokeRetainedPreviewUrls() {
+  if (typeof URL !== 'undefined' && URL.revokeObjectURL) {
+    for (const u of retainedPreviewUrls) {
+      try {
+        URL.revokeObjectURL(u);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  retainedPreviewUrls.clear();
+}
 
 function stopMiniAudio() {
   if (currentMiniAudio) {
@@ -532,6 +553,7 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
 export function destroyProjectPlayer() {
   stopMiniAudio();
   destroyVoiceRecorder();
+  revokeRetainedPreviewUrls();
   if (activePlayer) {
     activePlayer.destroy();
     activePlayer = null;
@@ -644,7 +666,7 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
 }
 
 function renderMiniAudioPlayerHtml(srcUrl, durationSec) {
-  const safeSrc = safeHttpUrl(srcUrl || '', { allowRelative: false });
+  const safeSrc = safeAudioPlaySrc(srcUrl || '');
   if (!safeSrc) return '';
   const durStr = formatMiniDuration(durationSec);
   return `
@@ -659,7 +681,7 @@ function renderMiniAudioPlayerHtml(srcUrl, durationSec) {
 }
 
 function renderCommentEntry(comment, replies, { isTimestamped = false, canInteract = true } = {}) {
-  const voiceUrl = safeHttpUrl(comment.voice_note_signed_url || '', { allowRelative: false });
+  const voiceUrl = safeAudioPlaySrc(comment.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || comment.voice_note_url);
   const hasTranscript = Boolean(comment.voice_note_transcript && String(comment.voice_note_transcript).trim());
   const dateLabel = formatShortDate(comment.created_at);
@@ -668,7 +690,7 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
   const tcLabel = isTimestamped ? formatTimecodeRange(comment.timecode_seconds, comment.end_time_seconds) : '';
 
   return `
-    <article class="review-note-entry ${comment.resolved ? 'is-resolved' : ''} ${isTimestamped ? 'is-timestamped' : ''}" data-comment-id="${escapeHtml(comment.id)}">
+    <article class="review-note-entry ${comment.resolved ? 'is-resolved' : ''} ${isTimestamped ? 'is-timestamped is-clickable-seek' : ''}" data-comment-id="${escapeHtml(comment.id)}" ${isTimestamped ? `data-seek-card="${escapeHtml(comment.timecode_seconds)}"` : ''}>
       <div class="review-note-head">
         <div class="review-note-head-left">
           ${
@@ -1106,6 +1128,7 @@ function bindMiniAudioPlayers(scopeEl) {
     });
 
     bar.addEventListener('click', (e) => {
+      e.stopPropagation();
       const a = ensureAudio();
       const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : declaredDur;
       if (dur <= 0) return;
@@ -1327,15 +1350,36 @@ export function bindProjectEvents({
 
     bindMiniAudioPlayers(listEl);
 
+    const seekToComment = (commentId, sec) => {
+      if (!Number.isFinite(sec)) return;
+      if (activePlayer?.supportsTimeSync) activePlayer.seekTo(sec);
+      listEl.querySelectorAll('.review-note-entry.is-active-seek').forEach((el) => el.classList.remove('is-active-seek'));
+      const card = commentId ? listEl.querySelector(`[data-comment-id="${CSS.escape(commentId)}"]`) : null;
+      if (card) {
+        card.classList.add('is-active-seek');
+        setTimeout(() => card.classList.remove('is-active-seek'), 1600);
+      }
+      if (commentId) activePlayer?.highlightPin?.(commentId);
+    };
+
     listEl.querySelectorAll('[data-seek-tc]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const sec = Number(btn.dataset.seekTc);
-        if (activePlayer?.supportsTimeSync) activePlayer.seekTo(sec);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const card = btn.closest('[data-comment-id]');
+        seekToComment(card?.dataset.commentId || '', Number(btn.dataset.seekTc));
+      });
+    });
+
+    listEl.querySelectorAll('[data-seek-card]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target?.closest?.('button, a, input, textarea, form, .review-mini-audio')) return;
+        seekToComment(card.dataset.commentId || '', Number(card.dataset.seekCard));
       });
     });
 
     listEl.querySelectorAll('[data-edit-comment]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         editingCommentId = btn.dataset.editComment || '';
         replyingToId = '';
         confirmingDeleteId = '';
@@ -1379,7 +1423,8 @@ export function bindProjectEvents({
     });
 
     listEl.querySelectorAll('[data-delete-comment]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         confirmingDeleteId = btn.dataset.deleteComment || '';
         editingCommentId = '';
         replyingToId = '';
@@ -1415,7 +1460,8 @@ export function bindProjectEvents({
     });
 
     listEl.querySelectorAll('[data-reply-to]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         replyingToId = btn.dataset.replyTo || '';
         editingCommentId = '';
         confirmingDeleteId = '';
@@ -1475,7 +1521,8 @@ export function bindProjectEvents({
     });
 
     listEl.querySelectorAll('[data-toggle-resolve]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
         const commentId = btn.dataset.toggleResolve;
         const next = btn.dataset.nextResolved === '1';
         btn.disabled = true;
@@ -1612,11 +1659,28 @@ export function bindProjectEvents({
           fd.append('timecodeSeconds', String(lockedTimecode));
         }
 
+        // Retain our own local blob preview URL so audio plays immediately even if signedUrl is slow/absent
+        let localPreviewUrl = '';
+        if (recording?.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          try {
+            localPreviewUrl = URL.createObjectURL(recording.blob);
+          } catch {
+            localPreviewUrl = '';
+          }
+        }
+
         const res = await uploadStudioVoiceNote(fd);
         isTranscribingVoice = false;
         activeRecorder?.discard();
 
         if (!res.ok) {
+          if (localPreviewUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+            try {
+              URL.revokeObjectURL(localPreviewUrl);
+            } catch {
+              // ignore
+            }
+          }
           renderVoicePanel('idle');
           showToast(res.error || 'Could not upload or transcribe voice note.', 'error');
           return;
@@ -1628,7 +1692,7 @@ export function bindProjectEvents({
           durationSec: res.durationSec || recording.durationSec,
           signedUrl: res.signedUrl || '',
           transcript: res.transcript || '',
-          previewUrl: ''
+          previewUrl: localPreviewUrl
         };
 
         const bodyEl = document.getElementById('rev-comment-body');
@@ -1846,11 +1910,12 @@ export function bindProjectEvents({
     }
 
     const bodyEl = document.getElementById('rev-comment-body');
-    const body = String(bodyEl?.value || '').trim();
-    if (!body && !attachedVoice) {
+    const rawBody = String(bodyEl?.value || '').trim();
+    if (!rawBody && !attachedVoice) {
       bodyEl?.focus();
       return;
     }
+    const effectiveBody = rawBody || (attachedVoice ? attachedVoice.transcript || 'Voice note' : '');
 
     const btn = document.getElementById('rev-comment-submit');
     if (btn) btn.disabled = true;
@@ -1874,12 +1939,13 @@ export function bindProjectEvents({
             : 'studio_admin',
       author_type: 'team',
       visibility: 'team_only',
-      body
+      body: effectiveBody
     };
-    if (attachedVoice?.objectPath) {
-      payload.voice_note_url = attachedVoice.objectPath;
-      payload.voice_note_duration_sec = attachedVoice.durationSec;
-      payload.voice_note_transcript = attachedVoice.transcript || '';
+    const voiceSnapshot = attachedVoice ? { ...attachedVoice } : null;
+    if (voiceSnapshot?.objectPath) {
+      payload.voice_note_url = voiceSnapshot.objectPath;
+      payload.voice_note_duration_sec = voiceSnapshot.durationSec;
+      payload.voice_note_transcript = voiceSnapshot.transcript || '';
     }
 
     const res = await createReviewComment(payload);
@@ -1889,8 +1955,14 @@ export function bindProjectEvents({
       return;
     }
 
-    const saved = attachedVoice?.signedUrl
-      ? { ...res.comment, voice_note_signed_url: attachedVoice.signedUrl }
+    let immediateAudioUrl = voiceSnapshot?.signedUrl || '';
+    if (!immediateAudioUrl && voiceSnapshot?.previewUrl) {
+      immediateAudioUrl = voiceSnapshot.previewUrl;
+      retainedPreviewUrls.add(voiceSnapshot.previewUrl);
+      attachedVoice.previewUrl = ''; // transferred to retainedPreviewUrls so resetComposerAttachments won't revoke it
+    }
+    const saved = immediateAudioUrl
+      ? { ...res.comment, voice_note_signed_url: immediateAudioUrl }
       : res.comment;
     detail.comments.push(saved);
 

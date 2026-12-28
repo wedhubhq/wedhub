@@ -30,9 +30,17 @@ let pubLivePlayheadSec = 0;
 let pubLockedTimecode = null;
 let pubLastVersionId = '';
 let pubFallbackManualMode = false;
-let pubAttachedVoice = null; // { objectPath, durationSec, signedUrl, transcript }
+let pubAttachedVoice = null; // { objectPath, durationSec, signedUrl, transcript, previewUrl }
+const pubRetainedPreviewUrls = new Set();
 let pubIsTranscribing = false;
 let pubCurrentMiniAudio = null;
+
+function safePubAudioSrc(raw = '') {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  if (s.startsWith('blob:')) return s;
+  return safeHttpUrl(s, { allowRelative: false });
+}
 
 const MINI_PLAY_SVG = `<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg>`;
 const MINI_PAUSE_SVG = `<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4.5" height="16" rx="1"/><rect x="13.5" y="4" width="4.5" height="16" rx="1"/></svg>`;
@@ -236,7 +244,7 @@ export function bindGalleryEvents({ gallerySlug, galleryState, onStateChange, on
 // =========================================================================
 
 function renderPubMiniAudioHtml(srcUrl, durationSec) {
-  const safeSrc = safeHttpUrl(srcUrl || '', { allowRelative: false });
+  const safeSrc = safePubAudioSrc(srcUrl || '');
   if (!safeSrc) return '';
   const durStr = formatMiniDuration(durationSec);
   return `
@@ -307,6 +315,7 @@ function bindPubMiniAudioPlayers(scopeEl) {
     });
 
     bar.addEventListener('click', (e) => {
+      e.stopPropagation();
       const a = ensureAudio();
       const dur = Number.isFinite(a.duration) && a.duration > 0 ? a.duration : declaredDur;
       if (dur <= 0) return;
@@ -320,14 +329,14 @@ function bindPubMiniAudioPlayers(scopeEl) {
 }
 
 function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true } = {}) {
-  const voiceUrl = safeHttpUrl(c.voice_note_signed_url || '', { allowRelative: false });
+  const voiceUrl = safePubAudioSrc(c.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || c.voice_note_url);
   const hasTranscript = Boolean(c.voice_note_transcript && String(c.voice_note_transcript).trim());
   const dateLabel = formatShortDate(c.created_at);
   const tcLabel = isTimestamped ? formatTimecodeRange(c.timecode_seconds, c.end_time_seconds) : '';
 
   return `
-    <article class="review-note-entry ${c.resolved ? 'is-resolved' : ''} ${isTimestamped ? 'is-timestamped' : ''}" data-comment-id="${escapeHtml(c.id)}">
+    <article class="review-note-entry ${c.resolved ? 'is-resolved' : ''} ${isTimestamped ? 'is-timestamped is-clickable-seek' : ''}" data-comment-id="${escapeHtml(c.id)}" ${isTimestamped ? `data-pub-seek-card="${escapeHtml(c.timecode_seconds)}"` : ''}>
       <div class="review-note-head">
         <div class="review-note-head-left">
           ${
@@ -721,7 +730,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       chip.innerHTML = '';
       return;
     }
-    const src = pubAttachedVoice.signedUrl || '';
+    const src = pubAttachedVoice.signedUrl || pubAttachedVoice.previewUrl || '';
     chip.hidden = false;
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="pub-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
@@ -878,11 +887,27 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           fd.append('timecodeSeconds', String(pubLockedTimecode));
         }
 
+        let localPreviewUrl = '';
+        if (recording?.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+          try {
+            localPreviewUrl = URL.createObjectURL(recording.blob);
+          } catch {
+            localPreviewUrl = '';
+          }
+        }
+
         const res = await uploadPublicVoiceNote(fd);
         pubIsTranscribing = false;
         pubRecorder?.discard();
 
         if (!res.ok) {
+          if (localPreviewUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
+            try {
+              URL.revokeObjectURL(localPreviewUrl);
+            } catch {
+              // ignore
+            }
+          }
           renderPubVoicePanel('idle');
           if (res.status === 403 || res.feedbackClosed) {
             handleClosed403(res);
@@ -896,7 +921,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           objectPath: res.objectPath || '',
           durationSec: res.durationSec || recording.durationSec,
           signedUrl: res.signedUrl || '',
-          transcript: res.transcript || ''
+          transcript: res.transcript || '',
+          previewUrl: localPreviewUrl
         };
         const bodyEl = document.getElementById('pub-comment-body');
         if (bodyEl && res.transcript) {
@@ -934,10 +960,30 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     });
   });
 
+  const seekToPubComment = (commentId, sec) => {
+    if (!Number.isFinite(sec)) return;
+    if (publicPlayer?.supportsTimeSync) publicPlayer.seekTo(sec);
+    document.querySelectorAll('#pub-notes-list .review-note-entry.is-active-seek').forEach((el) => el.classList.remove('is-active-seek'));
+    const card = commentId ? document.querySelector(`#pub-notes-list [data-comment-id="${CSS.escape(commentId)}"]`) : null;
+    if (card) {
+      card.classList.add('is-active-seek');
+      setTimeout(() => card.classList.remove('is-active-seek'), 1600);
+    }
+    if (commentId) publicPlayer?.highlightPin?.(commentId);
+  };
+
   document.querySelectorAll('[data-pub-seek]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const sec = Number(btn.dataset.pubSeek);
-      if (publicPlayer?.supportsTimeSync) publicPlayer.seekTo(sec);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const card = btn.closest('[data-comment-id]');
+      seekToPubComment(card?.dataset.commentId || '', Number(btn.dataset.pubSeek));
+    });
+  });
+
+  document.querySelectorAll('[data-pub-seek-card]').forEach((card) => {
+    card.addEventListener('click', (e) => {
+      if (e.target?.closest?.('button, a, input, textarea, form, .review-mini-audio')) return;
+      seekToPubComment(card.dataset.commentId || '', Number(card.dataset.pubSeekCard));
     });
   });
 
@@ -980,15 +1026,17 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     }
 
     const bodyEl = document.getElementById('pub-comment-body');
-    const body = String(bodyEl?.value || '').trim();
-    if (!body && !pubAttachedVoice) {
+    const rawBody = String(bodyEl?.value || '').trim();
+    if (!rawBody && !pubAttachedVoice) {
       bodyEl?.focus();
       return;
     }
+    const effectiveBody = rawBody || (pubAttachedVoice ? pubAttachedVoice.transcript || 'Voice note' : '');
 
     const btn = document.getElementById('pub-comment-submit');
     if (btn) btn.disabled = true;
 
+    const voiceSnapshot = pubAttachedVoice ? { ...pubAttachedVoice } : null;
     const payload = {
       slug,
       pin: state.pin || '',
@@ -999,12 +1047,12 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       visibility: 'public',
       timecodeSeconds: tcSec,
       ...(endSec !== null ? { endTimeSeconds: endSec } : {}),
-      body
+      body: effectiveBody
     };
-    if (pubAttachedVoice?.objectPath) {
-      payload.voiceNoteUrl = pubAttachedVoice.objectPath;
-      payload.voiceNoteDurationSec = pubAttachedVoice.durationSec;
-      payload.voiceNoteTranscript = pubAttachedVoice.transcript || '';
+    if (voiceSnapshot?.objectPath) {
+      payload.voiceNoteUrl = voiceSnapshot.objectPath;
+      payload.voiceNoteDurationSec = voiceSnapshot.durationSec;
+      payload.voiceNoteTranscript = voiceSnapshot.transcript || '';
     }
 
     const res = await postPublicComment(payload);
@@ -1018,8 +1066,13 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       return;
     }
 
-    const saved = pubAttachedVoice?.signedUrl
-      ? { ...res.comment, voice_note_signed_url: pubAttachedVoice.signedUrl }
+    let immediateAudioUrl = res.comment?.voice_note_signed_url || voiceSnapshot?.signedUrl || '';
+    if (!immediateAudioUrl && voiceSnapshot?.previewUrl) {
+      immediateAudioUrl = voiceSnapshot.previewUrl;
+      pubRetainedPreviewUrls.add(voiceSnapshot.previewUrl);
+    }
+    const saved = immediateAudioUrl
+      ? { ...res.comment, voice_note_signed_url: immediateAudioUrl }
       : res.comment;
     resetPubLockState();
     showToast('Note posted.', 'success');

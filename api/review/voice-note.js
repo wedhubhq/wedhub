@@ -290,62 +290,73 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
   const prompt = buildTranscriptionPrompt(context);
   const b64 = buffer.toString('base64');
   const geminiMime = toGeminiAudioMime(mimeType);
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
   let lastError = '';
   let lastCode = 'api_error';
 
   for (let i = 0; i < uniqueKeys.length; i++) {
     const key = uniqueKeys[i];
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
-    try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(key)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  { inline_data: { mime_type: geminiMime, data: b64 } }
-                ]
-              }
-            ],
-            generationConfig: { temperature: 0.1 }
-          })
+    for (const model of models) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+      try {
+        const generationConfig =
+          model === 'gemini-2.5-flash'
+            ? { temperature: 0.1, thinkingConfig: { thinkingBudget: 0 } }
+            : { temperature: 0.1 };
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': key
+            },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: prompt },
+                    { inline_data: { mime_type: geminiMime, data: b64 } }
+                  ]
+                }
+              ],
+              generationConfig
+            })
+          }
+        );
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          const text = String(
+            data?.candidates?.[0]?.content?.parts
+              ?.filter((p) => !p?.thought)
+              ?.map((p) => p?.text || '')
+              .join(' ') || ''
+          )
+            .trim()
+            .slice(0, 4000);
+          if (text) return { status: 'ok', code: 'ok', model, transcript: text, error: '' };
+          const reason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'empty';
+          lastCode = 'empty_transcript';
+          lastError = `Empty transcript (${reason})`;
+          console.warn(`[review/voice-note] ${model} empty transcript on key #${i + 1}: ${reason}`);
+          continue;
         }
-      );
-      if (res.ok) {
-        const data = await res.json().catch(() => null);
-        const text = String(
-          data?.candidates?.[0]?.content?.parts
-            ?.map((p) => p?.text || '')
-            .join(' ') || ''
-        )
-          .trim()
-          .slice(0, 4000);
-        if (text) return { status: 'ok', code: 'ok', transcript: text, error: '' };
-        const reason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'empty';
-        lastCode = 'empty_transcript';
-        lastError = `Empty transcript (${reason})`;
-        console.warn(`[review/voice-note] gemini empty transcript on key #${i + 1}: ${reason}`);
-        continue;
+        const errJson = await res.json().catch(() => null);
+        const safeDetail = String(errJson?.error?.message || '').slice(0, 140);
+        lastCode = 'api_error';
+        lastError = `HTTP ${res.status} (${model})${safeDetail ? `: ${safeDetail}` : ''}`;
+        console.warn(`[review/voice-note] ${model} failed on key #${i + 1}: ${lastError}`);
+        if (res.status === 401 || res.status === 403) break; // key rejected; move straight to next key
+      } catch (err) {
+        const isAbort = err?.name === 'AbortError';
+        lastCode = isAbort ? 'timeout' : 'network_error';
+        lastError = isAbort ? 'Transcription timed out' : String(err?.message || 'Network error').slice(0, 120);
+        console.warn(`[review/voice-note] ${model} exception on key #${i + 1}: ${lastError}`);
+      } finally {
+        clearTimeout(timer);
       }
-      const errJson = await res.json().catch(() => null);
-      const safeDetail = String(errJson?.error?.message || '').slice(0, 120);
-      lastCode = 'api_error';
-      lastError = `HTTP ${res.status}${safeDetail ? `: ${safeDetail}` : ''}`;
-      console.warn(`[review/voice-note] gemini failed on key #${i + 1}: ${lastError}`);
-      // Try next configured key on ANY non-ok response (invalid/restricted key, quota, or 5xx)
-    } catch (err) {
-      const isAbort = err?.name === 'AbortError';
-      lastCode = isAbort ? 'timeout' : 'network_error';
-      lastError = isAbort ? 'Transcription timed out' : String(err?.message || 'Network error').slice(0, 120);
-      console.warn(`[review/voice-note] gemini exception on key #${i + 1}: ${lastError}`);
-    } finally {
-      clearTimeout(timer);
     }
   }
 
