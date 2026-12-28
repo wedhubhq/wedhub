@@ -1,9 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  MAX_COUPON_DURATION_DAYS,
   deriveCouponStatus,
   formatCouponDate,
+  formatCouponDurationLabel,
+  formatDurationDays,
   formatRedemptionValidity,
+  parseCustomCouponDurationDays,
   resolveRedemptionExpiryMs
 } from '../../src/utils/couponStatus.js';
 
@@ -184,4 +188,66 @@ test('formatRedemptionValidity, resolveRedemptionExpiryMs, and formatCouponDate'
   );
   assert.equal(lifetime.state, 'lifetime');
   assert.equal(lifetime.label, 'Lifetime access');
+});
+
+test('custom coupon durations: 1 day singular, 2 days plural, bounds validation, and short-window expiry', () => {
+  assert.equal(formatDurationDays(1), '1 day');
+  assert.equal(formatDurationDays(2), '2 days');
+  assert.equal(formatDurationDays(null), 'Lifetime');
+  assert.equal(formatCouponDurationLabel(1), '1 day after redemption');
+  assert.equal(formatCouponDurationLabel(2), '2 days after redemption');
+  assert.equal(formatCouponDurationLabel(''), 'Lifetime');
+
+  assert.deepEqual(parseCustomCouponDurationDays('custom', '1'), { ok: true, durationDays: 1 });
+  assert.deepEqual(parseCustomCouponDurationDays('custom', '2'), { ok: true, durationDays: 2 });
+  assert.deepEqual(parseCustomCouponDurationDays('custom', String(MAX_COUPON_DURATION_DAYS)), {
+    ok: true,
+    durationDays: MAX_COUPON_DURATION_DAYS
+  });
+  assert.deepEqual(parseCustomCouponDurationDays('', ''), { ok: true, durationDays: null });
+  assert.deepEqual(parseCustomCouponDurationDays('30', ''), { ok: true, durationDays: 30 });
+
+  assert.equal(parseCustomCouponDurationDays('custom', '').ok, false);
+  assert.equal(parseCustomCouponDurationDays('custom', '0').ok, false);
+  assert.equal(parseCustomCouponDurationDays('custom', '-2').ok, false);
+  assert.equal(parseCustomCouponDurationDays('custom', '2.5').ok, false);
+  assert.equal(parseCustomCouponDurationDays('custom', String(MAX_COUPON_DURATION_DAYS + 1)).ok, false);
+
+  // 1-day coupon active after 12h, expired after 25h
+  const oneDayActive = deriveCouponStatus({
+    active: true,
+    max_uses: 1,
+    used_count: 1,
+    duration_days: 1,
+    redemptions: [{ redeemed_at: '2026-12-27T00:00:00Z', expires_at: null }]
+  }, NOW);
+  assert.equal(oneDayActive.key, 'redeemed_active');
+
+  const oneDayExpired = deriveCouponStatus({
+    active: true,
+    max_uses: 1,
+    used_count: 1,
+    duration_days: 1,
+    redemptions: [{ redeemed_at: '2026-12-26T11:00:00Z', expires_at: null }]
+  }, NOW);
+  assert.equal(oneDayExpired.key, 'redeemed_expired');
+
+  // 2-day coupon active after 36h, expired after 49h
+  const twoDayActive = deriveCouponStatus({
+    active: true,
+    max_uses: 1,
+    used_count: 1,
+    duration_days: 2,
+    redemptions: [{ redeemed_at: '2026-12-26T00:00:00Z', expires_at: null }]
+  }, NOW);
+  assert.equal(twoDayActive.key, 'redeemed_active');
+
+  const twoDayExpired = deriveCouponStatus({
+    active: true,
+    max_uses: 1,
+    used_count: 1,
+    duration_days: 2,
+    redemptions: [{ redeemed_at: '2026-12-25T11:00:00Z', expires_at: null }]
+  }, NOW);
+  assert.equal(twoDayExpired.key, 'redeemed_expired');
 });

@@ -7,9 +7,13 @@ import { FONT_OPTIONS } from '../data/seed.js';
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
 import {
+  MAX_COUPON_DURATION_DAYS,
   deriveCouponStatus,
   formatCouponDate,
-  formatRedemptionValidity
+  formatCouponDurationLabel,
+  formatDurationDays,
+  formatRedemptionValidity,
+  parseCustomCouponDurationDays
 } from '../utils/couponStatus.js';
 import { optimizeImageForUpload } from '../utils/imageCompress.js';
 
@@ -22,6 +26,9 @@ let draftFaviconError = '';
 let activeAdminTab = 'settings'; // settings | users | feedback | coupons
 let usersSearchQuery = '';
 let loadedForUserId = '';
+let couponDurationMode = '30';
+let couponCustomDays = '';
+let couponFormError = '';
 
 let adminUsersState = { loaded: false, loading: false, error: '', rows: [] };
 let adminFeedbackState = { loaded: false, loading: false, error: '', rows: [] };
@@ -357,14 +364,13 @@ function renderFeedbackTab() {
   `;
 }
 
-function formatCouponDurationLabel(days) {
-  if (days === null || days === undefined || days === '') return 'Lifetime';
-  const n = Number(days);
-  if (!Number.isFinite(n) || n <= 0) return 'Lifetime';
-  return `${n} ${n === 1 ? 'day' : 'days'} after redemption`;
-}
-
 function renderCouponsTab() {
+  const isCustomDuration = couponDurationMode === 'custom';
+  const customPreview =
+    isCustomDuration && couponCustomDays.trim()
+      ? parseCustomCouponDurationDays('custom', couponCustomDays)
+      : null;
+
   return `
     <div>
       <div class="section-header" style="margin:0 0 12px;">
@@ -377,6 +383,7 @@ function renderCouponsTab() {
 
       <div class="card-surface" style="margin-bottom:16px;">
         ${betaStats.error ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(betaStats.error)}</div>` : ''}
+        ${couponFormError ? `<div class="alert-banner alert-banner--danger" style="margin-bottom:12px;">${escapeHtml(couponFormError)}</div>` : ''}
         <form id="create-beta-coupon-form">
           <div class="grid-2" style="gap:10px;">
             <div class="field-group" style="margin-bottom:8px;">
@@ -399,14 +406,41 @@ function renderCouponsTab() {
             <div class="field-group" style="margin-bottom:8px;">
               <label class="field-label">Access Duration (After Redemption)</label>
               <select class="field-select" id="cpn-duration">
-                <option value="7">7 Days</option>
-                <option value="14">14 Days</option>
-                <option value="30" selected>1 Month (30 Days)</option>
-                <option value="90">3 Months (90 Days)</option>
-                <option value="180">6 Months (180 Days)</option>
-                <option value="365">1 Year (365 Days)</option>
-                <option value="">Lifetime (No Expiry)</option>
+                <option value="7" ${couponDurationMode === '7' ? 'selected' : ''}>7 Days</option>
+                <option value="14" ${couponDurationMode === '14' ? 'selected' : ''}>14 Days</option>
+                <option value="30" ${couponDurationMode === '30' ? 'selected' : ''}>1 Month (30 Days)</option>
+                <option value="90" ${couponDurationMode === '90' ? 'selected' : ''}>3 Months (90 Days)</option>
+                <option value="180" ${couponDurationMode === '180' ? 'selected' : ''}>6 Months (180 Days)</option>
+                <option value="365" ${couponDurationMode === '365' ? 'selected' : ''}>1 Year (365 Days)</option>
+                <option value="custom" ${isCustomDuration ? 'selected' : ''}>Custom (Enter Days)</option>
+                <option value="" ${couponDurationMode === '' ? 'selected' : ''}>Lifetime (No Expiry)</option>
               </select>
+              ${
+                isCustomDuration
+                  ? `<div id="cpn-custom-days-wrap">
+                      <input
+                        class="field-input"
+                        id="cpn-custom-days"
+                        type="number"
+                        min="1"
+                        max="${MAX_COUPON_DURATION_DAYS}"
+                        step="1"
+                        value="${escapeHtml(couponCustomDays)}"
+                        placeholder="Enter days (e.g. 1, 2, 45)"
+                        required
+                      />
+                      <div class="cpn-custom-days-hint" id="cpn-custom-days-hint">
+                        ${
+                          customPreview?.ok
+                            ? `Expires ${escapeHtml(formatDurationDays(customPreview.durationDays))} after redemption`
+                            : customPreview && !customPreview.ok
+                            ? escapeHtml(customPreview.error)
+                            : `Whole days between 1 and ${MAX_COUPON_DURATION_DAYS}`
+                        }
+                      </div>
+                    </div>`
+                  : ''
+              }
             </div>
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:6px;">
@@ -688,16 +722,60 @@ export function bindSiteSettingsEvents() {
     store.updateSiteConfig(patch);
   });
 
+  document.getElementById('cpn-duration')?.addEventListener('change', (e) => {
+    couponDurationMode = e.target.value;
+    couponFormError = '';
+    if (couponDurationMode !== 'custom') {
+      couponCustomDays = '';
+    }
+    store.notify();
+    if (couponDurationMode === 'custom') {
+      requestAnimationFrame(() => document.getElementById('cpn-custom-days')?.focus());
+    }
+  });
+
+  document.getElementById('cpn-custom-days')?.addEventListener('input', (e) => {
+    couponCustomDays = e.target.value;
+    couponFormError = '';
+    const hint = document.getElementById('cpn-custom-days-hint');
+    if (hint) {
+      const check = couponCustomDays.trim()
+        ? parseCustomCouponDurationDays('custom', couponCustomDays)
+        : null;
+      hint.textContent = check?.ok
+        ? `Expires ${formatDurationDays(check.durationDays)} after redemption`
+        : check && !check.ok
+        ? check.error
+        : `Whole days between 1 and ${MAX_COUPON_DURATION_DAYS}`;
+    }
+  });
+
   document.getElementById('create-beta-coupon-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const code = document.getElementById('cpn-code')?.value.trim() || '';
     const planUnlocked = document.getElementById('cpn-plan')?.value || 'individual_paid';
     const maxUses = Number(document.getElementById('cpn-max-uses')?.value) || 25;
     const durationRaw = document.getElementById('cpn-duration')?.value ?? '30';
-    const durationDays = durationRaw === '' ? null : Number(durationRaw);
+    const customInputVal = document.getElementById('cpn-custom-days')?.value ?? couponCustomDays;
+    const parsedDur = parseCustomCouponDurationDays(durationRaw, customInputVal);
+    if (!parsedDur.ok) {
+      couponFormError = parsedDur.error;
+      store.notify();
+      return;
+    }
+    couponFormError = '';
     const label = document.getElementById('cpn-label')?.value.trim() || '';
-    const res = await store.saveBetaCoupon({ code, planUnlocked, maxUses, label, active: true, durationDays });
+    const res = await store.saveBetaCoupon({
+      code,
+      planUnlocked,
+      maxUses,
+      label,
+      active: true,
+      durationDays: parsedDur.durationDays
+    });
     if (res?.ok) {
+      couponDurationMode = '30';
+      couponCustomDays = '';
       e.target.reset();
       const durEl = document.getElementById('cpn-duration');
       if (durEl) durEl.value = '30';

@@ -534,7 +534,7 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
                       <div class="billing-event-main">
                         <strong>${escapeHtml(formatBillingEventLabel(ev.event_type))}</strong>
                         <span class="inline-meta-muted">· ${escapeHtml(ev.plan_label || formatPlanLabel(ev.plan))} · ${escapeHtml(formatBillingCycle(ev.billing_cycle))}</span>
-                        ${ev.admin_note ? `<div class="billing-event-note">${escapeHtml(ev.admin_note)}</div>` : ''}
+                        ${ev.is_previous_account ? `<span class="billing-prev-account-badge">Previous account</span>` : ''}
                       </div>
                       <div class="billing-event-meta">
                         <span style="font-variant-numeric:tabular-nums;">${escapeHtml(formatInr(ev.amount_inr))}</span>

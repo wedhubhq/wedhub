@@ -2,6 +2,38 @@
 // Safe to import in both browser modules and Node unit tests (no DOM dependency).
 
 const DAY_MS = 86_400_000;
+export const MAX_COUPON_DURATION_DAYS = 3650;
+
+export function formatDurationDays(days) {
+  if (days === null || days === undefined || days === '') return 'Lifetime';
+  const n = Number(days);
+  if (!Number.isFinite(n) || n <= 0) return 'Lifetime';
+  const whole = Math.floor(n);
+  return `${whole} ${whole === 1 ? 'day' : 'days'}`;
+}
+
+export function formatCouponDurationLabel(days) {
+  if (days === null || days === undefined || days === '') return 'Lifetime';
+  const n = Number(days);
+  if (!Number.isFinite(n) || n <= 0) return 'Lifetime';
+  return `${formatDurationDays(n)} after redemption`;
+}
+
+export function parseCustomCouponDurationDays(selectedValue, customInput = '') {
+  const mode = String(selectedValue ?? '').trim();
+  if (mode === '') {
+    return { ok: true, durationDays: null };
+  }
+  const raw = mode === 'custom' ? String(customInput ?? '').trim() : mode;
+  if (!raw || !/^\d+$/.test(raw)) {
+    return { ok: false, error: `Enter a whole number of days (1 to ${MAX_COUPON_DURATION_DAYS}).` };
+  }
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_COUPON_DURATION_DAYS) {
+    return { ok: false, error: `Access duration must be between 1 and ${MAX_COUPON_DURATION_DAYS} days.` };
+  }
+  return { ok: true, durationDays: parsed };
+}
 
 export function formatCouponDate(isoValue) {
   if (!isoValue) return '—';

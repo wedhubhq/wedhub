@@ -191,6 +191,7 @@ export function renderAdminCustomersPanel() {
                         <span>Cycle: <strong>${escapeHtml(formatBillingCycle(c.billing_cycle))}</strong></span>
                         <span>Beta: <strong>${escapeHtml(betaWindow)}</strong></span>
                         <span>Feedback: <strong>${c.beta_feedback_submitted ? 'Submitted' : 'No'}</strong></span>
+                        ${Number(c.previous_accounts_count) > 0 ? `<span>Prior Accounts: <strong>${Number(c.previous_accounts_count)}</strong></span>` : ''}
                         ${c.last_plan_name ? `<span>Last Plan: <strong>${escapeHtml(c.last_plan_name)}</strong>${c.last_plan_ended_at ? ` (${escapeHtml(formatShortDate(c.last_plan_ended_at))})` : ''}</span>` : ''}
                         ${c.grace_period_ends_at ? `<span>Grace Until: <strong>${escapeHtml(formatShortDate(c.grace_period_ends_at))}</strong></span>` : ''}
                       </div>
@@ -261,6 +262,7 @@ export function renderAdminCustomersPanel() {
                                   <div class="billing-event-main">
                                     <strong>${escapeHtml(formatBillingEventLabel(ev.event_type))}</strong>
                                     <span class="inline-meta-muted">· ${escapeHtml(ev.plan_label || formatPlanLabel(ev.plan))} · ${escapeHtml(formatBillingCycle(ev.billing_cycle))}</span>
+                                    ${ev.is_previous_account ? `<span class="billing-prev-account-badge">Previous account</span>` : ''}
                                     ${ev.admin_note ? `<div class="billing-event-note">${escapeHtml(ev.admin_note)}</div>` : ''}
                                   </div>
                                   <div class="billing-event-meta">
