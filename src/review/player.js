@@ -164,7 +164,7 @@ export function createPlayerController({
         const code = c.short_code ? `#${c.short_code} · ` : '';
         const tcLabel = formatTimecodeRange(c.timecode_seconds, c.end_time_seconds);
         const label = `${code}${tcLabel} — ${c.author_name || 'Note'}`;
-        return `<button type="button" class="review-pin-dot review-pin-dot--${kind}" data-pin-id="${escapeHtml(c.id)}" data-pin-tc="${escapeHtml(c.timecode_seconds)}" style="left:${pct.toFixed(3)}%;" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}"></button>`;
+        return `<button type="button" class="review-pin-dot review-pin-dot--${kind}" data-pin-id="${escapeHtml(c.id)}" data-pin-tc="${escapeHtml(c.timecode_seconds)}" style="left:${pct.toFixed(3)}%;" aria-label="${escapeHtml(label)}"></button>`;
       })
       .join('');
   };

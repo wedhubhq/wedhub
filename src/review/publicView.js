@@ -24,8 +24,6 @@ let guestName = '';
 let guestEmail = '';
 let replyingToId = '';
 let composerMode = 'timestamped'; // timestamped | general
-let pubRangeEnabled = false;
-let pubRangeEndSec = null;
 let pubLivePlayheadSec = 0;
 let pubLockedTimecode = null;
 let pubLastVersionId = '';
@@ -83,8 +81,6 @@ function destroyPubRecorder() {
 function resetPubLockState() {
   pubLockedTimecode = null;
   composerMode = 'timestamped';
-  pubRangeEnabled = false;
-  pubRangeEndSec = null;
   pubAttachedVoice = null;
   pubIsTranscribing = false;
 }
@@ -332,6 +328,9 @@ function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true
   const voiceUrl = safePubAudioSrc(c.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || c.voice_note_url);
   const hasTranscript = Boolean(c.voice_note_transcript && String(c.voice_note_transcript).trim());
+  const isDefaultVoicePlaceholder =
+    hasVoice && !hasTranscript && String(c.body || '').trim().toLowerCase() === 'voice note';
+  const showBodyText = Boolean(c.body) && !isDefaultVoicePlaceholder;
   const dateLabel = formatShortDate(c.created_at);
   const tcLabel = isTimestamped ? formatTimecodeRange(c.timecode_seconds, c.end_time_seconds) : '';
 
@@ -349,7 +348,7 @@ function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true
         <span class="review-note-date">${escapeHtml(c.resolved ? 'Resolved' : dateLabel)}</span>
       </div>
       ${hasVoice ? `<div class="review-note-voice-label">${hasTranscript ? 'Voice note · transcribed' : 'Voice note'}</div>` : ''}
-      ${c.body ? `<div class="review-note-text">${escapeHtml(c.body)}</div>` : ''}
+      ${showBodyText ? `<div class="review-note-text">${escapeHtml(c.body)}</div>` : ''}
       ${voiceUrl ? renderPubMiniAudioHtml(voiceUrl, c.voice_note_duration_sec) : ''}
       ${
         canReply
@@ -554,12 +553,6 @@ export function renderPublicView({ state, gallerySlug = '' }) {
                   At <span id="pub-mode-tc-label">${escapeHtml(displayTc)}</span>
                 </button>
                 <input class="review-drive-input" id="pub-tc-input" placeholder="mm:ss" ${pubFallbackManualMode && isTs ? '' : 'hidden'} />
-                <button type="button" class="review-mode-chip ${pubRangeEnabled && isTs ? 'is-active' : ''}" id="pub-mode-range" ${!isTs ? 'hidden' : ''}>+ range</button>
-                <span class="review-range-pill" id="pub-range-pill" ${pubRangeEnabled && isTs ? '' : 'hidden'}>
-                  <span>–</span>
-                  <input class="review-range-end-input" id="pub-range-end-input" placeholder="mm:ss" value="${pubRangeEndSec !== null ? escapeHtml(formatTimecode(pubRangeEndSec)) : ''}" aria-label="Range end timecode" />
-                  <button type="button" class="review-range-set-btn" id="pub-range-set-now" title="Set end to current playhead">now</button>
-                </span>
                 <button type="button" class="review-mode-chip ${!isTs ? 'is-active' : ''}" id="pub-mode-general">General feedback</button>
               </div>
 
@@ -659,8 +652,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     const atBtn = document.getElementById('pub-mode-at-tc');
     const tcLabel = document.getElementById('pub-mode-tc-label');
     const tcInput = document.getElementById('pub-tc-input');
-    const rangeBtn = document.getElementById('pub-mode-range');
-    const rangePill = document.getElementById('pub-range-pill');
     const genBtn = document.getElementById('pub-mode-general');
     const bodyEl = document.getElementById('pub-comment-body');
     const isTs = composerMode === 'timestamped';
@@ -671,20 +662,11 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     }
     if (tcLabel) tcLabel.textContent = tcStr;
     if (tcInput) tcInput.hidden = !(pubFallbackManualMode && isTs);
-    if (rangeBtn) {
-      rangeBtn.hidden = !isTs;
-      rangeBtn.classList.toggle('is-active', pubRangeEnabled && isTs);
-    }
-    if (rangePill) rangePill.hidden = !(pubRangeEnabled && isTs);
     if (genBtn) genBtn.classList.toggle('is-active', !isTs);
     if (bodyEl) {
       if (!isTs) bodyEl.placeholder = 'Leave general feedback...';
       else if (pubFallbackManualMode) bodyEl.placeholder = 'Enter timestamp above & leave a note...';
-      else if (pubRangeEnabled && pubRangeEndSec !== null) {
-        bodyEl.placeholder = `Note for ${formatTimecodeRange(getPubDisplaySec(), pubRangeEndSec)}...`;
-      } else {
-        bodyEl.placeholder = `Note at ${tcStr}...`;
-      }
+      else bodyEl.placeholder = `Note at ${tcStr}...`;
     }
   };
 
@@ -784,31 +766,9 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       if (publicPlayer?.capabilities?.timeSync) pubLivePlayheadSec = publicPlayer.getCurrentTime();
       syncPubComposerUi();
     });
-    document.getElementById('pub-mode-range')?.addEventListener('click', () => {
-      pubRangeEnabled = !pubRangeEnabled;
-      if (pubRangeEnabled && pubLockedTimecode === null && publicPlayer?.capabilities?.timeSync) {
-        pubLockedTimecode = Number(publicPlayer.getCurrentTime().toFixed(3));
-      }
-      syncPubComposerUi();
-      if (pubRangeEnabled) document.getElementById('pub-range-end-input')?.focus();
-    });
-    document.getElementById('pub-range-set-now')?.addEventListener('click', () => {
-      if (!publicPlayer?.capabilities?.timeSync) return;
-      const nowSec = Math.round(publicPlayer.getCurrentTime());
-      pubRangeEndSec = nowSec;
-      const endInput = document.getElementById('pub-range-end-input');
-      if (endInput) endInput.value = formatTimecode(nowSec);
-      syncPubComposerUi();
-    });
-    document.getElementById('pub-range-end-input')?.addEventListener('input', (e) => {
-      const parsed = parseTimecodeInput(e.target.value);
-      pubRangeEndSec = Number.isNaN(parsed) || parsed === null ? null : Math.round(parsed);
-    });
     document.getElementById('pub-mode-general')?.addEventListener('click', () => {
       composerMode = 'general';
       pubLockedTimecode = null;
-      pubRangeEnabled = false;
-      pubRangeEndSec = null;
       syncPubComposerUi();
     });
 
@@ -998,7 +958,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     }
 
     let tcSec = null;
-    let endSec = null;
     if (composerMode === 'timestamped') {
       if (publicPlayer?.capabilities?.timeSync) {
         const cur = pubLockedTimecode !== null ? pubLockedTimecode : publicPlayer.getCurrentTime();
@@ -1010,18 +969,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           return;
         }
         tcSec = parsedTc;
-      }
-
-      if (pubRangeEnabled) {
-        const rawEnd = String(document.getElementById('pub-range-end-input')?.value || '').trim();
-        if (rawEnd) {
-          const parsedEnd = parseTimecodeInput(rawEnd);
-          if (Number.isNaN(parsedEnd) || parsedEnd === null || tcSec === null || Math.round(parsedEnd) < tcSec) {
-            showToast('Range end must be at or after start time.', 'error');
-            return;
-          }
-          endSec = Math.round(parsedEnd);
-        }
       }
     }
 
@@ -1046,7 +993,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       authorRole: 'couple',
       visibility: 'public',
       timecodeSeconds: tcSec,
-      ...(endSec !== null ? { endTimeSeconds: endSec } : {}),
       body: effectiveBody
     };
     if (voiceSnapshot?.objectPath) {

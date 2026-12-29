@@ -1,10 +1,10 @@
-// Range-capable Google Drive streaming proxy for review.wedhubhq.com.
-// Parses Google's HTML virus-scan interstitial (large >100MB files) and caps each
-// upstream chunk to 2 MB so responses stay safely under Vercel's 4.5 MB limit.
-import { jsonResponse } from '../_lib/curatorAuth.js';
+// Edge-runtime Range-capable Google Drive streaming proxy for review.wedhubhq.com.
+// Streams upstream Drive video bytes directly via Web ReadableStream passthrough
+// (no Node buffers, no 2 MB serverless cap, runs at the nearest edge PoP).
+// Parses Google's HTML virus-scan interstitial for large (>100MB) files.
+export const config = { runtime: 'edge' };
 
 const FILE_ID_RE = /^[a-zA-Z0-9_-]{10,80}$/;
-const MAX_CHUNK_BYTES = 2 * 1024 * 1024; // 2 MB
 const CACHE_TTL_MS = 10 * 60 * 1000; // 10 min
 const MAX_CACHE_ENTRIES = 100;
 const UPSTREAM_TIMEOUT_MS = 15000;
@@ -12,6 +12,17 @@ const BROWSER_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const urlCache = new Map();
+
+function jsonResponse(body, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders
+    }
+  });
+}
 
 export function resetDriveStreamCacheForTesting() {
   urlCache.clear();
@@ -82,21 +93,6 @@ function parseContentRangeTotal(contentRange = '') {
   };
 }
 
-export function parseRangeHeader(rangeHeader = '', maxChunkBytes = MAX_CHUNK_BYTES) {
-  const raw = String(rangeHeader || '').trim();
-  if (!raw) return { start: 0, end: maxChunkBytes - 1, hadRange: false };
-  const m = raw.match(/^bytes=(\d*)-(\d*)$/i);
-  if (!m) return { start: 0, end: maxChunkBytes - 1, hadRange: false };
-
-  const start = m[1] !== '' ? Number(m[1]) : 0;
-  if (!Number.isFinite(start) || start < 0) return { start: 0, end: maxChunkBytes - 1, hadRange: false };
-
-  const reqEnd = m[2] !== '' ? Number(m[2]) : null;
-  const maxEnd = start + maxChunkBytes - 1;
-  const end = reqEnd !== null && Number.isFinite(reqEnd) && reqEnd >= start ? Math.min(reqEnd, maxEnd) : maxEnd;
-  return { start, end, hadRange: true };
-}
-
 /**
  * Pure HTML parser for Google Drive's large-file virus-scan confirmation page.
  * Extracts <form action="..."> hidden inputs (id, export, confirm, uuid, at) or confirm links.
@@ -105,7 +101,6 @@ export function parseDriveInterstitialHtml(html = '', baseUrl = 'https://drive.u
   const src = String(html || '');
   if (!src) return '';
 
-  // 1) Preferred: parse <form id="download-form" ...> or first download <form>
   const formMatch =
     src.match(/<form[^>]*id=["']download-form["'][^>]*>([\s\S]*?)<\/form>/i) ||
     src.match(/<form[^>]*action=["'][^"']*download[^"']*["'][^>]*>([\s\S]*?)<\/form>/i);
@@ -133,7 +128,6 @@ export function parseDriveInterstitialHtml(html = '', baseUrl = 'https://drive.u
     return isAllowedGoogleHost(finalUrl) ? finalUrl : '';
   }
 
-  // 2) Fallback: direct anchor href containing confirm= or uuid=
   const hrefMatch = src.match(/href=["']([^"']*(?:confirm=|uuid=)[^"']*)["']/i);
   if (hrefMatch) {
     try {
@@ -144,7 +138,6 @@ export function parseDriveInterstitialHtml(html = '', baseUrl = 'https://drive.u
     }
   }
 
-  // 3) Fallback: JSON/JS escaped confirm + uuid tokens
   const uuidMatch = src.match(/["']uuid["']\s*[:=]\s*["']([^"']+)["']/i);
   const idMatch = src.match(/["']id["']\s*[:=]\s*["']([a-zA-Z0-9_-]{10,80})["']/i);
   if (uuidMatch && idMatch) {
@@ -224,7 +217,6 @@ async function resolveDriveStream(fileId, fetchImpl = fetchWithTimeout) {
           lastError = 'Google Drive returned a confirmation page that could not be parsed.';
           continue;
         }
-        // Probe confirmed URL with 1-byte Range request to grab final URL, cookies, and total size
         const probe = await fetchImpl(confirmedUrl, {
           method: 'GET',
           redirect: 'follow',
@@ -296,36 +288,6 @@ export async function OPTIONS() {
   });
 }
 
-async function readBodyCapped(res, maxBytes) {
-  if (!res.body || typeof res.body.getReader !== 'function') {
-    const ab = await res.arrayBuffer();
-    return ab.byteLength > maxBytes ? ab.slice(0, maxBytes) : ab;
-  }
-  const reader = res.body.getReader();
-  const chunks = [];
-  let total = 0;
-  try {
-    while (total < maxBytes) {
-      const { value, done } = await reader.read();
-      if (done || !value) break;
-      const remaining = maxBytes - total;
-      const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-      chunks.push(slice);
-      total += slice.byteLength;
-      if (value.byteLength >= remaining) break;
-    }
-  } finally {
-    reader.cancel().catch(() => {});
-  }
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const ch of chunks) {
-    out.set(ch, offset);
-    offset += ch.byteLength;
-  }
-  return out.buffer;
-}
-
 export async function HEAD(request, deps = {}) {
   const fetchImpl = deps.fetchImpl || fetchWithTimeout;
   const reqUrl = new URL(request.url);
@@ -359,7 +321,8 @@ export async function GET(request, deps = {}) {
     return jsonResponse({ ok: false, error: 'Invalid Google Drive file ID.' }, 400);
   }
 
-  const { start, end } = parseRangeHeader(request.headers.get('range') || '');
+  const incomingRange = String(request.headers.get('range') || '').trim();
+  const validRange = /^bytes=\d*-\d*$/i.test(incomingRange) ? incomingRange : '';
 
   for (let attempt = 0; attempt < 2; attempt++) {
     const resolved = await resolveDriveStream(fileId, fetchImpl);
@@ -373,7 +336,7 @@ export async function GET(request, deps = {}) {
         redirect: 'follow',
         headers: {
           'User-Agent': BROWSER_UA,
-          Range: `bytes=${start}-${end}`,
+          ...(validRange ? { Range: validRange } : {}),
           ...(resolved.cookieHeader ? { Cookie: resolved.cookieHeader } : {})
         }
       });
@@ -399,24 +362,24 @@ export async function GET(request, deps = {}) {
         return jsonResponse({ ok: false, error: `Google Drive returned HTTP ${st}.` }, st);
       }
 
-      const capped = await readBodyCapped(upRes, MAX_CHUNK_BYTES);
-      const upRange = parseContentRangeTotal(upRes.headers.get('content-range') || '');
-      const actualStart = upRange ? upRange.start : start;
-      const actualEnd = actualStart + Math.max(0, capped.byteLength - 1);
-      const total = upRange?.total ?? resolved.totalSize ?? (upRes.status === 200 ? capped.byteLength : null);
-      const contentRange = total ? `bytes ${actualStart}-${actualEnd}/${total}` : `bytes ${actualStart}-${actualEnd}/*`;
-
-      const outHeaders = {
+      const outHeaders = new Headers({
         'Accept-Ranges': 'bytes',
         'Content-Type': normalizeVideoMime(ct || resolved.contentType),
-        'Content-Length': String(capped.byteLength),
-        'Content-Range': contentRange,
         'Cache-Control': 'private, max-age=300',
         'X-Content-Type-Options': 'nosniff'
-      };
+      });
 
-      return new Response(capped, {
-        status: 206,
+      const contentRange = upRes.headers.get('content-range');
+      if (contentRange) outHeaders.set('Content-Range', contentRange);
+      const contentLength = upRes.headers.get('content-length');
+      if (contentLength) outHeaders.set('Content-Length', contentLength);
+      else if (!contentRange && resolved.totalSize && resolved.totalSize > 0) {
+        outHeaders.set('Content-Length', String(resolved.totalSize));
+      }
+
+      // Direct ReadableStream passthrough at the Edge (zero buffering, no 2 MB cap)
+      return new Response(upRes.body, {
+        status: upRes.status === 206 ? 206 : 200,
         headers: outHeaders
       });
     } catch (err) {

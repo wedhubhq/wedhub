@@ -107,8 +107,14 @@ function normalizeAudioMime(rawMime = '') {
 }
 
 function toGeminiAudioMime(mimeType = '') {
-  if (mimeType === 'audio/x-m4a') return 'audio/mp4';
-  return mimeType;
+  const base = String(mimeType || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (base === 'audio/x-m4a') return 'audio/mp4';
+  if (base === 'audio/wave' || base === 'audio/x-wav') return 'audio/wav';
+  if (base === 'audio/mp3') return 'audio/mpeg';
+  return base || 'audio/webm';
 }
 
 function encodeStoragePath(objectPath = '') {
@@ -290,7 +296,7 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
   const prompt = buildTranscriptionPrompt(context);
   const b64 = buffer.toString('base64');
   const geminiMime = toGeminiAudioMime(mimeType);
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.0-flash'];
   let lastError = '';
   let lastCode = 'api_error';
 
@@ -646,7 +652,8 @@ export async function POST(request) {
           transcript: tx.transcript,
           transcriptionStatus: tx.status,
           transcriptionCode: tx.code || tx.status,
-          ...(tx.error ? { transcriptionError: tx.error } : {})
+          ...(tx.model ? { transcriptionModel: tx.model } : {}),
+          transcriptionError: tx.error || ''
         },
         200
       );

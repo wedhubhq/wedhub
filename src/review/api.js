@@ -325,10 +325,11 @@ export async function removeProjectCollaborator(collaboratorId) {
   return error ? { error: error.message } : { ok: true };
 }
 
-export async function fetchProjectDetail(projectId) {
-  const [wsProjectsRes, collabProjectsRes, versionsRes, commentsRes] = await Promise.allSettled([
-    supabase.rpc('get_workspace_review_projects'),
-    supabase.rpc('get_my_collaborator_review_projects'),
+export async function fetchProjectDetail(projectId, { knownProject = null, isCollaboratorKnown = false } = {}) {
+  const needsProjectRpc = !knownProject;
+  const tasks = [
+    needsProjectRpc ? supabase.rpc('get_workspace_review_projects') : Promise.resolve({ data: isCollaboratorKnown ? [] : [knownProject] }),
+    needsProjectRpc ? supabase.rpc('get_my_collaborator_review_projects') : Promise.resolve({ data: isCollaboratorKnown ? [knownProject] : [] }),
     supabase
       .from('review_versions')
       .select('*')
@@ -340,13 +341,17 @@ export async function fetchProjectDetail(projectId) {
       .select('*')
       .eq('project_id', projectId)
       .order('timecode_seconds', { ascending: true, nullsFirst: false })
-      .order('created_at', { ascending: true })
-  ]);
+      .order('created_at', { ascending: true }),
+    isCollaboratorKnown ? Promise.resolve({ data: [] }) : fetchProjectCollaborators(projectId)
+  ];
+
+  const [wsProjectsRes, collabProjectsRes, versionsRes, commentsRes, collabListRes] = await Promise.allSettled(tasks);
 
   const wsProjectsData = wsProjectsRes.status === 'fulfilled' ? wsProjectsRes.value : { data: [] };
   const collabProjectsData = collabProjectsRes.status === 'fulfilled' ? collabProjectsRes.value : { data: [] };
   const versionsData = versionsRes.status === 'fulfilled' ? versionsRes.value : { data: [] };
   const commentsData = commentsRes.status === 'fulfilled' ? commentsRes.value : { data: [] };
+  const collabListData = collabListRes.status === 'fulfilled' ? collabListRes.value : { collaborators: [] };
 
   const wsProject = (Array.isArray(wsProjectsData?.data) ? wsProjectsData.data : []).find((p) => p.id === projectId) || null;
   const collabProject = !wsProject
@@ -360,11 +365,7 @@ export async function fetchProjectDetail(projectId) {
     return { error: errMsg || 'Project not found or not accessible in your workspace.' };
   }
 
-  let collaborators = [];
-  if (!isCollaborator) {
-    const colRes = await fetchProjectCollaborators(projectId);
-    if (!colRes.error) collaborators = colRes.collaborators;
-  }
+  const collaborators = !isCollaborator && Array.isArray(collabListData?.collaborators) ? collabListData.collaborators : [];
 
   let comments = Array.isArray(commentsData?.data) ? commentsData.data : [];
   const voicePaths = [

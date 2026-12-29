@@ -4432,3 +4432,162 @@ body.review-body {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================================
+   Landing Page (Mirror Music), Calm Manage Plan Button & Comment Hover Fix
+   (Strictly scoped under .review-body)
+   ========================================================================= */
+
+/* Landing page theme toggle */
+.review-body .review-landing-theme-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: transparent;
+  color: #e3e3e3;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.review-body .review-landing-theme-btn:hover {
+  border-color: rgba(250, 199, 65, 0.6);
+  color: #FAC741;
+}
+
+/* Landing page: Music-matched gold capsule pill */
+.review-body .tagline-pill {
+  background: transparent;
+  border: 1px solid rgba(250, 199, 65, 0.6);
+  border-radius: 9999px;
+  padding: 7px 18px;
+  color: #FAC741;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+/* Landing page: crisp #FAC741 GET STARTED → button */
+.review-body .landing-page .btn-pill-dark {
+  background: #FAC741 !important;
+  border: 1px solid #FAC741 !important;
+  color: #141414 !important;
+  font-weight: 700 !important;
+}
+
+.review-body .landing-page .btn-pill-dark:hover:not(:disabled) {
+  background: #f5bc29 !important;
+  border-color: #f5bc29 !important;
+  color: #141414 !important;
+}
+
+/* Landing page: plain dot-separated feature line (replace bulky gray boxes) */
+.review-body .landing-features-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 18px;
+}
+
+.review-body .feature-chip {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: #9a9a9a;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.review-body .feature-chip + .feature-chip::before {
+  content: '·';
+  margin-right: 18px;
+  opacity: 0.45;
+}
+
+/* Light-mode landing page support */
+:root[data-theme='light'] body.review-body .landing-page {
+  background: #f6f5f2;
+  color: #141414;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .brand-mark-img--auto-invert {
+  filter: none;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .brand-wordmark {
+  color: #141414;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .tagline-pill {
+  border-color: #d4a017;
+  color: #0a0805;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .landing-brief,
+:root[data-theme='light'] body.review-body .landing-page .feature-chip,
+:root[data-theme='light'] body.review-body .landing-page .landing-footer {
+  color: #52525b;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .landing-footer-icon-link,
+:root[data-theme='light'] body.review-body .review-landing-theme-btn {
+  color: #141414;
+  border-color: rgba(20, 20, 20, 0.2);
+}
+
+/* Restrained calm dark-bordered sidebar Manage Plan button (matches Music) */
+.review-body .review-sidebar-plan-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 7px;
+  border: 1px solid #2e2e32;
+  background: #1c1c1c;
+  color: #e3e3e3;
+  font-size: 12.5px;
+  font-weight: 600;
+  text-transform: none;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.review-body .review-sidebar-plan-btn:hover:not(:disabled) {
+  background: #262629;
+  border-color: #44444a;
+  color: #f5f5f5;
+}
+
+/* Clean aligned comment hover/active highlight without overlapping timeline line or dot */
+.review-body .review-notes-timeline {
+  gap: 8px;
+}
+
+.review-body .review-note-entry {
+  padding: 8px 10px;
+  border-radius: 8px;
+}
+
+.review-body .review-note-entry.is-timestamped::before {
+  left: -20px;
+  top: 15px;
+}
+
+.review-body .review-note-entry.is-clickable-seek:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.review-body .review-note-entry.is-active-seek {
+  background: rgba(250, 199, 65, 0.09);
+  box-shadow: none;
+}
+
+/* Subtle hover feedback on timeline pin dots (no clipped hover popup) */
+.review-body .review-pin-dot:hover {
+  transform: translate(-50%, -50%) scale(1.4);
+  filter: brightness(1.12);
+}

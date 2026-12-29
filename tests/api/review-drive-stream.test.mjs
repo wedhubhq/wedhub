@@ -1,17 +1,21 @@
-// Unit tests for api/review/drive-stream.js (Range 206 capping, interstitial parsing, SSRF guards, HEAD, 403/404).
+// Unit tests for Edge-runtime api/review/drive-stream.js (ReadableStream passthrough, Range forwarding, interstitial parsing, SSRF guards, HEAD, 403/404).
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 const {
+  config,
   GET: driveGet,
   HEAD: driveHead,
   parseDriveInterstitialHtml,
-  parseRangeHeader,
   resetDriveStreamCacheForTesting
 } = await import('../../api/review/drive-stream.js');
 
 beforeEach(() => {
   resetDriveStreamCacheForTesting();
+});
+
+test('drive-stream: exports Edge runtime config', () => {
+  assert.equal(config.runtime, 'edge');
 });
 
 test('drive-stream: rejects invalid or SSRF file IDs with 400 JSON', async () => {
@@ -23,14 +27,6 @@ test('drive-stream: rejects invalid or SSRF file IDs with 400 JSON', async () =>
   }
   const headBad = await driveHead(new Request('https://r.test/api/review/drive-stream?id=bad'));
   assert.equal(headBad.status, 400);
-});
-
-test('drive-stream: parseRangeHeader caps chunks strictly at 2 MB', () => {
-  const MAX = 2 * 1024 * 1024;
-  assert.deepEqual(parseRangeHeader(''), { start: 0, end: MAX - 1, hadRange: false });
-  assert.deepEqual(parseRangeHeader('bytes=0-1023'), { start: 0, end: 1023, hadRange: true });
-  assert.deepEqual(parseRangeHeader('bytes=0-999999999'), { start: 0, end: MAX - 1, hadRange: true });
-  assert.deepEqual(parseRangeHeader('bytes=5000000-'), { start: 5000000, end: 5000000 + MAX - 1, hadRange: true });
 });
 
 test('drive-stream: parseDriveInterstitialHtml parses hidden inputs & blocks non-Google hosts', () => {
@@ -53,7 +49,6 @@ test('drive-stream: parseDriveInterstitialHtml parses hidden inputs & blocks non
   assert.equal(u.searchParams.get('uuid'), 'u-12345-abc');
   assert.equal(u.searchParams.get('at'), 'tok_987');
 
-  // SSRF / open-redirect form action must be rejected
   const evilHtml = `
     <form id="download-form" action="https://evil.example.com/download" method="get">
       <input type="hidden" name="id" value="1AbCdEfGhIjKlMnOpQrStUv">
@@ -63,16 +58,15 @@ test('drive-stream: parseDriveInterstitialHtml parses hidden inputs & blocks non
   assert.equal(parseDriveInterstitialHtml(evilHtml), '');
 });
 
-test('drive-stream: resolves virus-scan HTML interstitial, caches URL, returns 206 Partial Content + video/mp4', async () => {
+test('drive-stream: resolves interstitial, caches URL, forwards 4 MB Range without 2 MB cap via ReadableStream', async () => {
   const FILE_ID = '1AbCdEfGhIjKlMnOpQrStUvWxYz';
   const calls = [];
-  const fakeVideo = new Uint8Array(1024);
-  fakeVideo.fill(42);
+  const fakeChunk = new Uint8Array(1024);
+  fakeChunk.fill(42);
 
   const mockFetch = async (url, init = {}) => {
     calls.push({ url: String(url), range: init.headers?.Range || '', cookie: init.headers?.Cookie || '' });
     if (calls.length === 1) {
-      // Interstitial HTML response
       return new Response(
         `<form id="download-form" action="https://drive.usercontent.google.com/download" method="get">
           <input type="hidden" name="id" value="${FILE_ID}">
@@ -98,29 +92,30 @@ test('drive-stream: resolves virus-scan HTML interstitial, caches URL, returns 2
         }
       });
     }
-    return new Response(fakeVideo, {
+    return new Response(fakeChunk, {
       status: 206,
       headers: {
         'content-type': 'video/mp4',
-        'content-range': 'bytes 0-1023/50000000'
+        'content-range': 'bytes 0-4194303/50000000',
+        'content-length': '4194304'
       }
     });
   };
 
   const res = await driveGet(
     new Request(`https://r.test/api/review/drive-stream?id=${FILE_ID}`, {
-      headers: { Range: 'bytes=0-1023' }
+      headers: { Range: 'bytes=0-4194303' }
     }),
     { fetchImpl: mockFetch }
   );
   assert.equal(res.status, 206);
+  assert.equal(calls.at(-1).range, 'bytes=0-4194303');
   assert.equal(res.headers.get('accept-ranges'), 'bytes');
   assert.equal(res.headers.get('content-type'), 'video/mp4');
-  assert.equal(res.headers.get('content-range'), 'bytes 0-1023/50000000');
-  assert.equal(res.headers.get('content-length'), '1024');
+  assert.equal(res.headers.get('content-range'), 'bytes 0-4194303/50000000');
+  assert.equal(res.headers.get('content-length'), '4194304');
   assert.equal(calls.at(-1).cookie, 'download_warning=abc');
 
-  // HEAD hits cached URL cleanly
   const headRes = await driveHead(
     new Request(`https://r.test/api/review/drive-stream?id=${FILE_ID}`),
     { fetchImpl: mockFetch }

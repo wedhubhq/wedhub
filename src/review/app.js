@@ -213,18 +213,24 @@ function renderTopbar() {
   `;
 }
 
+const SUN_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>`;
+const MOON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`;
+
 function renderLanding() {
   const s = state.settings || {};
   const rawTagline = String(s.tagline || '').trim();
   const tagline = !rawTagline || rawTagline === LEGACY_TAGLINE ? DEFAULT_TAGLINE : rawTagline;
   const rawBrief = String(s.hero_subheading || '').trim();
   const brief = !rawBrief || rawBrief === LEGACY_BRIEF ? DEFAULT_BRIEF : rawBrief;
+  const isLight = document.documentElement.dataset.theme === 'light';
 
   return `
     <div class="landing-page">
       <div class="landing-top">
         <span></span>
-        <span></span>
+        <button type="button" class="review-landing-theme-btn" id="rev-landing-theme-toggle" aria-label="${isLight ? 'Switch to dark theme' : 'Switch to light theme'}" title="${isLight ? 'Dark theme' : 'Light theme'}">
+          ${isLight ? MOON_SVG : SUN_SVG}
+        </button>
       </div>
 
       <main class="landing-center">
@@ -264,6 +270,11 @@ function renderLanding() {
 }
 
 function bindLanding() {
+  document.getElementById('rev-landing-theme-toggle')?.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    render();
+  });
   document.getElementById('rev-get-started-btn')?.addEventListener('click', () => {
     openReviewSignInModal({ blurLanding: true, onSuccess: () => boot() });
   });
@@ -383,7 +394,7 @@ function renderSidebarNav() {
         </div>
         ${
           state.session && !isCollabOnly
-            ? `<button type="button" class="btn-pill-dark btn-sm" id="rev-sidebar-plan-btn" style="width:100%;margin-top:10px;">
+            ? `<button type="button" class="review-sidebar-plan-btn" id="rev-sidebar-plan-btn" style="width:100%;margin-top:10px;">
                 ${(state.profile?.workspace?.plan || state.profile?.plan || 'individual_free') === 'individual_free' ? 'Upgrade Plan' : 'Manage Plan'}
               </button>`
             : ''
@@ -851,13 +862,17 @@ async function loadProject(projectId, { force = false } = {}) {
   const cached = projectDetailCache.get(projectId);
   const isStale = !cached || Date.now() - cached.fetchedAt >= CACHE_STALE_MS;
 
+  const knownProject = (state.bundle?.projects || []).find((p) => p.id === projectId) || null;
+  const isCollaboratorKnown = Boolean(state.bundle?.isCollaboratorOnly);
+  const fetchOpts = knownProject ? { knownProject, isCollaboratorKnown } : {};
+
   if (cached && !force) {
     state.detail = cached.detail;
     state.loading = false;
     render();
     if (!isStale) return;
     // Quiet background refresh only when stale — never wipes player or shows loader
-    const fresh = await fetchProjectDetail(projectId);
+    const fresh = await fetchProjectDetail(projectId, fetchOpts);
     if (!fresh.error) {
       projectDetailCache.set(projectId, { detail: fresh, fetchedAt: Date.now() });
       if (state.route === 'project' && state.projectId === projectId) {
@@ -870,9 +885,13 @@ async function loadProject(projectId, { force = false } = {}) {
     return;
   }
 
-  state.loading = true;
+  // Render immediately from cached project metadata while fetching versions/comments in parallel
+  state.loading = !knownProject;
+  if (knownProject) {
+    state.detail = { project: knownProject, isCollaborator: isCollaboratorKnown, collaborators: [], versions: [], comments: [] };
+  }
   render();
-  const detail = await fetchProjectDetail(projectId);
+  const detail = await fetchProjectDetail(projectId, fetchOpts);
   if (detail.error) {
     showToast(detail.error, 'error');
     navigate('/');

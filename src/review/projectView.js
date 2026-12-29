@@ -43,8 +43,6 @@ let replyingToId = '';
 let editingCommentId = '';
 let confirmingDeleteId = '';
 let composerMode = 'timestamped'; // timestamped | general
-let rangeEnabled = false;
-let rangeEndSec = null;
 let livePlayheadSec = 0;
 let lockedTimecode = null;
 let lastBoundVersionId = '';
@@ -111,8 +109,6 @@ function resetComposerAttachments() {
 function resetComposerModeState() {
   lockedTimecode = null;
   composerMode = 'timestamped';
-  rangeEnabled = false;
-  rangeEndSec = null;
 }
 
 function getLatestVersion(versions = []) {
@@ -684,6 +680,9 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
   const voiceUrl = safeAudioPlaySrc(comment.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || comment.voice_note_url);
   const hasTranscript = Boolean(comment.voice_note_transcript && String(comment.voice_note_transcript).trim());
+  const isDefaultVoicePlaceholder =
+    hasVoice && !hasTranscript && String(comment.body || '').trim().toLowerCase() === 'voice note';
+  const showBodyText = Boolean(comment.body) && !isDefaultVoicePlaceholder;
   const dateLabel = formatShortDate(comment.created_at);
   const isEditing = editingCommentId === comment.id;
   const isConfirmDelete = confirmingDeleteId === comment.id;
@@ -715,7 +714,7 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
             <button type="submit" class="review-btn review-btn--sm review-btn--primary">Save</button>
           </div>
         </form>`
-          : comment.body
+          : showBodyText
             ? `<div class="review-note-text">${escapeHtml(comment.body)}</div>`
             : ''
       }
@@ -992,12 +991,6 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
                     At <span id="rev-mode-tc-label">${escapeHtml(displayTc)}</span>
                   </button>
                   <input class="review-drive-input" id="rev-tc-input" placeholder="mm:ss" ${fallbackManualMode && isTimestampMode ? '' : 'hidden'} />
-                  <button type="button" class="review-mode-chip ${rangeEnabled && isTimestampMode ? 'is-active' : ''}" id="rev-mode-range" ${!isTimestampMode ? 'hidden' : ''}>+ range</button>
-                  <span class="review-range-pill" id="rev-range-pill" ${rangeEnabled && isTimestampMode ? '' : 'hidden'}>
-                    <span>–</span>
-                    <input class="review-range-end-input" id="rev-range-end-input" placeholder="mm:ss" value="${rangeEndSec !== null ? escapeHtml(formatTimecode(rangeEndSec)) : ''}" aria-label="Range end timecode" />
-                    <button type="button" class="review-range-set-btn" id="rev-range-set-now" title="Set end to current playhead">now</button>
-                  </span>
                   <button type="button" class="review-mode-chip ${!isTimestampMode ? 'is-active' : ''}" id="rev-mode-general">General feedback</button>
                 </div>
 
@@ -1162,8 +1155,6 @@ export function bindProjectEvents({
     const atBtn = document.getElementById('rev-mode-at-tc');
     const tcLabel = document.getElementById('rev-mode-tc-label');
     const tcInput = document.getElementById('rev-tc-input');
-    const rangeBtn = document.getElementById('rev-mode-range');
-    const rangePill = document.getElementById('rev-range-pill');
     const genBtn = document.getElementById('rev-mode-general');
     const bodyEl = document.getElementById('rev-comment-body');
     const isTs = composerMode === 'timestamped';
@@ -1175,20 +1166,11 @@ export function bindProjectEvents({
     }
     if (tcLabel) tcLabel.textContent = tcStr;
     if (tcInput) tcInput.hidden = !(fallbackManualMode && isTs);
-    if (rangeBtn) {
-      rangeBtn.hidden = !isTs;
-      rangeBtn.classList.toggle('is-active', rangeEnabled && isTs);
-    }
-    if (rangePill) rangePill.hidden = !(rangeEnabled && isTs);
     if (genBtn) genBtn.classList.toggle('is-active', !isTs);
     if (bodyEl) {
       if (!isTs) bodyEl.placeholder = 'Leave general feedback...';
       else if (fallbackManualMode) bodyEl.placeholder = 'Enter timestamp above & leave a note...';
-      else if (rangeEnabled && rangeEndSec !== null) {
-        bodyEl.placeholder = `Note for ${formatTimecodeRange(getDisplayedComposerSec(), rangeEndSec)}...`;
-      } else {
-        bodyEl.placeholder = `Note at ${tcStr}...`;
-      }
+      else bodyEl.placeholder = `Note at ${tcStr}...`;
     }
   };
 
@@ -1302,34 +1284,9 @@ export function bindProjectEvents({
     syncComposerModeUi();
   });
 
-  document.getElementById('rev-mode-range')?.addEventListener('click', () => {
-    rangeEnabled = !rangeEnabled;
-    if (rangeEnabled && lockedTimecode === null && activePlayer?.capabilities?.timeSync) {
-      lockedTimecode = Number(activePlayer.getCurrentTime().toFixed(3));
-    }
-    syncComposerModeUi();
-    if (rangeEnabled) document.getElementById('rev-range-end-input')?.focus();
-  });
-
-  document.getElementById('rev-range-set-now')?.addEventListener('click', () => {
-    if (!activePlayer?.capabilities?.timeSync) return;
-    const nowSec = Math.round(activePlayer.getCurrentTime());
-    rangeEndSec = nowSec;
-    const endInput = document.getElementById('rev-range-end-input');
-    if (endInput) endInput.value = formatTimecode(nowSec);
-    syncComposerModeUi();
-  });
-
-  document.getElementById('rev-range-end-input')?.addEventListener('input', (e) => {
-    const parsed = parseTimecodeInput(e.target.value);
-    rangeEndSec = Number.isNaN(parsed) || parsed === null ? null : Math.round(parsed);
-  });
-
   document.getElementById('rev-mode-general')?.addEventListener('click', () => {
     composerMode = 'general';
     lockedTimecode = null;
-    rangeEnabled = false;
-    rangeEndSec = null;
     syncComposerModeUi();
   });
 
@@ -1877,7 +1834,6 @@ export function bindProjectEvents({
     if (!activeVersion || isReadOnlyVersion || isTranscribingVoice) return;
 
     let tcSec = null;
-    let endSec = null;
     if (composerMode === 'timestamped') {
       if (activePlayer?.capabilities?.timeSync) {
         const cur = lockedTimecode !== null ? lockedTimecode : activePlayer.getCurrentTime();
@@ -1890,22 +1846,6 @@ export function bindProjectEvents({
           return;
         }
         tcSec = parsedTc;
-      }
-
-      if (rangeEnabled) {
-        const rawEnd = String(document.getElementById('rev-range-end-input')?.value || '').trim();
-        if (rawEnd) {
-          const parsedEnd = parseTimecodeInput(rawEnd);
-          if (Number.isNaN(parsedEnd) || parsedEnd === null) {
-            showToast('Use mm:ss for range end timecode.', 'error');
-            return;
-          }
-          if (tcSec === null || Math.round(parsedEnd) < tcSec) {
-            showToast('Range end must be at or after start time.', 'error');
-            return;
-          }
-          endSec = Math.round(parsedEnd);
-        }
       }
     }
 
@@ -1926,7 +1866,6 @@ export function bindProjectEvents({
       project_id: project.id,
       workspace_id: wsId,
       timecode_seconds: tcSec,
-      end_time_seconds: endSec,
       author_user_id: profile.id,
       author_name: profile.name || profile.email || 'Studio',
       author_role:
@@ -1969,11 +1908,7 @@ export function bindProjectEvents({
     if (bodyEl) bodyEl.value = '';
     const tcInput = document.getElementById('rev-tc-input');
     if (tcInput) tcInput.value = '';
-    const endInput = document.getElementById('rev-range-end-input');
-    if (endInput) endInput.value = '';
     lockedTimecode = null;
-    rangeEnabled = false;
-    rangeEndSec = null;
     resetComposerAttachments();
     renderAttachedAudioChip();
     notesVersionId = activeVersion.id;
