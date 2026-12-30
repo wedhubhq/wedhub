@@ -141,20 +141,15 @@ export function resolveMarkerColor(comment) {
 }
 
 export function buildExportMarkerName(comment, { isGeneral = false } = {}) {
-  const code = String(comment?.short_code || '').trim().toLowerCase();
-  const prefix = code ? `[#${code}] ` : '';
   const generalTag = isGeneral ? '[GENERAL] ' : '';
   const author = String(comment?.author_name || 'Guest').trim();
-  return `${prefix}${generalTag}${author}`.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  return `${generalTag}${author}`.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 export function buildExportMarkerText(comment, { isGeneral = false, language = 'original' } = {}) {
-  const code = String(comment?.short_code || '').trim().toLowerCase();
-  const prefix = code ? `[#${code}] ` : '';
   const generalTag = isGeneral ? '[GENERAL] ' : '';
-  const author = String(comment?.author_name || 'Guest').trim();
   const note = pickNoteText(comment, language);
-  return `${prefix}${generalTag}${author}: ${note}`.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  return `${generalTag}${note}`.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 export function prepareExportComments(comments = [], { includeGeneral = false } = {}) {
@@ -530,50 +525,61 @@ function stripShortCodePrefix(str = '') {
  * Prevents false auto-resolves when the original client comment itself contains the word "done".
  */
 function extractEditorDelta(marker, matched) {
-  const origNote = pickNoteText(matched);
-  const origExported = buildExportMarkerText(matched);
-  const origExportedGeneral = buildExportMarkerText(matched, { isGeneral: true });
+  const origNote = pickNoteText(matched, 'original');
+  const origNoteEn = pickNoteText(matched, 'english');
+  const origExported = buildExportMarkerText(matched, { language: 'original' });
+  const origExportedEn = buildExportMarkerText(matched, { language: 'english' });
+  const origExportedGeneral = buildExportMarkerText(matched, { isGeneral: true, language: 'original' });
+  const legacyAuthorPrefix = `${String(matched?.author_name || 'Guest').trim()}: ${origNote}`;
 
   const nameNorm = normCmp(marker.name);
   const notesNorm = normCmp(marker.notes);
   const rawNorm = normCmp(marker.rawText);
 
-  const origNorm = normCmp(origNote);
-  const expNorm = normCmp(origExported);
-  const expGenNorm = normCmp(origExportedGeneral);
+  const origSet = new Set(
+    [
+      origNote,
+      origNoteEn,
+      origExported,
+      origExportedEn,
+      origExportedGeneral,
+      legacyAuthorPrefix
+    ]
+      .map(normCmp)
+      .filter(Boolean)
+  );
+  const nameNoCode = normCmp(stripShortCodePrefix(marker.name));
+  const rawNoCode = normCmp(stripShortCodePrefix(marker.rawText));
   const expNameNorm = normCmp(buildExportMarkerName(matched));
   const expNameGenNorm = normCmp(buildExportMarkerName(matched, { isGeneral: true }));
-  const expNoCode = normCmp(stripShortCodePrefix(origExported));
+  const origNoCodeSet = new Set(Array.from(origSet).map((s) => normCmp(stripShortCodePrefix(s))));
 
-  // Unchanged exact match
-  if (
-    !notesNorm &&
-    (rawNorm === expNorm || rawNorm === expGenNorm || nameNorm === expNorm || nameNorm === expGenNorm || rawNorm === origNorm)
-  ) {
+  // Unchanged exact match (clean or legacy [#cN] format)
+  if (!notesNorm && (origSet.has(rawNorm) || origSet.has(nameNorm) || origNoCodeSet.has(rawNoCode) || origNoCodeSet.has(nameNoCode))) {
     return { changed: false, editorNote: '' };
   }
   if (
     notesNorm &&
-    notesNorm === origNorm &&
+    origNoCodeSet.has(normCmp(stripShortCodePrefix(marker.notes))) &&
     (!nameNorm ||
-      nameNorm === expNorm ||
-      nameNorm === expGenNorm ||
+      origNoCodeSet.has(nameNoCode) ||
       nameNorm === expNameNorm ||
       nameNorm === expNameGenNorm ||
-      nameNorm === `[#${matched.short_code}]`)
+      nameNorm === `[#${String(matched?.short_code || '').toLowerCase()}]`)
   ) {
     return { changed: false, editorNote: '' };
   }
 
   // Case 1: Resolve put editor feedback in separate Notes field (different from original note)
-  if (marker.notes && notesNorm !== origNorm && notesNorm !== expNorm && notesNorm !== expGenNorm) {
+  if (marker.notes && !origNoCodeSet.has(normCmp(stripShortCodePrefix(marker.notes)))) {
     return { changed: true, editorNote: String(marker.notes).trim() };
   }
 
-  // Case 2: Editor appended suffix to the exported marker name/raw text (e.g., "[#c14] Asha: Trim intro — Done")
+  // Case 2: Editor appended suffix to the exported marker name/raw text
   const candidate = String(marker.name || marker.rawText || '').trim();
   const candNorm = normCmp(candidate);
-  for (const base of [origExported, origExportedGeneral, stripShortCodePrefix(origExported), origNote]) {
+  const legacyWithCode = matched?.short_code ? `[#${matched.short_code}] ${legacyAuthorPrefix}` : '';
+  for (const base of [origExported, origExportedEn, origExportedGeneral, legacyWithCode, legacyAuthorPrefix, origNote, origNoteEn]) {
     const baseClean = String(base || '').trim();
     if (!baseClean) continue;
     if (candNorm.startsWith(normCmp(baseClean)) && candidate.length > baseClean.length) {
@@ -584,7 +590,7 @@ function extractEditorDelta(marker, matched) {
 
   // Case 3: Replaced marker text entirely
   const cleaned = stripShortCodePrefix(candidate);
-  if (cleaned && normCmp(cleaned) !== expNoCode && normCmp(cleaned) !== origNorm) {
+  if (cleaned && !origNoCodeSet.has(normCmp(cleaned))) {
     return { changed: true, editorNote: cleaned };
   }
 
@@ -604,13 +610,18 @@ export function classifyMarkerImport({
 } = {}) {
   const vis = newCommentVisibility === 'public' ? 'public' : 'team_only';
   const byCode = new Map();
+  const topLevelComments = [];
   const repliesByParent = new Map();
   const existingImports = new Set();
+  const matchedIds = new Set();
 
   for (const c of existingComments || []) {
     if (!c) continue;
-    if (!c.parent_id && c.short_code) {
-      byCode.set(String(c.short_code).toLowerCase(), c);
+    if (!c.parent_id) {
+      topLevelComments.push(c);
+      if (c.short_code) {
+        byCode.set(String(c.short_code).toLowerCase(), c);
+      }
     }
     if (c.parent_id) {
       if (!repliesByParent.has(c.parent_id)) repliesByParent.set(c.parent_id, new Set());
@@ -622,28 +633,71 @@ export function classifyMarkerImport({
     }
   }
 
+  const findMatchForMarker = (marker) => {
+    // 1) Backward compatibility: explicit [#cN] code from older exports
+    if (marker.shortCode && byCode.has(marker.shortCode)) {
+      return byCode.get(marker.shortCode);
+    }
+
+    // 2) Timestamp matching within 1.0s tolerance (preferring matching text if multiple nearby)
+    const sec = Number(marker.seconds);
+    const cleanedMarkerText = normCmp(stripShortCodePrefix(marker.notes || marker.name || marker.rawText || ''));
+    if (Number.isFinite(sec)) {
+      const nearby = topLevelComments
+        .filter((c) => c.timecode_seconds !== null && c.timecode_seconds !== undefined && !matchedIds.has(c.id))
+        .map((c) => ({ comment: c, diff: Math.abs(Number(c.timecode_seconds) - sec) }))
+        .filter((item) => item.diff <= 1.0)
+        .sort((a, b) => a.diff - b.diff);
+      if (nearby.length) {
+        const textHit = nearby.find(({ comment }) => {
+          const orig = normCmp(pickNoteText(comment, 'original'));
+          const en = normCmp(pickNoteText(comment, 'english'));
+          return (
+            (orig && (cleanedMarkerText === orig || cleanedMarkerText.includes(orig))) ||
+            (en && (cleanedMarkerText === en || cleanedMarkerText.includes(en)))
+          );
+        });
+        return (textHit || nearby[0]).comment;
+      }
+    }
+
+    // 3) Exact normalized text fallback against unmatched top-level comments
+    if (cleanedMarkerText) {
+      const exactHit = topLevelComments.find((c) => {
+        if (matchedIds.has(c.id)) return false;
+        const orig = normCmp(pickNoteText(c, 'original'));
+        const en = normCmp(pickNoteText(c, 'english'));
+        return cleanedMarkerText === orig || (en && cleanedMarkerText === en);
+      });
+      if (exactHit) return exactHit;
+    }
+
+    return null;
+  };
+
   const toResolve = [];
   const toReply = [];
   const toCreate = [];
   const skipped = [];
 
   for (const marker of parsedMarkers || []) {
-    if (marker.shortCode && byCode.has(marker.shortCode)) {
-      const matched = byCode.get(marker.shortCode);
+    const matched = findMatchForMarker(marker);
+    if (matched) {
+      matchedIds.add(matched.id);
       const delta = extractEditorDelta(marker, matched);
       if (!delta.changed || !delta.editorNote) {
-        skipped.push({ marker, shortCode: marker.shortCode, reason: 'Unchanged from exported marker' });
+        skipped.push({ marker, shortCode: matched.short_code || '', reason: 'Unchanged from exported marker' });
         continue;
       }
       const existingReplies = repliesByParent.get(matched.id) || new Set();
       if (isStandaloneDone(delta.editorNote)) {
         if (matched.resolved) {
-          skipped.push({ marker, shortCode: marker.shortCode, reason: 'Already resolved' });
+          skipped.push({ marker, shortCode: matched.short_code || '', reason: 'Already resolved' });
           continue;
         }
         toResolve.push({
           commentId: matched.id,
-          shortCode: matched.short_code,
+          shortCode: matched.short_code || '',
           timecode: marker.timecode,
           originalBody: matched.body || matched.voice_note_transcript || '',
           visibility: matched.visibility || 'public',
@@ -651,12 +705,12 @@ export function classifyMarkerImport({
         });
       } else {
         if (existingReplies.has(normCmp(delta.editorNote))) {
-          skipped.push({ marker, shortCode: marker.shortCode, reason: 'Reply already imported' });
+          skipped.push({ marker, shortCode: matched.short_code || '', reason: 'Reply already imported' });
           continue;
         }
         toReply.push({
           commentId: matched.id,
-          shortCode: matched.short_code,
+          shortCode: matched.short_code || '',
           timecode: marker.timecode,
           originalBody: matched.body || matched.voice_note_transcript || '',
           visibility: matched.visibility || 'public',

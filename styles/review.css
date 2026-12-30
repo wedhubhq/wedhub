@@ -4025,10 +4025,34 @@ body.review-body {
 }
 
 /* Active sidebar item gold left bar & icon accent */
+body.review-body {
+  --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.review-body .sidebar .nav-item {
+  border-radius: 7px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 1.25;
+  gap: 10px;
+}
+
+.review-body .sidebar .nav-item svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
 .review-body .sidebar .nav-item.is-active {
   position: relative;
   color: #f5f5f5;
+  font-weight: 700;
   background: rgba(250, 199, 65, 0.08);
+  border-color: rgba(250, 199, 65, 0.18);
 }
 
 .review-body .sidebar .nav-item.is-active::before {
@@ -4045,6 +4069,15 @@ body.review-body {
 .review-body .sidebar .nav-item.is-active svg {
   color: #FAC741;
   stroke: #FAC741;
+}
+
+.review-body .sidebar .sidebar-quota-card {
+  padding: 14px;
+  border-radius: 8px;
+  background: #1c1c1c;
+  border: 1px solid #2a2a2a;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Active filter tabs & focus rings in gold */

@@ -161,9 +161,8 @@ export function createPlayerController({
       .map((c) => {
         const pct = computeScrubberPercent(c.timecode_seconds, duration);
         const kind = classifyPinDot(c);
-        const code = c.short_code ? `#${c.short_code} · ` : '';
         const tcLabel = formatTimecodeRange(c.timecode_seconds, c.end_time_seconds);
-        const label = `${code}${tcLabel} — ${c.author_name || 'Note'}`;
+        const label = `${tcLabel} — ${c.author_name || 'Note'}`;
         return `<button type="button" class="review-pin-dot review-pin-dot--${kind}" data-pin-id="${escapeHtml(c.id)}" data-pin-tc="${escapeHtml(c.timecode_seconds)}" style="left:${pct.toFixed(3)}%;" aria-label="${escapeHtml(label)}"></button>`;
       })
       .join('');

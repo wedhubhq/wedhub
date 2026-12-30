@@ -153,11 +153,13 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
     { id: 'cm-gen', parent_id: null, short_code: 'c4', timecode_seconds: null, author_name: 'Asha', visibility: 'public', body: 'Overall lovely & warm <cut> "yes", please', voice_note_transcript: 'transcript text', resolved: false }
   ];
 
-  // Default skips General Comment, defaults to 00:00:00:00 start TC & Resolve CMX 3600 spacing
+  // Default skips General Comment, defaults to 00:00:00:00 start TC & Resolve CMX 3600 spacing, NO #cN prefix
   const edlDefault = exportMarkersToEdl({ title: 'Default Zero', comments, fps: 24 });
   assert.equal(edlDefault.content.split('\n')[3], '001  001      V     C        00:00:12:00 00:00:12:01 00:00:12:00 00:00:12:01');
+  assert.equal(/\[#c\d+\]|#c\d+/i.test(edlDefault.content), false, 'EDL must not include #cN prefixes');
   const csvDefault = exportMarkersToCsv({ comments, fps: 24 });
-  assert.ok(csvDefault.content.includes('00:00:12:00,00:00:12:01,Blue,[#c1] Asha,Trim intro shot'));
+  assert.ok(csvDefault.content.includes('00:00:12:00,00:00:12:01,Blue,Asha,Trim intro shot'));
+  assert.equal(/\[#c\d+\]|#c\d+/i.test(csvDefault.content), false, 'CSV must not include #cN prefixes');
 
   // Explicit 01:00:00:00 start TC still supported across EDL, FCPXML, CSV
   const edl = exportMarkersToEdl({ title: 'Asha & Dev | v1', comments, fps: 23.976, timelineStartTc: '01:00:00:00' });
@@ -167,9 +169,9 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
   assert.equal(edlLines[0], 'TITLE: Asha & Dev v1');
   assert.equal(edlLines[1], 'FCM: NON-DROP FRAME');
   assert.equal(edlLines[3], '001  001      V     C        01:00:12:00 01:00:12:01 01:00:12:00 01:00:12:01');
-  assert.equal(edlLines[4], ' |C:ResolveColorBlue |M:[#c1] Asha: Trim intro shot |D:1');
-  assert.ok(edl.content.includes(' |C:ResolveColorBlue |M:[#c2] Rohan: Check color grade'));
-  assert.ok(edl.content.includes(' |C:ResolveColorGreen |M:[#c3] Dev: Keep this song |D:1'));
+  assert.equal(edlLines[4], ' |C:ResolveColorBlue |M:Trim intro shot |D:1');
+  assert.ok(edl.content.includes(' |C:ResolveColorBlue |M:Check color grade'));
+  assert.ok(edl.content.includes(' |C:ResolveColorGreen |M:Keep this song |D:1'));
   // Ensure 29.97 dropFrame option emits DROP FRAME
   const edlDf = exportMarkersToEdl({ title: 'DF', comments, fps: 29.97, dropFrame: true });
   assert.equal(edlDf.content.split('\n')[1], 'FCM: DROP FRAME');
@@ -184,19 +186,21 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
     }
   }
 
-  // Optional includeGeneral emits [GENERAL] at start TC
+  // Optional includeGeneral emits [GENERAL] at start TC without #cN prefix
   const edlGen = exportMarkersToEdl({ title: 'Asha', comments, fps: 25, timelineStartTc: '01:00:00:00', includeGeneral: true });
   assert.equal(edlGen.exportedCount, 4);
   assert.equal(edlGen.skippedGeneralCount, 0);
-  assert.ok(edlGen.content.includes('[#c4] [GENERAL] Asha:'));
+  assert.ok(edlGen.content.includes('[GENERAL] Overall lovely & warm'));
+  assert.equal(/\[#c\d+\]|#c\d+/i.test(edlGen.content), false);
 
-  // FCPXML rational frameDuration + XML escaping + valid <marker> nodes
+  // FCPXML rational frameDuration + XML escaping + valid <marker> nodes + NO #cN prefix
   const fcpxml = exportMarkersToFcpxml({ title: 'Asha & Dev', comments, fps: 23.976, timelineStartTc: '01:00:00:00', includeGeneral: true });
   assert.ok(fcpxml.content.includes('frameDuration="1001/24000s"'));
   assert.ok(fcpxml.content.includes('<marker start="'));
   assert.ok(fcpxml.content.includes('&lt;cut&gt;'));
   assert.ok(fcpxml.content.includes('&amp;'));
   assert.ok(fcpxml.content.includes('completed="1"'));
+  assert.equal(/\[#c\d+\]|#c\d+/i.test(fcpxml.content), false, 'FCPXML must not include #cN prefixes');
 
   const fcpxml25 = exportMarkersToFcpxml({ title: 'Asha', comments, fps: 25, timelineStartTc: '00:00:00:00' });
   assert.ok(fcpxml25.content.includes('frameDuration="100/2500s"'));
@@ -204,11 +208,11 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
   // Resolve Timeline Marker CSV header & RFC-4180 escaping (+1 frame Record Out)
   const csv = exportMarkersToCsv({ comments, fps: 24, timelineStartTc: '01:00:00:00', includeGeneral: true });
   assert.ok(csv.content.startsWith('Record In,Record Out,Color,Name,Notes\n'));
-  assert.ok(csv.content.includes('01:00:12:00,01:00:12:01,Blue,[#c1] Asha,Trim intro shot'));
-  assert.ok(csv.content.includes('01:01:30:00,01:01:30:01,Green,[#c3] Dev,Keep this song'));
+  assert.ok(csv.content.includes('01:00:12:00,01:00:12:01,Blue,Asha,Trim intro shot'));
+  assert.ok(csv.content.includes('01:01:30:00,01:01:30:01,Green,Dev,Keep this song'));
   assert.ok(csv.content.includes('""yes"", please'));
 
-  // Round-trip Resolve CSV export -> parseCsvMarkers -> classifyMarkerImport skips unchanged
+  // Round-trip Resolve CSV export (no #cN!) -> parseCsvMarkers -> classifyMarkerImport skips unchanged
   const csvRoundTrip = exportMarkersToCsv({ comments: world.comments, fps: 24, timelineStartTc: '01:00:00:00' });
   const parsedResolveCsv = parseCsvMarkers(csvRoundTrip.content, { fps: 24, timelineStartTc: '01:00:00:00' });
   assert.equal(parsedResolveCsv.warnings.length, 0);
@@ -222,6 +226,34 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
   assert.equal(rtBuckets.toReply.length, 0);
   assert.equal(rtBuckets.toCreate.length, 0);
   assert.equal(rtBuckets.skipped.length, 3);
+
+  // Timestamp-based sync-back (no #cN tags, within 1s tolerance)
+  const cleanEdlSync = [
+    'TITLE: Clean Sync',
+    'FCM: NON-DROP FRAME',
+    '001  001      V     C        01:00:12:12 01:00:12:13 01:00:12:12 01:00:12:13',
+    ' |C:ResolveColorBlue |M:Done |D:1',
+    '002  001      V     C        01:00:45:12 01:00:45:13 01:00:45:12 01:00:45:13',
+    ' |C:ResolveColorBlue |M:Check color grade — is it done? |D:1',
+    '003  001      V     C        01:01:30:00 01:01:30:01 01:01:30:00 01:01:30:01',
+    ' |C:ResolveColorGreen |M:Swap track to piano |D:1',
+    '004  001      V     C        01:02:15:00 01:02:15:01 01:02:15:00 01:02:15:01',
+    ' |C:ResolveColorBlue |M:Brand new editor note |D:1'
+  ].join('\n');
+  const parsedClean = parseEdlMarkers(cleanEdlSync, { fps: 24, timelineStartTc: '01:00:00:00' });
+  const cleanBuckets = classifyMarkerImport({
+    parsedMarkers: parsedClean.markers,
+    existingComments: world.comments,
+    newCommentVisibility: 'team_only'
+  });
+  assert.equal(cleanBuckets.toResolve.length, 1);
+  assert.equal(cleanBuckets.toResolve[0].commentId, 'cm-1');
+  assert.equal(cleanBuckets.skipped.length, 1);
+  assert.equal(cleanBuckets.skipped[0].shortCode, 'c2');
+  assert.equal(cleanBuckets.toReply.length, 1);
+  assert.equal(cleanBuckets.toReply[0].commentId, 'cm-3');
+  assert.equal(cleanBuckets.toCreate.length, 1);
+  assert.equal(cleanBuckets.toCreate[0].body, 'Brand new editor note');
 });
 
 test('reverse-import parsers & classifier: no false Done when original comment contains done', () => {
@@ -353,8 +385,8 @@ test('REV-05: CSV export sanitizes formula injection while preserving plain numb
   const lines = csv.content.trim().split('\n');
   assert.equal(lines.length, 5);
   assert.equal(lines[0], 'Record In,Record Out,Color,Name,Notes');
-  assert.ok(lines[1].includes('01:00:12:00,01:00:12:01,Blue,[#c1] Asha,\'+SUM(A1:A2)'), 'notes starting with + must be prefixed');
-  assert.ok(lines[2].includes('01:00:45:12,01:00:45:13,Blue,[#c2] Dev,"\'@SUM(1,2)"'), 'notes starting with @ must be prefixed');
+  assert.ok(lines[1].includes('01:00:12:00,01:00:12:01,Blue,Asha,\'+SUM(A1:A2)'), 'notes starting with + must be prefixed');
+  assert.ok(lines[2].includes('01:00:45:12,01:00:45:13,Blue,Dev,"\'@SUM(1,2)"'), 'notes starting with @ must be prefixed');
   assert.ok(lines[3].includes("'=CMD|"), 'notes starting with = must be prefixed');
   assert.ok(lines[4].includes("'-1+1"), 'notes starting with - must be prefixed');
 });

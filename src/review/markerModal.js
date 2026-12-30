@@ -58,13 +58,13 @@ function renderPreviewBuckets(previewRes) {
         'Auto-Resolve (Done)',
         toResolve,
         'review-status-pill review-status-pill--approved',
-        (r) => `<div class="review-marker-row"><span class="review-code-pill">#${escapeHtml(r.shortCode)}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
+        (r) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(r.timecode || '—')}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
       )}
       ${renderList(
         'Replies (Unresolved)',
         toReply,
         'review-status-pill review-status-pill--changes_requested',
-        (r) => `<div class="review-marker-row"><span class="review-code-pill">#${escapeHtml(r.shortCode)}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
+        (r) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(r.timecode || '—')}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
       )}
       ${renderList(
         'New Editor Comments (Locked)',
@@ -76,7 +76,7 @@ function renderPreviewBuckets(previewRes) {
         'Skipped',
         skipped,
         'review-code-pill',
-        (s) => `<div class="review-marker-row"><span>${escapeHtml(s.shortCode ? `#${s.shortCode}` : '—')}</span> <span style="color:#8c8c92;">${escapeHtml(s.reason)}</span></div>`
+        (s) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(s.marker?.timecode || '—')}</span> <span style="color:#8c8c92;">${escapeHtml(s.reason)}</span></div>`
       )}
     </div>
   `;
@@ -187,7 +187,7 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
         ${renderStartSelector('mk-exp')}
         <div class="field-group" style="padding:10px 12px;border-radius:8px;background:#141414;border:1px solid #262628;">
           <div style="font-size:12px;color:#c9c9ce;margin-bottom:6px;">
-            Ready to export <strong>${includeGeneral ? generalInfo.items.length + generalInfo.skippedGeneralCount : generalInfo.items.length}</strong> timestamped markers with <code>[#id]</code> tags.
+            Ready to export <strong>${includeGeneral ? generalInfo.items.length + generalInfo.skippedGeneralCount : generalInfo.items.length}</strong> timestamped markers.
             ${generalInfo.skippedGeneralCount > 0 ? `<span style="color:#9a9a9a;">(${generalInfo.skippedGeneralCount} General comment${generalInfo.skippedGeneralCount === 1 ? '' : 's'} with no timecode ${includeGeneral ? 'included at start' : 'skipped by default'}.)</span>` : ''}
           </div>
           ${
