@@ -8,6 +8,7 @@ import {
   formatExpiryInfo,
   formatProviderLabel,
   formatShareRoleLabel,
+  formatStatusLabel,
   generateFourDigitPin,
   getDeliverableTypesFromSettings,
   matchesExactQuery,
@@ -33,6 +34,17 @@ export function focusCoupleInPortal({ clientId = '', coupleNames = '' } = {}) {
   if (clientId) collapsedClientIds.delete(clientId);
 }
 
+function renderInlineStatus(status = '') {
+  const label = formatStatusLabel(status);
+  const cls =
+    status === 'approved'
+      ? 'review-meta-status is-approved'
+      : status === 'changes_requested'
+        ? 'review-meta-status is-changes'
+        : 'review-meta-status';
+  return `<span class="${cls}">${escapeHtml(label)}</span>`;
+}
+
 function renderDeliverableRow(project, latestVer) {
   const shareUrl = `${window.location.origin}/${String(project.slug || '').replace(/^\/+|\/+$/g, '')}`;
   const shareRole = project.share_role === 'team_view' ? 'team_view' : 'client_view';
@@ -40,41 +52,38 @@ function renderDeliverableRow(project, latestVer) {
   const expiry = formatExpiryInfo(project.expires_at);
   const versionText = latestVer ? formatDraftVersionLabel(latestVer) : 'No cut yet';
   const hasVisiblePin = project.pin_mode === 'custom' && project.pin && project.pin !== '****';
-  const pinLabel =
+  const pinHtml =
     project.pin_mode === 'none'
-      ? 'Link only'
+      ? `<span>Link only</span>`
       : project.pin_mode === 'couple_portal'
-        ? 'Portal PIN'
+        ? `<span>Portal PIN</span>`
         : hasVisiblePin
-          ? `PIN: ${project.pin}`
-          : 'PIN: Protected';
+          ? `<button type="button" class="review-inline-pin" data-copy-pin="${escapeHtml(project.pin)}" title="Copy PIN">PIN ${escapeHtml(project.pin)}</button>`
+          : `<span>PIN Protected</span>`;
+
+  const metaParts = [
+    escapeHtml(versionText),
+    renderInlineStatus(project.status),
+    escapeHtml(shareRoleLabel),
+    pinHtml
+  ];
+  if (expiry.label) {
+    metaParts.push(
+      expiry.isExpired
+        ? `<span class="review-meta-expired">${escapeHtml(expiry.label)}</span>`
+        : escapeHtml(expiry.label)
+    );
+  }
 
   return `
-    <div class="review-deliverable-row" data-project-id="${escapeHtml(project.id)}">
-      <div class="review-deliverable-main">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <strong style="font-size:14px;color:#f0f0f0;">${escapeHtml(project.title)}</strong>
-          ${renderStatusBadge(project.status)}
-          <span class="mini-tag">${escapeHtml(versionText)}</span>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px;">
-          <span class="review-share-pill ${shareRole === 'team_view' ? 'is-team' : ''}">${escapeHtml(shareRoleLabel)}</span>
-          ${
-            expiry.label
-              ? `<span class="review-expiry-pill ${expiry.isExpired ? 'review-expiry-pill--expired' : ''}">${escapeHtml(expiry.label)}</span>`
-              : ''
-          }
-          <span style="font-size:11.5px;color:#767676;">${escapeHtml(project.slug)}</span>
-        </div>
+    <div class="review-flat-row" data-project-id="${escapeHtml(project.id)}">
+      <div class="review-flat-row-main">
+        <div class="review-flat-row-title">${escapeHtml(project.title)}</div>
+        <div class="review-flat-row-meta">${metaParts.join('<span class="review-meta-dot" aria-hidden="true">·</span>')}</div>
       </div>
-      <div class="review-deliverable-actions">
-        ${
-          hasVisiblePin
-            ? `<button type="button" class="btn-pill-outline btn-sm" data-copy-pin="${escapeHtml(project.pin)}" title="Copy PIN">${escapeHtml(pinLabel)}</button>`
-            : `<button type="button" class="btn-pill-outline btn-sm" disabled>${escapeHtml(pinLabel)}</button>`
-        }
-        <button type="button" class="btn-pill-outline btn-sm" data-copy-share="${escapeHtml(shareUrl)}">${reviewIcons.copy} <span>Copy Link</span></button>
-        <button type="button" class="btn-pill-dark btn-sm" data-open-project="${escapeHtml(project.id)}">Open Cut</button>
+      <div class="review-flat-row-actions">
+        <button type="button" class="review-btn-subtle" data-copy-share="${escapeHtml(shareUrl)}">${reviewIcons.copy} <span>Copy Link</span></button>
+        <button type="button" class="review-btn-gold-outline" data-open-project="${escapeHtml(project.id)}">Open Cut</button>
       </div>
     </div>
   `;
@@ -86,24 +95,27 @@ function renderCouplePortalCard(client, couple, deliverables, latestVersionByPro
   const masterSlug = detectedPrefix || `${slugify(client.name) || 'client'}/${slugify(couple.names) || 'couple'}`;
   const masterUrl = `${window.location.origin}/${masterSlug}`;
 
+  const subMeta = [];
+  if (dateLabel) subMeta.push(escapeHtml(dateLabel));
+  subMeta.push(`${deliverables.length} deliverable${deliverables.length === 1 ? '' : 's'}`);
+
   return `
-    <div class="review-couple-group-card" data-couple-portal-card="${escapeHtml(couple.id)}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-          <strong style="font-size:15px;color:#f0f0f0;">${escapeHtml(couple.names)}</strong>
-          ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
-          <span class="mini-tag">${deliverables.length} Deliverable${deliverables.length === 1 ? '' : 's'}</span>
+    <div class="review-flat-couple-group" data-couple-portal-card="${escapeHtml(couple.id)}">
+      <div class="review-flat-couple-head">
+        <div class="review-flat-couple-title-wrap">
+          <span class="review-flat-couple-name">${escapeHtml(couple.names)}</span>
+          <span class="review-flat-couple-meta">${subMeta.join(' · ')}</span>
         </div>
         <div class="review-couple-header-actions">
-          <button type="button" class="btn-pill-outline btn-sm" data-copy-share="${escapeHtml(masterUrl)}" title="Copy Master Couple Gallery link">${reviewIcons.copy} <span>Copy Master Link</span></button>
+          <button type="button" class="review-btn-subtle" data-copy-share="${escapeHtml(masterUrl)}" title="Copy Master Couple Gallery link">${reviewIcons.copy} <span>Copy Master Link</span></button>
           ${
             canCreate
-              ? `<button type="button" class="btn-pill-outline btn-sm rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">+ New Deliverable</button>`
+              ? `<button type="button" class="review-btn-subtle rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">+ New Deliverable</button>`
               : ''
           }
         </div>
       </div>
-      <div class="review-deliverable-list">
+      <div class="review-flat-list">
         ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id))).join('')}
       </div>
     </div>
@@ -591,16 +603,16 @@ export function renderDashboardView({ profile, bundle }) {
       const totalDels =
         cpEntries.reduce((sum, e) => sum + e.deliverables.length, 0) + legacyDeliverables.length;
       return `
-        <div class="card-surface" style="padding:16px;margin-bottom:14px;" data-client-card="${escapeHtml(client.id)}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:${isExpanded ? '12px' : '0'};">
-            <button type="button" class="cp-client-toggle" data-toggle-client-id="${escapeHtml(client.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
-              <h3 style="margin:0;font-size:16.5px;font-weight:700;color:#f0f0f0;">${escapeHtml(client.name)}</h3>
-              <span class="mini-tag">${totalDels} Deliverable${totalDels === 1 ? '' : 's'}</span>
+        <section class="review-flat-client-section" data-client-card="${escapeHtml(client.id)}">
+          <div class="review-flat-client-head">
+            <button type="button" class="review-flat-client-toggle" data-toggle-client-id="${escapeHtml(client.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+              <span class="review-flat-client-name">${escapeHtml(client.name)}</span>
+              <span class="review-flat-client-count">${totalDels} deliverable${totalDels === 1 ? '' : 's'}</span>
             </button>
           </div>
           ${
             isExpanded
-              ? `<div style="display:flex;flex-direction:column;gap:10px;">
+              ? `<div class="review-flat-client-body">
                   ${cpEntries
                     .map(({ couple, deliverables }) =>
                       renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate)
@@ -608,9 +620,11 @@ export function renderDashboardView({ profile, bundle }) {
                     .join('')}
                   ${
                     legacyDeliverables.length
-                      ? `<div class="review-couple-group-card">
-                          <div style="font-size:12.5px;font-weight:700;color:#b5b5b5;margin-bottom:8px;">Client Deliverables</div>
-                          <div class="review-deliverable-list">
+                      ? `<div class="review-flat-couple-group">
+                          <div class="review-flat-couple-head">
+                            <span class="review-flat-couple-name" style="color:#b5b5b5;font-size:13px;">Client Deliverables</span>
+                          </div>
+                          <div class="review-flat-list">
                             ${legacyDeliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id))).join('')}
                           </div>
                         </div>`
@@ -619,7 +633,7 @@ export function renderDashboardView({ profile, bundle }) {
                 </div>`
               : ''
           }
-        </div>
+        </section>
       `;
     })
     .join('');
@@ -627,17 +641,16 @@ export function renderDashboardView({ profile, bundle }) {
   const readyHtml = visibleReadyCouples
     .map(({ client, couple }) => {
       const dateLabel = [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ') || couple.wedding_date || '';
+      const meta = [client.name, dateLabel, 'Not created yet'].filter(Boolean).map(escapeHtml).join('<span class="review-meta-dot" aria-hidden="true">·</span>');
       return `
-        <div class="card-surface review-ready-row" data-ready-couple-id="${escapeHtml(couple.id)}">
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-            <strong style="font-size:14.5px;color:#f0f0f0;">${escapeHtml(couple.names)}</strong>
-            <span style="font-size:12.5px;color:var(--ink-soft);">· ${escapeHtml(client.name)}</span>
-            ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
-            <span class="mini-tag">Not Created Yet</span>
+        <div class="review-flat-row" data-ready-couple-id="${escapeHtml(couple.id)}">
+          <div class="review-flat-row-main">
+            <div class="review-flat-row-title">${escapeHtml(couple.names)}</div>
+            <div class="review-flat-row-meta">${meta}</div>
           </div>
           ${
             canCreate
-              ? `<button type="button" class="btn-pill-dark btn-sm rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">Create Couple Review Portal</button>`
+              ? `<button type="button" class="review-btn-subtle rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">Create Portal</button>`
               : `<span style="font-size:12px;color:#767676;">Admin creates portal</span>`
           }
         </div>
@@ -648,24 +661,24 @@ export function renderDashboardView({ profile, bundle }) {
   const bodyHtml =
     projects.length === 0 && allReadyCouples.length === 0
       ? `
-        <div class="card-surface" style="text-align:center;padding:40px 20px;">
+        <div class="review-flat-empty">
           <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:#f0f0f0;">No couple review portals yet</div>
-          <div style="font-size:13px;color:var(--ink-soft);margin-bottom:16px;">
+          <div style="font-size:13px;color:#9a9a9a;margin-bottom:16px;">
             Create a PIN-protected review portal from your shared Clients &amp; Couples list in <strong>Studio</strong>.
           </div>
           <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
-            ${canCreate ? `<button type="button" class="btn-pill-dark btn-sm" id="rcp-empty-create-btn">Create Couple Review Portal</button>` : ''}
-            <button type="button" class="btn-pill-outline btn-sm" id="rcp-empty-goto-studio">Manage Clients in Studio →</button>
+            ${canCreate ? `<button type="button" class="review-cta-primary" id="rcp-empty-create-btn">Create Couple Review Portal</button>` : ''}
+            <button type="button" class="review-btn-subtle" id="rcp-empty-goto-studio">Manage Clients in Studio →</button>
           </div>
         </div>`
       : activeClientGroups.length === 0 && visibleReadyCouples.length === 0
-        ? `<div class="card-surface" style="text-align:center;padding:34px;color:var(--ink-soft);">No review portals or couples match your current search or filters.</div>`
+        ? `<div class="review-flat-empty">No review portals or couples match your current search or filters.</div>`
         : `
           ${
             activeClientGroups.length > 0
               ? `
-              <div style="margin-bottom:${visibleReadyCouples.length > 0 ? '22px' : '0'};">
-                <div class="review-shelf-title" style="margin-bottom:10px;">Active Portals (${activePortalCoupleCount})</div>
+              <div style="margin-bottom:${visibleReadyCouples.length > 0 ? '28px' : '0'};">
+                <div class="review-section-kicker">Active Portals (${activePortalCoupleCount})</div>
                 ${activeHtml}
               </div>`
               : ''
@@ -674,11 +687,8 @@ export function renderDashboardView({ profile, bundle }) {
             visibleReadyCouples.length > 0
               ? `
               <div>
-                <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-                  <div class="review-shelf-title">Ready to Create (${visibleReadyCouples.length})</div>
-                  <div style="font-size:12px;color:var(--ink-muted);">Couples from Studio without a review portal yet</div>
-                </div>
-                <div style="display:flex;flex-direction:column;gap:8px;">
+                <div class="review-section-kicker">Ready to Create (${visibleReadyCouples.length})</div>
+                <div class="review-flat-list">
                   ${readyHtml}
                 </div>
               </div>`
@@ -688,23 +698,23 @@ export function renderDashboardView({ profile, bundle }) {
 
   return `
     <div>
-      <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;gap:12px;">
+      <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2 class="section-title" style="font-size:18px;color:#f0f0f0;">Couple Review Portal</h2>
-          <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
-            ${activePortalCoupleCount} Active Portal${activePortalCoupleCount === 1 ? '' : 's'} · ${projects.length} Deliverable${projects.length === 1 ? '' : 's'}${allReadyCouples.length > 0 ? ` · ${allReadyCouples.length} Ready to Create` : ''}
+          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Couple Review Portal</h2>
+          <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
+            ${activePortalCoupleCount} active portal${activePortalCoupleCount === 1 ? '' : 's'} · ${projects.length} deliverable${projects.length === 1 ? '' : 's'}${allReadyCouples.length > 0 ? ` · ${allReadyCouples.length} ready to create` : ''}
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn-pill-outline btn-sm" id="rcp-goto-studio-btn">Manage Clients in Studio →</button>
-          ${canCreate ? `<button type="button" class="btn-pill-dark btn-sm" id="rcp-global-create-btn">Create Couple Review Portal</button>` : ''}
+          <button type="button" class="review-btn-subtle" id="rcp-goto-studio-btn">Manage Clients in Studio →</button>
+          ${canCreate ? `<button type="button" class="review-cta-primary" id="rcp-global-create-btn">Create Couple Review Portal</button>` : ''}
         </div>
       </div>
 
       ${
         projects.length > 0 || allReadyCouples.length > 0
           ? `
-        <div class="card-surface review-filter-bar">
+        <div class="review-flat-filter-bar">
           <div class="search-pill-wrap review-filter-search">
             ${reviewIcons.search}
             <input
@@ -737,7 +747,7 @@ export function renderDashboardView({ profile, bundle }) {
               <option value="">All Months</option>
               ${MONTH_LABELS.map((lbl, idx) => `<option value="${idx + 1}" ${monthFilter === String(idx + 1) ? 'selected' : ''}>${lbl}</option>`).join('')}
             </select>
-            ${hasFilter ? `<button type="button" class="btn-pill-outline btn-sm" id="rev-clear-filters">Clear</button>` : ''}
+            ${hasFilter ? `<button type="button" class="review-btn-subtle" id="rev-clear-filters">Clear</button>` : ''}
           </div>
         </div>`
           : ''

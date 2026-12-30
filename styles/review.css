@@ -599,23 +599,6 @@ body.review-body {
   z-index: 2;
 }
 
-.review-scrubber-tooltip {
-  position: absolute;
-  bottom: 24px;
-  transform: translateX(-50%);
-  padding: 3px 7px;
-  border-radius: 5px;
-  background: #232325;
-  border: 1px solid #3a3a3d;
-  color: #f0f0f0;
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 5;
-}
-
 .review-transport {
   display: flex;
   align-items: center;
@@ -1872,8 +1855,7 @@ body.review-body {
 /* Fix hidden attribute overridden by display:flex/block author rules */
 .review-voice-panel[hidden],
 .review-lock-row[hidden],
-.review-player-error[hidden],
-.review-scrubber-tooltip[hidden] {
+.review-player-error[hidden] {
   display: none !important;
 }
 
@@ -4590,4 +4572,391 @@ body.review-body {
 .review-body .review-pin-dot:hover {
   transform: translate(-50%, -50%) scale(1.4);
   filter: brightness(1.12);
+}
+
+/* =========================================================================
+   De-AI Flat Hairline Lists (/projects & /portals), Restrained Buttons &
+   Pixel-Matched Music Landing Page (Strictly scoped under .review-body)
+   ========================================================================= */
+
+/* --- Button hierarchy (Music rounded-square discipline, Sentence/Title Case) --- */
+.review-body .review-cta-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: 7px;
+  border: 1px solid #FAC741;
+  background: #FAC741;
+  color: #141414;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.review-body .review-cta-primary:hover:not(:disabled) {
+  background: #f5bc29;
+  border-color: #f5bc29;
+}
+
+.review-body .review-btn-gold-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 13px;
+  border-radius: 7px;
+  border: 1px solid rgba(250, 199, 65, 0.55);
+  background: transparent;
+  color: #FAC741;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.review-body .review-btn-gold-outline:hover:not(:disabled) {
+  background: rgba(250, 199, 65, 0.1);
+  border-color: #FAC741;
+}
+
+.review-body .review-btn-subtle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid #2A2A2A;
+  background: transparent;
+  color: #d4d4d8;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.review-body .review-btn-subtle:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: #3f3f46;
+  color: #f5f5f5;
+}
+
+/* --- Borderless underline filter tabs (/projects) --- */
+.review-body .review-underline-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  border-bottom: 1px solid #2A2A2A;
+  margin-bottom: 14px;
+}
+
+.review-body .review-underline-tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 8px 2px 10px;
+  margin-bottom: -1px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #8c8c94;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.review-body .review-underline-tab:hover {
+  color: #e3e3e3;
+}
+
+.review-body .review-underline-tab.is-active {
+  color: #f5f5f5;
+  font-weight: 600;
+  border-bottom-color: #FAC741;
+}
+
+/* --- Flat filter bar (no outer box card) --- */
+.review-body .review-flat-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0 16px;
+}
+
+/* --- Flat hairline rows (/projects & /portals) --- */
+.review-body .review-section-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #7c7c84;
+  margin-bottom: 8px;
+}
+
+.review-body .review-flat-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.review-body .review-flat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 13px 6px;
+  border-bottom: 1px solid #2A2A2A;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.review-body .review-flat-row:hover {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.review-body .review-flat-row-main {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.review-body .review-flat-row-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #f2f2f2;
+  line-height: 1.35;
+}
+
+.review-body .review-flat-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #8c8c94;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-body .review-meta-dot {
+  margin: 0 7px;
+  opacity: 0.45;
+}
+
+.review-body .review-meta-status.is-changes {
+  color: #FAC741;
+  font-weight: 600;
+}
+
+.review-body .review-meta-status.is-approved {
+  color: #34d399;
+  font-weight: 600;
+}
+
+.review-body .review-meta-expired {
+  color: #f87171;
+  font-weight: 600;
+}
+
+.review-body .review-inline-pin {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #b5b5be;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.review-body .review-inline-pin:hover {
+  color: #FAC741;
+}
+
+.review-body .review-flat-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.review-body .review-flat-empty {
+  padding: 40px 16px;
+  text-align: center;
+  color: #8c8c94;
+  font-size: 13px;
+  border-top: 1px solid #2A2A2A;
+  border-bottom: 1px solid #2A2A2A;
+}
+
+/* Flat client/couple hierarchy on /portals (zero nested card boxes) */
+.review-body .review-flat-client-section {
+  margin-bottom: 24px;
+}
+
+.review-body .review-flat-client-head {
+  padding: 8px 0;
+  border-bottom: 1px solid #2A2A2A;
+}
+
+.review-body .review-flat-client-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+}
+
+.review-body .review-flat-client-name {
+  font-size: 13px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #d4d4d8;
+}
+
+.review-body .review-flat-client-count {
+  font-size: 11.5px;
+  color: #7c7c84;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-body .review-flat-couple-group {
+  padding-top: 14px;
+}
+
+.review-body .review-flat-couple-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 0 6px 6px;
+}
+
+.review-body .review-flat-couple-title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.review-body .review-flat-couple-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #e8e8ec;
+}
+
+.review-body .review-flat-couple-meta {
+  font-size: 12px;
+  color: #7c7c84;
+}
+
+/* --- Landing page pixel-match to music.wedhubhq.com --- */
+body.review-body .landing-page .review-landing-theme-btn {
+  width: 32px;
+  height: 32px;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 4px;
+  color: #d4d4d8;
+}
+
+body.review-body .landing-page .review-landing-theme-btn:hover {
+  color: #FAC741;
+  background: transparent !important;
+}
+
+body.review-body .landing-page .tagline-pill {
+  background: transparent !important;
+  border: 1px solid rgba(250, 199, 65, 0.55) !important;
+  border-radius: 9999px !important;
+  padding: 7px 20px !important;
+  color: #FAC741 !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  letter-spacing: -0.01em;
+}
+
+body.review-body .landing-page .landing-brief {
+  max-width: 540px;
+  color: #9a9a9a;
+}
+
+body.review-body .landing-page .btn-pill-dark {
+  background: #FAC741 !important;
+  border: 1px solid #FAC741 !important;
+  border-radius: 9999px !important;
+  padding: 10px 24px !important;
+  color: #141414 !important;
+  font-size: 12.5px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.04em !important;
+}
+
+body.review-body .landing-page .landing-features-strip {
+  margin-top: 34px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px 0;
+}
+
+body.review-body .landing-page .feature-chip {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  color: #8c8c94 !important;
+  font-size: 12.5px !important;
+  font-weight: 500 !important;
+}
+
+body.review-body .landing-page .feature-chip + .feature-chip::before {
+  content: '·';
+  margin: 0 14px;
+  opacity: 0.45;
+  color: #8c8c94;
+}
+
+body.review-body .landing-page .landing-footer-right {
+  color: #f0f0f0 !important;
+  text-align: right;
+  font-weight: 700;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .tagline-pill {
+  border-color: #d4a017 !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .landing-footer-right {
+  color: #141414 !important;
+}
+
+/* Remove duplicate border/fill on flat rows on mobile */
+@media (max-width: 640px) {
+  .review-body .review-flat-row {
+    padding: 12px 2px;
+  }
 }

@@ -1,6 +1,13 @@
-import { renderStatusBadge, reviewIcons } from './components.js';
+import { reviewIcons } from './components.js';
 import { openCreateReviewPortalModal } from './dashboardView.js';
-import { escapeHtml, formatDraftVersionLabel, formatExpiryInfo, formatShareRoleLabel, matchesExactQuery } from './utils.js';
+import {
+  escapeHtml,
+  formatDraftVersionLabel,
+  formatExpiryInfo,
+  formatShareRoleLabel,
+  formatStatusLabel,
+  matchesExactQuery
+} from './utils.js';
 
 let projSearchText = '';
 let projStatusTab = 'all'; // all | in_review | changes_requested | approved
@@ -10,6 +17,17 @@ function matchesStatusTab(status, tab) {
   if (tab === 'all') return true;
   if (tab === 'in_review') return status === 'in_review' || status === 'draft';
   return status === tab;
+}
+
+function renderStatusText(status = '') {
+  const label = formatStatusLabel(status);
+  const cls =
+    status === 'approved'
+      ? 'review-meta-status is-approved'
+      : status === 'changes_requested'
+        ? 'review-meta-status is-changes'
+        : 'review-meta-status';
+  return `<span class="${cls}">${escapeHtml(label)}</span>`;
 }
 
 export function renderProjectsView({ profile, bundle }) {
@@ -50,7 +68,7 @@ export function renderProjectsView({ profile, bundle }) {
   const rowsHtml = filtered.length
     ? filtered
         .map((p) => {
-          const clientName = clientMap.get(p.client_id)?.name || 'Client';
+          const clientName = clientMap.get(p.client_id)?.name || '';
           const coupleName = p.couple_id ? coupleMap.get(p.couple_id)?.names || '' : '';
           const latestVer = latestVersionByProject.get(p.id);
           const versionCount = versionCountByProject.get(p.id) || 0;
@@ -59,70 +77,79 @@ export function renderProjectsView({ profile, bundle }) {
           const expiry = formatExpiryInfo(p.expires_at);
           const collabRoleLabel = p.collaborator_role === 'senior_reviewer' ? 'Senior Reviewer' : 'Freelancer';
 
+          const metaParts = [];
+          if (isCollaboratorOnly) {
+            metaParts.push(escapeHtml(collabRoleLabel));
+            metaParts.push(escapeHtml(versionLabel));
+            metaParts.push(renderStatusText(p.status));
+          } else {
+            if (clientName) metaParts.push(escapeHtml(clientName));
+            if (coupleName && !String(p.title || '').toLowerCase().includes(coupleName.toLowerCase())) {
+              metaParts.push(escapeHtml(coupleName));
+            }
+            metaParts.push(escapeHtml(versionLabel));
+            if (versionCount > 1) metaParts.push(`${versionCount} versions`);
+            metaParts.push(renderStatusText(p.status));
+            metaParts.push(escapeHtml(formatShareRoleLabel(shareRole)));
+            if (expiry.label) {
+              metaParts.push(
+                expiry.isExpired
+                  ? `<span class="review-meta-expired">${escapeHtml(expiry.label)}</span>`
+                  : escapeHtml(expiry.label)
+              );
+            }
+          }
+
           return `
-            <div class="review-project-row" data-open-project-row="${escapeHtml(p.id)}" role="button" tabindex="0">
-              <div class="review-deliverable-main">
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <strong style="font-size:14.5px;color:#f0f0f0;">${escapeHtml(p.title)}</strong>
-                  ${renderStatusBadge(p.status)}
-                  <span class="mini-tag">${escapeHtml(versionLabel)}</span>
-                  <span class="mini-tag">${versionCount} ${versionCount === 1 ? 'version' : 'versions'}</span>
-                  ${isCollaboratorOnly ? `<span class="review-collab-pill">${escapeHtml(collabRoleLabel)}</span>` : ''}
-                </div>
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:5px;font-size:12px;color:#9a9a9a;">
-                  ${isCollaboratorOnly ? `<span>Invited review access</span>` : `<span>${escapeHtml(clientName)}${coupleName ? ` · ${escapeHtml(coupleName)}` : ''}</span>`}
-                  ${isCollaboratorOnly ? '' : `<span class="review-share-pill ${shareRole === 'team_view' ? 'is-team' : ''}">${escapeHtml(formatShareRoleLabel(shareRole))}</span>`}
-                  ${
-                    !isCollaboratorOnly && expiry.label
-                      ? `<span class="review-expiry-pill ${expiry.isExpired ? 'review-expiry-pill--expired' : ''}">${escapeHtml(expiry.label)}</span>`
-                      : ''
-                  }
-                </div>
+            <div class="review-flat-row" data-open-project-row="${escapeHtml(p.id)}" role="button" tabindex="0">
+              <div class="review-flat-row-main">
+                <div class="review-flat-row-title">${escapeHtml(p.title)}</div>
+                <div class="review-flat-row-meta">${metaParts.join('<span class="review-meta-dot" aria-hidden="true">·</span>')}</div>
               </div>
-              <div class="review-deliverable-actions">
-                <button type="button" class="btn-pill-dark btn-sm" data-open-project="${escapeHtml(p.id)}">Open Cut</button>
+              <div class="review-flat-row-actions">
+                <button type="button" class="review-btn-gold-outline" data-open-project="${escapeHtml(p.id)}">Open Cut</button>
               </div>
             </div>
           `;
         })
         .join('')
-    : `<div class="card-surface" style="text-align:center;padding:38px 20px;color:var(--ink-soft);">
+    : `<div class="review-flat-empty">
         ${
           projects.length === 0
             ? `<div style="font-weight:700;font-size:15px;color:#f0f0f0;margin-bottom:6px;">No deliverables yet</div>
-               <div style="font-size:13px;margin-bottom:14px;">Create your first film deliverable to start reviewing cuts with timecoded comments, voice notes, and NLE markers.</div>
-               ${canCreate ? `<button type="button" class="btn-pill-dark btn-sm" id="prj-empty-create-btn">+ New Deliverable</button>` : ''}`
+               <div style="font-size:13px;color:#9a9a9a;margin-bottom:14px;">Create your first film deliverable to start reviewing cuts with timecoded comments, voice notes, and NLE markers.</div>
+               ${canCreate ? `<button type="button" class="review-cta-primary" id="prj-empty-create-btn">+ New Deliverable</button>` : ''}`
             : `No deliverables match your current search or filters.`
         }
       </div>`;
 
   return `
     <div>
-      <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;gap:12px;">
+      <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2 class="section-title" style="font-size:18px;color:#f0f0f0;">Projects</h2>
-          <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
-            ${projects.length} Deliverable${projects.length === 1 ? '' : 's'} · ${inReviewCount} In Review · ${approvedCount} Approved
+          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Projects</h2>
+          <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
+            ${projects.length} deliverable${projects.length === 1 ? '' : 's'} · ${inReviewCount} in review · ${approvedCount} approved
           </div>
         </div>
         ${
           canCreate
-            ? `<button type="button" class="btn-pill-dark btn-sm" id="prj-create-btn">+ New Deliverable</button>`
+            ? `<button type="button" class="review-cta-primary" id="prj-create-btn">+ New Deliverable</button>`
             : ''
         }
       </div>
 
-      <div class="segmented-tabs review-status-tabs" role="tablist" aria-label="Deliverable status filter" style="margin-bottom:14px;">
-        <button type="button" class="segmented-tab ${projStatusTab === 'all' ? 'is-active' : ''}" data-prj-status="all">All (${projects.length})</button>
-        <button type="button" class="segmented-tab ${projStatusTab === 'in_review' ? 'is-active' : ''}" data-prj-status="in_review">Internal Review (${inReviewCount})</button>
-        <button type="button" class="segmented-tab ${projStatusTab === 'changes_requested' ? 'is-active' : ''}" data-prj-status="changes_requested">Changes Requested (${changesCount})</button>
-        <button type="button" class="segmented-tab ${projStatusTab === 'approved' ? 'is-active' : ''}" data-prj-status="approved">Approved (${approvedCount})</button>
+      <div class="review-underline-tabs" role="tablist" aria-label="Deliverable status filter">
+        <button type="button" class="review-underline-tab ${projStatusTab === 'all' ? 'is-active' : ''}" data-prj-status="all">All (${projects.length})</button>
+        <button type="button" class="review-underline-tab ${projStatusTab === 'in_review' ? 'is-active' : ''}" data-prj-status="in_review">Internal Review (${inReviewCount})</button>
+        <button type="button" class="review-underline-tab ${projStatusTab === 'changes_requested' ? 'is-active' : ''}" data-prj-status="changes_requested">Changes Requested (${changesCount})</button>
+        <button type="button" class="review-underline-tab ${projStatusTab === 'approved' ? 'is-active' : ''}" data-prj-status="approved">Approved (${approvedCount})</button>
       </div>
 
       ${
         projects.length > 0
           ? `
-        <div class="card-surface review-filter-bar">
+        <div class="review-flat-filter-bar">
           <div class="search-pill-wrap review-filter-search">
             ${reviewIcons.search}
             <input
@@ -143,13 +170,13 @@ export function renderProjectsView({ profile, bundle }) {
                   </select>`
                 : ''
             }
-            ${hasFilter ? `<button type="button" class="btn-pill-outline btn-sm" id="prj-clear-filters">Clear</button>` : ''}
+            ${hasFilter ? `<button type="button" class="review-btn-subtle" id="prj-clear-filters">Clear</button>` : ''}
           </div>
         </div>`
           : ''
       }
 
-      <div class="review-project-list">
+      <div class="review-flat-list">
         ${rowsHtml}
       </div>
     </div>

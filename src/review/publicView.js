@@ -347,7 +347,13 @@ function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true
         </div>
         <span class="review-note-date">${escapeHtml(c.resolved ? 'Resolved' : dateLabel)}</span>
       </div>
-      ${hasVoice ? `<div class="review-note-voice-label">${hasTranscript ? 'Voice note · transcribed' : 'Voice note'}</div>` : ''}
+      ${
+        c._transcribing
+          ? `<div class="review-note-voice-label">Transcribing...</div>`
+          : hasVoice
+            ? `<div class="review-note-voice-label">${hasTranscript ? 'Voice note · transcribed' : 'Voice note'}</div>`
+            : ''
+      }
       ${showBodyText ? `<div class="review-note-text">${escapeHtml(c.body)}</div>` : ''}
       ${voiceUrl ? renderPubMiniAudioHtml(voiceUrl, c.voice_note_duration_sec) : ''}
       ${
@@ -712,11 +718,11 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       chip.innerHTML = '';
       return;
     }
-    const src = pubAttachedVoice.signedUrl || pubAttachedVoice.previewUrl || '';
+    const src = pubAttachedVoice.previewUrl || pubAttachedVoice.signedUrl || '';
     chip.hidden = false;
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="pub-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
-      <span class="review-chip-dur">${escapeHtml(formatMiniDuration(pubAttachedVoice.durationSec))}</span>
+      <span class="review-chip-dur">${escapeHtml(formatMiniDuration(pubAttachedVoice.durationSec))}${pubAttachedVoice.transcribing ? ' · Transcribing...' : ''}</span>
       <button type="button" class="review-chip-remove" id="pub-chip-remove" aria-label="Remove voice note">×</button>
     `;
     let chipAudio = null;
@@ -831,10 +837,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         const fill = document.getElementById('pub-voice-level');
         if (fill) fill.style.width = `${Math.round(level * 100)}%`;
       },
-      onRecorded: async (recording) => {
-        pubIsTranscribing = true;
-        renderPubVoicePanel('transcribing', { durationSec: recording.durationSec });
-
+      onRecorded: (recording) => {
         const fd = new FormData();
         fd.append('mode', 'transcribe');
         fd.append('audio', recording.blob, 'voice-note.audio');
@@ -856,47 +859,50 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           }
         }
 
-        const res = await uploadPublicVoiceNote(fd);
-        pubIsTranscribing = false;
         pubRecorder?.discard();
-
-        if (!res.ok) {
-          if (localPreviewUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
-            try {
-              URL.revokeObjectURL(localPreviewUrl);
-            } catch {
-              // ignore
-            }
-          }
-          renderPubVoicePanel('idle');
-          if (res.status === 403 || res.feedbackClosed) {
-            handleClosed403(res);
-            return;
-          }
-          showToast(res.error || 'Could not upload voice note.', 'error');
-          return;
-        }
-
-        pubAttachedVoice = {
-          objectPath: res.objectPath || '',
-          durationSec: res.durationSec || recording.durationSec,
-          signedUrl: res.signedUrl || '',
-          transcript: res.transcript || '',
+        const uploadPromise = uploadPublicVoiceNote(fd);
+        const voiceObj = {
+          pendingPromise: uploadPromise,
+          transcribing: true,
+          objectPath: '',
+          durationSec: recording.durationSec,
+          signedUrl: '',
+          transcript: '',
           previewUrl: localPreviewUrl
         };
-        const bodyEl = document.getElementById('pub-comment-body');
-        if (bodyEl && res.transcript) {
-          const existing = bodyEl.value.trim();
-          bodyEl.value = existing ? `${existing}\n${res.transcript}` : res.transcript;
-        }
+        pubAttachedVoice = voiceObj;
+        pubIsTranscribing = false;
         renderPubVoicePanel('idle');
         renderPubAudioChip();
-        if (res.transcriptionStatus === 'ok' && res.transcript) {
-          showToast('Transcribed. Review and click + Add note.', 'success');
-        } else {
-          showToast('Audio attached.', 'success');
-        }
-        bodyEl?.focus();
+
+        uploadPromise.then((res) => {
+          const stillInComposer = pubAttachedVoice === voiceObj;
+          if (!res?.ok) {
+            voiceObj.transcribing = false;
+            if (stillInComposer) {
+              renderPubAudioChip();
+              if (res?.status === 403 || res?.feedbackClosed) {
+                handleClosed403(res);
+                return;
+              }
+              showToast(res?.error || 'Could not upload voice note.', 'error');
+            }
+            return;
+          }
+          voiceObj.transcribing = false;
+          voiceObj.objectPath = res.objectPath || '';
+          voiceObj.durationSec = res.durationSec || recording.durationSec;
+          voiceObj.signedUrl = res.signedUrl || '';
+          voiceObj.transcript = res.transcript || '';
+          if (stillInComposer) {
+            const bodyEl = document.getElementById('pub-comment-body');
+            if (bodyEl && res.transcript) {
+              const existing = bodyEl.value.trim();
+              bodyEl.value = existing ? `${existing}\n${res.transcript}` : res.transcript;
+            }
+            renderPubAudioChip();
+          }
+        });
       },
       onError: (msg) => {
         pubIsTranscribing = false;
@@ -947,9 +953,97 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     });
   });
 
-  document.getElementById('pub-comment-form')?.addEventListener('submit', async (e) => {
+  const refreshPubNotesInPlace = () => {
+    const listEl = document.getElementById('pub-notes-list');
+    const verC = activeVersion ? (state.data?.comments || []).filter((c) => c.version_id === activeVersion.id) : [];
+    const topC = verC.filter((c) => !c.parent_id);
+    if (listEl) {
+      stopPubMiniAudio();
+      listEl.innerHTML = renderPubNotesSections(verC, { canReply: !feedbackClosed });
+      bindPubMiniAudioPlayers(listEl);
+      listEl.querySelectorAll('[data-pub-seek]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const card = btn.closest('[data-comment-id]');
+          seekToPubComment(card?.dataset.commentId || '', Number(btn.dataset.pubSeek));
+        });
+      });
+      listEl.querySelectorAll('[data-pub-seek-card]').forEach((card) => {
+        card.addEventListener('click', (e) => {
+          if (e.target?.closest?.('button, a, input, textarea, form, .review-mini-audio')) return;
+          seekToPubComment(card.dataset.commentId || '', Number(card.dataset.pubSeekCard));
+        });
+      });
+      listEl.querySelectorAll('[data-pub-reply]').forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          replyingToId = btn.dataset.pubReply;
+          refreshPubNotesInPlace();
+        });
+      });
+      listEl.querySelectorAll('[data-pub-cancel-reply]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          replyingToId = '';
+          refreshPubNotesInPlace();
+        });
+      });
+      listEl.querySelectorAll('.pub-reply-form').forEach((form) => {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (!activeVersion) return;
+          const name = guestName || String(document.getElementById('pub-author-name')?.value || '').trim() || 'Guest';
+          const body = String(form.querySelector('input')?.value || '').trim();
+          if (!body) return;
+          const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
+          const optReply = {
+            id: tempId,
+            _optimistic: true,
+            version_id: activeVersion.id,
+            parent_id: form.dataset.parentId,
+            author_name: name,
+            author_role: 'couple',
+            visibility: 'public',
+            body,
+            created_at: new Date().toISOString()
+          };
+          state.data.comments = [...(state.data.comments || []), optReply];
+          replyingToId = '';
+          refreshPubNotesInPlace();
+          postPublicComment({
+            slug,
+            pin: state.pin || '',
+            versionId: activeVersion.id,
+            parentId: form.dataset.parentId,
+            authorName: name,
+            guestEmail,
+            authorRole: 'couple',
+            visibility: 'public',
+            body
+          }).then((res) => {
+            if (!res.ok) {
+              state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
+              refreshPubNotesInPlace();
+              if (res.status === 403 || res.feedbackClosed) {
+                handleClosed403(res);
+                return;
+              }
+              showToast(res.error || 'Could not post reply.', 'error');
+              return;
+            }
+            state.data.comments = (state.data.comments || []).map((c) => (c.id === tempId ? res.comment : c));
+            refreshPubNotesInPlace();
+          });
+        });
+      });
+    }
+    const titleEl = document.querySelector('#pub-notes-list')?.previousElementSibling?.querySelector('.review-notes-title');
+    if (titleEl) titleEl.textContent = `Notes (${topC.length})`;
+    publicPlayer?.updateComments(topC);
+  };
+
+  document.getElementById('pub-comment-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeVersion || pubIsTranscribing) return;
+    if (!activeVersion) return;
     guestName = String(document.getElementById('pub-author-name')?.value || '').trim();
     guestEmail = String(document.getElementById('pub-guest-email')?.value || '').trim();
     if (!guestName) {
@@ -978,54 +1072,104 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       bodyEl?.focus();
       return;
     }
-    const effectiveBody = rawBody || (pubAttachedVoice ? pubAttachedVoice.transcript || 'Voice note' : '');
 
-    const btn = document.getElementById('pub-comment-submit');
-    if (btn) btn.disabled = true;
-
-    const voiceSnapshot = pubAttachedVoice ? { ...pubAttachedVoice } : null;
-    const payload = {
-      slug,
-      pin: state.pin || '',
-      versionId: activeVersion.id,
-      authorName: guestName,
-      guestEmail,
-      authorRole: 'couple',
-      visibility: 'public',
-      timecodeSeconds: tcSec,
-      body: effectiveBody
-    };
-    if (voiceSnapshot?.objectPath) {
-      payload.voiceNoteUrl = voiceSnapshot.objectPath;
-      payload.voiceNoteDurationSec = voiceSnapshot.durationSec;
-      payload.voiceNoteTranscript = voiceSnapshot.transcript || '';
+    const voiceObj = pubAttachedVoice;
+    const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
+    const localUrl = voiceObj?.previewUrl || '';
+    if (localUrl) {
+      pubRetainedPreviewUrls.add(localUrl);
+      voiceObj.previewUrl = '';
     }
+    const immediateAudioUrl = localUrl || voiceObj?.signedUrl || '';
+    const effectiveBody = rawBody || (voiceObj ? voiceObj.transcript || 'Voice note' : '');
+    const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
 
-    const res = await postPublicComment(payload);
-    if (btn) btn.disabled = false;
-    if (!res.ok) {
-      if (res.status === 403 || res.feedbackClosed) {
-        handleClosed403(res);
+    const optComment = {
+      id: tempId,
+      _optimistic: true,
+      _transcribing: isVoicePending,
+      version_id: activeVersion.id,
+      parent_id: null,
+      timecode_seconds: tcSec,
+      author_name: guestName,
+      author_role: 'couple',
+      visibility: 'public',
+      body: effectiveBody,
+      resolved: false,
+      created_at: new Date().toISOString(),
+      ...(voiceObj ? { voice_note_url: voiceObj.objectPath || 'pending', voice_note_duration_sec: voiceObj.durationSec, voice_note_transcript: voiceObj.transcript || '' } : {}),
+      ...(immediateAudioUrl ? { voice_note_signed_url: immediateAudioUrl } : {})
+    };
+
+    // Instant optimistic UI (< 50ms)
+    state.data.comments = [...(state.data.comments || []), optComment];
+    if (bodyEl) bodyEl.value = '';
+    resetPubLockState();
+    renderPubAudioChip();
+    syncPubComposerUi();
+    refreshPubNotesInPlace();
+
+    (async () => {
+      let resolvedVoice = voiceObj;
+      if (isVoicePending) {
+        const upRes = await voiceObj.pendingPromise;
+        if (!upRes?.ok) {
+          state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
+          if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
+          refreshPubNotesInPlace();
+          if (upRes?.status === 403 || upRes?.feedbackClosed) {
+            handleClosed403(upRes);
+            return;
+          }
+          showToast(upRes?.error || 'Could not upload voice note.', 'error');
+          return;
+        }
+        resolvedVoice = {
+          objectPath: upRes.objectPath || '',
+          durationSec: upRes.durationSec || voiceObj.durationSec,
+          signedUrl: upRes.signedUrl || '',
+          transcript: upRes.transcript || ''
+        };
+      }
+
+      const finalBody = rawBody || (resolvedVoice ? resolvedVoice.transcript || 'Voice note' : '');
+      const payload = {
+        slug,
+        pin: state.pin || '',
+        versionId: activeVersion.id,
+        authorName: guestName,
+        guestEmail,
+        authorRole: 'couple',
+        visibility: 'public',
+        timecodeSeconds: tcSec,
+        body: finalBody
+      };
+      if (resolvedVoice?.objectPath) {
+        payload.voiceNoteUrl = resolvedVoice.objectPath;
+        payload.voiceNoteDurationSec = resolvedVoice.durationSec;
+        payload.voiceNoteTranscript = resolvedVoice.transcript || '';
+      }
+
+      const res = await postPublicComment(payload);
+      if (!res.ok) {
+        state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
+        if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
+        refreshPubNotesInPlace();
+        if (res.status === 403 || res.feedbackClosed) {
+          handleClosed403(res);
+          return;
+        }
+        showToast(res.error || 'Could not post note.', 'error');
         return;
       }
-      showToast(res.error || 'Could not post note.', 'error');
-      return;
-    }
 
-    let immediateAudioUrl = res.comment?.voice_note_signed_url || voiceSnapshot?.signedUrl || '';
-    if (!immediateAudioUrl && voiceSnapshot?.previewUrl) {
-      immediateAudioUrl = voiceSnapshot.previewUrl;
-      pubRetainedPreviewUrls.add(voiceSnapshot.previewUrl);
-    }
-    const saved = immediateAudioUrl
-      ? { ...res.comment, voice_note_signed_url: immediateAudioUrl }
-      : res.comment;
-    resetPubLockState();
-    showToast('Note posted.', 'success');
-    onStateChange({
-      ...state,
-      data: { ...state.data, comments: [...(state.data.comments || []), saved] }
-    });
+      const stableAudioUrl = localUrl || res.comment?.voice_note_signed_url || resolvedVoice?.signedUrl || '';
+      const finalComment = stableAudioUrl
+        ? { ...res.comment, voice_note_signed_url: stableAudioUrl }
+        : res.comment;
+      state.data.comments = (state.data.comments || []).map((c) => (c.id === tempId ? finalComment : c));
+      refreshPubNotesInPlace();
+    })();
   });
 
   document.querySelectorAll('[data-pub-reply]').forEach((btn) => {

@@ -702,7 +702,13 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
         <span class="review-note-date">${escapeHtml(comment.resolved ? 'Resolved' : dateLabel)}</span>
       </div>
 
-      ${hasVoice ? `<div class="review-note-voice-label">${hasTranscript ? 'Voice note · transcribed' : 'Voice note'}</div>` : ''}
+      ${
+        comment._transcribing
+          ? `<div class="review-note-voice-label">Transcribing...</div>`
+          : hasVoice
+            ? `<div class="review-note-voice-label">${hasTranscript ? 'Voice note · transcribed' : 'Voice note'}</div>`
+            : ''
+      }
 
       ${
         isEditing
@@ -1224,12 +1230,12 @@ export function bindProjectEvents({
       chip.innerHTML = '';
       return;
     }
-    const src = attachedVoice.signedUrl || attachedVoice.previewUrl || '';
+    const src = attachedVoice.previewUrl || attachedVoice.signedUrl || '';
     const durStr = formatMiniDuration(attachedVoice.durationSec);
     chip.hidden = false;
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="rev-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
-      <span class="review-chip-dur">${escapeHtml(durStr)}</span>
+      <span class="review-chip-dur">${escapeHtml(durStr)}${attachedVoice.transcribing ? ' · Transcribing...' : ''}</span>
       <button type="button" class="review-chip-remove" id="rev-chip-remove" aria-label="Remove voice note" title="Remove audio">×</button>
     `;
 
@@ -1357,25 +1363,30 @@ export function bindProjectEvents({
     });
 
     listEl.querySelectorAll('.review-note-edit-form').forEach((form) => {
-      form.addEventListener('submit', async (e) => {
+      form.addEventListener('submit', (e) => {
         e.preventDefault();
         const commentId = form.dataset.editId;
         const nextBody = String(form.querySelector('textarea')?.value || '').trim();
         if (!commentId || !nextBody) return;
-        const saveBtn = form.querySelector('button[type="submit"]');
-        if (saveBtn) saveBtn.disabled = true;
-        const res = await updateReviewCommentBody(commentId, nextBody);
-        if (saveBtn) saveBtn.disabled = false;
-        if (res.error) {
-          showToast(res.error, 'error');
-          return;
-        }
         const target = detail.comments.find((c) => c.id === commentId);
-        if (target) target.body = nextBody;
+        if (!target) return;
+        const prevBody = target.body;
+        // Optimistic update (< 50ms)
+        target.body = nextBody;
         editingCommentId = '';
         onDetailMutated?.(detail);
         refreshNotesPanelOnly();
-        showToast('Note updated.', 'success');
+
+        if (!String(commentId).startsWith('temp-')) {
+          updateReviewCommentBody(commentId, nextBody).then((res) => {
+            if (res.error) {
+              target.body = prevBody;
+              onDetailMutated?.(detail);
+              refreshNotesPanelOnly();
+              showToast(res.error, 'error');
+            }
+          });
+        }
       });
     });
 
@@ -1397,22 +1408,27 @@ export function bindProjectEvents({
     });
 
     listEl.querySelectorAll('[data-confirm-delete]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
+      btn.addEventListener('click', () => {
         const commentId = btn.dataset.confirmDelete;
         if (!commentId) return;
-        btn.disabled = true;
-        const res = await deleteReviewComment(commentId);
-        if (res.error) {
-          btn.disabled = false;
-          showToast(res.error, 'error');
-          return;
-        }
+        const prevComments = [...detail.comments];
         stopMiniAudio();
+        // Optimistic delete (< 50ms)
         detail.comments = detail.comments.filter((c) => c.id !== commentId && c.parent_id !== commentId);
         confirmingDeleteId = '';
         onDetailMutated?.(detail);
         refreshNotesPanelOnly();
-        showToast('Note deleted.', 'success');
+
+        if (!String(commentId).startsWith('temp-')) {
+          deleteReviewComment(commentId).then((res) => {
+            if (res.error) {
+              detail.comments = prevComments;
+              onDetailMutated?.(detail);
+              refreshNotesPanelOnly();
+              showToast(res.error, 'error');
+            }
+          });
+        }
       });
     });
 
@@ -1435,7 +1451,7 @@ export function bindProjectEvents({
     });
 
     listEl.querySelectorAll('.review-reply-form').forEach((form) => {
-      form.addEventListener('submit', async (e) => {
+      form.addEventListener('submit', (e) => {
         e.preventDefault();
         if (!activeVersion) return;
         const parentId = form.dataset.parentId;
@@ -1443,60 +1459,88 @@ export function bindProjectEvents({
         const input = form.querySelector('input');
         const body = String(input?.value || '').trim();
         if (!body) return;
-        const sendBtn = form.querySelector('button[type="submit"]');
-        if (sendBtn) sendBtn.disabled = true;
         const wsId = project.workspace_id || activeVersion.workspace_id;
-        const res = await createReviewComment({
+        const authorRole = isCollaborator
+          ? project.collaborator_role === 'senior_reviewer'
+            ? 'studio_admin'
+            : 'studio_editor'
+          : profile.role === 'studio_editor'
+            ? 'studio_editor'
+            : 'studio_admin';
+        const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
+        const optimisticReply = {
+          id: tempId,
+          _optimistic: true,
           version_id: activeVersion.id,
           project_id: project.id,
           workspace_id: wsId,
           parent_id: parentId,
           author_user_id: profile.id,
           author_name: profile.name || profile.email || 'Studio',
-          author_role:
-            isCollaborator
-              ? project.collaborator_role === 'senior_reviewer'
-                ? 'studio_admin'
-                : 'studio_editor'
-              : profile.role === 'studio_editor'
-                ? 'studio_editor'
-                : 'studio_admin',
+          author_role: authorRole,
           author_type: 'team',
           visibility: parentVis,
-          body
-        });
-        if (sendBtn) sendBtn.disabled = false;
-        if (res.error) {
-          showToast(res.error, 'error');
-          return;
-        }
-        detail.comments.push(res.comment);
+          body,
+          created_at: new Date().toISOString()
+        };
+        // Optimistic reply (< 50ms)
+        detail.comments.push(optimisticReply);
         replyingToId = '';
         onDetailMutated?.(detail);
         refreshNotesPanelOnly();
+
+        createReviewComment({
+          version_id: activeVersion.id,
+          project_id: project.id,
+          workspace_id: wsId,
+          parent_id: parentId,
+          author_user_id: profile.id,
+          author_name: profile.name || profile.email || 'Studio',
+          author_role: authorRole,
+          author_type: 'team',
+          visibility: parentVis,
+          body
+        }).then((res) => {
+          const idx = detail.comments.findIndex((c) => c.id === tempId);
+          if (res.error) {
+            if (idx >= 0) detail.comments.splice(idx, 1);
+            onDetailMutated?.(detail);
+            refreshNotesPanelOnly();
+            showToast(res.error, 'error');
+            return;
+          }
+          if (idx >= 0) detail.comments[idx] = res.comment;
+          onDetailMutated?.(detail);
+          refreshNotesPanelOnly();
+        });
       });
     });
 
     listEl.querySelectorAll('[data-toggle-resolve]').forEach((btn) => {
-      btn.addEventListener('click', async (e) => {
+      btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const commentId = btn.dataset.toggleResolve;
         const next = btn.dataset.nextResolved === '1';
-        btn.disabled = true;
-        const res = await toggleResolveComment(commentId, next, profile.id);
-        btn.disabled = false;
-        if (res.error) {
-          showToast(res.error, 'error');
-          return;
-        }
         const target = detail.comments.find((c) => c.id === commentId);
-        if (target) {
-          target.resolved = next;
-          target.resolved_at = next ? new Date().toISOString() : null;
-          target.resolved_by = next ? profile.id : null;
-        }
+        if (!target) return;
+        const prev = { resolved: target.resolved, resolved_at: target.resolved_at, resolved_by: target.resolved_by };
+        // Optimistic resolve toggle (< 50ms)
+        target.resolved = next;
+        target.resolved_at = next ? new Date().toISOString() : null;
+        target.resolved_by = next ? profile.id : null;
         onDetailMutated?.(detail);
         refreshNotesPanelOnly();
+
+        if (!String(commentId).startsWith('temp-')) {
+          toggleResolveComment(commentId, next, profile.id).then((res) => {
+            if (res.error) {
+              Object.assign(target, prev);
+              onDetailMutated?.(detail);
+              refreshNotesPanelOnly();
+              showToast(res.error, 'error');
+            }
+          });
+        }
       });
     });
   };
@@ -1601,10 +1645,9 @@ export function bindProjectEvents({
         const fill = document.getElementById('rev-voice-level');
         if (fill) fill.style.width = `${Math.round(level * 100)}%`;
       },
-      onRecorded: async (recording) => {
-        isTranscribingVoice = true;
-        renderVoicePanel('transcribing', { durationSec: recording.durationSec });
-
+      onRecorded: (recording) => {
+        // Non-blocking: kick off upload + Gemini transcription in the background
+        // and immediately unlock + Add note with the playable local blob URL.
         const fd = new FormData();
         fd.append('mode', 'transcribe');
         fd.append('audio', recording.blob, 'voice-note.audio');
@@ -1616,7 +1659,6 @@ export function bindProjectEvents({
           fd.append('timecodeSeconds', String(lockedTimecode));
         }
 
-        // Retain our own local blob preview URL so audio plays immediately even if signedUrl is slow/absent
         let localPreviewUrl = '';
         if (recording?.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
           try {
@@ -1626,48 +1668,52 @@ export function bindProjectEvents({
           }
         }
 
-        const res = await uploadStudioVoiceNote(fd);
-        isTranscribingVoice = false;
         activeRecorder?.discard();
-
-        if (!res.ok) {
-          if (localPreviewUrl && typeof URL !== 'undefined' && URL.revokeObjectURL) {
-            try {
-              URL.revokeObjectURL(localPreviewUrl);
-            } catch {
-              // ignore
-            }
-          }
-          renderVoicePanel('idle');
-          showToast(res.error || 'Could not upload or transcribe voice note.', 'error');
-          return;
-        }
-
         resetComposerAttachments();
-        attachedVoice = {
-          objectPath: res.objectPath || '',
-          durationSec: res.durationSec || recording.durationSec,
-          signedUrl: res.signedUrl || '',
-          transcript: res.transcript || '',
+
+        const uploadPromise = uploadStudioVoiceNote(fd);
+        const voiceObj = {
+          pendingPromise: uploadPromise,
+          transcribing: true,
+          objectPath: '',
+          durationSec: recording.durationSec,
+          signedUrl: '',
+          transcript: '',
           previewUrl: localPreviewUrl
         };
-
-        const bodyEl = document.getElementById('rev-comment-body');
-        if (bodyEl && res.transcript) {
-          const existing = bodyEl.value.trim();
-          bodyEl.value = existing ? `${existing}\n${res.transcript}` : res.transcript;
-        }
-
+        attachedVoice = voiceObj;
+        isTranscribingVoice = false;
         renderVoicePanel('idle');
         renderAttachedAudioChip();
 
-        if (res.transcriptionStatus === 'ok' && res.transcript) {
-          showToast('Transcribed. Review and click + Add note.', 'success');
-        } else {
-          const reason = res.transcriptionError ? ` (${res.transcriptionError})` : '';
-          showToast(`Audio attached — transcription unavailable${reason}.`, 'error');
-        }
-        bodyEl?.focus();
+        uploadPromise.then((res) => {
+          const stillInComposer = attachedVoice === voiceObj;
+          if (!res?.ok) {
+            voiceObj.transcribing = false;
+            voiceObj.error = res?.error || 'Could not upload voice note.';
+            if (stillInComposer) {
+              renderAttachedAudioChip();
+              showToast(voiceObj.error, 'error');
+            }
+            return;
+          }
+          voiceObj.transcribing = false;
+          voiceObj.objectPath = res.objectPath || '';
+          voiceObj.durationSec = res.durationSec || recording.durationSec;
+          voiceObj.signedUrl = res.signedUrl || '';
+          voiceObj.transcript = res.transcript || '';
+          if (stillInComposer) {
+            const bodyEl = document.getElementById('rev-comment-body');
+            if (bodyEl && res.transcript) {
+              const existing = bodyEl.value.trim();
+              bodyEl.value = existing ? `${existing}\n${res.transcript}` : res.transcript;
+            }
+            renderAttachedAudioChip();
+            if (res.transcriptionStatus !== 'ok' && res.transcriptionError) {
+              showToast(`Audio ready — transcription unavailable (${res.transcriptionError}).`, 'info');
+            }
+          }
+        });
       },
       onError: (msg) => {
         isTranscribingVoice = false;
@@ -1829,9 +1875,9 @@ export function bindProjectEvents({
     });
   });
 
-  document.getElementById('rev-comment-form')?.addEventListener('submit', async (e) => {
+  document.getElementById('rev-comment-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
-    if (!activeVersion || isReadOnlyVersion || isTranscribingVoice) return;
+    if (!activeVersion) return;
 
     let tcSec = null;
     if (composerMode === 'timestamped') {
@@ -1855,56 +1901,49 @@ export function bindProjectEvents({
       bodyEl?.focus();
       return;
     }
-    const effectiveBody = rawBody || (attachedVoice ? attachedVoice.transcript || 'Voice note' : '');
 
-    const btn = document.getElementById('rev-comment-submit');
-    if (btn) btn.disabled = true;
-
+    const voiceObj = attachedVoice;
+    const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
+    const localUrl = voiceObj?.previewUrl || '';
+    if (localUrl) {
+      retainedPreviewUrls.add(localUrl);
+      voiceObj.previewUrl = ''; // transferred to retainedPreviewUrls so resetComposerAttachments won't revoke it
+    }
+    const immediateAudioUrl = localUrl || voiceObj?.signedUrl || '';
+    const effectiveBody = rawBody || (voiceObj ? voiceObj.transcript || 'Voice note' : '');
     const wsId = project.workspace_id || activeVersion.workspace_id;
-    const payload = {
+    const authorRole = isCollaborator
+      ? project.collaborator_role === 'senior_reviewer'
+        ? 'studio_admin'
+        : 'studio_editor'
+      : profile.role === 'studio_editor'
+        ? 'studio_editor'
+        : 'studio_admin';
+    const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
+
+    const optimisticComment = {
+      id: tempId,
+      _optimistic: true,
+      _transcribing: isVoicePending,
       version_id: activeVersion.id,
       project_id: project.id,
       workspace_id: wsId,
+      parent_id: null,
       timecode_seconds: tcSec,
       author_user_id: profile.id,
       author_name: profile.name || profile.email || 'Studio',
-      author_role:
-        isCollaborator
-          ? project.collaborator_role === 'senior_reviewer'
-            ? 'studio_admin'
-            : 'studio_editor'
-          : profile.role === 'studio_editor'
-            ? 'studio_editor'
-            : 'studio_admin',
+      author_role: authorRole,
       author_type: 'team',
       visibility: 'team_only',
-      body: effectiveBody
+      body: effectiveBody,
+      resolved: false,
+      created_at: new Date().toISOString(),
+      ...(voiceObj ? { voice_note_url: voiceObj.objectPath || 'pending', voice_note_duration_sec: voiceObj.durationSec, voice_note_transcript: voiceObj.transcript || '' } : {}),
+      ...(immediateAudioUrl ? { voice_note_signed_url: immediateAudioUrl } : {})
     };
-    const voiceSnapshot = attachedVoice ? { ...attachedVoice } : null;
-    if (voiceSnapshot?.objectPath) {
-      payload.voice_note_url = voiceSnapshot.objectPath;
-      payload.voice_note_duration_sec = voiceSnapshot.durationSec;
-      payload.voice_note_transcript = voiceSnapshot.transcript || '';
-    }
 
-    const res = await createReviewComment(payload);
-    if (btn) btn.disabled = false;
-    if (res.error) {
-      showToast(res.error, 'error');
-      return;
-    }
-
-    let immediateAudioUrl = voiceSnapshot?.signedUrl || '';
-    if (!immediateAudioUrl && voiceSnapshot?.previewUrl) {
-      immediateAudioUrl = voiceSnapshot.previewUrl;
-      retainedPreviewUrls.add(voiceSnapshot.previewUrl);
-      attachedVoice.previewUrl = ''; // transferred to retainedPreviewUrls so resetComposerAttachments won't revoke it
-    }
-    const saved = immediateAudioUrl
-      ? { ...res.comment, voice_note_signed_url: immediateAudioUrl }
-      : res.comment;
-    detail.comments.push(saved);
-
+    // Instant optimistic UI (< 50ms): push note, clear composer, drop pin dot immediately
+    detail.comments.push(optimisticComment);
     if (bodyEl) bodyEl.value = '';
     const tcInput = document.getElementById('rev-tc-input');
     if (tcInput) tcInput.value = '';
@@ -1917,5 +1956,67 @@ export function bindProjectEvents({
     syncComposerModeUi();
     onDetailMutated?.(detail);
     refreshNotesPanelOnly();
+
+    // Persist in background (awaiting pending voice upload/transcription first if still running)
+    (async () => {
+      let resolvedVoice = voiceObj;
+      if (isVoicePending) {
+        const upRes = await voiceObj.pendingPromise;
+        if (!upRes?.ok) {
+          const idx = detail.comments.findIndex((c) => c.id === tempId);
+          if (idx >= 0) detail.comments.splice(idx, 1);
+          if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
+          onDetailMutated?.(detail);
+          refreshNotesPanelOnly();
+          showToast(upRes?.error || 'Could not upload voice note.', 'error');
+          return;
+        }
+        resolvedVoice = {
+          objectPath: upRes.objectPath || '',
+          durationSec: upRes.durationSec || voiceObj.durationSec,
+          signedUrl: upRes.signedUrl || '',
+          transcript: upRes.transcript || ''
+        };
+      }
+
+      const finalBody = rawBody || (resolvedVoice ? resolvedVoice.transcript || 'Voice note' : '');
+      const payload = {
+        version_id: activeVersion.id,
+        project_id: project.id,
+        workspace_id: wsId,
+        timecode_seconds: tcSec,
+        author_user_id: profile.id,
+        author_name: profile.name || profile.email || 'Studio',
+        author_role: authorRole,
+        author_type: 'team',
+        visibility: 'team_only',
+        body: finalBody
+      };
+      if (resolvedVoice?.objectPath) {
+        payload.voice_note_url = resolvedVoice.objectPath;
+        payload.voice_note_duration_sec = resolvedVoice.durationSec;
+        payload.voice_note_transcript = resolvedVoice.transcript || '';
+      }
+
+      const res = await createReviewComment(payload);
+      const idx = detail.comments.findIndex((c) => c.id === tempId);
+      if (res.error) {
+        if (idx >= 0) detail.comments.splice(idx, 1);
+        if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
+        onDetailMutated?.(detail);
+        refreshNotesPanelOnly();
+        showToast(res.error, 'error');
+        return;
+      }
+
+      // Keep local blob URL active so playing audio never glitches
+      const stableAudioUrl = localUrl || resolvedVoice?.signedUrl || '';
+      const finalComment = stableAudioUrl
+        ? { ...res.comment, voice_note_signed_url: stableAudioUrl }
+        : res.comment;
+      if (idx >= 0) detail.comments[idx] = finalComment;
+      onDetailMutated?.(detail);
+      refreshNotesPanelOnly();
+    })();
   });
 }

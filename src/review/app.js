@@ -252,7 +252,7 @@ function renderLanding() {
 
       <footer class="landing-footer">
         <div class="landing-footer-left">
-          <span>ESTD. 2027</span>
+          <span>ESTD. 2026</span>
           <a href="https://www.instagram.com/wedhubhq/" target="_blank" rel="noopener noreferrer" class="landing-footer-icon-link" title="Instagram (@wedhubhq)" aria-label="WedHub on Instagram">
             ${reviewIcons.instagram}
           </a>
@@ -1137,12 +1137,59 @@ function routeCurrent() {
   return loadDashboard();
 }
 
+function hasLocalSupabaseSession() {
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i) || '';
+      if (/^sb-.*-auth-token$/.test(k)) {
+        const raw = localStorage.getItem(k) || '';
+        if (raw && raw !== 'null' && raw !== '{}') return true;
+      }
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 async function boot() {
   const parsed = parseRouteFromUrl();
   state.route = parsed.route;
   state.projectId = parsed.projectId || '';
   state.publicSlug = parsed.publicSlug || '';
   state.gallerySlug = parsed.gallerySlug || '';
+
+  const isDefaultPublicLanding =
+    (state.route === 'projects' || state.route === 'couple-portal' || state.route === 'studio') &&
+    !hasLocalSupabaseSession();
+
+  // Instant cold load: render signed-out landing page on frame 1 without waiting for network
+  if (isDefaultPublicLanding) {
+    state.loading = false;
+    state.session = null;
+    render();
+    Promise.allSettled([fetchPublicReviewSiteSettings(), fetchSessionAndProfile()]).then(
+      ([siteSettled, authSettled]) => {
+        const siteSettings = siteSettled.status === 'fulfilled' ? siteSettled.value : null;
+        const authRes = authSettled.status === 'fulfilled' ? authSettled.value : { session: null, profile: null };
+        let needsRender = false;
+        if (siteSettings) {
+          state.settings = siteSettings;
+          needsRender = true;
+        }
+        if (authRes?.session) {
+          state.session = authRes.session;
+          state.profile = authRes.profile || null;
+          routeCurrent();
+          return;
+        }
+        if (needsRender && !state.session && !isUserActivelyEditing()) {
+          render();
+        }
+      }
+    );
+    return;
+  }
 
   const [siteSettled, authSettled] = await Promise.allSettled([
     fetchPublicReviewSiteSettings(),

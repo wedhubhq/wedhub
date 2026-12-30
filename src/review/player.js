@@ -337,7 +337,6 @@ export function createPlayerController({
               <div class="review-scrubber-pins" id="rev-scrubber-pins">${renderPinDotsHtml()}</div>
             </div>
             <div class="review-ruler-playhead" id="rev-scrubber-thumb"></div>
-            <div class="review-scrubber-tooltip" id="rev-scrubber-tooltip" hidden>00:00</div>
           </div>
         </div>
       </div>
@@ -346,7 +345,6 @@ export function createPlayerController({
     bindPinDots();
 
     const scrubber = controlsRoot.querySelector('#rev-scrubber');
-    const tooltip = controlsRoot.querySelector('#rev-scrubber-tooltip');
 
     const timeFromPointer = (clientX) => {
       if (!scrubber || duration <= 0) return 0;
@@ -356,26 +354,12 @@ export function createPlayerController({
       return ratio * duration;
     };
 
-    const updateTooltip = (clientX) => {
-      if (!scrubber || !tooltip || duration <= 0) return;
-      const rect = scrubber.getBoundingClientRect();
-      const clampedX = Math.max(0, Math.min(rect.width, clientX - rect.left));
-      const t = (clampedX / rect.width) * duration;
-      tooltip.textContent = formatTimecode(t);
-      tooltip.style.left = `${clampedX}px`;
-      tooltip.hidden = false;
-    };
-
     scrubber?.addEventListener('pointermove', (e) => {
-      updateTooltip(e.clientX);
       if (isScrubbing) {
-        const t = timeFromPointer(e.clientX);
+        const t = timeFromPointer(e.pointerX ?? e.clientX);
         currentTime = t;
         syncTransportUi();
       }
-    });
-    scrubber?.addEventListener('pointerleave', () => {
-      if (tooltip && !isScrubbing) tooltip.hidden = true;
     });
     scrubber?.addEventListener('pointerdown', (e) => {
       if (e.target.closest('[data-pin-id]') || duration <= 0) return;
@@ -383,7 +367,6 @@ export function createPlayerController({
       scrubber.setPointerCapture?.(e.pointerId);
       const t = timeFromPointer(e.clientX);
       currentTime = t;
-      updateTooltip(e.clientX);
       syncTransportUi();
     });
     scrubber?.addEventListener('pointerup', (e) => {
@@ -392,7 +375,6 @@ export function createPlayerController({
       scrubber.releasePointerCapture?.(e.pointerId);
       const t = timeFromPointer(e.clientX);
       adapter.seekTo(t);
-      if (tooltip) tooltip.hidden = true;
     });
 
     controlsRoot.querySelector('#rev-ctrl-play')?.addEventListener('click', togglePlay);
