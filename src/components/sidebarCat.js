@@ -6,7 +6,7 @@ const WALK_SPEED_PX_PER_SEC = 18;
 const REDUCED_MOTION_X = 8;
 const INITIAL_SLEEP_MS = 1600;
 const STRETCH_DURATION_MS = 1000;
-const DANCE_EVENT_REGEX = /\bafter[\s-]?party\b|\bbaraat\b|\bsangeet\b/i;
+const DANCE_EVENT_NORMALIZED_RE = /(sangeet|baraat|afterparty)/;
 
 const state = {
   x: 12,
@@ -29,6 +29,14 @@ const state = {
   playbackBound: false
 };
 
+function normalizeEventToken(raw = '') {
+  return String(raw || '')
+    .replace(/\s*\(\s*(south\s*asian|indian|western)\s*\)/gi, '')
+    .toLowerCase()
+    .replace(/[\s_-]+/g, '')
+    .replace(/[^a-z0-9]/g, '');
+}
+
 export function hasDanceEventTag(eventsInput) {
   if (!eventsInput) return false;
   const flat = [];
@@ -41,13 +49,46 @@ export function hasDanceEventTag(eventsInput) {
     if (typeof val === 'string') {
       const parts = val.split(/[,|/]+/);
       for (const part of parts) {
-        const cleaned = part.replace(/\s+/g, ' ').trim();
+        const cleaned = normalizeEventToken(part);
         if (cleaned) flat.push(cleaned);
       }
     }
   };
   collect(eventsInput);
-  return flat.some((tag) => DANCE_EVENT_REGEX.test(tag));
+  return flat.some((tag) => DANCE_EVENT_NORMALIZED_RE.test(tag));
+}
+
+export function shouldSidebarCatDance({
+  isPlaying = false,
+  track = null,
+  events = null,
+  isDanceTrack = false,
+  activeEventFilter = '',
+  selectedEvents = null,
+  queueEventHint = ''
+} = {}) {
+  if (hasDanceEventTag(activeEventFilter) || hasDanceEventTag(selectedEvents)) {
+    return true;
+  }
+  if (!isPlaying) return false;
+  if (Boolean(isDanceTrack || track?.isDanceEvent || track?.is_dance_event)) {
+    return true;
+  }
+  if (hasDanceEventTag(events)) return true;
+  if (
+    track &&
+    hasDanceEventTag([
+      track.events,
+      track.event,
+      track.suggestedEvent,
+      track.suggested_event,
+      track.customFilters?.event,
+      track.customFilters?.suggested_event
+    ])
+  ) {
+    return true;
+  }
+  return hasDanceEventTag(queueEventHint);
 }
 
 function getReducedMotionMql() {
@@ -249,11 +290,15 @@ function startLoop() {
 
 function handlePlaybackEvent(e) {
   const now = nowMs();
-  const nextIsPlaying = Boolean(e?.detail?.isPlaying);
-  const nextDance = nextIsPlaying && hasDanceEventTag(e?.detail?.events);
+  const detail = e?.detail || {};
+  const nextIsPlaying = Boolean(detail.isPlaying);
+  const nextDance =
+    typeof detail.shouldDance === 'boolean'
+      ? detail.shouldDance
+      : shouldSidebarCatDance(detail);
   state.isDancePlaying = nextDance;
 
-  if (nextIsPlaying && state.introPhase === 'sleep' && !state.isHovered) {
+  if ((nextIsPlaying || nextDance) && state.introPhase === 'sleep' && !state.isHovered) {
     triggerWakeStretch(now, 950);
   } else if (state.introPhase === 'done' && !state.isHovered) {
     if (nextDance) {

@@ -22,7 +22,7 @@ import {
   resolveNowPlayingTrack,
   syncNowPlayingPauseState
 } from './components/nowPlayingPanel.js';
-import { mountSidebarCat, renderSidebarCatHtml } from './components/sidebarCat.js';
+import { mountSidebarCat, renderSidebarCatHtml, shouldSidebarCatDance } from './components/sidebarCat.js';
 import { escapeHtml } from './components/trackRow.js';
 import {
   bindAdminEvents,
@@ -483,6 +483,15 @@ function emitSidebarCatPlayback() {
   try {
     const isPlaying = Boolean(store.state.nowPlayingTrackId && !store.state.nowPlayingPaused);
     const track = isPlaying ? resolveNowPlayingTrack() : null;
+    const activeEventFilter =
+      store.state.currentRoute === 'explore' && store.state.exploreContentType !== 'sfx'
+        ? store.state.filters?.event || ''
+        : '';
+    const queuePl =
+      isPlaying && store.state.nowPlayingQueuePlaylistId
+        ? (store.state.prebuiltPlaylists || []).find((p) => p.id === store.state.nowPlayingQueuePlaylistId)
+        : null;
+    const queueEventHint = queuePl ? [queuePl.tag, queuePl.title] : [];
     const events = track
       ? [
           track.events,
@@ -493,7 +502,20 @@ function emitSidebarCatPlayback() {
           track.customFilters?.suggested_event
         ]
       : [];
-    window.dispatchEvent(new CustomEvent('wedhub:cat-playback', { detail: { isPlaying, events } }));
+    const isDanceTrack = Boolean(track?.isDanceEvent || track?.is_dance_event);
+    const shouldDance = shouldSidebarCatDance({
+      isPlaying,
+      track,
+      events,
+      isDanceTrack,
+      activeEventFilter,
+      queueEventHint
+    });
+    window.dispatchEvent(
+      new CustomEvent('wedhub:cat-playback', {
+        detail: { isPlaying, events, isDanceTrack, activeEventFilter, queueEventHint, shouldDance }
+      })
+    );
   } catch {
     // Never interfere with playback
   }

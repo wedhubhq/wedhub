@@ -13,6 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const migrationDir = path.join(here, '../../supabase/migrations');
 const mig034 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612170034'));
 const mig047 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612270047'));
+const mig051 = fs.readdirSync(migrationDir).find((f) => f.startsWith('202612300051'));
 const PORT = 57000 + Math.floor(Math.random() * 900);
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wedhub-phase2-pg-'));
 
@@ -226,7 +227,7 @@ async function asRole(role, userId, fn) {
 }
 
 before(async () => {
-  assert.ok(mig034 && mig047, 'Migrations 034 and 047 must exist');
+  assert.ok(mig034 && mig047 && mig051, 'Migrations 034, 047, and 051 must exist');
   server = new EmbeddedPostgres({ databaseDir: dataDir, user: 'postgres', password: 'pw', port: PORT, persistent: false });
   await server.initialise();
   await server.start();
@@ -235,6 +236,7 @@ before(async () => {
   await pool.query(SETUP);
   await pool.query(fs.readFileSync(path.join(migrationDir, mig034), 'utf8'));
   await pool.query(fs.readFileSync(path.join(migrationDir, mig047), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(migrationDir, mig051), 'utf8'));
 });
 
 after(async () => {
@@ -298,9 +300,20 @@ test('FREE_USER cannot bypass title/artist search, filters, column projection, o
   assert.equal(titleSearch.tracks.length, 1);
   assert.equal(titleSearch.tracks[0].title, 'Kesariya');
   assert.equal(titleSearch.tracks[0].vocals, 'Male');
+  assert.equal(titleSearch.tracks[0].is_dance_event, true, 'Sangeet track must expose is_dance_event=true');
   for (const key of FORBIDDEN_TRACK_KEYS) {
     assert.equal(key in titleSearch.tracks[0], false, `must not leak ${key}`);
   }
+
+  // Non-dance tracks & SFX must return is_dance_event=false
+  const allForFree = await asRole('authenticated', FREE_USER, async (c) =>
+    (await c.query("select public.search_catalog_tracks('', 'all', 'both', '{}'::jsonb, false, 20, 0, '', 'seeded') as r")).rows[0].r
+  );
+  const byId = new Map(allForFree.tracks.map((t) => [t.id, t]));
+  assert.equal(byId.get(T_IND)?.is_dance_event, true);
+  assert.equal(byId.get(T_WEST)?.is_dance_event, false);
+  assert.equal(byId.get(T_OLD)?.is_dance_event, false);
+  assert.equal(byId.get(T_SFX)?.is_dance_event, false);
 });
 
 test('EXPIRED_PAID_USER is enforced as free tier server-side', async () => {

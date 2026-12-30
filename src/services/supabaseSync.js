@@ -74,6 +74,7 @@ export function dbToTrack(row) {
     geminiSourceUrl: row.content_type === 'sfx' ? null : (row.gemini_source_url || null),
     geminiReason: row.content_type === 'sfx' ? null : (row.gemini_reason || null),
     events,
+    isDanceEvent: Boolean(row.is_dance_event ?? row.isDanceEvent),
     feels: Array.isArray(row.feels) ? row.feels.filter(Boolean) : [],
     videoTypes: Array.isArray(row.video_types) ? row.video_types : [],
     notes: row.notes || '',
