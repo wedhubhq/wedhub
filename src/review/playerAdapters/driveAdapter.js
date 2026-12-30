@@ -15,6 +15,7 @@ export function createDriveAdapter(parsed) {
   let callbacks = {};
   let html5 = null;
   let fellBack = false;
+  let retried = false;
   let destroyed = false;
 
   const directUrl = parsed?.videoId
@@ -51,6 +52,47 @@ export function createDriveAdapter(parsed) {
     callbacks.onReady?.();
   };
 
+  const mountHtml5Attempt = (srcUrl) => {
+    if (destroyed || fellBack || !container) return;
+    if (html5) {
+      html5.destroy();
+      html5 = null;
+    }
+    html5 = createHtml5Adapter({
+      ...parsed,
+      provider: 'google_drive',
+      embedUrl: srcUrl
+    });
+
+    html5.mount(container, {
+      ...callbacks,
+      onError: async () => {
+        if (destroyed || fellBack) return;
+        if (retried || !parsed?.videoId) {
+          switchToPreviewIframe();
+          return;
+        }
+        retried = true;
+        try {
+          const headRes = await fetch(directUrl, { method: 'HEAD' });
+          if (destroyed || fellBack) return;
+          if (headRes.status === 403 || headRes.status === 404) {
+            switchToPreviewIframe();
+            return;
+          }
+          if (headRes.ok) {
+            const sep = directUrl.includes('?') ? '&' : '?';
+            mountHtml5Attempt(`${directUrl}${sep}retry=1`);
+            return;
+          }
+          switchToPreviewIframe();
+        } catch {
+          switchToPreviewIframe();
+        }
+      }
+    });
+  };
+
   return {
     provider: 'google_drive',
     capabilities,
@@ -58,6 +100,7 @@ export function createDriveAdapter(parsed) {
       if (!containerEl) return;
       destroyed = false;
       fellBack = false;
+      retried = false;
       container = containerEl;
       callbacks = cbs;
 
@@ -71,19 +114,7 @@ export function createDriveAdapter(parsed) {
       capabilities.playbackRate = true;
       capabilities.volume = true;
 
-      html5 = createHtml5Adapter({
-        ...parsed,
-        provider: 'google_drive',
-        embedUrl: directUrl
-      });
-
-      html5.mount(containerEl, {
-        ...cbs,
-        onError: () => {
-          // Only fall back to /preview iframe on real <video> load/playback failure
-          switchToPreviewIframe();
-        }
-      });
+      mountHtml5Attempt(directUrl);
     },
     play() {
       if (!fellBack) html5?.play();

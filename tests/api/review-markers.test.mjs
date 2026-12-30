@@ -146,20 +146,36 @@ test('timecode round-trip math across all 7 FPS values (01:00:00:00 and 00:00:00
   assert.equal(clamped.seconds, 0);
 });
 
-test('exporters (.edl, .fcpxml, .csv): colors, rational frameDuration, escaping, general comments', () => {
+test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +1 frame, rational frameDuration, escaping', () => {
   const comments = [
     ...world.comments,
     { id: 'cm-gen', parent_id: null, short_code: 'c4', timecode_seconds: null, author_name: 'Asha', visibility: 'public', body: 'Overall lovely & warm <cut> "yes", please', voice_note_transcript: 'transcript text', resolved: false }
   ];
 
-  // Default skips General Comment
-  const edl = exportMarkersToEdl({ title: 'Asha & Dev | v1', comments, fps: 23.976, timelineStartTc: '01:00:00:00' });
+  // Default skips General Comment, uses 01:00:00:00 start TC & Resolve CMX 3600 spacing
+  const edl = exportMarkersToEdl({ title: 'Asha & Dev | v1', comments, fps: 23.976 });
   assert.equal(edl.exportedCount, 3);
   assert.equal(edl.skippedGeneralCount, 1);
-  assert.ok(edl.content.includes('FCM: NON-DROP FRAME'));
-  assert.ok(edl.content.includes('|C:ResolveColorYellow |M:[#c1] Asha: Trim intro shot |D:1'));
-  assert.ok(edl.content.includes('|C:ResolveColorPurple |M:[#c2] Rohan: Check color grade'));
-  assert.ok(edl.content.includes('|C:ResolveColorGreen |M:[#c3] Dev: Keep this song |D:1'));
+  const edlLines = edl.content.split('\n');
+  assert.equal(edlLines[0], 'TITLE: Asha & Dev v1');
+  assert.equal(edlLines[1], 'FCM: NON-DROP FRAME');
+  assert.equal(edlLines[3], '001  001      V     C        01:00:12:00 01:00:12:01 01:00:12:00 01:00:12:01');
+  assert.equal(edlLines[4], ' |C:ResolveColorBlue |M:[#c1] Asha: Trim intro shot |D:1');
+  assert.ok(edl.content.includes(' |C:ResolveColorBlue |M:[#c2] Rohan: Check color grade'));
+  assert.ok(edl.content.includes(' |C:ResolveColorGreen |M:[#c3] Dev: Keep this song |D:1'));
+  // Ensure 29.97 dropFrame option emits DROP FRAME
+  const edlDf = exportMarkersToEdl({ title: 'DF', comments, fps: 29.97, dropFrame: true });
+  assert.equal(edlDf.content.split('\n')[1], 'FCM: DROP FRAME');
+
+  // Verify valid 00..fps-1 frame digits across all 7 FPS values
+  for (const fps of SUPPORTED_FPS) {
+    const res = exportMarkersToEdl({ title: 'FPS Check', comments, fps });
+    const nom = FPS_META[fps].nominalFps;
+    for (const m of res.content.matchAll(/\d{2}:\d{2}:\d{2}:(\d{2})/g)) {
+      const ff = Number(m[1]);
+      assert.ok(ff >= 0 && ff < nom, `frame digit ${ff} out of range for ${fps} fps`);
+    }
+  }
 
   // Optional includeGeneral emits [GENERAL] at start TC
   const edlGen = exportMarkersToEdl({ title: 'Asha', comments, fps: 25, timelineStartTc: '01:00:00:00', includeGeneral: true });
@@ -167,9 +183,10 @@ test('exporters (.edl, .fcpxml, .csv): colors, rational frameDuration, escaping,
   assert.equal(edlGen.skippedGeneralCount, 0);
   assert.ok(edlGen.content.includes('[#c4] [GENERAL] Asha:'));
 
-  // FCPXML rational frameDuration + XML escaping
+  // FCPXML rational frameDuration + XML escaping + valid <marker> nodes
   const fcpxml = exportMarkersToFcpxml({ title: 'Asha & Dev', comments, fps: 23.976, timelineStartTc: '01:00:00:00', includeGeneral: true });
   assert.ok(fcpxml.content.includes('frameDuration="1001/24000s"'));
+  assert.ok(fcpxml.content.includes('<marker start="'));
   assert.ok(fcpxml.content.includes('&lt;cut&gt;'));
   assert.ok(fcpxml.content.includes('&amp;'));
   assert.ok(fcpxml.content.includes('completed="1"'));
@@ -177,10 +194,27 @@ test('exporters (.edl, .fcpxml, .csv): colors, rational frameDuration, escaping,
   const fcpxml25 = exportMarkersToFcpxml({ title: 'Asha', comments, fps: 25, timelineStartTc: '00:00:00:00' });
   assert.ok(fcpxml25.content.includes('frameDuration="100/2500s"'));
 
-  // CSV RFC-4180 escaping
+  // Resolve Timeline Marker CSV header & RFC-4180 escaping (+1 frame Record Out)
   const csv = exportMarkersToCsv({ comments, fps: 24, timelineStartTc: '01:00:00:00', includeGeneral: true });
-  assert.ok(csv.content.startsWith('ShortCode,Timecode,Seconds,Author,Visibility,Status,Comment,VoiceTranscript\n'));
+  assert.ok(csv.content.startsWith('Record In,Record Out,Color,Name,Notes\n'));
+  assert.ok(csv.content.includes('01:00:12:00,01:00:12:01,Blue,[#c1] Asha,Trim intro shot'));
+  assert.ok(csv.content.includes('01:01:30:00,01:01:30:01,Green,[#c3] Dev,Keep this song'));
   assert.ok(csv.content.includes('""yes"", please'));
+
+  // Round-trip Resolve CSV export -> parseCsvMarkers -> classifyMarkerImport skips unchanged
+  const csvRoundTrip = exportMarkersToCsv({ comments: world.comments, fps: 24, timelineStartTc: '01:00:00:00' });
+  const parsedResolveCsv = parseCsvMarkers(csvRoundTrip.content, { fps: 24, timelineStartTc: '01:00:00:00' });
+  assert.equal(parsedResolveCsv.warnings.length, 0);
+  assert.equal(parsedResolveCsv.markers.length, 3);
+  const rtBuckets = classifyMarkerImport({
+    parsedMarkers: parsedResolveCsv.markers,
+    existingComments: world.comments,
+    newCommentVisibility: 'team_only'
+  });
+  assert.equal(rtBuckets.toResolve.length, 0);
+  assert.equal(rtBuckets.toReply.length, 0);
+  assert.equal(rtBuckets.toCreate.length, 0);
+  assert.equal(rtBuckets.skipped.length, 3);
 });
 
 test('reverse-import parsers & classifier: no false Done when original comment contains done', () => {
@@ -301,21 +335,21 @@ test('api/review/markers: auth 401/403, dryRun makes zero writes, commit applies
 test('REV-05: CSV export sanitizes formula injection while preserving plain numbers and timecodes', () => {
   const csv = exportMarkersToCsv({
     comments: [
-      { id: 'f1', parent_id: null, short_code: 'c1', timecode_seconds: 12, author_name: '=CMD|\' /C calc\'!A0', visibility: 'public', body: '+SUM(A1:A2)', voice_note_transcript: '-1+1', resolved: false },
-      { id: 'f2', parent_id: null, short_code: 'c2', timecode_seconds: 45.5, author_name: '@SUM(1,2)', visibility: 'public', body: '\t=1+2', voice_note_transcript: 'safe note', resolved: false }
+      { id: 'f1', parent_id: null, short_code: 'c1', timecode_seconds: 12, author_name: 'Asha', visibility: 'public', body: '+SUM(A1:A2)', voice_note_transcript: '', resolved: false },
+      { id: 'f2', parent_id: null, short_code: 'c2', timecode_seconds: 45.5, author_name: 'Dev', visibility: 'public', body: '@SUM(1,2)', voice_note_transcript: '', resolved: false },
+      { id: 'f3', parent_id: null, short_code: 'c3', timecode_seconds: 60, author_name: 'Rohan', visibility: 'public', body: '=CMD|\' /C calc\'!A0', voice_note_transcript: '', resolved: false },
+      { id: 'f4', parent_id: null, short_code: 'c4', timecode_seconds: 75, author_name: 'Maya', visibility: 'public', body: '-1+1', voice_note_transcript: '', resolved: false }
     ],
     fps: 24,
     timelineStartTc: '01:00:00:00'
   });
   const lines = csv.content.trim().split('\n');
-  assert.equal(lines.length, 3);
-  assert.ok(lines[1].includes('[#c1],01:00:12:00,12,'));
-  assert.ok(lines[1].includes("'=CMD|"), 'author starting with = must be prefixed');
-  assert.ok(lines[1].includes("'+SUM(A1:A2)"), 'body starting with + must be prefixed');
-  assert.ok(lines[1].includes("'-1+1"), 'transcript formula starting with - must be prefixed');
-  assert.ok(lines[2].includes('[#c2],01:00:45:12,45.5,'));
-  assert.ok(lines[2].includes("'@SUM(1,2)"), 'author starting with @ must be prefixed');
-  assert.ok(lines[2].includes("'\t=1+2"), 'body starting with tab must be prefixed');
+  assert.equal(lines.length, 5);
+  assert.equal(lines[0], 'Record In,Record Out,Color,Name,Notes');
+  assert.ok(lines[1].includes('01:00:12:00,01:00:12:01,Blue,[#c1] Asha,\'+SUM(A1:A2)'), 'notes starting with + must be prefixed');
+  assert.ok(lines[2].includes('01:00:45:12,01:00:45:13,Blue,[#c2] Dev,"\'@SUM(1,2)"'), 'notes starting with @ must be prefixed');
+  assert.ok(lines[3].includes("'=CMD|"), 'notes starting with = must be prefixed');
+  assert.ok(lines[4].includes("'-1+1"), 'notes starting with - must be prefixed');
 });
 
 test('REV-03: api/review/markers enforces shared Postgres rate limit with 429', async () => {

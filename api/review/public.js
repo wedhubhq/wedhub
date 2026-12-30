@@ -658,23 +658,37 @@ export async function POST(request) {
       return jsonResponse({ ok: false, error: 'Unsupported action.' }, 400);
     }
 
-    const pinResult = await verifyPinOrResponse(config, slug, pin, request);
-    if (pinResult.response) return pinResult.response;
-
-    const loaded = await loadProjectHeaderData(config, slug);
-    if (loaded.error) return jsonResponse({ ok: false, error: loaded.error }, loaded.status);
-    const { project, clientName, coupleNames, workspace, settings } = loaded;
-
-    if (isProjectExpired(project)) {
-      return expiredResponse(project, clientName, coupleNames);
-    }
-
-    const isTeamView = project.share_role === 'team_view';
-
     if (action === 'unlock') {
+      // Run PIN verification and project row lookup in parallel; never leak project data on bad PIN.
+      const [pinResult, projRes] = await Promise.all([
+        verifyPinOrResponse(config, slug, pin, request),
+        restGet(
+          config,
+          `review_projects?slug=eq.${encodeURIComponent(slug)}&select=id,workspace_id,slug,title,description,status,pin_mode,share_role,expires_at,max_voice_note_seconds,allow_downloads,comments_enabled,feedback_closed_at,client_id,couple_id&limit=1`
+        )
+      ]);
+      if (pinResult.response) return pinResult.response;
+      if (!projRes.ok) return jsonResponse({ ok: false, error: 'Could not load review project.' }, 500);
+      const project = Array.isArray(projRes.data) ? projRes.data[0] : null;
+      if (!project) return jsonResponse({ ok: false, error: 'Review project not found.' }, 404);
+
+      if (isProjectExpired(project)) {
+        return expiredResponse(project);
+      }
+
+      const isTeamView = project.share_role === 'team_view';
       const visFilter = isTeamView ? '' : '&visibility=eq.public';
       const approvedFilter = isTeamView ? '' : '&approved_for_client_at=not.is.null';
-      const [verRes, cmtRes] = await Promise.all([
+
+      const [cliRes, cplRes, workspace, settingsRes, verRes, cmtRes] = await Promise.all([
+        project.client_id
+          ? restGet(config, `clients?id=eq.${encodeURIComponent(project.client_id)}&select=name&limit=1`)
+          : Promise.resolve({ ok: true, data: [] }),
+        project.couple_id
+          ? restGet(config, `couples?id=eq.${encodeURIComponent(project.couple_id)}&select=names&limit=1`)
+          : Promise.resolve({ ok: true, data: [] }),
+        loadWorkspaceEntitlement(config, project.workspace_id),
+        restRpc(config, 'get_public_review_site_settings', {}),
         restGet(
           config,
           `review_versions?project_id=eq.${encodeURIComponent(project.id)}${approvedFilter}&select=id,project_id,draft_number,version_number,version_label,video_label,default_fps,timeline_start_tc,source_type,source_provider,source_url,storage_key,thumbnail_url,duration_seconds,status,approved_at,approved_for_client_at,approved_by_name,notes,created_at&order=draft_number.desc,version_number.desc`
@@ -687,6 +701,11 @@ export async function POST(request) {
       if (!verRes.ok || !cmtRes.ok) {
         return jsonResponse({ ok: false, error: 'Could not load project versions or comments.' }, 500);
       }
+
+      const clientName = Array.isArray(cliRes.data) ? cliRes.data[0]?.name || '' : '';
+      const coupleNames = Array.isArray(cplRes.data) ? cplRes.data[0]?.names || '' : '';
+      const settings =
+        settingsRes.ok && settingsRes.data && typeof settingsRes.data === 'object' ? settingsRes.data : null;
 
       const rawVersions = Array.isArray(verRes.data) ? verRes.data : [];
       const versions = isTeamView ? rawVersions : filterApprovedVersionsForClient(rawVersions);
@@ -708,6 +727,19 @@ export async function POST(request) {
         settings
       });
     }
+
+    const pinResult = await verifyPinOrResponse(config, slug, pin, request);
+    if (pinResult.response) return pinResult.response;
+
+    const loaded = await loadProjectHeaderData(config, slug);
+    if (loaded.error) return jsonResponse({ ok: false, error: loaded.error }, loaded.status);
+    const { project, clientName, coupleNames, workspace, settings } = loaded;
+
+    if (isProjectExpired(project)) {
+      return expiredResponse(project, clientName, coupleNames);
+    }
+
+    const isTeamView = project.share_role === 'team_view';
 
     if (action === 'comment') {
       // Neutral HTTP 403 when feedback is closed/disabled or workspace plan is downgraded.

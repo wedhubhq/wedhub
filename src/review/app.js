@@ -352,7 +352,7 @@ function renderSidebarNav() {
         },
         {
           id: 'couple-portal',
-          label: 'COUPLE REVIEW PORTAL',
+          label: 'REVIEW PORTAL',
           path: '/portals',
           icon: reviewIcons.couple,
           active: state.route === 'couple-portal' || isProjectFromPortals
@@ -637,7 +637,7 @@ function render({ focusId = '', caret = null } = {}) {
   } else if (state.route === 'project' && state.detail) {
     bodyHtml = renderProjectView({
       detail: state.detail,
-      backLabel: !isCollabOnly && returnRoute === 'couple-portal' ? 'Couple Review Portal' : 'Projects'
+      backLabel: !isCollabOnly && returnRoute === 'couple-portal' ? 'Review Portal' : 'Projects'
     });
   } else {
     bodyHtml = renderProjectsView({ profile: state.profile, bundle: state.bundle });
@@ -918,18 +918,6 @@ async function loadGallery(gallerySlug) {
   state.loading = false;
   render();
 
-  const res = await fetchPublicGalleryHeader(gallerySlug);
-  if (!res.ok) {
-    state.galleryState = {
-      ...state.galleryState,
-      loading: false,
-      error: res.error || 'Gallery not found.'
-    };
-    render();
-    return;
-  }
-  if (res.settings) state.settings = res.settings;
-
   let storedPin = '';
   try {
     storedPin = sessionStorage.getItem(`wedhub_review_pin:${gallerySlug}`) || '';
@@ -939,13 +927,14 @@ async function loadGallery(gallerySlug) {
   if (storedPin) {
     const unlocked = await unlockPublicGallery(gallerySlug, storedPin);
     if (unlocked.ok) {
+      if (unlocked.settings) state.settings = unlocked.settings;
       state.galleryState = {
         loading: false,
         unlocked: true,
         pin: storedPin,
         error: '',
         locked: false,
-        header: unlocked.gallery || res.gallery,
+        header: unlocked.gallery,
         deliverables: Array.isArray(unlocked.deliverables) ? unlocked.deliverables : [],
         settings: unlocked.settings || state.settings
       };
@@ -960,6 +949,18 @@ async function loadGallery(gallerySlug) {
       }
     }
   }
+
+  const res = await fetchPublicGalleryHeader(gallerySlug);
+  if (!res.ok) {
+    state.galleryState = {
+      ...state.galleryState,
+      loading: false,
+      error: res.error || 'Gallery not found.'
+    };
+    render();
+    return;
+  }
+  if (res.settings) state.settings = res.settings;
 
   state.galleryState = {
     loading: false,
@@ -991,6 +992,73 @@ async function loadPublic(slug) {
   state.loading = false;
   render();
 
+  // Fast path: try cached sessionStorage PIN directly in ONE request before falling back to header
+  let storedPin = '';
+  let storedKey = '';
+  try {
+    if (state.gallerySlug) {
+      const gPin = sessionStorage.getItem(`wedhub_review_pin:${state.gallerySlug}`) || '';
+      if (gPin) {
+        storedPin = gPin;
+        storedKey = `wedhub_review_pin:${state.gallerySlug}`;
+      }
+    }
+    if (!storedPin) {
+      const sPin = sessionStorage.getItem(`wedhub_review_pin_slug:${slug}`) || '';
+      if (sPin) {
+        storedPin = sPin;
+        storedKey = `wedhub_review_pin_slug:${slug}`;
+      }
+    }
+  } catch {
+    storedPin = '';
+  }
+
+  if (storedPin) {
+    const unlocked = await unlockPublicProject(slug, storedPin);
+    if (unlocked.ok) {
+      if (unlocked.settings) state.settings = unlocked.settings;
+      state.publicState = {
+        loading: false,
+        unlocked: true,
+        pin: storedPin,
+        error: '',
+        locked: false,
+        expired: false,
+        feedbackClosed: false,
+        header: unlocked.project,
+        data: { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] },
+        settings: unlocked.settings || state.settings
+      };
+      render();
+      return;
+    }
+    if (unlocked.status === 401) {
+      try {
+        if (storedKey) sessionStorage.removeItem(storedKey);
+        sessionStorage.removeItem(`wedhub_review_pin_slug:${slug}`);
+      } catch {
+        // ignore
+      }
+    }
+    if (unlocked.expired || unlocked.status === 410) {
+      state.publicState = {
+        loading: false,
+        unlocked: false,
+        pin: '',
+        error: unlocked.error || 'This review link has expired.',
+        locked: false,
+        expired: true,
+        feedbackClosed: false,
+        header: unlocked.project || null,
+        data: null,
+        settings: unlocked.settings || state.settings
+      };
+      render();
+      return;
+    }
+  }
+
   const res = await fetchPublicHeader(slug);
   if (!res.ok) {
     state.publicState = {
@@ -1006,23 +1074,13 @@ async function loadPublic(slug) {
 
   if (res.settings) state.settings = res.settings;
 
-  // Auto-unlock via sessionStorage gallery PIN (when navigating from Master Couple Gallery) or link-only mode
-  let storedPin = '';
-  if (state.gallerySlug) {
-    try {
-      storedPin = sessionStorage.getItem(`wedhub_review_pin:${state.gallerySlug}`) || '';
-    } catch {
-      storedPin = '';
-    }
-  }
-
-  if (res.project?.pinMode === 'none' || storedPin) {
-    const unlocked = await unlockPublicProject(slug, res.project?.pinMode === 'none' ? '' : storedPin);
+  if (res.project?.pinMode === 'none') {
+    const unlocked = await unlockPublicProject(slug, '');
     if (unlocked.ok) {
       state.publicState = {
         loading: false,
         unlocked: true,
-        pin: res.project?.pinMode === 'none' ? '' : storedPin,
+        pin: '',
         error: '',
         locked: false,
         expired: false,
@@ -1030,29 +1088,6 @@ async function loadPublic(slug) {
         header: res.project,
         data: { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] },
         settings: unlocked.settings || state.settings
-      };
-      render();
-      return;
-    }
-    if (storedPin && unlocked.status === 401) {
-      try {
-        sessionStorage.removeItem(`wedhub_review_pin:${state.gallerySlug}`);
-      } catch {
-        // ignore
-      }
-    }
-    if (unlocked.expired || unlocked.status === 410) {
-      state.publicState = {
-        loading: false,
-        unlocked: false,
-        pin: '',
-        error: unlocked.error || 'This review link has expired.',
-        locked: false,
-        expired: true,
-        feedbackClosed: false,
-        header: res.project,
-        data: null,
-        settings: res.settings || state.settings
       };
       render();
       return;
@@ -1158,6 +1193,14 @@ async function boot() {
   state.projectId = parsed.projectId || '';
   state.publicSlug = parsed.publicSlug || '';
   state.gallerySlug = parsed.gallerySlug || '';
+
+  // Couple View & Master Gallery never require login and receive settings directly from /api/review/public
+  if (state.route === 'public' || state.route === 'gallery') {
+    state.loading = false;
+    state.session = null;
+    routeCurrent();
+    return;
+  }
 
   const isDefaultPublicLanding =
     (state.route === 'projects' || state.route === 'couple-portal' || state.route === 'studio') &&

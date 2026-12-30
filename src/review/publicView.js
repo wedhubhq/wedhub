@@ -5,11 +5,12 @@ import {
   unlockPublicProject,
   uploadPublicVoiceNote
 } from './api.js';
-import { renderPinGateCard, showToast } from './components.js';
+import { closeReviewModal, mountReviewModal, renderPinGateCard, showToast } from './components.js';
 import { createPlayerController, renderVideoPlayerHtml } from './player.js';
 import {
   escapeHtml,
   formatClientDraftLabel,
+  formatProviderLabel,
   formatTimecode,
   formatTimecodeRange,
   parseTimecodeInput,
@@ -17,11 +18,30 @@ import {
 } from './utils.js';
 import { createVoiceRecorder, formatCountdown } from './voiceRecorder.js';
 
+const GUEST_NAME_STORAGE_KEY = 'wedhub_review_guest_name';
+
+function loadStoredGuestName() {
+  try {
+    return String(sessionStorage.getItem(GUEST_NAME_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function saveStoredGuestName(name = '') {
+  const clean = String(name || '').trim().slice(0, 120);
+  if (!clean) return;
+  try {
+    sessionStorage.setItem(GUEST_NAME_STORAGE_KEY, clean);
+  } catch {
+    // ignore storage quota / private mode
+  }
+}
+
 let publicPlayer = null;
 let pubRecorder = null;
 let selectedVersionId = '';
-let guestName = '';
-let guestEmail = '';
+let guestName = loadStoredGuestName();
 let replyingToId = '';
 let composerMode = 'timestamped'; // timestamped | general
 let pubLivePlayheadSec = 0;
@@ -81,8 +101,53 @@ function destroyPubRecorder() {
 function resetPubLockState() {
   pubLockedTimecode = null;
   composerMode = 'timestamped';
+  pubFallbackManualMode = false;
   pubAttachedVoice = null;
   pubIsTranscribing = false;
+}
+
+function openPubFileDetailsModal({ project, version, videoInfo }) {
+  const resolution =
+    videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '—';
+  const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '—';
+  const providerLabel = formatProviderLabel(version?.source_provider || videoInfo?.provider || '');
+
+  mountReviewModal(`
+    <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:#f0f0f0;">File details</h2>
+    <div class="review-details-grid">
+      <div class="review-details-col">
+        <div class="review-details-heading">File</div>
+        <div class="review-details-row">
+          <span class="review-details-key">Name</span>
+          <span class="review-details-val">${escapeHtml(project?.title || 'Film')}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">Source</span>
+          <span class="review-details-val">${escapeHtml(providerLabel)}</span>
+        </div>
+      </div>
+      <div class="review-details-col">
+        <div class="review-details-heading">Video</div>
+        <div class="review-details-row">
+          <span class="review-details-key">Resolution</span>
+          <span class="review-details-val">${escapeHtml(resolution)}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">Duration</span>
+          <span class="review-details-val">${escapeHtml(durationLabel)}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">Draft</span>
+          <span class="review-details-val">${escapeHtml(version ? formatClientDraftLabel(version) : '—')}</span>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+      <button type="button" class="review-btn" id="pub-details-close-btn">Done</button>
+    </div>
+  `);
+
+  document.getElementById('pub-details-close-btn')?.addEventListener('click', closeReviewModal);
 }
 
 function highlightPubComment(commentId) {
@@ -103,6 +168,7 @@ function getPubDisplaySec() {
 export function destroyPublicPlayer() {
   stopPubMiniAudio();
   destroyPubRecorder();
+  pubFallbackManualMode = false;
   if (publicPlayer) {
     publicPlayer.destroy();
     publicPlayer = null;
@@ -562,9 +628,8 @@ export function renderPublicView({ state, gallerySlug = '' }) {
                 <button type="button" class="review-mode-chip ${!isTs ? 'is-active' : ''}" id="pub-mode-general">General feedback</button>
               </div>
 
-              <div style="display:flex;gap:8px;margin-bottom:8px;">
-                <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="flex:1;min-width:0;padding:7px 10px;font-size:12.5px;" required />
-                <input class="field-input" type="email" id="pub-guest-email" placeholder="Email (optional)" value="${escapeHtml(guestEmail)}" style="flex:1;min-width:0;padding:7px 10px;font-size:12.5px;" />
+              <div style="margin-bottom:8px;">
+                <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="width:100%;max-width:260px;padding:7px 10px;font-size:12.5px;" required />
               </div>
 
               <textarea
@@ -619,12 +684,13 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         });
         return;
       }
-      if (gallerySlug && pin) {
-        try {
+      try {
+        sessionStorage.setItem(`wedhub_review_pin_slug:${slug}`, pin);
+        if (gallerySlug) {
           sessionStorage.setItem(`wedhub_review_pin:${gallerySlug}`, pin);
-        } catch {
-          // ignore
         }
+      } catch {
+        // ignore
       }
       onStateChange({
         ...state,
@@ -690,7 +756,9 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       onCapabilitiesChange: (caps) => {
         pubFallbackManualMode = !caps?.timeSync;
         syncPubComposerUi();
-      }
+      },
+      onOpenFileDetails: (videoInfo) =>
+        openPubFileDetailsModal({ project: state.data?.project, version: activeVersion, videoInfo })
     });
     pubFallbackManualMode = !publicPlayer.capabilities?.timeSync;
     syncPubComposerUi();
@@ -765,6 +833,11 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
   };
 
   if (activeVersion && !feedbackClosed) {
+    document.getElementById('pub-author-name')?.addEventListener('input', (e) => {
+      const val = String(e.target.value || '').trim();
+      guestName = val;
+      if (val) saveStoredGuestName(val);
+    });
     document.getElementById('pub-comment-body')?.addEventListener('focus', autoPauseAndLockPub);
     document.getElementById('pub-mode-at-tc')?.addEventListener('click', () => {
       composerMode = 'timestamped';
@@ -938,20 +1011,85 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     if (commentId) publicPlayer?.highlightPin?.(commentId);
   };
 
-  document.querySelectorAll('[data-pub-seek]').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const card = btn.closest('[data-comment-id]');
-      seekToPubComment(card?.dataset.commentId || '', Number(btn.dataset.pubSeek));
+  const bindPubNotesInteractions = (listEl) => {
+    if (!listEl) return;
+    bindPubMiniAudioPlayers(listEl);
+    listEl.querySelectorAll('[data-pub-seek]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const card = btn.closest('[data-comment-id]');
+        seekToPubComment(card?.dataset.commentId || '', Number(btn.dataset.pubSeek));
+      });
     });
-  });
-
-  document.querySelectorAll('[data-pub-seek-card]').forEach((card) => {
-    card.addEventListener('click', (e) => {
-      if (e.target?.closest?.('button, a, input, textarea, form, .review-mini-audio')) return;
-      seekToPubComment(card.dataset.commentId || '', Number(card.dataset.pubSeekCard));
+    listEl.querySelectorAll('[data-pub-seek-card]').forEach((card) => {
+      card.addEventListener('click', (e) => {
+        if (e.target?.closest?.('button, a, input, textarea, form, .review-mini-audio')) return;
+        seekToPubComment(card.dataset.commentId || '', Number(card.dataset.pubSeekCard));
+      });
     });
-  });
+    listEl.querySelectorAll('[data-pub-reply]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        replyingToId = btn.dataset.pubReply;
+        refreshPubNotesInPlace();
+      });
+    });
+    listEl.querySelectorAll('[data-pub-cancel-reply]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        replyingToId = '';
+        refreshPubNotesInPlace();
+      });
+    });
+    listEl.querySelectorAll('.pub-reply-form').forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!activeVersion) return;
+        const name = String(guestName || document.getElementById('pub-author-name')?.value || '').trim() || 'Guest';
+        guestName = name;
+        saveStoredGuestName(name);
+        const body = String(form.querySelector('input')?.value || '').trim();
+        if (!body) return;
+        const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
+        const optReply = {
+          id: tempId,
+          _optimistic: true,
+          version_id: activeVersion.id,
+          parent_id: form.dataset.parentId,
+          author_name: name,
+          author_role: 'couple',
+          visibility: 'public',
+          body,
+          created_at: new Date().toISOString()
+        };
+        state.data.comments = [...(state.data.comments || []), optReply];
+        replyingToId = '';
+        refreshPubNotesInPlace();
+        postPublicComment({
+          slug,
+          pin: state.pin || '',
+          versionId: activeVersion.id,
+          parentId: form.dataset.parentId,
+          authorName: name,
+          authorRole: 'couple',
+          visibility: 'public',
+          body
+        }).then((res) => {
+          if (!res.ok) {
+            state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
+            refreshPubNotesInPlace();
+            if (res.status === 403 || res.feedbackClosed) {
+              handleClosed403(res);
+              return;
+            }
+            showToast(res.error || 'Could not post reply.', 'error');
+            return;
+          }
+          state.data.comments = (state.data.comments || []).map((c) => (c.id === tempId ? res.comment : c));
+          refreshPubNotesInPlace();
+        });
+      });
+    });
+  };
 
   const refreshPubNotesInPlace = () => {
     const listEl = document.getElementById('pub-notes-list');
@@ -960,96 +1098,24 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     if (listEl) {
       stopPubMiniAudio();
       listEl.innerHTML = renderPubNotesSections(verC, { canReply: !feedbackClosed });
-      bindPubMiniAudioPlayers(listEl);
-      listEl.querySelectorAll('[data-pub-seek]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          const card = btn.closest('[data-comment-id]');
-          seekToPubComment(card?.dataset.commentId || '', Number(btn.dataset.pubSeek));
-        });
-      });
-      listEl.querySelectorAll('[data-pub-seek-card]').forEach((card) => {
-        card.addEventListener('click', (e) => {
-          if (e.target?.closest?.('button, a, input, textarea, form, .review-mini-audio')) return;
-          seekToPubComment(card.dataset.commentId || '', Number(card.dataset.pubSeekCard));
-        });
-      });
-      listEl.querySelectorAll('[data-pub-reply]').forEach((btn) => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          replyingToId = btn.dataset.pubReply;
-          refreshPubNotesInPlace();
-        });
-      });
-      listEl.querySelectorAll('[data-pub-cancel-reply]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          replyingToId = '';
-          refreshPubNotesInPlace();
-        });
-      });
-      listEl.querySelectorAll('.pub-reply-form').forEach((form) => {
-        form.addEventListener('submit', (e) => {
-          e.preventDefault();
-          if (!activeVersion) return;
-          const name = guestName || String(document.getElementById('pub-author-name')?.value || '').trim() || 'Guest';
-          const body = String(form.querySelector('input')?.value || '').trim();
-          if (!body) return;
-          const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
-          const optReply = {
-            id: tempId,
-            _optimistic: true,
-            version_id: activeVersion.id,
-            parent_id: form.dataset.parentId,
-            author_name: name,
-            author_role: 'couple',
-            visibility: 'public',
-            body,
-            created_at: new Date().toISOString()
-          };
-          state.data.comments = [...(state.data.comments || []), optReply];
-          replyingToId = '';
-          refreshPubNotesInPlace();
-          postPublicComment({
-            slug,
-            pin: state.pin || '',
-            versionId: activeVersion.id,
-            parentId: form.dataset.parentId,
-            authorName: name,
-            guestEmail,
-            authorRole: 'couple',
-            visibility: 'public',
-            body
-          }).then((res) => {
-            if (!res.ok) {
-              state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
-              refreshPubNotesInPlace();
-              if (res.status === 403 || res.feedbackClosed) {
-                handleClosed403(res);
-                return;
-              }
-              showToast(res.error || 'Could not post reply.', 'error');
-              return;
-            }
-            state.data.comments = (state.data.comments || []).map((c) => (c.id === tempId ? res.comment : c));
-            refreshPubNotesInPlace();
-          });
-        });
-      });
+      bindPubNotesInteractions(listEl);
     }
     const titleEl = document.querySelector('#pub-notes-list')?.previousElementSibling?.querySelector('.review-notes-title');
     if (titleEl) titleEl.textContent = `Notes (${topC.length})`;
     publicPlayer?.updateComments(topC);
   };
 
+  bindPubNotesInteractions(document.getElementById('pub-notes-list'));
+
   document.getElementById('pub-comment-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!activeVersion) return;
     guestName = String(document.getElementById('pub-author-name')?.value || '').trim();
-    guestEmail = String(document.getElementById('pub-guest-email')?.value || '').trim();
     if (!guestName) {
       document.getElementById('pub-author-name')?.focus();
       return;
     }
+    saveStoredGuestName(guestName);
 
     let tcSec = null;
     if (composerMode === 'timestamped') {
@@ -1138,7 +1204,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         pin: state.pin || '',
         versionId: activeVersion.id,
         authorName: guestName,
-        guestEmail,
         authorRole: 'couple',
         visibility: 'public',
         timecodeSeconds: tcSec,
@@ -1172,55 +1237,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     })();
   });
 
-  document.querySelectorAll('[data-pub-reply]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      replyingToId = btn.dataset.pubReply;
-      onStateChange({ ...state });
-    });
-  });
-
-  document.querySelectorAll('[data-pub-cancel-reply]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      replyingToId = '';
-      onStateChange({ ...state });
-    });
-  });
-
-  document.querySelectorAll('.pub-reply-form').forEach((form) => {
-    form.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (!activeVersion) return;
-      const name = guestName || String(document.getElementById('pub-author-name')?.value || '').trim() || 'Guest';
-      const body = String(form.querySelector('input')?.value || '').trim();
-      if (!body) return;
-      const res = await postPublicComment({
-        slug,
-        pin: state.pin || '',
-        versionId: activeVersion.id,
-        parentId: form.dataset.parentId,
-        authorName: name,
-        guestEmail,
-        authorRole: 'couple',
-        visibility: 'public',
-        body
-      });
-      if (!res.ok) {
-        if (res.status === 403 || res.feedbackClosed) {
-          handleClosed403(res);
-          return;
-        }
-        showToast(res.error || 'Could not post reply.', 'error');
-        return;
-      }
-      replyingToId = '';
-      showToast('Reply added.', 'success');
-      onStateChange({
-        ...state,
-        data: { ...state.data, comments: [...(state.data.comments || []), res.comment] }
-      });
-    });
-  });
-
   const handleApproval = async (status) => {
     if (!activeVersion) return;
     const approverName =
@@ -1229,6 +1245,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       '';
     if (!approverName) return;
     guestName = approverName;
+    saveStoredGuestName(approverName);
 
     const res = await submitPublicApproval({
       slug,

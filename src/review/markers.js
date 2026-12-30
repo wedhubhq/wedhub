@@ -135,8 +135,15 @@ function pickNoteText(comment) {
 
 export function resolveMarkerColor(comment) {
   if (comment?.resolved) return 'Green';
-  if (comment?.visibility === 'team_only') return 'Purple';
-  return 'Yellow';
+  return 'Blue';
+}
+
+export function buildExportMarkerName(comment, { isGeneral = false } = {}) {
+  const code = String(comment?.short_code || '').trim().toLowerCase();
+  const prefix = code ? `[#${code}] ` : '';
+  const generalTag = isGeneral ? '[GENERAL] ' : '';
+  const author = String(comment?.author_name || 'Guest').trim();
+  return `${prefix}${generalTag}${author}`.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 export function buildExportMarkerText(comment, { isGeneral = false } = {}) {
@@ -173,7 +180,8 @@ export function exportMarkersToEdl({
   comments = [],
   fps = 23.976,
   timelineStartTc = '01:00:00:00',
-  includeGeneral = false
+  includeGeneral = false,
+  dropFrame = false
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
   const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '01:00:00:00';
@@ -181,7 +189,8 @@ export function exportMarkersToEdl({
   const { items, skippedGeneralCount } = prepareExportComments(comments, { includeGeneral });
 
   const cleanTitle = stripEdlPipes(title).slice(0, 70) || 'WedHub Review';
-  const lines = [`TITLE: ${cleanTitle}`, 'FCM: NON-DROP FRAME', ''];
+  const fcmLine = meta.fps === 29.97 && dropFrame === true ? 'FCM: DROP FRAME' : 'FCM: NON-DROP FRAME';
+  const lines = [`TITLE: ${cleanTitle}`, fcmLine, ''];
 
   items.forEach((item, idx) => {
     const eventNum = String(idx + 1).padStart(3, '0');
@@ -191,7 +200,7 @@ export function exportMarkersToEdl({
     const tcOut = framesToSmpte(outFrames, meta.fps);
     const color = resolveMarkerColor(item.comment);
     const markerText = stripEdlPipes(buildExportMarkerText(item.comment, { isGeneral: item.isGeneral }));
-    lines.push(`${eventNum}  001      V     C        ${tcIn} ${tcOut} ${tcIn} ${tcOut}  `);
+    lines.push(`${eventNum}  001      V     C        ${tcIn} ${tcOut} ${tcIn} ${tcOut}`);
     lines.push(` |C:ResolveColor${color} |M:${markerText} |D:1`);
     lines.push('');
   });
@@ -275,26 +284,23 @@ export function exportMarkersToCsv({
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
   const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '01:00:00:00';
+  const startFrames = parseSmpteTimecodeToFrames(safeStart, meta.fps) || 0;
   const { items, skippedGeneralCount } = prepareExportComments(comments, { includeGeneral });
 
-  const header = ['ShortCode', 'Timecode', 'Seconds', 'Author', 'Visibility', 'Status', 'Comment', 'VoiceTranscript'];
+  // Strict DaVinci Resolve Timeline Marker CSV schema
+  const header = ['Record In', 'Record Out', 'Color', 'Name', 'Notes'];
   const rows = [header.join(',')];
 
   for (const item of items) {
     const c = item.comment;
-    const tc = item.isGeneral
-      ? secondsToSmpte(0, { fps: meta.fps, timelineStartTc: safeStart })
-      : secondsToSmpte(item.seconds, { fps: meta.fps, timelineStartTc: safeStart });
-    const cells = [
-      c.short_code ? `[#${String(c.short_code).toLowerCase()}]` : '',
-      tc,
-      item.isGeneral ? '' : String(Number(item.seconds.toFixed(3))),
-      c.author_name || '',
-      c.visibility || 'public',
-      c.resolved ? 'resolved' : 'open',
-      String(c.body || ''),
-      String(c.voice_note_transcript || '')
-    ];
+    const inFrames = startFrames + (item.isGeneral ? 0 : secondsToFrames(item.seconds, meta.fps));
+    const outFrames = inFrames + 1;
+    const tcIn = framesToSmpte(inFrames, meta.fps);
+    const tcOut = framesToSmpte(outFrames, meta.fps);
+    const color = resolveMarkerColor(c);
+    const name = buildExportMarkerName(c, { isGeneral: item.isGeneral });
+    const noteSingleLine = pickNoteText(c).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+    const cells = [tcIn, tcOut, color, name, noteSingleLine];
     rows.push(cells.map(escapeCsvCell).join(','));
   }
 
@@ -530,6 +536,8 @@ function extractEditorDelta(marker, matched) {
   const origNorm = normCmp(origNote);
   const expNorm = normCmp(origExported);
   const expGenNorm = normCmp(origExportedGeneral);
+  const expNameNorm = normCmp(buildExportMarkerName(matched));
+  const expNameGenNorm = normCmp(buildExportMarkerName(matched, { isGeneral: true }));
   const expNoCode = normCmp(stripShortCodePrefix(origExported));
 
   // Unchanged exact match
@@ -539,7 +547,16 @@ function extractEditorDelta(marker, matched) {
   ) {
     return { changed: false, editorNote: '' };
   }
-  if (notesNorm && notesNorm === origNorm && (!nameNorm || nameNorm === expNorm || nameNorm === expGenNorm || nameNorm === `[#${matched.short_code}]`)) {
+  if (
+    notesNorm &&
+    notesNorm === origNorm &&
+    (!nameNorm ||
+      nameNorm === expNorm ||
+      nameNorm === expGenNorm ||
+      nameNorm === expNameNorm ||
+      nameNorm === expNameGenNorm ||
+      nameNorm === `[#${matched.short_code}]`)
+  ) {
     return { changed: false, editorNote: '' };
   }
 

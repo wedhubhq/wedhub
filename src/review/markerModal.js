@@ -122,8 +122,8 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
         <div class="field-group" style="margin-bottom:0;">
           <label class="field-label" style="color:#b5b5b5;">Timeline Start Time</label>
           <select class="field-select" id="${prefix}-start-preset">
-            <option value="01:00:00:00" ${startPreset === '01:00:00:00' ? 'selected' : ''}>01:00:00:00 (EDL default)</option>
-            <option value="00:00:00:00" ${startPreset === '00:00:00:00' ? 'selected' : ''}>00:00:00:00 (CSV default)</option>
+            <option value="01:00:00:00" ${startPreset === '01:00:00:00' ? 'selected' : ''}>01:00:00:00 (Resolve default)</option>
+            <option value="00:00:00:00" ${startPreset === '00:00:00:00' ? 'selected' : ''}>00:00:00:00</option>
             <option value="custom" ${startPreset === 'custom' ? 'selected' : ''}>Custom HH:MM:SS:FF</option>
           </select>
         </div>
@@ -264,9 +264,6 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
       bindCommonTc('mk-exp');
       document.getElementById('mk-exp-format')?.addEventListener('change', (e) => {
         exportFormat = e.target.value;
-        if (!startTcManuallySet) {
-          startPreset = exportFormat === 'csv' ? '00:00:00:00' : '01:00:00:00';
-        }
         render();
       });
       document.getElementById('mk-exp-include-general')?.addEventListener('change', (e) => {

@@ -242,7 +242,7 @@ export function renderAdminView({ session, adminState }) {
         <div class="review-panel">
           <h2 class="review-panel-title">Deliverable Types</h2>
           <p style="margin:0 0 10px;font-size:12.5px;color:#9a9a9a;">
-            Controls the Deliverable Type dropdown when creating a new Couple Review Portal or deliverable. <strong>Custom</strong> stays enabled so titles can be entered manually when needed.
+            Controls the Deliverable Type dropdown when creating a new Review Portal or deliverable. <strong>Custom</strong> stays enabled so titles can be entered manually when needed.
           </p>
           <div class="review-type-list" id="adm-deliverable-types-list">
             ${renderDeliverableTypesListHtml(deliverableTypesDraft)}

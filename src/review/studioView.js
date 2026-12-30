@@ -390,7 +390,7 @@ export function renderStudioView({ profile, bundle }) {
                                     ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
                                     ${
                                       delCount > 0
-                                        ? `<button type="button" class="mini-tag review-portal-active-pill rst-open-couple-portal-btn" data-client-id="${escapeHtml(client.id)}" data-couple-names="${escapeHtml(cp.names)}" title="Open this couple in Couple Review Portal">Portal Active (${delCount}) →</button>`
+                                        ? `<button type="button" class="mini-tag review-portal-active-pill rst-open-couple-portal-btn" data-client-id="${escapeHtml(client.id)}" data-couple-names="${escapeHtml(cp.names)}" title="Open this couple in Review Portal">Portal Active (${delCount}) →</button>`
                                         : ''
                                     }
                                   </div>
@@ -424,7 +424,7 @@ export function renderStudioView({ profile, bundle }) {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn-pill-outline btn-sm" id="rst-goto-portals">Couple Review Portal →</button>
+          <button type="button" class="btn-pill-outline btn-sm" id="rst-goto-portals">Review Portal →</button>
           ${canManage ? `<button type="button" class="btn-pill-dark btn-sm" id="rst-add-client-btn">+ Add Client</button>` : ''}
         </div>
       </div>

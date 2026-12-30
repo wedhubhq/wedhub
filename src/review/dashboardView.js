@@ -267,7 +267,7 @@ export function openCreateReviewPortalModal({
 
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:#f0f0f0;">Couple Review Portal</h2>
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:#f0f0f0;">Review Portal</h2>
       <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${
         isRowMode
           ? 'Create a deliverable for this couple.'
@@ -320,7 +320,7 @@ export function openCreateReviewPortalModal({
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
           <button type="button" class="review-btn" id="rcp-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
           <button type="submit" class="review-btn review-btn--primary" id="rcp-submit" ${submitting || !activeClient || !activeCouple ? 'disabled' : ''}>
-            ${submitting ? 'Creating...' : 'Create Couple Review Portal'}
+            ${submitting ? 'Creating...' : 'Create Review Portal'}
           </button>
         </div>
       </form>
@@ -662,12 +662,12 @@ export function renderDashboardView({ profile, bundle }) {
     projects.length === 0 && allReadyCouples.length === 0
       ? `
         <div class="review-flat-empty">
-          <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:#f0f0f0;">No couple review portals yet</div>
+          <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:#f0f0f0;">No review portals yet</div>
           <div style="font-size:13px;color:#9a9a9a;margin-bottom:16px;">
             Create a PIN-protected review portal from your shared Clients &amp; Couples list in <strong>Studio</strong>.
           </div>
           <div style="display:flex;justify-content:center;gap:8px;flex-wrap:wrap;">
-            ${canCreate ? `<button type="button" class="review-cta-primary" id="rcp-empty-create-btn">Create Couple Review Portal</button>` : ''}
+            ${canCreate ? `<button type="button" class="review-cta-primary" id="rcp-empty-create-btn">Create Review Portal</button>` : ''}
             <button type="button" class="review-btn-subtle" id="rcp-empty-goto-studio">Manage Clients in Studio →</button>
           </div>
         </div>`
@@ -700,14 +700,14 @@ export function renderDashboardView({ profile, bundle }) {
     <div>
       <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Couple Review Portal</h2>
+          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Review Portal</h2>
           <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
             ${activePortalCoupleCount} active portal${activePortalCoupleCount === 1 ? '' : 's'} · ${projects.length} deliverable${projects.length === 1 ? '' : 's'}${allReadyCouples.length > 0 ? ` · ${allReadyCouples.length} ready to create` : ''}
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <button type="button" class="review-btn-subtle" id="rcp-goto-studio-btn">Manage Clients in Studio →</button>
-          ${canCreate ? `<button type="button" class="review-cta-primary" id="rcp-global-create-btn">Create Couple Review Portal</button>` : ''}
+          ${canCreate ? `<button type="button" class="review-cta-primary" id="rcp-global-create-btn">Create Review Portal</button>` : ''}
         </div>
       </div>
 
