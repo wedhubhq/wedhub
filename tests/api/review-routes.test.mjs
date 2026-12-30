@@ -1340,3 +1340,32 @@ test('052 guest_token: unlock sets canEdit & strips token; edit_comment and dele
   assert.equal((await delOk.json()).deletedId, CM_OWN);
   assert.equal(world.comments.some((c) => c.id === CM_OWN), false);
 });
+
+test('053 PIN lock & transcript_en: 4-digit PIN gate attributes + transcript_en persisted & returned', async () => {
+  const componentsSrc = fs.readFileSync(path.resolve('src/review/components.js'), 'utf8');
+  assert.ok(componentsSrc.includes('maxlength="4"'));
+  assert.ok(componentsSrc.includes('inputmode="numeric"'));
+  assert.ok(componentsSrc.includes('pattern="[0-9]{4}"'));
+  assert.ok(componentsSrc.includes('autocomplete="one-time-code"'));
+  assert.ok(componentsSrc.includes('export function bindFourDigitPinInput'));
+
+  const res = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: {
+        action: 'comment',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: VER_ID,
+        authorName: 'Tanay',
+        voiceNoteUrl: `${WS_ID}/${PROJ_ID}/${VER_ID}/vn.webm`,
+        voiceNoteDurationSec: 5,
+        voiceNoteTranscript: 'छोटा करो',
+        transcriptEn: 'Make it shorter',
+        body: 'छोटा करो'
+      }
+    })
+  );
+  assert.equal(res.status, 201);
+  const data = await res.json();
+  assert.equal(data.comment.transcript_en, 'Make it shorter');
+});

@@ -6,6 +6,8 @@ import {
   resolveFpsMeta,
   validateSmpteTimecode
 } from '../../src/review/markers.js';
+import { detectMp4Tmcd } from '../../src/review/tmcd.js';
+import { GET as driveStreamGet } from './drive-stream.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
@@ -120,6 +122,141 @@ export async function POST(request) {
   }
 
   const versionId = String(body?.versionId || '').trim();
+  const action = String(body?.action || '').trim().toLowerCase();
+
+  // Auto-detect MP4/MOV embedded `tmcd` start timecode and cache it on review_versions
+  if (action === 'detect_tmcd') {
+    if (!UUID_RE.test(versionId)) {
+      return jsonResponse({ ok: false, error: 'Valid versionId is required.' }, 400);
+    }
+    try {
+      const userRes = await fetch(`${config.supabaseUrl}/auth/v1/user`, {
+        headers: { apikey: config.publishableKey, Authorization: `Bearer ${token}` }
+      }).catch(() => null);
+      if (!userRes || !userRes.ok) {
+        return jsonResponse({ ok: false, error: 'Your login has expired. Please sign in again.' }, 401);
+      }
+      const user = await userRes.json().catch(() => null);
+      if (!user?.id) return jsonResponse({ ok: false, error: 'Invalid session.' }, 401);
+
+      const [profRes, verRes] = await Promise.all([
+        restGet(config, `profiles?id=eq.${encodeURIComponent(user.id)}&select=id,workspace_id&limit=1`),
+        restGet(
+          config,
+          `review_versions?id=eq.${encodeURIComponent(versionId)}&select=id,project_id,workspace_id,source_provider,source_url,source_start_tc,source_fps&limit=1`
+        )
+      ]);
+      const profile = Array.isArray(profRes.data) ? profRes.data[0] : null;
+      const version = Array.isArray(verRes.data) ? verRes.data[0] : null;
+      if (!version) return jsonResponse({ ok: false, error: 'Review version not found.' }, 404);
+      if (!profile?.workspace_id || version.workspace_id !== profile.workspace_id) {
+        return jsonResponse({ ok: false, error: 'Not authorized for this review version.' }, 403);
+      }
+
+      if (version.source_start_tc) {
+        return jsonResponse({
+          ok: true,
+          detected: true,
+          cached: true,
+          sourceStartTc: version.source_start_tc,
+          sourceFps: version.source_fps ? Number(version.source_fps) : null
+        });
+      }
+
+      const provider = String(version.source_provider || '').toLowerCase();
+      const sourceUrl = String(version.source_url || '').trim();
+      let fetchRangeFn = null;
+
+      if (provider === 'google_drive') {
+        const m =
+          sourceUrl.match(/\/file\/d\/([a-zA-Z0-9_-]{10,80})/) ||
+          sourceUrl.match(/[?&]id=([a-zA-Z0-9_-]{10,80})/);
+        const fileId = m ? m[1] : '';
+        if (fileId) {
+          fetchRangeFn = async (start, end) => {
+            const r = await driveStreamGet(
+              new Request(`https://review.local/api/review/drive-stream?id=${encodeURIComponent(fileId)}`, {
+                headers: { Range: `bytes=${start}-${end}` }
+              })
+            );
+            if (!r.ok && r.status !== 206) return null;
+            const cr = r.headers.get('content-range') || '';
+            const tm = cr.match(/\/(\d+)$/);
+            const ab = await r.arrayBuffer();
+            return { bytes: new Uint8Array(ab), totalSize: tm ? Number(tm[1]) : 0 };
+          };
+        }
+      } else if (provider === 'dropbox' || provider === 'direct_mp4') {
+        let safeUrl = '';
+        try {
+          const u = new URL(sourceUrl);
+          const h = u.hostname.toLowerCase();
+          if (
+            u.protocol === 'https:' &&
+            h !== 'localhost' &&
+            h !== '127.0.0.1' &&
+            h !== '::1' &&
+            !h.endsWith('.local') &&
+            !/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)
+          ) {
+            if (provider === 'dropbox') {
+              u.searchParams.delete('dl');
+              u.searchParams.set('raw', '1');
+            }
+            safeUrl = u.toString();
+          }
+        } catch {
+          safeUrl = '';
+        }
+        if (safeUrl) {
+          fetchRangeFn = async (start, end) => {
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), 8000);
+            try {
+              const r = await fetch(safeUrl, {
+                method: 'GET',
+                redirect: 'follow',
+                signal: ctrl.signal,
+                headers: { Range: `bytes=${start}-${end}` }
+              });
+              if (!r.ok && r.status !== 206) return null;
+              const cr = r.headers.get('content-range') || '';
+              const tm = cr.match(/\/(\d+)$/);
+              const ab = await r.arrayBuffer();
+              return { bytes: new Uint8Array(ab), totalSize: tm ? Number(tm[1]) : 0 };
+            } finally {
+              clearTimeout(timer);
+            }
+          };
+        }
+      }
+
+      if (!fetchRangeFn) {
+        return jsonResponse({ ok: true, detected: false, cached: false, sourceStartTc: '00:00:00:00', sourceFps: null });
+      }
+
+      const detected = await detectMp4Tmcd(fetchRangeFn);
+      if (detected?.found && detected.startTc) {
+        await restPatch(config, `review_versions?id=eq.${encodeURIComponent(version.id)}`, {
+          source_start_tc: detected.startTc,
+          ...(detected.fps ? { source_fps: detected.fps } : {})
+        });
+        return jsonResponse({
+          ok: true,
+          detected: true,
+          cached: false,
+          sourceStartTc: detected.startTc,
+          sourceFps: detected.fps || null
+        });
+      }
+
+      return jsonResponse({ ok: true, detected: false, cached: false, sourceStartTc: '00:00:00:00', sourceFps: null });
+    } catch (err) {
+      console.warn('[review/markers] detect_tmcd failed:', err?.message || err);
+      return jsonResponse({ ok: true, detected: false, cached: false, sourceStartTc: '00:00:00:00', sourceFps: null });
+    }
+  }
+
   const format = String(body?.format || '').trim().toLowerCase();
   const content = String(body?.content || '');
   const fpsMeta = resolveFpsMeta(body?.fps ?? 23.976);

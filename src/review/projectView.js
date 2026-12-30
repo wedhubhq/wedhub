@@ -42,6 +42,7 @@ let audienceFilter = 'all'; // all | couple | team
 let replyingToId = '';
 let editingCommentId = '';
 let confirmingDeleteId = '';
+const translatedCommentIds = new Set();
 let composerMode = 'timestamped'; // timestamped | general
 let livePlayheadSec = 0;
 let lockedTimecode = null;
@@ -294,45 +295,56 @@ function openShareModal({ detail, profile, onCollaboratorsChanged }) {
       copyTextWithToast(deliverableUrl, 'Deliverable link copied.')
     );
 
-    document.getElementById('rev-collab-invite-form')?.addEventListener('submit', async (e) => {
+    document.getElementById('rev-collab-invite-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
-      const email = String(document.getElementById('rev-collab-email')?.value || '').trim().toLowerCase();
+      const emailEl = document.getElementById('rev-collab-email');
+      const email = String(emailEl?.value || '').trim().toLowerCase();
       const role = String(document.getElementById('rev-collab-role')?.value || 'freelancer');
       if (!email) return;
-      busy = true;
+      const tempId = `temp-collab-${Date.now()}`;
+      const optCollab = { id: tempId, project_id: project.id, email, role, created_at: new Date().toISOString() };
       errMsg = '';
-      renderModal();
-      const res = await inviteProjectCollaborator({ projectId: project.id, email, role });
-      busy = false;
-      if (res.error) {
-        errMsg = res.error.includes('duplicate') ? 'That email is already invited.' : res.error;
-        renderModal();
-        return;
-      }
-      collaborators.push(res.collaborator);
+      collaborators.push(optCollab);
       onCollaboratorsChanged?.(collaborators);
-      showToast(`Invited ${email}.`, 'success');
       renderModal();
-    });
 
-    document.querySelectorAll('[data-remove-collab]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const cid = btn.dataset.removeCollab;
-        if (!cid) return;
-        busy = true;
-        errMsg = '';
-        renderModal();
-        const res = await removeProjectCollaborator(cid);
-        busy = false;
+      inviteProjectCollaborator({ projectId: project.id, email, role }).then((res) => {
         if (res.error) {
-          errMsg = res.error;
+          collaborators = collaborators.filter((c) => c.id !== tempId);
+          onCollaboratorsChanged?.(collaborators);
+          errMsg = res.error.includes('duplicate') ? 'That email is already invited.' : res.error;
+          showToast(errMsg, 'error');
           renderModal();
           return;
         }
+        collaborators = collaborators.map((c) => (c.id === tempId ? res.collaborator : c));
+        onCollaboratorsChanged?.(collaborators);
+        showToast(`Invited ${email}.`, 'success');
+        if (document.getElementById('rev-collab-invite-form')) renderModal();
+      });
+    });
+
+    document.querySelectorAll('[data-remove-collab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.dataset.removeCollab;
+        if (!cid) return;
+        const prev = [...collaborators];
+        errMsg = '';
         collaborators = collaborators.filter((c) => c.id !== cid);
         onCollaboratorsChanged?.(collaborators);
-        showToast('Collaborator removed.', 'success');
         renderModal();
+
+        if (!String(cid).startsWith('temp-collab-')) {
+          removeProjectCollaborator(cid).then((res) => {
+            if (res.error) {
+              collaborators = prev;
+              onCollaboratorsChanged?.(collaborators);
+              errMsg = res.error;
+              showToast(res.error, 'error');
+              renderModal();
+            }
+          });
+        }
       });
     });
   };
@@ -483,7 +495,7 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
       onDeleted?.();
     });
 
-    document.getElementById('rev-settings-form')?.addEventListener('submit', async (e) => {
+    document.getElementById('rev-settings-form')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const nextTitle = canManage
         ? String(document.getElementById('rst-proj-title')?.value || '').trim()
@@ -495,45 +507,18 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
         return;
       }
 
-      busy = true;
-      errMsg = '';
-      renderModal();
-
+      const prevSnapshot = {
+        title: project.title,
+        status: project.status,
+        comments_enabled: project.comments_enabled,
+        feedback_closed_at: project.feedback_closed_at
+      };
+      const prevVerStatus = activeVersion?.status;
       const nextFeedbackClosedAt = feedbackClosed
         ? project.feedback_closed_at || new Date().toISOString()
         : null;
 
-      if (canManage) {
-        const pRes = await updateReviewProjectSettings(project.id, {
-          title: nextTitle,
-          status: nextStatus,
-          comments_enabled: commentsEnabled,
-          feedback_closed_at: nextFeedbackClosedAt
-        });
-        if (pRes.error) {
-          busy = false;
-          errMsg = pRes.error || 'Could not save settings.';
-          renderModal();
-          return;
-        }
-      }
-
-      if (nextStatus !== currentStatus && activeVersion) {
-        const vRes = await updateReviewVersionStatus(
-          activeVersion.id,
-          project.id,
-          nextStatus,
-          profile.name || profile.email
-        );
-        if (vRes.error) {
-          busy = false;
-          errMsg = vRes.error;
-          renderModal();
-          return;
-        }
-      }
-
-      busy = false;
+      // Optimistic close + apply (< 50ms)
       closeReviewModal();
       showToast('Settings saved.', 'success');
       onSaved?.({
@@ -542,6 +527,33 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
         comments_enabled: commentsEnabled,
         feedback_closed_at: nextFeedbackClosedAt
       });
+
+      const ops = [];
+      if (canManage) {
+        ops.push(
+          updateReviewProjectSettings(project.id, {
+            title: nextTitle,
+            status: nextStatus,
+            comments_enabled: commentsEnabled,
+            feedback_closed_at: nextFeedbackClosedAt
+          })
+        );
+      }
+      if (nextStatus !== currentStatus && activeVersion) {
+        ops.push(
+          updateReviewVersionStatus(activeVersion.id, project.id, nextStatus, profile.name || profile.email)
+        );
+      }
+
+      if (ops.length) {
+        Promise.all(ops).then((results) => {
+          const failed = results.find((r) => r?.error);
+          if (failed) {
+            onSaved?.({ ...prevSnapshot, status: prevVerStatus || prevSnapshot.status });
+            showToast(failed.error || 'Could not save settings.', 'error');
+          }
+        });
+      }
     });
   };
 
@@ -682,9 +694,13 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
   const voiceUrl = safeAudioPlaySrc(comment.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || comment.voice_note_url);
   const hasTranscript = Boolean(comment.voice_note_transcript && String(comment.voice_note_transcript).trim());
+  const transcriptEn = String(comment.transcript_en || '').trim();
+  const hasTranslation = Boolean(transcriptEn && transcriptEn.toLowerCase() !== String(comment.body || '').trim().toLowerCase());
+  const isTranslated = hasTranslation && translatedCommentIds.has(comment.id);
+  const displayText = isTranslated ? transcriptEn : comment.body;
   const isDefaultVoicePlaceholder =
-    hasVoice && !hasTranscript && String(comment.body || '').trim().toLowerCase() === 'voice note';
-  const showBodyText = Boolean(comment.body) && !isDefaultVoicePlaceholder;
+    hasVoice && !hasTranscript && String(displayText || '').trim().toLowerCase() === 'voice note';
+  const showBodyText = Boolean(displayText) && !isDefaultVoicePlaceholder;
   const dateLabel = formatShortDate(comment.created_at);
   const isEditing = editingCommentId === comment.id;
   const isConfirmDelete = confirmingDeleteId === comment.id;
@@ -726,7 +742,11 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
           </div>
         </form>`
           : showBodyText
-            ? `<div class="review-note-text">${escapeHtml(comment.body)}</div>`
+            ? `<div class="review-note-text">${escapeHtml(displayText)}</div>${
+                hasTranslation
+                  ? `<button type="button" class="review-translate-btn" data-translate-comment="${escapeHtml(comment.id)}">${isTranslated ? 'Show original' : 'Translate'}</button>`
+                  : ''
+              }`
             : ''
       }
 
@@ -1334,6 +1354,17 @@ export function bindProjectEvents({
       });
     });
 
+    listEl.querySelectorAll('[data-translate-comment]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = btn.dataset.translateComment || '';
+        if (!cid) return;
+        if (translatedCommentIds.has(cid)) translatedCommentIds.delete(cid);
+        else translatedCommentIds.add(cid);
+        refreshNotesPanelOnly();
+      });
+    });
+
     listEl.querySelectorAll('[data-edit-comment]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1673,6 +1704,7 @@ export function bindProjectEvents({
           durationSec: recording.durationSec,
           signedUrl: '',
           transcript: '',
+          transcriptEn: '',
           previewUrl: localPreviewUrl
         };
         attachedVoice = voiceObj;
@@ -1696,6 +1728,7 @@ export function bindProjectEvents({
           voiceObj.durationSec = res.durationSec || recording.durationSec;
           voiceObj.signedUrl = res.signedUrl || '';
           voiceObj.transcript = res.transcript || '';
+          voiceObj.transcriptEn = res.transcriptEn || '';
           if (stillInComposer) {
             const bodyEl = document.getElementById('rev-comment-body');
             if (bodyEl && res.transcript) {
@@ -1767,27 +1800,46 @@ export function bindProjectEvents({
     });
   });
 
-  document.getElementById('rev-approve-draft-btn')?.addEventListener('click', async (e) => {
+  document.getElementById('rev-approve-draft-btn')?.addEventListener('click', () => {
     if (!activeVersion || isCollaborator) return;
-    const btn = e.currentTarget;
-    btn.disabled = true;
+    const prevVersions = detail.versions.map((v) => ({ ...v }));
+    const prevStatus = detail.project.status;
+    const prevShareRole = detail.project.share_role;
+    const nowIso = new Date().toISOString();
     const approverName = profile.name || profile.email || 'Studio';
-    const res = await approveVersionAsClientDraft({
-      versionId: activeVersion.id,
-      projectId: project.id,
-      approverName
-    });
-    btn.disabled = false;
-    if (res.error) {
-      showToast(res.error, 'error');
-      return;
-    }
-    detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+
+    // Optimistic Approve as Draft XX (< 50ms)
+    const optVer = {
+      ...activeVersion,
+      status: 'approved',
+      approved_at: nowIso,
+      approved_by_name: approverName,
+      approved_for_client_at: nowIso
+    };
+    detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? optVer : v));
     detail.project.status = 'approved';
     detail.project.share_role = 'client_view';
     onDetailMutated?.(detail, { syncBundle: true });
-    showToast(`Approved as ${formatClientDraftLabel(res.version)}. Visible to couple.`, 'success');
+    showToast(`Approved as ${formatClientDraftLabel(optVer)}. Visible to couple.`, 'success');
     onSwitchView?.();
+
+    approveVersionAsClientDraft({
+      versionId: activeVersion.id,
+      projectId: project.id,
+      approverName
+    }).then((res) => {
+      if (res.error) {
+        detail.versions = prevVersions;
+        detail.project.status = prevStatus;
+        detail.project.share_role = prevShareRole;
+        onDetailMutated?.(detail, { syncBundle: true });
+        onSwitchView?.();
+        showToast(res.error, 'error');
+        return;
+      }
+      detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+      onDetailMutated?.(detail, { syncBundle: true });
+    });
   });
 
   document.getElementById('rev-markers-btn')?.addEventListener('click', () => {
@@ -1946,7 +1998,14 @@ export function bindProjectEvents({
       body: effectiveBody,
       resolved: false,
       created_at: new Date().toISOString(),
-      ...(voiceObj ? { voice_note_url: voiceObj.objectPath || 'pending', voice_note_duration_sec: voiceObj.durationSec, voice_note_transcript: voiceObj.transcript || '' } : {}),
+      ...(voiceObj
+        ? {
+            voice_note_url: voiceObj.objectPath || 'pending',
+            voice_note_duration_sec: voiceObj.durationSec,
+            voice_note_transcript: voiceObj.transcript || '',
+            ...(voiceObj.transcriptEn ? { transcript_en: voiceObj.transcriptEn } : {})
+          }
+        : {}),
       ...(immediateAudioUrl ? { voice_note_signed_url: immediateAudioUrl } : {})
     };
 
@@ -1983,7 +2042,8 @@ export function bindProjectEvents({
           objectPath: upRes.objectPath || '',
           durationSec: upRes.durationSec || voiceObj.durationSec,
           signedUrl: upRes.signedUrl || '',
-          transcript: upRes.transcript || ''
+          transcript: upRes.transcript || '',
+          transcriptEn: upRes.transcriptEn || ''
         };
       }
 
@@ -2004,6 +2064,7 @@ export function bindProjectEvents({
         payload.voice_note_url = resolvedVoice.objectPath;
         payload.voice_note_duration_sec = resolvedVoice.durationSec;
         payload.voice_note_transcript = resolvedVoice.transcript || '';
+        if (resolvedVoice.transcriptEn) payload.transcript_en = resolvedVoice.transcriptEn;
       }
 
       const res = await createReviewComment(payload);

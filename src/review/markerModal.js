@@ -1,4 +1,4 @@
-import { syncReviewMarkers } from './api.js';
+import { detectVersionTmcd, syncReviewMarkers } from './api.js';
 import { closeReviewModal, mountReviewModal, showToast } from './components.js';
 import {
   SUPPORTED_FPS,
@@ -82,27 +82,6 @@ function renderPreviewBuckets(previewRes) {
   `;
 }
 
-const MARKER_START_TC_KEY = 'wedhub_review_marker_start_tc';
-
-function loadSavedMarkerStartTc() {
-  try {
-    const raw = String(localStorage.getItem(MARKER_START_TC_KEY) || '').trim();
-    if (raw === '00:00:00:00' || raw === '01:00:00:00') return raw;
-  } catch {
-    // ignore storage errors
-  }
-  return '00:00:00:00';
-}
-
-function saveMarkerStartTc(tc) {
-  if (tc !== '00:00:00:00' && tc !== '01:00:00:00') return;
-  try {
-    localStorage.setItem(MARKER_START_TC_KEY, tc);
-  } catch {
-    // ignore storage errors
-  }
-}
-
 export function openMarkerSyncModal({ project, version, comments = [], onApplied = null }) {
   if (!version) {
     showToast('Add a video version before syncing markers.', 'error');
@@ -111,11 +90,21 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
 
   let activeTab = 'export'; // export | import
   let exportFormat = 'edl';
-  let fps = version.default_fps ? Number(version.default_fps) : 24;
-  let startPreset = loadSavedMarkerStartTc();
-  let customStartTc = startPreset;
+  let exportLanguage = 'english'; // english (default for EDL) | original
+  let languageManuallySet = false;
+  let fps = version.source_fps ? Number(version.source_fps) : version.default_fps ? Number(version.default_fps) : 24;
+  let detectedStartTc = version.source_start_tc || '';
+  let tmcdStatus = detectedStartTc ? 'auto-detected' : 'default';
+  let startPreset = detectedStartTc
+    ? detectedStartTc === '01:00:00:00' || detectedStartTc === '00:00:00:00'
+      ? detectedStartTc
+      : 'custom'
+    : '00:00:00:00';
+  let customStartTc = detectedStartTc || '00:00:00:00';
+  let manualStartOverride = false;
   let includeGeneral = false;
   let advancedOpen = false;
+  let modalOpen = true;
 
   let importFormat = 'edl';
   let importContent = '';
@@ -186,11 +175,14 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
           </select>
         </div>
         <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Start Timecode</label>
-          <div class="review-tc-toggle" role="group" aria-label="Timeline start timecode">
-            <button type="button" class="review-tc-toggle-btn ${startPreset === '00:00:00:00' ? 'is-active' : ''}" data-mk-start-toggle="00:00:00:00">00:00:00:00</button>
-            <button type="button" class="review-tc-toggle-btn ${startPreset === '01:00:00:00' ? 'is-active' : ''}" data-mk-start-toggle="01:00:00:00">01:00:00:00</button>
+          <label class="field-label" style="color:#b5b5b5;">Marker Language</label>
+          <div class="review-tc-toggle" role="group" aria-label="Export marker language">
+            <button type="button" class="review-tc-toggle-btn ${exportLanguage === 'english' ? 'is-active' : ''}" data-mk-lang="english">English</button>
+            <button type="button" class="review-tc-toggle-btn ${exportLanguage === 'original' ? 'is-active' : ''}" data-mk-lang="original">Original</button>
           </div>
+        </div>
+        <div class="review-tmcd-meta" id="mk-tmcd-meta">
+          Timeline start: <strong>${escapeHtml(resolveStartTc())}</strong> (${escapeHtml(tmcdStatus)})
         </div>
         ${renderStartSelector('mk-exp')}
         <div class="field-group" style="padding:10px 12px;border-radius:8px;background:#141414;border:1px solid #262628;">
@@ -263,7 +255,10 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
       errorMsg = '';
       render();
     });
-    document.getElementById('mk-cancel')?.addEventListener('click', closeReviewModal);
+    document.getElementById('mk-cancel')?.addEventListener('click', () => {
+      modalOpen = false;
+      closeReviewModal();
+    });
 
     const bindCommonTc = (prefix) => {
       document.getElementById(`${prefix}-advanced`)?.addEventListener('toggle', (e) => {
@@ -275,35 +270,37 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
         render();
       });
       document.getElementById(`${prefix}-start-preset`)?.addEventListener('change', (e) => {
+        manualStartOverride = true;
         startPreset = e.target.value;
+        tmcdStatus = 'manual';
         if (startPreset === '00:00:00:00' || startPreset === '01:00:00:00') {
-          saveMarkerStartTc(startPreset);
           customStartTc = startPreset;
         }
         previewResult = null;
         render();
       });
       document.getElementById(`${prefix}-start-custom`)?.addEventListener('input', (e) => {
+        manualStartOverride = true;
+        tmcdStatus = 'manual';
         customStartTc = e.target.value;
         previewResult = null;
-      });
-      document.querySelectorAll('[data-mk-start-toggle]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const val = btn.dataset.mkStartToggle;
-          if (val !== '00:00:00:00' && val !== '01:00:00:00') return;
-          startPreset = val;
-          customStartTc = val;
-          saveMarkerStartTc(val);
-          previewResult = null;
-          render();
-        });
       });
     };
 
     if (activeTab === 'export') {
       bindCommonTc('mk-exp');
+      document.querySelectorAll('[data-mk-lang]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          languageManuallySet = true;
+          exportLanguage = btn.dataset.mkLang === 'original' ? 'original' : 'english';
+          render();
+        });
+      });
       document.getElementById('mk-exp-format')?.addEventListener('change', (e) => {
         exportFormat = e.target.value;
+        if (!languageManuallySet) {
+          exportLanguage = exportFormat === 'edl' ? 'english' : 'original';
+        }
         render();
       });
       document.getElementById('mk-exp-include-general')?.addEventListener('change', (e) => {
@@ -322,7 +319,14 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
         const baseTitle = `${project.title} ${version.version_label}`;
         let result;
         if (exportFormat === 'edl') {
-          result = exportMarkersToEdl({ title: baseTitle, comments, fps, timelineStartTc: check.normalized, includeGeneral });
+          result = exportMarkersToEdl({
+            title: baseTitle,
+            comments,
+            fps,
+            timelineStartTc: check.normalized,
+            includeGeneral,
+            language: exportLanguage
+          });
         } else if (exportFormat === 'fcpxml') {
           result = exportMarkersToFcpxml({
             title: baseTitle,
@@ -330,10 +334,17 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
             fps,
             timelineStartTc: check.normalized,
             durationSeconds: version.duration_seconds || 600,
-            includeGeneral
+            includeGeneral,
+            language: exportLanguage
           });
         } else {
-          result = exportMarkersToCsv({ comments, fps, timelineStartTc: check.normalized, includeGeneral });
+          result = exportMarkersToCsv({
+            comments,
+            fps,
+            timelineStartTc: check.normalized,
+            includeGeneral,
+            language: exportLanguage
+          });
         }
         const filename = `${slugify(baseTitle) || 'review-markers'}.${result.extension}`;
         triggerDownload(result.content, filename, result.mimeType);
@@ -409,4 +420,26 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
   };
 
   render();
+
+  // Silently probe embedded MP4/MOV tmcd metadata if not yet cached on this cut
+  if (!detectedStartTc && version.id && version.source_type === 'stream_link') {
+    detectVersionTmcd(version.id).then((res) => {
+      if (!modalOpen || manualStartOverride || !res?.ok) return;
+      if (res.detected && res.sourceStartTc) {
+        detectedStartTc = res.sourceStartTc;
+        tmcdStatus = 'auto-detected';
+        version.source_start_tc = res.sourceStartTc;
+        if (res.sourceFps) {
+          version.source_fps = res.sourceFps;
+          fps = Number(res.sourceFps);
+        }
+        startPreset =
+          detectedStartTc === '01:00:00:00' || detectedStartTc === '00:00:00:00'
+            ? detectedStartTc
+            : 'custom';
+        customStartTc = detectedStartTc;
+        if (document.getElementById('mk-tmcd-meta')) render();
+      }
+    }).catch(() => {});
+  }
 }

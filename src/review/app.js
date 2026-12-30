@@ -39,11 +39,71 @@ let profileMenuOpen = false;
 let returnRoute = 'projects';
 
 const CACHE_STALE_MS = 30_000;
+const PUBLIC_CACHE_TTL_MS = 5 * 60_000;
 let bundleFetchedAt = 0;
 let bundleInFlight = null;
 let adminFetchedAt = 0;
 let adminInFlight = null;
 const projectDetailCache = new Map();
+const galleryPayloadCache = new Map();
+const publicPayloadCache = new Map();
+
+function readSessionCache(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (!parsed.savedAt || Date.now() - parsed.savedAt > PUBLIC_CACHE_TTL_MS) return null;
+    return parsed.payload || null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionCache(key, payload) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify({ savedAt: Date.now(), payload }));
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+function clearSessionCache(key) {
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+function getCachedGallery(gallerySlug) {
+  const mem = galleryPayloadCache.get(gallerySlug);
+  if (mem && Date.now() - mem.savedAt <= PUBLIC_CACHE_TTL_MS) return mem.payload;
+  const stored = readSessionCache(`wedhub_review_cache:gallery:${gallerySlug}`);
+  if (stored) galleryPayloadCache.set(gallerySlug, { savedAt: Date.now(), payload: stored });
+  return stored;
+}
+
+function setCachedGallery(gallerySlug, payload) {
+  if (!gallerySlug || !payload) return;
+  galleryPayloadCache.set(gallerySlug, { savedAt: Date.now(), payload });
+  writeSessionCache(`wedhub_review_cache:gallery:${gallerySlug}`, payload);
+}
+
+function getCachedPublic(slug) {
+  const mem = publicPayloadCache.get(slug);
+  if (mem && Date.now() - mem.savedAt <= PUBLIC_CACHE_TTL_MS) return mem.payload;
+  const stored = readSessionCache(`wedhub_review_cache:public:${slug}`);
+  if (stored) publicPayloadCache.set(slug, { savedAt: Date.now(), payload: stored });
+  return stored;
+}
+
+function setCachedPublic(slug, payload) {
+  if (!slug || !payload) return;
+  publicPayloadCache.set(slug, { savedAt: Date.now(), payload });
+  writeSessionCache(`wedhub_review_cache:public:${slug}`, payload);
+}
 
 function resetWorkspaceCaches() {
   bundleFetchedAt = 0;
@@ -591,6 +651,13 @@ function render({ focusId = '', caret = null } = {}) {
         onStateChange: (next) => {
           state.galleryState = next;
           if (next.settings) state.settings = next.settings;
+          if (next.unlocked && next.header) {
+            setCachedGallery(state.gallerySlug, {
+              header: next.header,
+              deliverables: next.deliverables || [],
+              settings: next.settings || null
+            });
+          }
           render();
         },
         onNavigate: (path) => navigate(path)
@@ -603,6 +670,13 @@ function render({ focusId = '', caret = null } = {}) {
         onStateChange: (next) => {
           state.publicState = next;
           if (next.settings) state.settings = next.settings;
+          if (next.unlocked && next.data?.project) {
+            setCachedPublic(state.publicSlug, {
+              header: next.header || next.data.project,
+              data: next.data,
+              settings: next.settings || null
+            });
+          }
           render();
         },
         onNavigate: (path) => navigate(path)
@@ -906,6 +980,60 @@ async function loadProject(projectId, { force = false } = {}) {
 
 async function loadGallery(gallerySlug) {
   destroyPublicPlayer();
+  state.loading = false;
+
+  let storedPin = '';
+  try {
+    storedPin = sessionStorage.getItem(`wedhub_review_pin:${gallerySlug}`) || '';
+  } catch {
+    storedPin = '';
+  }
+
+  const cached = storedPin ? getCachedGallery(gallerySlug) : null;
+  if (cached && storedPin) {
+    // 0ms instant render from SWR cache, silently revalidate in background
+    if (cached.settings) state.settings = cached.settings;
+    state.galleryState = {
+      loading: false,
+      unlocked: true,
+      pin: storedPin,
+      error: '',
+      locked: false,
+      header: cached.header,
+      deliverables: Array.isArray(cached.deliverables) ? cached.deliverables : [],
+      settings: cached.settings || state.settings
+    };
+    render();
+
+    unlockPublicGallery(gallerySlug, storedPin).then((unlocked) => {
+      if (state.route !== 'gallery' || state.gallerySlug !== gallerySlug) return;
+      if (unlocked.ok) {
+        const nextPayload = {
+          header: unlocked.gallery || cached.header,
+          deliverables: Array.isArray(unlocked.deliverables) ? unlocked.deliverables : [],
+          settings: unlocked.settings || state.settings
+        };
+        setCachedGallery(gallerySlug, nextPayload);
+        const prevSig = JSON.stringify(state.galleryState.deliverables || []);
+        const nextSig = JSON.stringify(nextPayload.deliverables);
+        state.galleryState = { ...state.galleryState, ...nextPayload };
+        if (nextPayload.settings) state.settings = nextPayload.settings;
+        if (prevSig !== nextSig) render();
+      } else if (unlocked.status === 401) {
+        galleryPayloadCache.delete(gallerySlug);
+        clearSessionCache(`wedhub_review_cache:gallery:${gallerySlug}`);
+        try {
+          sessionStorage.removeItem(`wedhub_review_pin:${gallerySlug}`);
+        } catch {
+          // ignore
+        }
+        state.galleryState = { ...state.galleryState, unlocked: false, pin: '', deliverables: [] };
+        render();
+      }
+    });
+    return;
+  }
+
   state.galleryState = {
     loading: true,
     unlocked: false,
@@ -916,18 +1044,17 @@ async function loadGallery(gallerySlug) {
     deliverables: [],
     settings: state.settings
   };
-  state.loading = false;
   render();
 
-  let storedPin = '';
-  try {
-    storedPin = sessionStorage.getItem(`wedhub_review_pin:${gallerySlug}`) || '';
-  } catch {
-    storedPin = '';
-  }
   if (storedPin) {
     const unlocked = await unlockPublicGallery(gallerySlug, storedPin);
     if (unlocked.ok) {
+      const payload = {
+        header: unlocked.gallery,
+        deliverables: Array.isArray(unlocked.deliverables) ? unlocked.deliverables : [],
+        settings: unlocked.settings || state.settings
+      };
+      setCachedGallery(gallerySlug, payload);
       if (unlocked.settings) state.settings = unlocked.settings;
       state.galleryState = {
         loading: false,
@@ -935,9 +1062,7 @@ async function loadGallery(gallerySlug) {
         pin: storedPin,
         error: '',
         locked: false,
-        header: unlocked.gallery,
-        deliverables: Array.isArray(unlocked.deliverables) ? unlocked.deliverables : [],
-        settings: unlocked.settings || state.settings
+        ...payload
       };
       render();
       return;
@@ -978,22 +1103,9 @@ async function loadGallery(gallerySlug) {
 
 async function loadPublic(slug) {
   destroyPublicPlayer();
-  state.publicState = {
-    loading: true,
-    unlocked: false,
-    pin: '',
-    error: '',
-    locked: false,
-    expired: false,
-    feedbackClosed: false,
-    header: null,
-    data: null,
-    settings: state.settings
-  };
   state.loading = false;
-  render();
 
-  // Fast path: try cached sessionStorage PIN directly in ONE request before falling back to header
+  // Fast path: try cached sessionStorage PIN + SWR payload cache before falling back to network
   let storedPin = '';
   let storedKey = '';
   try {
@@ -1016,9 +1128,86 @@ async function loadPublic(slug) {
   }
 
   const guestToken = getOrCreateGuestToken();
+  const cached = storedPin ? getCachedPublic(slug) : null;
+  if (cached && storedPin && cached.data?.project) {
+    // 0ms instant render from SWR cache, silently revalidate in background without wiping player
+    if (cached.settings) state.settings = cached.settings;
+    state.publicState = {
+      loading: false,
+      unlocked: true,
+      pin: storedPin,
+      error: '',
+      locked: false,
+      expired: false,
+      feedbackClosed: false,
+      header: cached.header || cached.data.project,
+      data: cached.data,
+      settings: cached.settings || state.settings
+    };
+    render();
+
+    unlockPublicProject(slug, storedPin, guestToken).then((unlocked) => {
+      if (state.route !== 'public' || state.publicSlug !== slug) return;
+      if (unlocked.ok) {
+        const nextData = {
+          project: unlocked.project,
+          versions: unlocked.versions || [],
+          comments: unlocked.comments || []
+        };
+        setCachedPublic(slug, {
+          header: unlocked.project,
+          data: nextData,
+          settings: unlocked.settings || state.settings
+        });
+        const prevVerIds = (state.publicState.data?.versions || []).map((v) => v.id).join('|');
+        const nextVerIds = nextData.versions.map((v) => v.id).join('|');
+        const prevCmtSig = (state.publicState.data?.comments || []).map((c) => `${c.id}:${c.body}:${c.resolved}`).join('|');
+        const nextCmtSig = nextData.comments.map((c) => `${c.id}:${c.body}:${c.resolved}`).join('|');
+        state.publicState = {
+          ...state.publicState,
+          header: unlocked.project,
+          data: nextData,
+          settings: unlocked.settings || state.settings
+        };
+        if (unlocked.settings) state.settings = unlocked.settings;
+        if (prevVerIds !== nextVerIds || (prevCmtSig !== nextCmtSig && !isUserActivelyEditing())) {
+          render();
+        }
+      } else if (unlocked.status === 401) {
+        publicPayloadCache.delete(slug);
+        clearSessionCache(`wedhub_review_cache:public:${slug}`);
+        try {
+          if (storedKey) sessionStorage.removeItem(storedKey);
+          sessionStorage.removeItem(`wedhub_review_pin_slug:${slug}`);
+        } catch {
+          // ignore
+        }
+        state.publicState = { ...state.publicState, unlocked: false, pin: '', data: null };
+        render();
+      }
+    });
+    return;
+  }
+
+  state.publicState = {
+    loading: true,
+    unlocked: false,
+    pin: '',
+    error: '',
+    locked: false,
+    expired: false,
+    feedbackClosed: false,
+    header: null,
+    data: null,
+    settings: state.settings
+  };
+  render();
+
   if (storedPin) {
     const unlocked = await unlockPublicProject(slug, storedPin, guestToken);
     if (unlocked.ok) {
+      const nextData = { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] };
+      setCachedPublic(slug, { header: unlocked.project, data: nextData, settings: unlocked.settings || state.settings });
       if (unlocked.settings) state.settings = unlocked.settings;
       state.publicState = {
         loading: false,
@@ -1029,7 +1218,7 @@ async function loadPublic(slug) {
         expired: false,
         feedbackClosed: false,
         header: unlocked.project,
-        data: { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] },
+        data: nextData,
         settings: unlocked.settings || state.settings
       };
       render();
@@ -1079,6 +1268,8 @@ async function loadPublic(slug) {
   if (res.project?.pinMode === 'none') {
     const unlocked = await unlockPublicProject(slug, '', guestToken);
     if (unlocked.ok) {
+      const nextData = { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] };
+      setCachedPublic(slug, { header: res.project, data: nextData, settings: unlocked.settings || state.settings });
       state.publicState = {
         loading: false,
         unlocked: true,
@@ -1088,7 +1279,7 @@ async function loadPublic(slug) {
         expired: false,
         feedbackClosed: false,
         header: res.project,
-        data: { project: unlocked.project, versions: unlocked.versions || [], comments: unlocked.comments || [] },
+        data: nextData,
         settings: unlocked.settings || state.settings
       };
       render();

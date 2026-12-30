@@ -545,6 +545,10 @@ export async function syncReviewMarkers(payload) {
   return { status: res.status, ...data };
 }
 
+export function detectVersionTmcd(versionId) {
+  return syncReviewMarkers({ action: 'detect_tmcd', versionId });
+}
+
 // ---- Protected Review Admin API (/api/review/admin) ----
 
 export async function fetchAdminState() {

@@ -603,10 +603,22 @@ export async function POST(request) {
         });
       }
 
-      const pinRes = await verifyGalleryPinOrResponse(config, ctx.coupleId, gallerySlug, pin, request);
+      const activeProjects = ctx.projects.filter((p) => !isProjectExpired(p));
+      const idFilter = activeProjects.length
+        ? `in.(${activeProjects.map((p) => encodeURIComponent(p.id)).join(',')})`
+        : '';
+
+      const [pinRes, verRes] = await Promise.all([
+        verifyGalleryPinOrResponse(config, ctx.coupleId, gallerySlug, pin, request),
+        idFilter
+          ? restGet(
+              config,
+              `review_versions?project_id=${idFilter}&approved_for_client_at=not.is.null&select=id,project_id,draft_number,version_number,approved_for_client_at&order=draft_number.desc,version_number.desc`
+            )
+          : Promise.resolve({ ok: true, data: [] })
+      ]);
       if (pinRes.response) return pinRes.response;
 
-      const activeProjects = ctx.projects.filter((p) => !isProjectExpired(p));
       if (!activeProjects.length) {
         return jsonResponse({
           ok: true,
@@ -616,11 +628,6 @@ export async function POST(request) {
         });
       }
 
-      const idFilter = `in.(${activeProjects.map((p) => encodeURIComponent(p.id)).join(',')})`;
-      const verRes = await restGet(
-        config,
-        `review_versions?project_id=${idFilter}&approved_for_client_at=not.is.null&select=id,project_id,draft_number,version_number,approved_for_client_at&order=draft_number.desc,version_number.desc`
-      );
       if (!verRes.ok) {
         return jsonResponse({ ok: false, error: 'Could not load approved deliverables.' }, 500);
       }
@@ -741,7 +748,7 @@ export async function POST(request) {
         ),
         restGet(
           config,
-          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,end_time_seconds,author_user_id,author_name,author_role,author_type,guest_name,guest_email,guest_token,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
+          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,end_time_seconds,author_user_id,author_name,author_role,author_type,guest_name,guest_email,guest_token,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,transcript_en,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
         )
       ]);
       if (!verRes.ok || !cmtRes.ok) {
@@ -806,6 +813,9 @@ export async function POST(request) {
       const rawVoiceUrl = String(body?.voiceNoteUrl ?? body?.voice_note_url ?? '').trim();
       const rawVoiceDur = body?.voiceNoteDurationSec ?? body?.voice_note_duration_sec;
       const voiceNoteTranscript = String(body?.voiceNoteTranscript ?? body?.voice_note_transcript ?? '')
+        .trim()
+        .slice(0, 4000);
+      const transcriptEn = String(body?.transcriptEn ?? body?.transcript_en ?? '')
         .trim()
         .slice(0, 4000);
 
@@ -923,6 +933,9 @@ export async function POST(request) {
         insRow.voice_note_url = voiceNoteUrl;
         insRow.voice_note_duration_sec = voiceNoteDurationSec;
         insRow.voice_note_transcript = voiceNoteTranscript;
+      }
+      if (transcriptEn) {
+        insRow.transcript_en = transcriptEn;
       }
 
       const ins = await restInsert(config, 'review_comments', insRow);

@@ -8,7 +8,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service';
 process.env.GEMINI_API_KEY_PAID = 'fake-gemini-paid';
 process.env.GEMINI_API_KEY = 'fake-gemini-free';
 
-const { POST: voicePost } = await import('../../api/review/voice-note.js');
+const { POST: voicePost, parseGeminiTranscriptJson } = await import('../../api/review/voice-note.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
 const { formatCountdown, normalizeAudioMimeType, pickSupportedAudioMimeType } = await import(
   '../../src/review/voiceRecorder.js'
@@ -467,4 +467,22 @@ test('voice-note Pass 2: audio/x-m4a normalized for Gemini, octet-stream fallbac
   assert.ok(txJson.objectPath.endsWith('.webm'));
   assert.ok(txJson.signedUrl.includes('token=sig123'));
   assert.equal(txJson.transcript, world.geminiTranscript);
+});
+
+test('voice-note: parseGeminiTranscriptJson handles native script JSON, pure English, fences, and plain-text fallback', () => {
+  const hi = parseGeminiTranscriptJson(JSON.stringify({ original: 'हल्दी का शॉट छोटा करो', english: 'Shorten the Haldi shot' }));
+  assert.equal(hi.transcript, 'हल्दी का शॉट छोटा करो');
+  assert.equal(hi.transcriptEn, 'Shorten the Haldi shot');
+
+  const fenced = parseGeminiTranscriptJson('```json\n{"original":"C\'est parfait","english":"It is perfect"}\n```');
+  assert.equal(fenced.transcript, "C'est parfait");
+  assert.equal(fenced.transcriptEn, 'It is perfect');
+
+  const enOnly = parseGeminiTranscriptJson(JSON.stringify({ original: 'Keep this shot', english: 'Keep this shot' }));
+  assert.equal(enOnly.transcript, 'Keep this shot');
+  assert.equal(enOnly.transcriptEn, '');
+
+  const plain = parseGeminiTranscriptJson('Trim two seconds from intro');
+  assert.equal(plain.transcript, 'Trim two seconds from intro');
+  assert.equal(plain.transcriptEn, '');
 });

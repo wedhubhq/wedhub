@@ -268,16 +268,42 @@ async function uploadAndSignVoiceNote(config, objectPath, buffer, mimeType) {
   return { ok: true, signedUrl };
 }
 
+export function parseGeminiTranscriptJson(rawText = '') {
+  const cleaned = String(rawText || '')
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  if (!cleaned) return { transcript: '', transcriptEn: '' };
+
+  if (cleaned.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(cleaned);
+      const original = String(parsed?.original ?? parsed?.transcript ?? '').trim().slice(0, 4000);
+      const rawEn = String(parsed?.english ?? parsed?.transcriptEn ?? '').trim().slice(0, 4000);
+      if (original) {
+        const same = rawEn && rawEn.toLowerCase() === original.toLowerCase();
+        return { transcript: original, transcriptEn: same ? '' : rawEn };
+      }
+    } catch {
+      // fall through to plain-text fallback
+    }
+  }
+
+  return { transcript: cleaned.slice(0, 4000), transcriptEn: '' };
+}
+
 function buildTranscriptionPrompt({ projectTitle = '', coupleNames = '' } = {}) {
   const hints = ['Haldi', 'Sangeet', 'Baraat', 'Pheras', 'Vidaai', 'Mehndi', 'Reception', 'Highlight', 'Teaser'];
   if (coupleNames) hints.unshift(coupleNames);
   if (projectTitle) hints.push(projectTitle);
   return (
     'Transcribe this wedding film review voice note accurately. ' +
-    'Speakers may switch between English, Hinglish, Hindi, and Marathi. ' +
-    'Preserve Indian names and wedding terms faithfully in Roman script (matching the speaker language naturally). ' +
+    'Speakers may use English, Hindi, Marathi, Hinglish, Tamil, Telugu, Gujarati, Punjabi, French, or switch languages. ' +
     `Context terms: ${hints.join(', ')}. ` +
-    'Return ONLY the plain transcript text with no preamble, labels, or markdown.'
+    'Return ONLY valid JSON with exact keys: ' +
+    '{"original":"<verbatim transcript in the speaker\'s original language & native script (Hindi/Marathi in Devanagari, Tamil/Telugu in native script, French in French, English in English)>","english":"<clean natural English translation, or empty string if already purely English>"}. ' +
+    'Do not include markdown fences or any text outside the JSON object.'
   );
 }
 
@@ -288,6 +314,7 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
       status: 'skipped',
       code: 'missing_api_key',
       transcript: '',
+      transcriptEn: '',
       error: 'Gemini API key is not configured.'
     };
   }
@@ -308,8 +335,8 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
       try {
         const generationConfig =
           model === 'gemini-2.5-flash'
-            ? { temperature: 0.1, thinkingConfig: { thinkingBudget: 0 } }
-            : { temperature: 0.1 };
+            ? { temperature: 0.1, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } }
+            : { temperature: 0.1, responseMimeType: 'application/json' };
         const res = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
           {
@@ -341,8 +368,20 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
               .join(' ') || ''
           )
             .trim()
-            .slice(0, 4000);
-          if (text) return { status: 'ok', code: 'ok', model, transcript: text, error: '' };
+            .slice(0, 8000);
+          if (text) {
+            const parsedTx = parseGeminiTranscriptJson(text);
+            if (parsedTx.transcript) {
+              return {
+                status: 'ok',
+                code: 'ok',
+                model,
+                transcript: parsedTx.transcript,
+                transcriptEn: parsedTx.transcriptEn,
+                error: ''
+              };
+            }
+          }
           const reason = data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'empty';
           lastCode = 'empty_transcript';
           lastError = `Empty transcript (${reason})`;
@@ -366,7 +405,7 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
     }
   }
 
-  return { status: 'failed', code: lastCode, transcript: '', error: lastError || 'Transcription failed.' };
+  return { status: 'failed', code: lastCode, transcript: '', transcriptEn: '', error: lastError || 'Transcription failed.' };
 }
 
 export async function OPTIONS() {
@@ -650,6 +689,7 @@ export async function POST(request) {
           durationSec: clampedDuration,
           signedUrl: uploaded.signedUrl || '',
           transcript: tx.transcript,
+          transcriptEn: tx.transcriptEn || '',
           transcriptionStatus: tx.status,
           transcriptionCode: tx.code || tx.status,
           ...(tx.model ? { transcriptionModel: tx.model } : {}),
@@ -674,7 +714,8 @@ export async function POST(request) {
       body: combinedBody,
       voice_note_url: objectPath,
       voice_note_duration_sec: clampedDuration,
-      voice_note_transcript: tx.transcript
+      voice_note_transcript: tx.transcript,
+      transcript_en: tx.transcriptEn || null
     });
 
     if (!ins.ok || !Array.isArray(ins.data) || !ins.data[0]) {

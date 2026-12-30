@@ -7,7 +7,7 @@ import {
   unlockPublicProject,
   uploadPublicVoiceNote
 } from './api.js';
-import { closeReviewModal, mountReviewModal, renderPinGateCard, showToast } from './components.js';
+import { bindFourDigitPinInput, closeReviewModal, mountReviewModal, renderPinGateCard, showToast } from './components.js';
 import { createPlayerController, renderVideoPlayerHtml } from './player.js';
 import {
   escapeHtml,
@@ -65,6 +65,7 @@ let replyingToId = '';
 let pubEditingCommentId = '';
 let pubConfirmDeleteId = '';
 let pubConfirmation = null; // null | { status: 'approved' | 'changes_requested', draftLabel: string }
+const pubTranslatedCommentIds = new Set();
 let composerMode = 'timestamped'; // timestamped | general
 let pubLivePlayheadSec = 0;
 let pubLockedTimecode = null;
@@ -284,9 +285,10 @@ export function renderGalleryView({ galleryState }) {
 
 export function bindGalleryEvents({ gallerySlug, galleryState, onStateChange, onNavigate }) {
   if (!galleryState.unlocked) {
+    bindFourDigitPinInput(document.getElementById('review-pin-input'));
     document.getElementById('review-pin-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const pin = String(document.getElementById('review-pin-input')?.value || '').trim();
+      const pin = String(document.getElementById('review-pin-input')?.value || '').replace(/\D/g, '').slice(0, 4);
       const res = await unlockPublicGallery(gallerySlug, pin);
       if (!res.ok) {
         onStateChange({
@@ -416,9 +418,13 @@ function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true
   const voiceUrl = safePubAudioSrc(c.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || c.voice_note_url);
   const hasTranscript = Boolean(c.voice_note_transcript && String(c.voice_note_transcript).trim());
+  const transcriptEn = String(c.transcript_en || '').trim();
+  const hasTranslation = Boolean(transcriptEn && transcriptEn.toLowerCase() !== String(c.body || '').trim().toLowerCase());
+  const isTranslated = hasTranslation && pubTranslatedCommentIds.has(c.id);
+  const displayText = isTranslated ? transcriptEn : c.body;
   const isDefaultVoicePlaceholder =
-    hasVoice && !hasTranscript && String(c.body || '').trim().toLowerCase() === 'voice note';
-  const showBodyText = Boolean(c.body) && !isDefaultVoicePlaceholder;
+    hasVoice && !hasTranscript && String(displayText || '').trim().toLowerCase() === 'voice note';
+  const showBodyText = Boolean(displayText) && !isDefaultVoicePlaceholder;
   const dateLabel = formatShortDate(c.created_at);
   const tcLabel = isTimestamped ? formatTimecodeRange(c.timecode_seconds, c.end_time_seconds) : '';
   const canSelfEdit = Boolean(canReply && c.canEdit);
@@ -456,7 +462,11 @@ function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true
           </div>
         </form>`
           : showBodyText
-            ? `<div class="review-note-text">${escapeHtml(c.body)}</div>`
+            ? `<div class="review-note-text">${escapeHtml(displayText)}</div>${
+                hasTranslation
+                  ? `<button type="button" class="review-translate-btn" data-pub-translate="${escapeHtml(c.id)}">${isTranslated ? 'Show original' : 'Translate'}</button>`
+                  : ''
+              }`
             : ''
       }
       ${voiceUrl ? renderPubMiniAudioHtml(voiceUrl, c.voice_note_duration_sec) : ''}
@@ -753,9 +763,10 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
   destroyPublicPlayer();
 
   if (!state.unlocked) {
+    bindFourDigitPinInput(document.getElementById('review-pin-input'));
     document.getElementById('review-pin-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const pin = String(document.getElementById('review-pin-input')?.value || '').trim();
+      const pin = String(document.getElementById('review-pin-input')?.value || '').replace(/\D/g, '').slice(0, 4);
       const res = await unlockPublicProject(slug, pin, getOrCreateGuestToken());
       if (!res.ok) {
         onStateChange({
@@ -1069,6 +1080,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           durationSec: recording.durationSec,
           signedUrl: '',
           transcript: '',
+          transcriptEn: '',
           previewUrl: localPreviewUrl,
           error: ''
         };
@@ -1097,6 +1109,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           voiceObj.durationSec = res.durationSec || recording.durationSec;
           voiceObj.signedUrl = res.signedUrl || '';
           voiceObj.transcript = res.transcript || '';
+          voiceObj.transcriptEn = res.transcriptEn || '';
           if (stillInComposer) {
             const bodyEl = document.getElementById('pub-comment-body');
             if (bodyEl && res.transcript) {
@@ -1155,6 +1168,16 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       card.addEventListener('click', (e) => {
         if (e.target?.closest?.('button, a, input, textarea, form, .review-mini-audio')) return;
         seekToPubComment(card.dataset.commentId || '', Number(card.dataset.pubSeekCard));
+      });
+    });
+    listEl.querySelectorAll('[data-pub-translate]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = btn.dataset.pubTranslate || '';
+        if (!cid) return;
+        if (pubTranslatedCommentIds.has(cid)) pubTranslatedCommentIds.delete(cid);
+        else pubTranslatedCommentIds.add(cid);
+        refreshPubNotesInPlace();
       });
     });
     listEl.querySelectorAll('[data-pub-edit]').forEach((btn) => {
@@ -1422,7 +1445,14 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       body: effectiveBody,
       resolved: false,
       created_at: new Date().toISOString(),
-      ...(voiceObj ? { voice_note_url: voiceObj.objectPath || 'pending', voice_note_duration_sec: voiceObj.durationSec, voice_note_transcript: voiceObj.transcript || '' } : {}),
+      ...(voiceObj
+        ? {
+            voice_note_url: voiceObj.objectPath || 'pending',
+            voice_note_duration_sec: voiceObj.durationSec,
+            voice_note_transcript: voiceObj.transcript || '',
+            ...(voiceObj.transcriptEn ? { transcript_en: voiceObj.transcriptEn } : {})
+          }
+        : {}),
       ...(immediateAudioUrl ? { voice_note_signed_url: immediateAudioUrl } : {})
     };
 
@@ -1453,7 +1483,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           objectPath: upRes.objectPath || '',
           durationSec: upRes.durationSec || voiceObj.durationSec,
           signedUrl: upRes.signedUrl || '',
-          transcript: upRes.transcript || ''
+          transcript: upRes.transcript || '',
+          transcriptEn: upRes.transcriptEn || ''
         };
       }
 
@@ -1473,6 +1504,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         payload.voiceNoteUrl = resolvedVoice.objectPath;
         payload.voiceNoteDurationSec = resolvedVoice.durationSec;
         payload.voiceNoteTranscript = resolvedVoice.transcript || '';
+        if (resolvedVoice.transcriptEn) payload.transcriptEn = resolvedVoice.transcriptEn;
       }
 
       const res = await postPublicComment(payload);
@@ -1497,7 +1529,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     })();
   });
 
-  const handleApproval = async (status) => {
+  const handleApproval = (status) => {
     if (!activeVersion) return;
     const approverName =
       String(guestName || document.getElementById('pub-author-name')?.value || '').trim() ||
@@ -1507,22 +1539,17 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     guestName = approverName;
     saveStoredGuestName(approverName);
 
-    const res = await submitPublicApproval({
-      slug,
-      pin: state.pin || '',
-      versionId: activeVersion.id,
+    const prevStatus = state.data.project?.status;
+    const prevVersions = [...(state.data.versions || [])];
+    const optimisticVer = {
+      ...activeVersion,
       status,
-      approverName
-    });
-    if (!res.ok) {
-      if (res.status === 403 || res.feedbackClosed) {
-        handleClosed403(res);
-        return;
-      }
-      showToast(res.error || 'Could not update status.', 'error');
-      return;
-    }
-    const nextVersions = (state.data.versions || []).map((v) => (v.id === activeVersion.id ? res.version : v));
+      approved_at: status === 'approved' ? new Date().toISOString() : activeVersion.approved_at,
+      approved_by_name: approverName
+    };
+    const optimisticVersions = prevVersions.map((v) => (v.id === activeVersion.id ? optimisticVer : v));
+
+    // Optimistic confirmation (< 50ms) — zero skeleton hang
     pubConfirmation = {
       status,
       draftLabel: formatClientDraftLabel(activeVersion)
@@ -1531,9 +1558,38 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       ...state,
       data: {
         ...state.data,
-        project: { ...state.data.project, status: res.projectStatus || status },
-        versions: nextVersions
+        project: { ...state.data.project, status },
+        versions: optimisticVersions
       }
+    });
+
+    submitPublicApproval({
+      slug,
+      pin: state.pin || '',
+      versionId: activeVersion.id,
+      status,
+      approverName
+    }).then((res) => {
+      if (!res.ok) {
+        pubConfirmation = null;
+        if (res.status === 403 || res.feedbackClosed) {
+          handleClosed403(res);
+          return;
+        }
+        onStateChange({
+          ...state,
+          data: {
+            ...state.data,
+            project: { ...state.data.project, status: prevStatus },
+            versions: prevVersions
+          }
+        });
+        showToast(res.error || 'Could not update status.', 'error');
+        return;
+      }
+      const finalVersions = prevVersions.map((v) => (v.id === activeVersion.id ? res.version : v));
+      state.data.project = { ...state.data.project, status: res.projectStatus || status };
+      state.data.versions = finalVersions;
     });
   };
 

@@ -127,9 +127,11 @@ function escapeCsvCell(val = '') {
   return str;
 }
 
-function pickNoteText(comment) {
+function pickNoteText(comment, language = 'original') {
   const body = String(comment?.body || '').trim();
   const transcript = String(comment?.voice_note_transcript || '').trim();
+  const transcriptEn = String(comment?.transcript_en || '').trim();
+  if (language === 'english' && transcriptEn) return transcriptEn;
   return body || transcript || 'Voice note';
 }
 
@@ -146,12 +148,12 @@ export function buildExportMarkerName(comment, { isGeneral = false } = {}) {
   return `${prefix}${generalTag}${author}`.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-export function buildExportMarkerText(comment, { isGeneral = false } = {}) {
+export function buildExportMarkerText(comment, { isGeneral = false, language = 'original' } = {}) {
   const code = String(comment?.short_code || '').trim().toLowerCase();
   const prefix = code ? `[#${code}] ` : '';
   const generalTag = isGeneral ? '[GENERAL] ' : '';
   const author = String(comment?.author_name || 'Guest').trim();
-  const note = pickNoteText(comment);
+  const note = pickNoteText(comment, language);
   return `${prefix}${generalTag}${author}: ${note}`.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
@@ -181,7 +183,8 @@ export function exportMarkersToEdl({
   fps = 23.976,
   timelineStartTc = '00:00:00:00',
   includeGeneral = false,
-  dropFrame = false
+  dropFrame = false,
+  language = 'english'
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
   const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '00:00:00:00';
@@ -199,7 +202,7 @@ export function exportMarkersToEdl({
     const tcIn = framesToSmpte(inFrames, meta.fps);
     const tcOut = framesToSmpte(outFrames, meta.fps);
     const color = resolveMarkerColor(item.comment);
-    const markerText = stripEdlPipes(buildExportMarkerText(item.comment, { isGeneral: item.isGeneral }));
+    const markerText = stripEdlPipes(buildExportMarkerText(item.comment, { isGeneral: item.isGeneral, language }));
     lines.push(`${eventNum}  001      V     C        ${tcIn} ${tcOut} ${tcIn} ${tcOut}`);
     lines.push(` |C:ResolveColor${color} |M:${markerText} |D:1`);
     lines.push('');
@@ -220,7 +223,8 @@ export function exportMarkersToFcpxml({
   fps = 23.976,
   timelineStartTc = '00:00:00:00',
   durationSeconds = 600,
-  includeGeneral = false
+  includeGeneral = false,
+  language = 'original'
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
   const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '00:00:00:00';
@@ -238,7 +242,7 @@ export function exportMarkersToFcpxml({
 
   const markerNodes = items.map((item) => {
     const absFrames = startFrames + secondsToFrames(item.seconds, meta.fps);
-    const val = escapeXml(buildExportMarkerText(item.comment, { isGeneral: item.isGeneral }));
+    const val = escapeXml(buildExportMarkerText(item.comment, { isGeneral: item.isGeneral, language }));
     const completedAttr = item.comment.resolved ? ' completed="1"' : '';
     return `            <marker start="${toRational(absFrames)}" duration="${meta.frameDuration}" value="${val}"${completedAttr}/>`;
   });
@@ -280,7 +284,8 @@ export function exportMarkersToCsv({
   comments = [],
   fps = 23.976,
   timelineStartTc = '00:00:00:00',
-  includeGeneral = false
+  includeGeneral = false,
+  language = 'original'
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
   const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '00:00:00:00';
@@ -299,7 +304,7 @@ export function exportMarkersToCsv({
     const tcOut = framesToSmpte(outFrames, meta.fps);
     const color = resolveMarkerColor(c);
     const name = buildExportMarkerName(c, { isGeneral: item.isGeneral });
-    const noteSingleLine = pickNoteText(c).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+    const noteSingleLine = pickNoteText(c, language).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
     const cells = [tcIn, tcOut, color, name, noteSingleLine];
     rows.push(cells.map(escapeCsvCell).join(','));
   }

@@ -20,6 +20,7 @@ const {
   validateSmpteTimecode
 } = await import('../../src/review/markers.js');
 const { POST: markersPost } = await import('../../api/review/markers.js');
+const { detectMp4Tmcd, parseTmcdFromMoov } = await import('../../src/review/tmcd.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
 
 const WS_A = '11111111-1111-4111-8111-111111111111';
@@ -365,4 +366,90 @@ test('REV-03: api/review/markers enforces shared Postgres rate limit with 429', 
   assert.equal(res.status, 429);
   assert.equal(res.headers.get('Retry-After'), '45');
   assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments')), false);
+});
+
+test('tmcd reader: extracts 01:00:00:00 from synthetic MP4 moov/trak/tmcd and falls back cleanly', async () => {
+  const box = (type, payload) => {
+    const out = Buffer.alloc(8 + payload.length);
+    out.writeUInt32BE(out.length, 0);
+    out.write(type, 4, 'ascii');
+    payload.copy(out, 8);
+    return out;
+  };
+  const hdlrPayload = Buffer.alloc(24);
+  hdlrPayload.write('tmcd', 8, 'ascii');
+  const mdhdPayload = Buffer.alloc(24);
+  mdhdPayload.writeUInt32BE(24, 12);
+
+  const tmcdSampleDesc = Buffer.alloc(26);
+  tmcdSampleDesc.writeUInt32BE(0, 12); // flags (NDF)
+  tmcdSampleDesc.writeUInt32BE(24, 16); // timescale
+  tmcdSampleDesc.writeUInt32BE(1, 20); // frame duration
+  tmcdSampleDesc.writeUInt8(24, 24); // num frames
+  const stsdHeader = Buffer.alloc(8);
+  stsdHeader.writeUInt32BE(1, 4);
+  const stsd = box('stsd', Buffer.concat([stsdHeader, box('tmcd', tmcdSampleDesc)]));
+
+  const stcoPayload = Buffer.alloc(12);
+  stcoPayload.writeUInt32BE(1, 4);
+  stcoPayload.writeUInt32BE(1024, 8); // sample offset
+  const stco = box('stco', stcoPayload);
+
+  const stbl = box('stbl', Buffer.concat([stsd, stco]));
+  const minf = box('minf', stbl);
+  const mdia = box('mdia', Buffer.concat([box('mdhd', mdhdPayload), box('hdlr', hdlrPayload), minf]));
+  const moov = box('moov', box('trak', mdia));
+
+  const sampleBuf = Buffer.alloc(4);
+  sampleBuf.writeUInt32BE(86400, 0); // 01:00:00:00 at 24fps
+
+  const parsed = await parseTmcdFromMoov(moov, async (off, len) => {
+    assert.equal(off, 1024);
+    assert.equal(len, 4);
+    return sampleBuf;
+  });
+  assert.equal(parsed.found, true);
+  assert.equal(parsed.startTc, '01:00:00:00');
+  assert.equal(parsed.fps, 24);
+  assert.equal(parsed.dropFrame, false);
+
+  // Full file Range probe with no tmcd -> fallback 00:00:00:00
+  const emptyMoov = box('moov', Buffer.alloc(16));
+  const emptyRes = await detectMp4Tmcd(async (s, e) => ({
+    bytes: emptyMoov.subarray(s, Math.min(emptyMoov.length, e + 1)),
+    totalSize: emptyMoov.length
+  }));
+  assert.equal(emptyRes.found, false);
+  assert.equal(emptyRes.startTc, '00:00:00:00');
+});
+
+test('export language switch: EDL defaults to English, CSV/FCPXML default to Original', () => {
+  const bilingual = [
+    {
+      id: 'cm-bi',
+      parent_id: null,
+      short_code: 'c9',
+      timecode_seconds: 10,
+      author_name: 'Tanay',
+      visibility: 'public',
+      body: 'हल्दी का शॉट छोटा करो',
+      voice_note_transcript: 'हल्दी का शॉट छोटा करो',
+      transcript_en: 'Shorten the Haldi shot',
+      resolved: false
+    }
+  ];
+  const edlEn = exportMarkersToEdl({ title: 'Bilingual', comments: bilingual, fps: 24 });
+  assert.ok(edlEn.content.includes('Shorten the Haldi shot'));
+  const edlOrig = exportMarkersToEdl({ title: 'Bilingual', comments: bilingual, fps: 24, language: 'original' });
+  assert.ok(edlOrig.content.includes('हल्दी का शॉट छोटा करो'));
+
+  const csvOrig = exportMarkersToCsv({ comments: bilingual, fps: 24 });
+  assert.ok(csvOrig.content.includes('हल्दी का शॉट छोटा करो'));
+  const csvEn = exportMarkersToCsv({ comments: bilingual, fps: 24, language: 'english' });
+  assert.ok(csvEn.content.includes('Shorten the Haldi shot'));
+
+  const xmlOrig = exportMarkersToFcpxml({ title: 'Bilingual', comments: bilingual, fps: 24 });
+  assert.ok(xmlOrig.content.includes('हल्दी का शॉट छोटा करो'));
+  const xmlEn = exportMarkersToFcpxml({ title: 'Bilingual', comments: bilingual, fps: 24, language: 'english' });
+  assert.ok(xmlEn.content.includes('Shorten the Haldi shot'));
 });
