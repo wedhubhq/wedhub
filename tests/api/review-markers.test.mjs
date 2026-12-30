@@ -152,8 +152,14 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
     { id: 'cm-gen', parent_id: null, short_code: 'c4', timecode_seconds: null, author_name: 'Asha', visibility: 'public', body: 'Overall lovely & warm <cut> "yes", please', voice_note_transcript: 'transcript text', resolved: false }
   ];
 
-  // Default skips General Comment, uses 01:00:00:00 start TC & Resolve CMX 3600 spacing
-  const edl = exportMarkersToEdl({ title: 'Asha & Dev | v1', comments, fps: 23.976 });
+  // Default skips General Comment, defaults to 00:00:00:00 start TC & Resolve CMX 3600 spacing
+  const edlDefault = exportMarkersToEdl({ title: 'Default Zero', comments, fps: 24 });
+  assert.equal(edlDefault.content.split('\n')[3], '001  001      V     C        00:00:12:00 00:00:12:01 00:00:12:00 00:00:12:01');
+  const csvDefault = exportMarkersToCsv({ comments, fps: 24 });
+  assert.ok(csvDefault.content.includes('00:00:12:00,00:00:12:01,Blue,[#c1] Asha,Trim intro shot'));
+
+  // Explicit 01:00:00:00 start TC still supported across EDL, FCPXML, CSV
+  const edl = exportMarkersToEdl({ title: 'Asha & Dev | v1', comments, fps: 23.976, timelineStartTc: '01:00:00:00' });
   assert.equal(edl.exportedCount, 3);
   assert.equal(edl.skippedGeneralCount, 1);
   const edlLines = edl.content.split('\n');

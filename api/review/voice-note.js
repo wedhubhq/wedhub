@@ -508,7 +508,7 @@ export async function POST(request) {
       if (!payload.slug || payload.slug.length > 160) {
         return jsonResponse({ ok: false, error: 'Missing or invalid review slug.' }, 400);
       }
-      if (!payload.authorName) {
+      if (payload.mode !== 'transcribe' && !payload.authorName) {
         return jsonResponse({ ok: false, error: 'Please enter your name.' }, 400);
       }
       if (payload.guestEmail && !EMAIL_RE.test(payload.guestEmail)) {

@@ -65,7 +65,7 @@ export function createHtml5Adapter(parsed) {
       videoEl.className = 'review-player-media';
       videoEl.playsInline = true;
       videoEl.setAttribute('playsinline', '');
-      videoEl.preload = 'metadata';
+      videoEl.preload = 'auto';
       videoEl.src = parsed?.embedUrl || '';
 
       addListener(videoEl, 'loadedmetadata', () => {

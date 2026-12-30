@@ -4960,3 +4960,144 @@ body.review-body .landing-page .landing-footer-right {
     padding: 12px 2px;
   }
 }
+
+/* Couple tag & Studio Theater audience filter */
+.review-body .review-couple-tag {
+  display: inline-flex;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #FAC741;
+  background: rgba(250, 199, 65, 0.1);
+  border: 1px solid rgba(250, 199, 65, 0.28);
+  border-radius: 9999px;
+  padding: 1px 6px;
+  line-height: 1.4;
+  vertical-align: middle;
+}
+
+.review-body .review-audience-tabs {
+  display: flex;
+  gap: 14px;
+  padding: 0 0 8px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid #2A2A2A;
+}
+
+.review-body .review-audience-tab {
+  background: none;
+  border: none;
+  border-bottom: 1.5px solid transparent;
+  padding: 4px 0 6px;
+  margin-bottom: -9px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8c8c94;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+.review-body .review-audience-tab:hover {
+  color: #e3e3e3;
+}
+
+.review-body .review-audience-tab.is-active {
+  color: #FAC741;
+  border-bottom-color: #FAC741;
+}
+
+/* Couple View saved name bar */
+.review-body .review-name-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #9a9a9a;
+  margin-bottom: 8px;
+}
+
+.review-body .review-name-bar strong {
+  color: #e3e3e3;
+  font-weight: 600;
+}
+
+/* Couple View Request Changes / Approve Cut confirmation card */
+.review-body .review-confirm-card {
+  max-width: 480px;
+  margin: 64px auto;
+  padding: 36px 32px;
+  background: #1C1C1C;
+  border: 1px solid #2A2A2A;
+  border-radius: 14px;
+  text-align: center;
+}
+
+.review-body .review-confirm-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  margin-bottom: 16px;
+  font-size: 20px;
+  font-weight: 700;
+  color: #141414;
+  background: #FAC741;
+}
+
+.review-body .review-confirm-title {
+  margin: 0 0 10px;
+  font-size: 22px;
+  font-weight: 700;
+  color: #f5f5f5;
+  letter-spacing: -0.02em;
+}
+
+.review-body .review-confirm-desc {
+  margin: 0 0 24px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #a0a0a6;
+}
+
+.review-body .review-confirm-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Export Notes Start Timecode segmented toggle */
+#review-modal-root .review-tc-toggle {
+  display: inline-flex;
+  border: 1px solid #2A2A2A;
+  border-radius: 8px;
+  background: #141414;
+  padding: 3px;
+  gap: 3px;
+}
+
+#review-modal-root .review-tc-toggle-btn {
+  border: none;
+  background: transparent;
+  color: #9a9a9a;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 6px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+#review-modal-root .review-tc-toggle-btn:hover {
+  color: #f0f0f0;
+}
+
+#review-modal-root .review-tc-toggle-btn.is-active {
+  background: #FAC741;
+  color: #141414;
+}

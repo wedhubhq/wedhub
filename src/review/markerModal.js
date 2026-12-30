@@ -82,6 +82,27 @@ function renderPreviewBuckets(previewRes) {
   `;
 }
 
+const MARKER_START_TC_KEY = 'wedhub_review_marker_start_tc';
+
+function loadSavedMarkerStartTc() {
+  try {
+    const raw = String(localStorage.getItem(MARKER_START_TC_KEY) || '').trim();
+    if (raw === '00:00:00:00' || raw === '01:00:00:00') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return '00:00:00:00';
+}
+
+function saveMarkerStartTc(tc) {
+  if (tc !== '00:00:00:00' && tc !== '01:00:00:00') return;
+  try {
+    localStorage.setItem(MARKER_START_TC_KEY, tc);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function openMarkerSyncModal({ project, version, comments = [], onApplied = null }) {
   if (!version) {
     showToast('Add a video version before syncing markers.', 'error');
@@ -91,9 +112,8 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
   let activeTab = 'export'; // export | import
   let exportFormat = 'edl';
   let fps = version.default_fps ? Number(version.default_fps) : 24;
-  let startTcManuallySet = Boolean(version.timeline_start_tc);
-  let startPreset = version.timeline_start_tc === '00:00:00:00' ? '00:00:00:00' : '01:00:00:00';
-  let customStartTc = version.timeline_start_tc || '01:00:00:00';
+  let startPreset = loadSavedMarkerStartTc();
+  let customStartTc = startPreset;
   let includeGeneral = false;
   let advancedOpen = false;
 
@@ -164,6 +184,13 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
             <option value="fcpxml" ${exportFormat === 'fcpxml' ? 'selected' : ''}>.FCPXML (v1.10 — Final Cut Pro)</option>
             <option value="csv" ${exportFormat === 'csv' ? 'selected' : ''}>.CSV (Spreadsheet &amp; Generic)</option>
           </select>
+        </div>
+        <div class="field-group">
+          <label class="field-label" style="color:#b5b5b5;">Start Timecode</label>
+          <div class="review-tc-toggle" role="group" aria-label="Timeline start timecode">
+            <button type="button" class="review-tc-toggle-btn ${startPreset === '00:00:00:00' ? 'is-active' : ''}" data-mk-start-toggle="00:00:00:00">00:00:00:00</button>
+            <button type="button" class="review-tc-toggle-btn ${startPreset === '01:00:00:00' ? 'is-active' : ''}" data-mk-start-toggle="01:00:00:00">01:00:00:00</button>
+          </div>
         </div>
         ${renderStartSelector('mk-exp')}
         <div class="field-group" style="padding:10px 12px;border-radius:8px;background:#141414;border:1px solid #262628;">
@@ -248,15 +275,28 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
         render();
       });
       document.getElementById(`${prefix}-start-preset`)?.addEventListener('change', (e) => {
-        startTcManuallySet = true;
         startPreset = e.target.value;
+        if (startPreset === '00:00:00:00' || startPreset === '01:00:00:00') {
+          saveMarkerStartTc(startPreset);
+          customStartTc = startPreset;
+        }
         previewResult = null;
         render();
       });
       document.getElementById(`${prefix}-start-custom`)?.addEventListener('input', (e) => {
-        startTcManuallySet = true;
         customStartTc = e.target.value;
         previewResult = null;
+      });
+      document.querySelectorAll('[data-mk-start-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.mkStartToggle;
+          if (val !== '00:00:00:00' && val !== '01:00:00:00') return;
+          startPreset = val;
+          customStartTc = val;
+          saveMarkerStartTc(val);
+          previewResult = null;
+          render();
+        });
       });
     };
 

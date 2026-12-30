@@ -1,4 +1,6 @@
 import {
+  deletePublicComment,
+  editPublicComment,
   postPublicComment,
   submitPublicApproval,
   unlockPublicGallery,
@@ -19,10 +21,11 @@ import {
 import { createVoiceRecorder, formatCountdown } from './voiceRecorder.js';
 
 const GUEST_NAME_STORAGE_KEY = 'wedhub_review_guest_name';
+const GUEST_TOKEN_STORAGE_KEY = 'wedhub_review_guest_token';
 
 function loadStoredGuestName() {
   try {
-    return String(sessionStorage.getItem(GUEST_NAME_STORAGE_KEY) || '').trim();
+    return String(localStorage.getItem(GUEST_NAME_STORAGE_KEY) || '').trim();
   } catch {
     return '';
   }
@@ -32,9 +35,24 @@ function saveStoredGuestName(name = '') {
   const clean = String(name || '').trim().slice(0, 120);
   if (!clean) return;
   try {
-    sessionStorage.setItem(GUEST_NAME_STORAGE_KEY, clean);
+    localStorage.setItem(GUEST_NAME_STORAGE_KEY, clean);
   } catch {
     // ignore storage quota / private mode
+  }
+}
+
+export function getOrCreateGuestToken() {
+  try {
+    const existing = String(localStorage.getItem(GUEST_TOKEN_STORAGE_KEY) || '').trim();
+    if (existing && existing.length >= 8 && existing.length <= 128) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `gt-${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
+    localStorage.setItem(GUEST_TOKEN_STORAGE_KEY, generated);
+    return generated;
+  } catch {
+    return '';
   }
 }
 
@@ -42,7 +60,11 @@ let publicPlayer = null;
 let pubRecorder = null;
 let selectedVersionId = '';
 let guestName = loadStoredGuestName();
+let pubEditingName = !guestName;
 let replyingToId = '';
+let pubEditingCommentId = '';
+let pubConfirmDeleteId = '';
+let pubConfirmation = null; // null | { status: 'approved' | 'changes_requested', draftLabel: string }
 let composerMode = 'timestamped'; // timestamped | general
 let pubLivePlayheadSec = 0;
 let pubLockedTimecode = null;
@@ -399,6 +421,9 @@ function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true
   const showBodyText = Boolean(c.body) && !isDefaultVoicePlaceholder;
   const dateLabel = formatShortDate(c.created_at);
   const tcLabel = isTimestamped ? formatTimecodeRange(c.timecode_seconds, c.end_time_seconds) : '';
+  const canSelfEdit = Boolean(canReply && c.canEdit);
+  const isEditing = canSelfEdit && pubEditingCommentId === c.id;
+  const isConfirmDelete = canSelfEdit && pubConfirmDeleteId === c.id;
 
   return `
     <article class="review-note-entry ${c.resolved ? 'is-resolved' : ''} ${isTimestamped ? 'is-timestamped is-clickable-seek' : ''}" data-comment-id="${escapeHtml(c.id)}" ${isTimestamped ? `data-pub-seek-card="${escapeHtml(c.timecode_seconds)}"` : ''}>
@@ -420,11 +445,32 @@ function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true
             ? `<div class="review-note-voice-label">${hasTranscript ? 'Voice note · transcribed' : 'Voice note'}</div>`
             : ''
       }
-      ${showBodyText ? `<div class="review-note-text">${escapeHtml(c.body)}</div>` : ''}
+      ${
+        isEditing
+          ? `
+        <form class="review-note-edit-form pub-edit-form" data-pub-edit-id="${escapeHtml(c.id)}">
+          <textarea class="review-textarea review-textarea--compact" required>${escapeHtml(c.body || '')}</textarea>
+          <div class="review-note-edit-actions">
+            <button type="button" class="review-text-action" data-pub-cancel-edit>Cancel</button>
+            <button type="submit" class="review-btn review-btn--sm review-btn--primary">Save</button>
+          </div>
+        </form>`
+          : showBodyText
+            ? `<div class="review-note-text">${escapeHtml(c.body)}</div>`
+            : ''
+      }
       ${voiceUrl ? renderPubMiniAudioHtml(voiceUrl, c.voice_note_duration_sec) : ''}
       ${
-        canReply
-          ? `<div class="review-note-actions"><button type="button" class="review-text-action" data-pub-reply="${escapeHtml(c.id)}">Reply</button></div>`
+        canReply && !isEditing
+          ? `<div class="review-note-actions">
+              ${
+                isConfirmDelete
+                  ? `<span class="review-delete-confirm">Delete? <button type="button" class="review-text-action is-danger" data-pub-confirm-delete="${escapeHtml(c.id)}">Yes</button> <button type="button" class="review-text-action" data-pub-cancel-delete>No</button></span>`
+                  : `
+                ${canSelfEdit ? `<button type="button" class="review-text-action" data-pub-edit="${escapeHtml(c.id)}">Edit</button><button type="button" class="review-text-action" data-pub-delete="${escapeHtml(c.id)}">Delete</button>` : ''}
+                <button type="button" class="review-text-action" data-pub-reply="${escapeHtml(c.id)}">Reply</button>`
+              }
+            </div>`
           : ''
       }
       ${
@@ -572,6 +618,31 @@ export function renderPublicView({ state, gallerySlug = '' }) {
   const displayTc = formatTimecode(getPubDisplaySec());
   const isTs = composerMode === 'timestamped';
 
+  if (pubConfirmation) {
+    const isApproved = pubConfirmation.status === 'approved';
+    const title = isApproved ? 'Cut Approved' : 'Changes Requested';
+    const desc = isApproved
+      ? `Your approval for ${pubConfirmation.draftLabel || 'this film'} has been sent to the studio. You can safely close this tab, or go back if you forgot to add a note.`
+      : `Your feedback for ${pubConfirmation.draftLabel || 'this film'} has been sent to the studio. You can safely close this tab, or go back if you forgot to add a note.`;
+    return `
+      <main class="review-shell review-shell--narrow">
+        <div class="review-confirm-card" role="status" aria-live="polite">
+          <div class="review-confirm-icon" aria-hidden="true">${isApproved ? '✓' : '↺'}</div>
+          <h1 class="review-confirm-title">${escapeHtml(title)}</h1>
+          <p class="review-confirm-desc">${escapeHtml(desc)}</p>
+          <div class="review-confirm-actions">
+            <button type="button" class="review-btn review-btn--primary" id="pub-confirm-back-btn">← Back to film</button>
+            ${
+              gallerySlug
+                ? `<button type="button" class="review-btn" id="pub-confirm-gallery-btn">View all films</button>`
+                : ''
+            }
+          </div>
+        </div>
+      </main>
+    `;
+  }
+
   return `
     <main class="review-shell review-shell--theater">
       <div class="review-theater-header">
@@ -628,8 +699,19 @@ export function renderPublicView({ state, gallerySlug = '' }) {
                 <button type="button" class="review-mode-chip ${!isTs ? 'is-active' : ''}" id="pub-mode-general">General feedback</button>
               </div>
 
-              <div style="margin-bottom:8px;">
-                <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="width:100%;max-width:260px;padding:7px 10px;font-size:12.5px;" required />
+              <div id="pub-name-container">
+                ${
+                  guestName && !pubEditingName
+                    ? `<div class="review-name-bar">
+                        <span>Commenting as <strong>${escapeHtml(guestName)}</strong></span>
+                        <span>·</span>
+                        <button type="button" class="review-text-action" id="pub-change-name-btn">Change</button>
+                      </div>`
+                    : `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                        <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="flex:1;max-width:260px;padding:7px 10px;font-size:12.5px;" required />
+                        ${guestName ? `<button type="button" class="review-btn review-btn--sm" id="pub-save-name-btn">Save</button>` : ''}
+                      </div>`
+                }
               </div>
 
               <textarea
@@ -674,7 +756,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     document.getElementById('review-pin-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const pin = String(document.getElementById('review-pin-input')?.value || '').trim();
-      const res = await unlockPublicProject(slug, pin);
+      const res = await unlockPublicProject(slug, pin, getOrCreateGuestToken());
       if (!res.ok) {
         onStateChange({
           ...state,
@@ -706,7 +788,20 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     return;
   }
 
+  if (pubConfirmation) {
+    document.getElementById('pub-confirm-back-btn')?.addEventListener('click', () => {
+      pubConfirmation = null;
+      onStateChange({ ...state });
+    });
+    document.getElementById('pub-confirm-gallery-btn')?.addEventListener('click', () => {
+      pubConfirmation = null;
+      if (gallerySlug) onNavigate?.(`/${gallerySlug}`);
+    });
+    return;
+  }
+
   document.getElementById('pub-back-gallery')?.addEventListener('click', () => {
+    pubConfirmation = null;
     if (gallerySlug) onNavigate?.(`/${gallerySlug}`);
   });
 
@@ -833,11 +928,43 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
   };
 
   if (activeVersion && !feedbackClosed) {
-    document.getElementById('pub-author-name')?.addEventListener('input', (e) => {
-      const val = String(e.target.value || '').trim();
-      guestName = val;
-      if (val) saveStoredGuestName(val);
-    });
+    const bindPubNameControls = () => {
+      const wrap = document.getElementById('pub-name-container');
+      if (!wrap) return;
+      wrap.querySelector('#pub-change-name-btn')?.addEventListener('click', () => {
+        pubEditingName = true;
+        wrap.innerHTML = `
+          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+            <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="flex:1;max-width:260px;padding:7px 10px;font-size:12.5px;" required />
+            <button type="button" class="review-btn review-btn--sm" id="pub-save-name-btn">Save</button>
+          </div>`;
+        bindPubNameControls();
+        wrap.querySelector('#pub-author-name')?.focus();
+      });
+      wrap.querySelector('#pub-save-name-btn')?.addEventListener('click', () => {
+        const val = String(wrap.querySelector('#pub-author-name')?.value || '').trim();
+        if (!val) {
+          wrap.querySelector('#pub-author-name')?.focus();
+          return;
+        }
+        guestName = val;
+        saveStoredGuestName(val);
+        pubEditingName = false;
+        wrap.innerHTML = `
+          <div class="review-name-bar">
+            <span>Commenting as <strong>${escapeHtml(guestName)}</strong></span>
+            <span>·</span>
+            <button type="button" class="review-text-action" id="pub-change-name-btn">Change</button>
+          </div>`;
+        bindPubNameControls();
+      });
+      wrap.querySelector('#pub-author-name')?.addEventListener('input', (e) => {
+        const val = String(e.target.value || '').trim();
+        guestName = val;
+        if (val) saveStoredGuestName(val);
+      });
+    };
+    bindPubNameControls();
     document.getElementById('pub-comment-body')?.addEventListener('focus', autoPauseAndLockPub);
     document.getElementById('pub-mode-at-tc')?.addEventListener('click', () => {
       composerMode = 'timestamped';
@@ -917,6 +1044,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         fd.append('mimeType', recording.mimeType);
         fd.append('slug', slug);
         fd.append('pin', state.pin || '');
+        fd.append('authorName', guestName || 'Guest');
         fd.append('versionId', activeVersion.id);
         fd.append('durationSec', String(recording.durationSec));
         if (composerMode === 'timestamped' && pubLockedTimecode !== null) {
@@ -941,7 +1069,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           durationSec: recording.durationSec,
           signedUrl: '',
           transcript: '',
-          previewUrl: localPreviewUrl
+          previewUrl: localPreviewUrl,
+          error: ''
         };
         pubAttachedVoice = voiceObj;
         pubIsTranscribing = false;
@@ -952,13 +1081,14 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           const stillInComposer = pubAttachedVoice === voiceObj;
           if (!res?.ok) {
             voiceObj.transcribing = false;
+            voiceObj.error = res?.error || 'Could not upload voice note.';
             if (stillInComposer) {
               renderPubAudioChip();
               if (res?.status === 403 || res?.feedbackClosed) {
                 handleClosed403(res);
                 return;
               }
-              showToast(res?.error || 'Could not upload voice note.', 'error');
+              showToast(voiceObj.error, 'error');
             }
             return;
           }
@@ -1027,10 +1157,111 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         seekToPubComment(card.dataset.commentId || '', Number(card.dataset.pubSeekCard));
       });
     });
+    listEl.querySelectorAll('[data-pub-edit]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        pubEditingCommentId = btn.dataset.pubEdit || '';
+        replyingToId = '';
+        pubConfirmDeleteId = '';
+        refreshPubNotesInPlace();
+        const ta = listEl.querySelector('.pub-edit-form textarea');
+        if (ta) {
+          ta.focus();
+          ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+      });
+    });
+    listEl.querySelectorAll('[data-pub-cancel-edit]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pubEditingCommentId = '';
+        refreshPubNotesInPlace();
+      });
+    });
+    listEl.querySelectorAll('.pub-edit-form').forEach((form) => {
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const commentId = form.dataset.pubEditId;
+        const nextBody = String(form.querySelector('textarea')?.value || '').trim();
+        if (!commentId || !nextBody) return;
+        const target = (state.data.comments || []).find((c) => c.id === commentId);
+        if (!target) return;
+        const prevBody = target.body;
+        target.body = nextBody;
+        pubEditingCommentId = '';
+        refreshPubNotesInPlace();
+
+        if (!String(commentId).startsWith('temp-')) {
+          editPublicComment({
+            slug,
+            pin: state.pin || '',
+            commentId,
+            guestToken: getOrCreateGuestToken(),
+            body: nextBody
+          }).then((res) => {
+            if (!res.ok) {
+              target.body = prevBody;
+              refreshPubNotesInPlace();
+              if (res.status === 403 || res.feedbackClosed) {
+                handleClosed403(res);
+                return;
+              }
+              showToast(res.error || 'Could not update note.', 'error');
+            }
+          });
+        }
+      });
+    });
+    listEl.querySelectorAll('[data-pub-delete]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        pubConfirmDeleteId = btn.dataset.pubDelete || '';
+        pubEditingCommentId = '';
+        replyingToId = '';
+        refreshPubNotesInPlace();
+      });
+    });
+    listEl.querySelectorAll('[data-pub-cancel-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pubConfirmDeleteId = '';
+        refreshPubNotesInPlace();
+      });
+    });
+    listEl.querySelectorAll('[data-pub-confirm-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const commentId = btn.dataset.pubConfirmDelete;
+        if (!commentId) return;
+        const prevComments = [...(state.data.comments || [])];
+        stopPubMiniAudio();
+        state.data.comments = (state.data.comments || []).filter((c) => c.id !== commentId && c.parent_id !== commentId);
+        pubConfirmDeleteId = '';
+        refreshPubNotesInPlace();
+
+        if (!String(commentId).startsWith('temp-')) {
+          deletePublicComment({
+            slug,
+            pin: state.pin || '',
+            commentId,
+            guestToken: getOrCreateGuestToken()
+          }).then((res) => {
+            if (!res.ok) {
+              state.data.comments = prevComments;
+              refreshPubNotesInPlace();
+              if (res.status === 403 || res.feedbackClosed) {
+                handleClosed403(res);
+                return;
+              }
+              showToast(res.error || 'Could not delete note.', 'error');
+            }
+          });
+        }
+      });
+    });
     listEl.querySelectorAll('[data-pub-reply]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         replyingToId = btn.dataset.pubReply;
+        pubEditingCommentId = '';
+        pubConfirmDeleteId = '';
         refreshPubNotesInPlace();
       });
     });
@@ -1049,6 +1280,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         saveStoredGuestName(name);
         const body = String(form.querySelector('input')?.value || '').trim();
         if (!body) return;
+        const guestToken = getOrCreateGuestToken();
         const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
         const optReply = {
           id: tempId,
@@ -1058,6 +1290,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           author_name: name,
           author_role: 'couple',
           visibility: 'public',
+          canEdit: Boolean(guestToken),
           body,
           created_at: new Date().toISOString()
         };
@@ -1071,6 +1304,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           parentId: form.dataset.parentId,
           authorName: name,
           authorRole: 'couple',
+          guestToken,
           visibility: 'public',
           body
         }).then((res) => {
@@ -1110,12 +1344,31 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
   document.getElementById('pub-comment-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!activeVersion) return;
-    guestName = String(document.getElementById('pub-author-name')?.value || '').trim();
+    const nameInput = document.getElementById('pub-author-name');
+    guestName = String(nameInput ? nameInput.value : guestName || '').trim();
     if (!guestName) {
-      document.getElementById('pub-author-name')?.focus();
+      pubEditingName = true;
+      nameInput?.focus();
+      showToast('Please enter your name.', 'error');
       return;
     }
     saveStoredGuestName(guestName);
+    if (pubEditingName) {
+      pubEditingName = false;
+      const wrap = document.getElementById('pub-name-container');
+      if (wrap) {
+        wrap.innerHTML = `
+          <div class="review-name-bar">
+            <span>Commenting as <strong>${escapeHtml(guestName)}</strong></span>
+            <span>·</span>
+            <button type="button" class="review-text-action" id="pub-change-name-btn">Change</button>
+          </div>`;
+        wrap.querySelector('#pub-change-name-btn')?.addEventListener('click', () => {
+          pubEditingName = true;
+          onStateChange({ ...state });
+        });
+      }
+    }
 
     let tcSec = null;
     if (composerMode === 'timestamped') {
@@ -1141,6 +1394,10 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
 
     const voiceObj = pubAttachedVoice;
     const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
+    if (voiceObj && !isVoicePending && !voiceObj.objectPath) {
+      showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
+      return;
+    }
     const localUrl = voiceObj?.previewUrl || '';
     if (localUrl) {
       pubRetainedPreviewUrls.add(localUrl);
@@ -1148,6 +1405,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     }
     const immediateAudioUrl = localUrl || voiceObj?.signedUrl || '';
     const effectiveBody = rawBody || (voiceObj ? voiceObj.transcript || 'Voice note' : '');
+    const guestToken = getOrCreateGuestToken();
     const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
 
     const optComment = {
@@ -1160,6 +1418,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       author_name: guestName,
       author_role: 'couple',
       visibility: 'public',
+      canEdit: Boolean(guestToken),
       body: effectiveBody,
       resolved: false,
       created_at: new Date().toISOString(),
@@ -1205,6 +1464,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         versionId: activeVersion.id,
         authorName: guestName,
         authorRole: 'couple',
+        guestToken,
         visibility: 'public',
         timecodeSeconds: tcSec,
         body: finalBody
@@ -1262,8 +1522,11 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       showToast(res.error || 'Could not update status.', 'error');
       return;
     }
-    showToast(status === 'approved' ? 'Cut approved.' : 'Changes requested.', 'success');
     const nextVersions = (state.data.versions || []).map((v) => (v.id === activeVersion.id ? res.version : v));
+    pubConfirmation = {
+      status,
+      draftLabel: formatClientDraftLabel(activeVersion)
+    };
     onStateChange({
       ...state,
       data: {

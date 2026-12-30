@@ -480,12 +480,22 @@ export function fetchPublicHeader(slug) {
   return postPublic({ action: 'header', slug });
 }
 
-export function unlockPublicProject(slug, pin) {
-  return postPublic({ action: 'unlock', slug, pin });
+export function unlockPublicProject(slug, pin, guestToken = '') {
+  const payload = { action: 'unlock', slug, pin };
+  if (guestToken) payload.guestToken = guestToken;
+  return postPublic(payload);
 }
 
 export function postPublicComment(payload) {
   return postPublic({ action: 'comment', ...payload });
+}
+
+export function editPublicComment(payload) {
+  return postPublic({ action: 'edit_comment', ...payload });
+}
+
+export function deletePublicComment(payload) {
+  return postPublic({ action: 'delete_comment', ...payload });
 }
 
 export function submitPublicApproval(payload) {

@@ -453,4 +453,18 @@ test('voice-note Pass 2: audio/x-m4a normalized for Gemini, octet-stream fallbac
     makeFormReq({ slug: 'asha-dev', pin: '4821', versionId: VER_ID, durationSec: '5', authorName: 'Asha' })
   );
   assert.equal(downGuest.status, 403);
+
+  // Guest mode=transcribe without authorName succeeds cleanly (200) and returns transcript + signedUrl
+  world.workspace = { plan: 'studio_paid', plan_status: 'active' };
+  world.geminiMode = 'ok';
+  const txGuest = await voicePost(
+    makeFormReq({ mode: 'transcribe', slug: 'asha-dev', pin: '4821', versionId: VER_ID, durationSec: '6' })
+  );
+  assert.equal(txGuest.status, 200);
+  const txJson = await txGuest.json();
+  assert.equal(txJson.ok, true);
+  assert.equal(txJson.mode, 'transcribe');
+  assert.ok(txJson.objectPath.endsWith('.webm'));
+  assert.ok(txJson.signedUrl.includes('token=sig123'));
+  assert.equal(txJson.transcript, world.geminiTranscript);
 });

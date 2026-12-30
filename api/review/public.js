@@ -15,6 +15,38 @@ function normalizeSlug(raw = '') {
   return String(raw || '').trim().replace(/^\/+|\/+$/g, '');
 }
 
+function normalizeGuestToken(raw = '') {
+  const tok = String(raw ?? '').trim();
+  if (tok.length < 8 || tok.length > 128) return '';
+  return tok;
+}
+
+function tokensEqual(a = '', b = '') {
+  const sa = String(a ?? '');
+  const sb = String(b ?? '');
+  if (!sa || !sb || sa.length !== sb.length) return false;
+  try {
+    return crypto.timingSafeEqual(Buffer.from(sa, 'utf8'), Buffer.from(sb, 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function sanitizePublicComment(row, callerToken = '') {
+  if (!row || typeof row !== 'object') return row;
+  const storedToken = typeof row.guest_token === 'string' ? row.guest_token : '';
+  const canEdit = Boolean(
+    callerToken &&
+      storedToken &&
+      row.author_user_id == null &&
+      tokensEqual(storedToken, callerToken)
+  );
+  const copy = { ...row };
+  delete copy.guest_token;
+  copy.canEdit = canEdit;
+  return copy;
+}
+
 function normalizeGallerySlug(raw = '') {
   return normalizeSlug(raw).toLowerCase();
 }
@@ -135,6 +167,17 @@ async function restPatch(config, path, patch) {
       Prefer: 'return=representation'
     }),
     body: JSON.stringify(patch)
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
+async function restDelete(config, path) {
+  const res = await fetch(`${config.supabaseUrl}/rest/v1/${path}`, {
+    method: 'DELETE',
+    headers: adminHeaders(config.serviceKey, {
+      Prefer: 'return=representation'
+    })
   });
   const data = await res.json().catch(() => null);
   return { ok: res.ok, status: res.status, data };
@@ -654,9 +697,12 @@ export async function POST(request) {
       });
     }
 
-    if (action !== 'unlock' && action !== 'comment' && action !== 'approve') {
+    const ALLOWED_ACTIONS = new Set(['unlock', 'comment', 'edit_comment', 'delete_comment', 'approve']);
+    if (!ALLOWED_ACTIONS.has(action)) {
       return jsonResponse({ ok: false, error: 'Unsupported action.' }, 400);
     }
+
+    const callerGuestToken = normalizeGuestToken(body?.guestToken ?? body?.guest_token ?? '');
 
     if (action === 'unlock') {
       // Run PIN verification and project row lookup in parallel; never leak project data on bad PIN.
@@ -695,7 +741,7 @@ export async function POST(request) {
         ),
         restGet(
           config,
-          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,end_time_seconds,author_name,author_role,author_type,guest_name,guest_email,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
+          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,end_time_seconds,author_user_id,author_name,author_role,author_type,guest_name,guest_email,guest_token,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
         )
       ]);
       if (!verRes.ok || !cmtRes.ok) {
@@ -717,7 +763,8 @@ export async function POST(request) {
         : rawComments.filter((c) => c?.visibility !== 'team_only' && approvedVersionIds.has(c?.version_id));
       const expectedPrefix =
         project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
-      const comments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
+      const signedComments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
+      const comments = signedComments.map((c) => sanitizePublicComment(c, callerGuestToken));
 
       return jsonResponse({
         ok: true,
@@ -868,6 +915,7 @@ export async function POST(request) {
         author_type: 'guest',
         guest_name: authorName,
         guest_email: guestEmail,
+        guest_token: callerGuestToken || null,
         visibility,
         body: effectiveBody
       };
@@ -886,7 +934,64 @@ export async function POST(request) {
         const signed = await signVoiceNoteUrl(config, voiceNoteUrl, expectedVoicePrefix);
         if (signed) savedComment.voice_note_signed_url = signed;
       }
-      return jsonResponse({ ok: true, comment: savedComment }, 201);
+      return jsonResponse({ ok: true, comment: sanitizePublicComment(savedComment, callerGuestToken) }, 201);
+    }
+
+    if (action === 'edit_comment' || action === 'delete_comment') {
+      if (isFeedbackClosed(project, workspace)) {
+        return feedbackClosedResponse();
+      }
+      const commentId = String(body?.commentId || '').trim();
+      if (!UUID_RE.test(commentId)) {
+        return jsonResponse({ ok: false, error: 'Valid commentId is required.' }, 400);
+      }
+      if (!callerGuestToken) {
+        return jsonResponse({ ok: false, error: 'Not authorized to modify this comment.' }, 403);
+      }
+
+      const cmtRes = await restGet(
+        config,
+        `review_comments?id=eq.${encodeURIComponent(commentId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id,version_id,project_id,author_user_id,author_type,author_role,guest_token,voice_note_url,body&limit=1`
+      );
+      const existing = Array.isArray(cmtRes.data) ? cmtRes.data[0] : null;
+      if (!cmtRes.ok || !existing) {
+        return jsonResponse({ ok: false, error: 'Comment not found.' }, 404);
+      }
+      if (existing.author_user_id !== null || !tokensEqual(existing.guest_token, callerGuestToken)) {
+        return jsonResponse({ ok: false, error: 'You can only edit or delete your own comments.' }, 403);
+      }
+
+      if (action === 'edit_comment') {
+        const nextBody = String(body?.body || '').trim().slice(0, 4000);
+        if (!nextBody) {
+          return jsonResponse({ ok: false, error: 'Comment text cannot be empty.' }, 400);
+        }
+        const patchRes = await restPatch(
+          config,
+          `review_comments?id=eq.${encodeURIComponent(commentId)}&project_id=eq.${encodeURIComponent(project.id)}`,
+          { body: nextBody }
+        );
+        if (!patchRes.ok || !Array.isArray(patchRes.data) || !patchRes.data[0]) {
+          return jsonResponse({ ok: false, error: 'Could not update comment.' }, 500);
+        }
+        const updated = patchRes.data[0];
+        const expectedVoicePrefix =
+          project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
+        if (updated.voice_note_url && expectedVoicePrefix) {
+          const signed = await signVoiceNoteUrl(config, updated.voice_note_url, expectedVoicePrefix);
+          if (signed) updated.voice_note_signed_url = signed;
+        }
+        return jsonResponse({ ok: true, comment: sanitizePublicComment(updated, callerGuestToken) });
+      }
+
+      const delRes = await restDelete(
+        config,
+        `review_comments?id=eq.${encodeURIComponent(commentId)}&project_id=eq.${encodeURIComponent(project.id)}`
+      );
+      if (!delRes.ok) {
+        return jsonResponse({ ok: false, error: 'Could not delete comment.' }, 500);
+      }
+      return jsonResponse({ ok: true, deletedId: commentId });
     }
 
     // action === 'approve'

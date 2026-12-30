@@ -26,6 +26,7 @@ import {
   bindGalleryEvents,
   bindPublicEvents,
   destroyPublicPlayer,
+  getOrCreateGuestToken,
   renderGalleryView,
   renderPublicView
 } from './publicView.js';
@@ -1014,8 +1015,9 @@ async function loadPublic(slug) {
     storedPin = '';
   }
 
+  const guestToken = getOrCreateGuestToken();
   if (storedPin) {
-    const unlocked = await unlockPublicProject(slug, storedPin);
+    const unlocked = await unlockPublicProject(slug, storedPin, guestToken);
     if (unlocked.ok) {
       if (unlocked.settings) state.settings = unlocked.settings;
       state.publicState = {
@@ -1075,7 +1077,7 @@ async function loadPublic(slug) {
   if (res.settings) state.settings = res.settings;
 
   if (res.project?.pinMode === 'none') {
-    const unlocked = await unlockPublicProject(slug, '');
+    const unlocked = await unlockPublicProject(slug, '', guestToken);
     if (unlocked.ok) {
       state.publicState = {
         loading: false,

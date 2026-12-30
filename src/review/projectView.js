@@ -37,8 +37,8 @@ let activePlayer = null;
 let activeRecorder = null;
 let selectedVersionId = '';
 let notesVersionId = '';
-let notesCollapsed = false; // strictly in-memory, never persisted in localStorage
 let commentFilter = 'all'; // all | open | resolved
+let audienceFilter = 'all'; // all | couple | team
 let replyingToId = '';
 let editingCommentId = '';
 let confirmingDeleteId = '';
@@ -133,6 +133,15 @@ function countNotesByVersion(comments = [], versionId = '') {
   return comments.filter((c) => c.version_id === versionId && !c.parent_id).length;
 }
 
+function isCoupleComment(c) {
+  if (!c || typeof c !== 'object') return false;
+  return (
+    c.author_user_id == null ||
+    String(c.author_type || '').toLowerCase() === 'guest' ||
+    ['couple', 'client', 'guest'].includes(String(c.author_role || '').toLowerCase())
+  );
+}
+
 function getOpenResolvedCounts(verComments = []) {
   const top = verComments.filter((c) => !c.parent_id);
   const resolved = top.filter((c) => c.resolved).length;
@@ -150,13 +159,6 @@ const GEAR_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" st
 
 function highlightCommentById(commentId) {
   if (!commentId) return;
-  if (notesCollapsed) {
-    notesCollapsed = false;
-    const theaterEl = document.getElementById('rev-theater-grid');
-    if (theaterEl) theaterEl.classList.remove('is-notes-collapsed');
-    const expandBtn = document.getElementById('rev-notes-expand-btn');
-    if (expandBtn) expandBtn.hidden = true;
-  }
   const el = document.querySelector(`[data-comment-id="${CSS.escape(commentId)}"]`);
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -687,6 +689,8 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
   const isEditing = editingCommentId === comment.id;
   const isConfirmDelete = confirmingDeleteId === comment.id;
   const tcLabel = isTimestamped ? formatTimecodeRange(comment.timecode_seconds, comment.end_time_seconds) : '';
+  const isCouple = isCoupleComment(comment);
+  const replyVisibility = isCouple ? 'public' : comment.visibility || 'team_only';
 
   return `
     <article class="review-note-entry ${comment.resolved ? 'is-resolved' : ''} ${isTimestamped ? 'is-timestamped is-clickable-seek' : ''}" data-comment-id="${escapeHtml(comment.id)}" ${isTimestamped ? `data-seek-card="${escapeHtml(comment.timecode_seconds)}"` : ''}>
@@ -698,6 +702,7 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
               : ''
           }
           <span class="review-note-author">${escapeHtml(comment.author_name)}</span>
+          ${isCouple ? `<span class="review-couple-tag">Couple</span>` : ''}
         </div>
         <span class="review-note-date">${escapeHtml(comment.resolved ? 'Resolved' : dateLabel)}</span>
       </div>
@@ -732,11 +737,10 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
           ? `
         <div class="review-note-actions">
           ${
-            isConfirmDelete
+            !isCouple && isConfirmDelete
               ? `<span class="review-delete-confirm">Delete? <button type="button" class="review-text-action is-danger" data-confirm-delete="${escapeHtml(comment.id)}">Yes</button> <button type="button" class="review-text-action" data-cancel-delete>No</button></span>`
               : `
-            <button type="button" class="review-text-action" data-edit-comment="${escapeHtml(comment.id)}">Edit</button>
-            <button type="button" class="review-text-action" data-delete-comment="${escapeHtml(comment.id)}">Delete</button>
+            ${isCouple ? '' : `<button type="button" class="review-text-action" data-edit-comment="${escapeHtml(comment.id)}">Edit</button><button type="button" class="review-text-action" data-delete-comment="${escapeHtml(comment.id)}">Delete</button>`}
             <button type="button" class="review-text-action" data-reply-to="${escapeHtml(comment.id)}">Reply</button>
             <button type="button" class="review-text-action" data-toggle-resolve="${escapeHtml(comment.id)}" data-next-resolved="${comment.resolved ? '0' : '1'}">${comment.resolved ? 'Reopen' : 'Resolve'}</button>`
           }
@@ -751,7 +755,7 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
                 .map(
                   (r) => `
                 <div class="review-note-reply">
-                  <span class="review-note-reply-author">${escapeHtml(r.author_name)}</span>
+                  <span class="review-note-reply-author">${escapeHtml(r.author_name)}${isCoupleComment(r) ? ' <span class="review-couple-tag">Couple</span>' : ''}</span>
                   <span class="review-note-reply-body">${escapeHtml(r.body)}</span>
                 </div>`
                 )
@@ -763,7 +767,7 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
       ${
         canInteract && replyingToId === comment.id
           ? `
-        <form class="review-reply-form" data-parent-id="${escapeHtml(comment.id)}" data-parent-vis="${escapeHtml(comment.visibility || 'team_only')}">
+        <form class="review-reply-form" data-parent-id="${escapeHtml(comment.id)}" data-parent-vis="${escapeHtml(replyVisibility)}">
           <input class="review-reply-input" placeholder="Write a reply..." required />
           <button type="submit" class="review-btn review-btn--sm review-btn--primary">Send</button>
           <button type="button" class="review-text-action" data-cancel-reply>Cancel</button>
@@ -783,8 +787,10 @@ function renderNotesSectionsHtml(verComments, { isReadOnly = false } = {}) {
     repliesByParent.get(c.parent_id).push(c);
   }
   const filteredTop = topComments.filter((c) => {
-    if (commentFilter === 'open') return !c.resolved;
-    if (commentFilter === 'resolved') return c.resolved;
+    if (commentFilter === 'open' && c.resolved) return false;
+    if (commentFilter === 'resolved' && !c.resolved) return false;
+    if (audienceFilter === 'couple' && !isCoupleComment(c)) return false;
+    if (audienceFilter === 'team' && isCoupleComment(c)) return false;
     return true;
   });
 
@@ -896,11 +902,11 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
     lastProjectId = project.id;
     selectedVersionId = '';
     notesVersionId = '';
-    notesCollapsed = false;
     replyingToId = '';
     editingCommentId = '';
     confirmingDeleteId = '';
     commentFilter = 'all';
+    audienceFilter = 'all';
     fallbackManualMode = false;
     livePlayheadSec = 0;
     resetComposerModeState();
@@ -962,14 +968,6 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
               }
             </select>
           </div>
-          <div class="review-topbar-group">
-            <span class="review-topbar-kicker">Notes</span>
-            <span class="review-notes-counter" id="rev-notes-summary">
-              <span class="review-counter-open">● ${counts.open}</span>
-              <span class="review-counter-resolved">✓ ${counts.resolved}</span>
-            </span>
-          </div>
-          <button type="button" class="review-notes-expand-btn" id="rev-notes-expand-btn" ${notesCollapsed ? '' : 'hidden'} aria-label="Show notes panel">◫ Notes</button>
           ${activeVersion && !isCollaborator ? `<button type="button" class="review-btn review-btn--sm" id="rev-markers-btn">Export Notes</button>` : ''}
           ${!isCollaborator ? `<button type="button" class="review-btn review-btn--sm review-btn--primary" id="rev-share-btn">Share</button>` : ''}
           ${!isCollaborator ? `<button type="button" class="review-gear-btn" id="rev-settings-btn" title="Deliverable settings" aria-label="Deliverable settings">${GEAR_SVG}</button>` : ''}
@@ -978,7 +976,7 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
 
       ${renderVersionTrackHtml({ versions, activeVersion, isCollaborator })}
 
-      <div class="review-theater review-theater--editorial ${notesCollapsed ? 'is-notes-collapsed' : ''}" id="rev-theater-grid">
+      <div class="review-theater review-theater--editorial" id="rev-theater-grid">
         <div class="review-player-col">
           ${renderVideoPlayerHtml(activeVersion)}
 
@@ -1030,7 +1028,7 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
         <aside class="review-notes-flat review-notes-flat--full" id="rev-notes-panel">
           <div class="review-notes-head">
             <div class="review-notes-head-controls">
-              <span class="review-notes-title" id="rev-notes-count">Notes (${counts.total})</span>
+              <span class="review-notes-title" id="rev-notes-count">Notes</span>
               ${
                 versions.length > 1
                   ? `<select class="review-notes-ver-select" id="rev-notes-ver-select" aria-label="Choose version notes to view">
@@ -1040,11 +1038,16 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
               }
             </div>
             <div class="review-filter-links">
-              <button type="button" class="review-filter-link ${commentFilter === 'all' ? 'is-active' : ''}" data-cmt-filter="all">All</button>
-              <button type="button" class="review-filter-link ${commentFilter === 'open' ? 'is-active' : ''}" data-cmt-filter="open">Open</button>
-              <button type="button" class="review-filter-link ${commentFilter === 'resolved' ? 'is-active' : ''}" data-cmt-filter="resolved">Resolved</button>
-              <button type="button" class="review-notes-collapse-btn" id="rev-notes-collapse-btn" title="Collapse notes panel" aria-label="Collapse notes panel">◫</button>
+              <button type="button" class="review-filter-link ${commentFilter === 'all' ? 'is-active' : ''}" data-cmt-filter="all">All (${counts.total})</button>
+              <button type="button" class="review-filter-link ${commentFilter === 'open' ? 'is-active' : ''}" data-cmt-filter="open">Open (${counts.open})</button>
+              <button type="button" class="review-filter-link ${commentFilter === 'resolved' ? 'is-active' : ''}" data-cmt-filter="resolved">Resolved (${counts.resolved})</button>
             </div>
+          </div>
+
+          <div class="review-audience-tabs" role="tablist" aria-label="Filter notes by audience">
+            <button type="button" class="review-audience-tab ${audienceFilter === 'all' ? 'is-active' : ''}" data-audience-filter="all">All</button>
+            <button type="button" class="review-audience-tab ${audienceFilter === 'couple' ? 'is-active' : ''}" data-audience-filter="couple">Couple</button>
+            <button type="button" class="review-audience-tab ${audienceFilter === 'team' ? 'is-active' : ''}" data-audience-filter="team">Team</button>
           </div>
 
           <div id="rev-notes-cross-banner" class="review-notes-cross-banner" ${isCrossVersionNotes ? '' : 'hidden'}>
@@ -1208,12 +1211,12 @@ export function bindProjectEvents({
     const notesVer = detail.versions.find((v) => v.id === notesVersionId) || activeVersion;
     const verComments = notesVer ? detail.comments.filter((c) => c.version_id === notesVer.id) : [];
     const counts = getOpenResolvedCounts(verComments);
-    const sumEl = document.getElementById('rev-notes-summary');
-    if (sumEl) {
-      sumEl.innerHTML = `<span class="review-counter-open">● ${counts.open}</span><span class="review-counter-resolved">✓ ${counts.resolved}</span>`;
-    }
-    const countEl = document.getElementById('rev-notes-count');
-    if (countEl) countEl.textContent = `Notes (${counts.total})`;
+    const allTab = document.querySelector('[data-cmt-filter="all"]');
+    const openTab = document.querySelector('[data-cmt-filter="open"]');
+    const resTab = document.querySelector('[data-cmt-filter="resolved"]');
+    if (allTab) allTab.textContent = `All (${counts.total})`;
+    if (openTab) openTab.textContent = `Open (${counts.open})`;
+    if (resTab) resTab.textContent = `Resolved (${counts.resolved})`;
     const verSel = document.getElementById('rev-version-select');
     if (verSel && detail.versions.length) {
       verSel.innerHTML = renderVersionSelectOptions(detail.versions, detail.comments, activeVersion?.id, {
@@ -1297,15 +1300,6 @@ export function bindProjectEvents({
   });
 
   document.getElementById('rev-comment-body')?.addEventListener('focus', autoPauseAndLock);
-
-  const toggleNotesCollapse = (nextCollapsed) => {
-    notesCollapsed = Boolean(nextCollapsed);
-    document.getElementById('rev-theater-grid')?.classList.toggle('is-notes-collapsed', notesCollapsed);
-    const expandBtn = document.getElementById('rev-notes-expand-btn');
-    if (expandBtn) expandBtn.hidden = !notesCollapsed;
-  };
-  document.getElementById('rev-notes-collapse-btn')?.addEventListener('click', () => toggleNotesCollapse(true));
-  document.getElementById('rev-notes-expand-btn')?.addEventListener('click', () => toggleNotesCollapse(false));
 
   const bindNotesListActions = () => {
     const listEl = document.getElementById('rev-notes-list');
@@ -1875,6 +1869,16 @@ export function bindProjectEvents({
     });
   });
 
+  document.querySelectorAll('[data-audience-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      audienceFilter = btn.dataset.audienceFilter || 'all';
+      document.querySelectorAll('[data-audience-filter]').forEach((el) => {
+        el.classList.toggle('is-active', el.dataset.audienceFilter === audienceFilter);
+      });
+      refreshNotesPanelOnly();
+    });
+  });
+
   document.getElementById('rev-comment-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
     if (!activeVersion) return;
@@ -1904,6 +1908,10 @@ export function bindProjectEvents({
 
     const voiceObj = attachedVoice;
     const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
+    if (voiceObj && !isVoicePending && !voiceObj.objectPath) {
+      showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
+      return;
+    }
     const localUrl = voiceObj?.previewUrl || '';
     if (localUrl) {
       retainedPreviewUrls.add(localUrl);

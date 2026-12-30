@@ -179,12 +179,12 @@ export function exportMarkersToEdl({
   title = 'WedHub Review',
   comments = [],
   fps = 23.976,
-  timelineStartTc = '01:00:00:00',
+  timelineStartTc = '00:00:00:00',
   includeGeneral = false,
   dropFrame = false
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
-  const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '01:00:00:00';
+  const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '00:00:00:00';
   const startFrames = parseSmpteTimecodeToFrames(safeStart, meta.fps) || 0;
   const { items, skippedGeneralCount } = prepareExportComments(comments, { includeGeneral });
 
@@ -218,12 +218,12 @@ export function exportMarkersToFcpxml({
   title = 'WedHub Review',
   comments = [],
   fps = 23.976,
-  timelineStartTc = '01:00:00:00',
+  timelineStartTc = '00:00:00:00',
   durationSeconds = 600,
   includeGeneral = false
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
-  const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '01:00:00:00';
+  const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '00:00:00:00';
   const startFrames = parseSmpteTimecodeToFrames(safeStart, meta.fps) || 0;
   const { items, skippedGeneralCount } = prepareExportComments(comments, { includeGeneral });
 
@@ -279,11 +279,11 @@ export function exportMarkersToFcpxml({
 export function exportMarkersToCsv({
   comments = [],
   fps = 23.976,
-  timelineStartTc = '01:00:00:00',
+  timelineStartTc = '00:00:00:00',
   includeGeneral = false
 } = {}) {
   const meta = resolveFpsMeta(fps) || { fps: 23.976, ...FPS_META[23.976] };
-  const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '01:00:00:00';
+  const safeStart = validateSmpteTimecode(timelineStartTc, meta.fps).ok ? timelineStartTc : '00:00:00:00';
   const startFrames = parseSmpteTimecodeToFrames(safeStart, meta.fps) || 0;
   const { items, skippedGeneralCount } = prepareExportComments(comments, { includeGeneral });
 

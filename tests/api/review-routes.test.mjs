@@ -206,6 +206,19 @@ beforeEach(() => {
     }
     if (u.includes('/rest/v1/review_comments')) {
       if ((opts.method || 'GET') === 'POST') return json([{ id: 'cm1', short_code: 'c1', ...JSON.parse(opts.body) }], 201);
+      if ((opts.method || 'GET') === 'PATCH') {
+        const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
+        const idx = world.comments.findIndex((c) => c.id === id);
+        const patch = JSON.parse(opts.body);
+        if (idx >= 0) world.comments[idx] = { ...world.comments[idx], ...patch };
+        return json(idx >= 0 ? [world.comments[idx]] : []);
+      }
+      if ((opts.method || 'GET') === 'DELETE') {
+        const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
+        const removed = world.comments.filter((c) => c.id === id);
+        world.comments = world.comments.filter((c) => c.id !== id);
+        return json(removed);
+      }
       if (/[?&]id=eq\./.test(u)) {
         const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
         const found = world.comments.find((c) => c.id === id);
@@ -1245,4 +1258,85 @@ test('Pass 2 Step 2: Draft-XXvY helpers, timecode ranges, and parseReviewPathnam
     publicSlug: 'ishan-wadke/arjun-ananya/2026/teaser',
     gallerySlug: 'ishan-wadke/arjun-ananya'
   });
+});
+
+test('052 guest_token: unlock sets canEdit & strips token; edit_comment and delete_comment enforce ownership', async () => {
+  const CM_OWN = '11111111-1111-4111-8111-aaaaaaaaaaa1';
+  const CM_OTHER = '11111111-1111-4111-8111-aaaaaaaaaaa2';
+  const CM_TEAM = '11111111-1111-4111-8111-aaaaaaaaaaa3';
+  const MY_TOK = 'tok_couple_browser_1';
+  const OTHER_TOK = 'tok_couple_browser_2';
+
+  world.comments = [
+    { id: CM_OWN, version_id: VER_ID, project_id: PROJ_ID, author_user_id: null, author_type: 'guest', author_role: 'couple', guest_token: MY_TOK, visibility: 'public', body: 'My note' },
+    { id: CM_OTHER, version_id: VER_ID, project_id: PROJ_ID, author_user_id: null, author_type: 'guest', author_role: 'couple', guest_token: OTHER_TOK, visibility: 'public', body: 'Other note' },
+    { id: CM_TEAM, version_id: VER_ID, project_id: PROJ_ID, author_user_id: 'u1', author_type: 'team', author_role: 'studio_admin', guest_token: MY_TOK, visibility: 'public', body: 'Team note' }
+  ];
+
+  // unlock returns canEdit flags and NEVER leaks guest_token
+  const unlockRes = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'unlock', slug: 'asha-dev', pin: '4821', guestToken: MY_TOK }
+    })
+  );
+  assert.equal(unlockRes.status, 200);
+  const unlockJson = await unlockRes.json();
+  for (const c of unlockJson.comments) {
+    assert.equal('guest_token' in c, false, 'guest_token must never leak to client');
+  }
+  const byId = new Map(unlockJson.comments.map((c) => [c.id, c]));
+  assert.equal(byId.get(CM_OWN).canEdit, true);
+  assert.equal(byId.get(CM_OTHER).canEdit, false);
+  assert.equal(byId.get(CM_TEAM).canEdit, false);
+
+  // comment stores guest_token and returns sanitized comment with canEdit: true
+  const createRes = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: VER_ID, authorName: 'Tanay', guestToken: MY_TOK, body: 'New note' }
+    })
+  );
+  assert.equal(createRes.status, 201);
+  const createJson = await createRes.json();
+  assert.equal('guest_token' in createJson.comment, false);
+  assert.equal(createJson.comment.canEdit, true);
+
+  // edit_comment: missing / wrong token / team comment -> 403
+  assert.equal(
+    (await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'edit_comment', slug: 'asha-dev', pin: '4821', commentId: CM_OWN, body: 'Hack' } }))).status,
+    403
+  );
+  assert.equal(
+    (await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'edit_comment', slug: 'asha-dev', pin: '4821', commentId: CM_OTHER, guestToken: MY_TOK, body: 'Hack' } }))).status,
+    403
+  );
+  assert.equal(
+    (await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'edit_comment', slug: 'asha-dev', pin: '4821', commentId: CM_TEAM, guestToken: MY_TOK, body: 'Hack' } }))).status,
+    403
+  );
+
+  // edit_comment with matching token -> 200
+  const editOk = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'edit_comment', slug: 'asha-dev', pin: '4821', commentId: CM_OWN, guestToken: MY_TOK, body: 'Updated my note' }
+    })
+  );
+  assert.equal(editOk.status, 200);
+  const editJson = await editOk.json();
+  assert.equal(editJson.comment.body, 'Updated my note');
+  assert.equal(editJson.comment.canEdit, true);
+  assert.equal('guest_token' in editJson.comment, false);
+
+  // delete_comment with wrong token -> 403; matching token -> 200
+  assert.equal(
+    (await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'delete_comment', slug: 'asha-dev', pin: '4821', commentId: CM_OTHER, guestToken: MY_TOK } }))).status,
+    403
+  );
+  const delOk = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'delete_comment', slug: 'asha-dev', pin: '4821', commentId: CM_OWN, guestToken: MY_TOK }
+    })
+  );
+  assert.equal(delOk.status, 200);
+  assert.equal((await delOk.json()).deletedId, CM_OWN);
+  assert.equal(world.comments.some((c) => c.id === CM_OWN), false);
 });
