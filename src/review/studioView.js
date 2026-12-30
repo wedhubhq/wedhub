@@ -345,60 +345,60 @@ export function renderStudioView({ profile, bundle }) {
   const clientCardsHtml =
     clients.length === 0
       ? `
-        <div class="card-surface" style="text-align:center;padding:38px 20px;">
+        <div class="review-flat-empty">
           <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:#f0f0f0;">No clients added yet</div>
-          <div style="font-size:13px;color:var(--ink-soft);margin-bottom:14px;">
+          <div style="font-size:13px;color:var(--ink-soft);margin-bottom:16px;">
             Create your shared Clients &amp; Couples directory here—every WedHub app uses this list automatically.
           </div>
-          ${canManage ? `<button type="button" class="btn-pill-dark btn-sm" id="rst-empty-add-client">+ Add Client</button>` : ''}
+          ${canManage ? `<button type="button" class="review-cta-primary" id="rst-empty-add-client">+ Add Client</button>` : ''}
         </div>`
       : visibleEntries.length === 0
-        ? `<div class="card-surface" style="text-align:center;padding:34px;color:var(--ink-soft);">No clients or couples match your current search or filters.</div>`
+        ? `<div class="review-flat-empty">No clients or couples match your current search or filters.</div>`
         : visibleEntries
             .map(({ client, totalCouples, couples: list }) => {
               const isExpanded = hasFilter || !studioCollapsedClientIds.has(client.id);
               const showList = list.length > 0 && isExpanded;
               return `
-                <div class="card-surface" style="padding:16px;margin-bottom:12px;" data-studio-client-card="${escapeHtml(client.id)}">
-                  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:${showList ? '12px' : '0'};">
-                    <button type="button" class="cp-client-toggle" data-rst-toggle-client="${escapeHtml(client.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
-                      <h3 style="margin:0;font-size:16px;font-weight:700;color:#f0f0f0;">${escapeHtml(client.name)}</h3>
-                      ${client.contact_email ? `<span style="font-size:12px;color:var(--ink-soft);">${escapeHtml(client.contact_email)}</span>` : ''}
-                      <span class="mini-tag">${totalCouples} ${totalCouples === 1 ? 'Couple' : 'Couples'}</span>
+                <div class="review-studio-client-card" data-studio-client-card="${escapeHtml(client.id)}">
+                  <div class="review-studio-client-head">
+                    <button type="button" class="cp-client-toggle review-studio-client-toggle" data-rst-toggle-client="${escapeHtml(client.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+                      <h3 class="review-studio-client-name">${escapeHtml(client.name)}</h3>
+                      <span class="review-studio-meta">· ${totalCouples} ${totalCouples === 1 ? 'Couple' : 'Couples'}</span>
+                      ${client.contact_email ? `<span class="review-studio-meta">· ${escapeHtml(client.contact_email)}</span>` : ''}
                     </button>
                     ${
                       canManage
-                        ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                            <button type="button" class="btn-pill-dark btn-sm rst-add-couple-btn" data-client-id="${escapeHtml(client.id)}">+ Add Couple</button>
-                            <button type="button" class="btn-pill-outline btn-sm rst-edit-client-btn" data-client-id="${escapeHtml(client.id)}">Edit</button>
-                            <button type="button" class="btn-pill-outline btn-sm rst-delete-client-btn" data-client-id="${escapeHtml(client.id)}" style="color:#f87171;">Delete</button>
+                        ? `<div class="review-studio-actions">
+                            <button type="button" class="review-btn-subtle rst-add-couple-btn" data-client-id="${escapeHtml(client.id)}">+ Add Couple</button>
+                            <button type="button" class="review-studio-link rst-edit-client-btn" data-client-id="${escapeHtml(client.id)}">Edit</button>
+                            <button type="button" class="review-studio-link is-danger rst-delete-client-btn" data-client-id="${escapeHtml(client.id)}">Delete</button>
                           </div>`
                         : ''
                     }
                   </div>
                   ${
                     showList
-                      ? `<div style="display:flex;flex-direction:column;gap:8px;">
+                      ? `<div class="review-studio-couple-list">
                           ${list
                             .map((cp) => {
                               const dateLabel = [cp.weddingMonth, cp.weddingYear].filter(Boolean).join(' ') || cp.wedding_date || '';
                               const delCount = deliverablesByCouple.get(cp.id) || 0;
                               return `
                                 <div class="review-studio-couple-row" data-studio-couple-row="${escapeHtml(cp.id)}">
-                                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
-                                    <strong style="font-size:14px;color:#f0f0f0;">${escapeHtml(cp.names)}</strong>
-                                    ${dateLabel ? `<span class="mini-tag">${escapeHtml(dateLabel)}</span>` : ''}
+                                  <div class="review-studio-couple-info">
+                                    <strong class="review-studio-couple-name">${escapeHtml(cp.names)}</strong>
+                                    ${dateLabel ? `<span class="review-studio-meta">· ${escapeHtml(dateLabel)}</span>` : ''}
                                     ${
                                       delCount > 0
-                                        ? `<button type="button" class="mini-tag review-portal-active-pill rst-open-couple-portal-btn" data-client-id="${escapeHtml(client.id)}" data-couple-names="${escapeHtml(cp.names)}" title="Open this couple in Review Portal">Portal Active (${delCount}) →</button>`
+                                        ? `<span class="review-studio-meta">·</span><button type="button" class="review-studio-portal-link rst-open-couple-portal-btn" data-client-id="${escapeHtml(client.id)}" data-couple-names="${escapeHtml(cp.names)}" title="Open this couple in Review Portal">Portal Active (${delCount}) →</button>`
                                         : ''
                                     }
                                   </div>
                                   ${
                                     canManage
-                                      ? `<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
-                                          <button type="button" class="btn-pill-outline btn-sm rst-edit-couple-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(cp.id)}">Edit</button>
-                                          <button type="button" class="btn-pill-outline btn-sm rst-delete-couple-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(cp.id)}" style="color:#f87171;">Delete</button>
+                                      ? `<div class="review-studio-actions">
+                                          <button type="button" class="review-studio-link rst-edit-couple-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(cp.id)}">Edit</button>
+                                          <button type="button" class="review-studio-link is-danger rst-delete-couple-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(cp.id)}">Delete</button>
                                         </div>`
                                       : ''
                                   }
@@ -416,23 +416,23 @@ export function renderStudioView({ profile, bundle }) {
 
   return `
     <div>
-      <div class="section-header" style="margin-bottom:16px;flex-wrap:wrap;gap:12px;">
+      <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2 class="section-title" style="font-size:18px;color:#f0f0f0;">Studio</h2>
-          <div style="font-size:12.5px;color:var(--ink-soft);font-variant-numeric:tabular-nums;">
+          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Studio</h2>
+          <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
             ${clients.length} Client${clients.length === 1 ? '' : 's'} · ${couples.length} Couple${couples.length === 1 ? '' : 's'}
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn-pill-outline btn-sm" id="rst-goto-portals">Review Portal →</button>
-          ${canManage ? `<button type="button" class="btn-pill-dark btn-sm" id="rst-add-client-btn">+ Add Client</button>` : ''}
+          <button type="button" class="review-btn-subtle" id="rst-goto-portals">Review Portal →</button>
+          ${canManage ? `<button type="button" class="review-cta-primary" id="rst-add-client-btn">+ Add Client</button>` : ''}
         </div>
       </div>
 
       ${
         clients.length > 0
           ? `
-        <div class="card-surface review-filter-bar" style="margin-bottom:14px;">
+        <div class="review-flat-filter-bar">
           <div class="search-pill-wrap review-filter-search">
             ${reviewIcons.search}
             <input
