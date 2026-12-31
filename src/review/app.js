@@ -679,8 +679,8 @@ function renderWorkspaceTopbar() {
             ? `
           <div class="review-profile-dropdown" id="rev-profile-dropdown" role="menu">
             <div class="review-profile-dropdown-header">
-              <div style="font-weight:700;font-size:13.5px;color:#f5f5f5;">${escapeHtml(userName)}</div>
-              <div style="font-size:11.5px;color:#9a9a9a;margin-top:2px;">${escapeHtml(formatReviewRoleLabel(state.profile?.role))} · ${escapeHtml(studioName)}</div>
+              <div class="review-profile-dd-name">${escapeHtml(userName)}</div>
+              <div class="review-profile-dd-meta">${escapeHtml(formatReviewRoleLabel(state.profile?.role))} · ${escapeHtml(studioName)}</div>
             </div>
             <button type="button" class="review-profile-dropdown-item" id="rev-dd-account" role="menuitem">Account Details</button>
             <button type="button" class="review-profile-dropdown-item" id="rev-dd-billing" role="menuitem">Billing Details</button>
@@ -930,6 +930,7 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
   } else if (state.route === 'project' && state.detail) {
     bodyHtml = renderProjectView({
       detail: state.detail,
+      profile: state.profile,
       capabilities: state.capabilities,
       backLabel: !isCollabOnly && returnRoute === 'couple-portal' ? 'Review Portal' : 'Projects'
     });

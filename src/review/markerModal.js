@@ -151,7 +151,7 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
   const render = () => {
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Export Notes</h2>
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Export Notes</h2>
       <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">
         ${escapeHtml(formatDeliverableTitle(project.title))} · ${escapeHtml(version.version_label)}
       </p>
@@ -185,8 +185,8 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
           Timeline start: <strong>${escapeHtml(resolveStartTc())}</strong> (${escapeHtml(tmcdStatus)})
         </div>
         ${renderStartSelector('mk-exp')}
-        <div class="field-group" style="padding:10px 12px;border-radius:8px;background:#141414;border:1px solid #262628;">
-          <div style="font-size:12px;color:#c9c9ce;margin-bottom:6px;">
+        <div class="field-group" style="padding:10px 12px;border-radius:8px;background:var(--surface,#141414);border:1px solid var(--line,#262628);">
+          <div style="font-size:12px;color:var(--ink,#c9c9ce);margin-bottom:6px;">
             Ready to export <strong>${includeGeneral ? generalInfo.items.length + generalInfo.skippedGeneralCount : generalInfo.items.length}</strong> timestamped markers.
             ${generalInfo.skippedGeneralCount > 0 ? `<span style="color:#9a9a9a;">(${generalInfo.skippedGeneralCount} General comment${generalInfo.skippedGeneralCount === 1 ? '' : 's'} with no timecode ${includeGeneral ? 'included at start' : 'skipped by default'}.)</span>` : ''}
           </div>

@@ -237,7 +237,7 @@ function openShareModal({ detail, profile, onCollaboratorsChanged }) {
 
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Share</h2>
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Share</h2>
       <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${escapeHtml(formatDeliverableTitle(project.title))}</p>
       ${errMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errMsg)}</div>` : ''}
 
@@ -367,7 +367,7 @@ function openFileDetailsModal({ project, version, videoInfo }) {
   const providerLabel = formatProviderLabel(version?.source_provider || videoInfo?.provider || '');
 
   mountReviewModal(`
-    <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:#f0f0f0;">File details</h2>
+    <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:var(--ink,#f0f0f0);">File details</h2>
     <div class="review-details-grid">
       <div class="review-details-col">
         <div class="review-details-heading">File</div>
@@ -424,7 +424,7 @@ function openSettingsModal({ project, activeVersion, profile, capabilities = nul
 
   const renderModal = () => {
     mountReviewModal(`
-      <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:#f0f0f0;">Deliverable Settings</h2>
+      <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:var(--ink,#f0f0f0);">Deliverable Settings</h2>
       ${errMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errMsg)}</div>` : ''}
       <form id="rev-settings-form">
         <div class="field-group">
@@ -606,7 +606,7 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
 
   const renderModal = () => {
     mountReviewModal(`
-      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Version</h2>
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Version</h2>
       <p style="margin:0 0 12px;font-size:13px;color:#9a9a9a;">${escapeHtml(formatDeliverableTitle(project.title))}</p>
       <div class="review-next-cut-pill">Next cut: ${escapeHtml(next.label)}</div>
       <div class="review-mode-tabs" role="tablist">
@@ -864,7 +864,11 @@ function renderMiniAudioPlayerHtml(srcUrl, durationSec) {
   `;
 }
 
-function renderCommentEntry(comment, replies, { isTimestamped = false, canInteract = true } = {}) {
+function renderCommentEntry(
+  comment,
+  replies,
+  { isTimestamped = false, canInteract = true, currentUserId = '', canDeleteContent = false } = {}
+) {
   const voiceUrl = safeAudioPlaySrc(comment.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || comment.voice_r2_key || comment.voice_note_url);
   const hasTranscript = Boolean(comment.voice_note_transcript && String(comment.voice_note_transcript).trim());
@@ -880,6 +884,9 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
   const isConfirmDelete = confirmingDeleteId === comment.id;
   const tcLabel = isTimestamped ? formatTimecodeRange(comment.timecode_seconds, comment.end_time_seconds) : '';
   const isCouple = isCoupleComment(comment);
+  const isAuthor = Boolean(currentUserId && comment.author_user_id && comment.author_user_id === currentUserId);
+  const canEdit = !isCouple && isAuthor && !comment.is_locked;
+  const canDelete = !isCouple && (isAuthor || canDeleteContent);
   const replyVisibility = isCouple ? 'public' : comment.visibility || 'team_only';
 
   return `
@@ -931,10 +938,10 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
           ? `
         <div class="review-note-actions">
           ${
-            !isCouple && isConfirmDelete
+            canDelete && isConfirmDelete
               ? `<span class="review-delete-confirm">Delete? <button type="button" class="review-text-action is-danger" data-confirm-delete="${escapeHtml(comment.id)}">Yes</button> <button type="button" class="review-text-action" data-cancel-delete>No</button></span>`
               : `
-            ${isCouple ? '' : `<button type="button" class="review-text-action" data-edit-comment="${escapeHtml(comment.id)}">Edit</button><button type="button" class="review-text-action" data-delete-comment="${escapeHtml(comment.id)}">Delete</button>`}
+            ${canEdit ? `<button type="button" class="review-text-action" data-edit-comment="${escapeHtml(comment.id)}">Edit</button>` : ''}${canDelete ? `<button type="button" class="review-text-action" data-delete-comment="${escapeHtml(comment.id)}">Delete</button>` : ''}
             <button type="button" class="review-text-action" data-reply-to="${escapeHtml(comment.id)}">Reply</button>
             <button type="button" class="review-text-action" data-toggle-resolve="${escapeHtml(comment.id)}" data-next-resolved="${comment.resolved ? '0' : '1'}">${comment.resolved ? 'Reopen' : 'Resolve'}</button>`
           }
@@ -972,7 +979,7 @@ function renderCommentEntry(comment, replies, { isTimestamped = false, canIntera
   `;
 }
 
-function renderNotesSectionsHtml(verComments, { isReadOnly = false } = {}) {
+function renderNotesSectionsHtml(verComments, { isReadOnly = false, currentUserId = '', canDeleteContent = false } = {}) {
   const topComments = verComments.filter((c) => !c.parent_id);
   const repliesByParent = new Map();
   for (const c of verComments) {
@@ -1005,7 +1012,7 @@ function renderNotesSectionsHtml(verComments, { isReadOnly = false } = {}) {
       <section class="review-notes-section">
         <div class="review-notes-section-label">General (${general.length})</div>
         <div class="review-notes-plain-list">
-          ${general.map((c) => renderCommentEntry(c, repliesByParent.get(c.id) || [], { isTimestamped: false, canInteract: !isReadOnly })).join('')}
+          ${general.map((c) => renderCommentEntry(c, repliesByParent.get(c.id) || [], { isTimestamped: false, canInteract: !isReadOnly, currentUserId, canDeleteContent })).join('')}
         </div>
       </section>
     `);
@@ -1015,7 +1022,7 @@ function renderNotesSectionsHtml(verComments, { isReadOnly = false } = {}) {
       <section class="review-notes-section">
         <div class="review-notes-section-label">Timestamped (${timestamped.length})</div>
         <div class="review-notes-timeline">
-          ${timestamped.map((c) => renderCommentEntry(c, repliesByParent.get(c.id) || [], { isTimestamped: true, canInteract: !isReadOnly })).join('')}
+          ${timestamped.map((c) => renderCommentEntry(c, repliesByParent.get(c.id) || [], { isTimestamped: true, canInteract: !isReadOnly, currentUserId, canDeleteContent })).join('')}
         </div>
       </section>
     `);
@@ -1046,7 +1053,7 @@ function formatActivityLine(ev) {
 async function openProjectActivityModal(project) {
   mountReviewModal(
     `
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f5f5f5;">Activity</h2>
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f5f5f5);">Activity</h2>
     <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">Immutable timeline for ${escapeHtml(formatDeliverableTitle(project.title))}.</p>
     <div id="rev-act-body" class="review-ss-empty" style="padding:24px 8px;">Loading activity log...</div>
     <div style="display:flex;justify-content:flex-end;margin-top:16px;">
@@ -1128,10 +1135,12 @@ function renderNotesApprovalFooter({ activeVersion, isCollaborator = false, canA
   `;
 }
 
-export function renderProjectView({ detail, backLabel = 'Projects', capabilities = null }) {
+export function renderProjectView({ detail, profile = null, backLabel = 'Projects', capabilities = null }) {
   const { project, versions = [], comments = [], isCollaborator = false, loadingVersions = false } = detail;
   const isInitialCutLoading = Boolean(loadingVersions && versions.length === 0);
   const perms = capabilities?.permissions || null;
+  const currentUserId = profile?.id || '';
+  const canDeleteContent = !isCollaborator && Boolean(perms?.can_delete_content);
   const canUpload = !isCollaborator && Boolean(perms?.can_upload_cuts);
   const canApprove = !isCollaborator && Boolean(perms?.can_approve_for_couple);
   const canManageLinks = !isCollaborator && Boolean(perms?.can_manage_links_pins);
@@ -1289,7 +1298,7 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
             ${
               isInitialCutLoading
                 ? `<div class="review-skeleton-sidebar" aria-label="Loading notes"><div class="review-skeleton review-skeleton-card"></div><div class="review-skeleton review-skeleton-card"></div></div>`
-                : renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion })
+                : renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion, currentUserId, canDeleteContent })
             }
           </div>
           ${renderNotesApprovalFooter({ activeVersion, isCollaborator, canApprove, openCount: counts.open })}
@@ -1645,7 +1654,18 @@ export function bindProjectEvents({
     listEl.querySelectorAll('[data-edit-comment]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        editingCommentId = btn.dataset.editComment || '';
+        const cid = btn.dataset.editComment || '';
+        const target = detail.comments.find((c) => c.id === cid);
+        if (
+          !target ||
+          isCoupleComment(target) ||
+          target.is_locked ||
+          !profile?.id ||
+          target.author_user_id !== profile.id
+        ) {
+          return;
+        }
+        editingCommentId = cid;
         replyingToId = '';
         confirmingDeleteId = '';
         refreshNotesPanelOnly();
@@ -1856,7 +1876,9 @@ export function bindProjectEvents({
       preserveScroll(() => {
         stopMiniAudio();
         listEl.innerHTML = renderNotesSectionsHtml(verComments, {
-          isReadOnly: isReadOnlyVersion
+          isReadOnly: isReadOnlyVersion,
+          currentUserId: profile?.id || '',
+          canDeleteContent: !isCollaborator && Boolean(capabilities?.permissions?.can_delete_content)
         });
         bindNotesListActions();
       });
@@ -2218,7 +2240,7 @@ export function bindProjectEvents({
 
     if (openTeamNotesCount > 0) {
       mountReviewModal(`
-        <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:#f5f5f5;">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}?</h2>
+        <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:var(--ink,#f5f5f5);">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}?</h2>
         <p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:#a0a0a6;">
           There ${openTeamNotesCount === 1 ? 'is' : 'are'} <strong>${openTeamNotesCount} open Team note${openTeamNotesCount === 1 ? '' : 's'}</strong> on this cut. Team notes stay hidden from the couple — push to couple anyway?
         </p>
@@ -2245,7 +2267,7 @@ export function bindProjectEvents({
     }
     const draftLabel = formatClientDraftLabel(activeVersion);
     mountReviewModal(`
-      <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:#f5f5f5;">Recall "${escapeHtml(draftLabel)}" from Couple Portal?</h2>
+      <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:var(--ink,#f5f5f5);">Recall "${escapeHtml(draftLabel)}" from Couple Portal?</h2>
       <p style="margin:0 0 14px;font-size:13px;line-height:1.55;color:#a0a0a6;">
         This immediately removes this cut from the couple's review link and moves the deliverable back to Internal Review. Any existing notes are preserved.
       </p>

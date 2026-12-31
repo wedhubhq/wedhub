@@ -97,7 +97,7 @@ function renderDeliverableRow(project, latestVer, { canDelete = false, isPro = f
 function openDeleteDeliverableModal({ project, onConfirm }) {
   const safeTitle = escapeHtml(formatDeliverableTitle(project?.title || 'this deliverable'));
   mountReviewModal(`
-    <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:#f0f0f0;">Delete &ldquo;${safeTitle}&rdquo;?</h2>
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete &ldquo;${safeTitle}&rdquo;?</h2>
     <p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:#a0a0a6;">
       This will permanently delete this deliverable, all uploaded versions/drafts, timecoded notes, and voice notes. Any shared review link for this film will stop working immediately. This action cannot be undone.
     </p>
@@ -288,15 +288,15 @@ export function openCreateReviewPortalModal({
     const identityHtml =
       isRowMode && activeClient && activeCouple
         ? `
-        <div id="rcp-locked-summary" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;margin-bottom:14px;border-radius:10px;background:#222224;border:1px solid #303034;">
-          <div style="font-size:14px;font-weight:700;color:#f0f0f0;">
-            ${escapeHtml(activeClient.name)} <span style="color:#767676;font-weight:500;">·</span> ${escapeHtml(activeCouple.names)}
+        <div id="rcp-locked-summary" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;margin-bottom:14px;border-radius:10px;background:var(--surface,#222224);border:1px solid var(--line,#303034);">
+          <div style="font-size:14px;font-weight:700;color:var(--ink,#f0f0f0);">
+            ${escapeHtml(activeClient.name)} <span style="color:var(--ink-soft,#767676);font-weight:500;">·</span> ${escapeHtml(activeCouple.names)}
           </div>
           ${savedDateLabel ? `<span class="mini-tag">${escapeHtml(savedDateLabel)}</span>` : ''}
         </div>`
         : !clients.length
           ? `
-        <div style="padding:12px 14px;border-radius:8px;background:#141414;border:1px solid #2e2e30;font-size:12.5px;color:#b5b5b5;margin-bottom:14px;">
+        <div style="padding:12px 14px;border-radius:8px;background:var(--surface,#141414);border:1px solid var(--line,#2e2e30);font-size:12.5px;color:var(--ink-soft,#b5b5b5);margin-bottom:14px;">
           No clients found in Studio yet. Add a Client &amp; Couple in <strong>Studio</strong> first.
         </div>`
           : `
@@ -320,7 +320,7 @@ export function openCreateReviewPortalModal({
 
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:#f0f0f0;">Review Portal</h2>
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:var(--ink,#f0f0f0);">Review Portal</h2>
       <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${
         isRowMode
           ? 'Create a deliverable for this couple.'
@@ -843,7 +843,7 @@ export function renderDashboardView({ profile, bundle, capabilities = null, isPr
     projects.length === 0 && allReadyCouples.length === 0
       ? `
         <div class="review-flat-empty">
-          <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:#f0f0f0;">No review portals yet</div>
+          <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:var(--ink,#f0f0f0);">No review portals yet</div>
           <div style="font-size:13px;color:#9a9a9a;margin-bottom:16px;">
             Create a PIN-protected review portal from your shared Clients &amp; Couples list in <strong>Studio</strong>.
           </div>
@@ -881,7 +881,7 @@ export function renderDashboardView({ profile, bundle, capabilities = null, isPr
     <div>
       <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Review Portal</h2>
+          <h2 class="section-title" style="font-size:20px;color:var(--ink,#f0f0f0);">Review Portal</h2>
           <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
             ${activePortalCoupleCount} active portal${activePortalCoupleCount === 1 ? '' : 's'} · ${projects.length} deliverable${projects.length === 1 ? '' : 's'}${allReadyCouples.length > 0 ? ` · ${allReadyCouples.length} ready to create` : ''}
           </div>

@@ -274,11 +274,11 @@ export function openReviewAccountModal({
         <div class="review-acc-card">
           <div class="review-ss-label" style="margin-bottom:6px;">MANAGE PLAN</div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span style="font-size:18px;font-weight:700;color:#f5f5f5;">${escapeHtml(planName)}</span>
+            <span style="font-size:18px;font-weight:700;color:var(--ink,#f5f5f5);">${escapeHtml(planName)}</span>
             <span class="review-acc-badge is-success">Active</span>
           </div>
-          <p style="margin:6px 0 4px;font-size:12.5px;line-height:1.5;color:#9a9a9a;">${escapeHtml(planTierObj.summary)}</p>
-          <div style="font-size:12px;color:#7c7c84;">${escapeHtml(effCycle)}</div>
+          <p style="margin:6px 0 4px;font-size:12.5px;line-height:1.5;color:var(--ink-soft,#9a9a9a);">${escapeHtml(planTierObj.summary)}</p>
+          <div style="font-size:12px;color:var(--ink-muted,#7c7c84);">${escapeHtml(effCycle)}</div>
 
           <div class="review-acc-meta-grid">
             <div>
@@ -313,8 +313,8 @@ export function openReviewAccountModal({
         </div>
 
         <form id="rev-coupon-form" class="review-acc-card">
-          <div style="font-weight:700;font-size:13.5px;color:#f0f0f0;margin-bottom:4px;">Coupon Code</div>
-          <div style="font-size:12px;color:#9a9a9a;margin-bottom:10px;">Have a coupon code? Enter it below to unlock your Pro plan.</div>
+          <div style="font-weight:700;font-size:13.5px;color:var(--ink,#f0f0f0);margin-bottom:4px;">Coupon Code</div>
+          <div style="font-size:12px;color:var(--ink-soft,#9a9a9a);margin-bottom:10px;">Have a coupon code? Enter it below to unlock your Pro plan.</div>
           <div class="review-acc-coupon-row">
             <input class="review-input" id="rev-coupon-input" type="text" value="${escapeHtml(couponInput)}" placeholder="ENTER COUPON CODE" style="text-transform:uppercase;" autocomplete="off" required />
             <button type="submit" class="review-acc-btn-dark" id="rev-apply-coupon-btn" ${redeeming ? 'disabled' : ''}>${redeeming ? 'Applying...' : 'Apply Coupon'}</button>
@@ -332,8 +332,8 @@ export function openReviewAccountModal({
             return `
               <div class="review-acc-tier ${isActive ? 'is-active' : ''}">
                 <div style="min-width:0;">
-                  <div style="font-weight:700;font-size:14px;color:#f0f0f0;">${escapeHtml(p.name)}</div>
-                  <div style="font-size:12px;color:#9a9a9a;margin-top:2px;">${escapeHtml(p.summary)}</div>
+                  <div style="font-weight:700;font-size:14px;color:var(--ink,#f0f0f0);">${escapeHtml(p.name)}</div>
+                  <div style="font-size:12px;color:var(--ink-soft,#9a9a9a);margin-top:2px;">${escapeHtml(p.summary)}</div>
                 </div>
                 <span class="review-acc-tier-badge">${isActive ? 'Active' : 'Coming Soon'}</span>
               </div>`;
@@ -342,16 +342,16 @@ export function openReviewAccountModal({
 
         <div class="review-acc-card">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-            <div style="font-weight:700;font-size:13.5px;color:#f0f0f0;">Plan &amp; Payment History</div>
+            <div style="font-weight:700;font-size:13.5px;color:var(--ink,#f0f0f0);">Plan &amp; Payment History</div>
             <button type="button" class="review-acc-btn-dark" id="rev-refresh-history" ${billingState.loading ? 'disabled' : ''}>${billingState.loading ? 'Refreshing...' : 'Refresh'}</button>
           </div>
           ${
             billingState.loading && !billingState.loaded
-              ? `<div style="font-size:12.5px;color:#9a9a9a;">Loading plan history...</div>`
+              ? `<div style="font-size:12.5px;color:var(--ink-soft,#9a9a9a);">Loading plan history...</div>`
               : billingState.error
                 ? `<div style="font-size:12.5px;color:#f87171;">${escapeHtml(billingState.error)}</div>`
                 : billingState.events.length === 0
-                  ? `<div style="font-size:12.5px;color:#9a9a9a;">No plan or payment events recorded yet.</div>`
+                  ? `<div style="font-size:12.5px;color:var(--ink-soft,#9a9a9a);">No plan or payment events recorded yet.</div>`
                   : `<div class="review-ss-event-list">
                       ${billingState.events
                         .map(
@@ -365,7 +365,7 @@ export function openReviewAccountModal({
                             ${ev.note ? `<div class="review-ss-event-note">${escapeHtml(ev.note)}</div>` : ''}
                           </div>
                           <div class="review-ss-event-meta">
-                            ${Number(ev.amount_inr) ? `<strong style="color:#ededed;">${escapeHtml(formatInr(ev.amount_inr))}</strong>` : ''}
+                            ${Number(ev.amount_inr) ? `<strong style="color:var(--ink,#ededed);">${escapeHtml(formatInr(ev.amount_inr))}</strong>` : ''}
                             ${ev.plan_label ? `<span>${escapeHtml(ev.plan_label)}</span>` : ''}
                             <span>${escapeHtml(formatDate(ev.created_at))}</span>
                           </div>
@@ -380,8 +380,8 @@ export function openReviewAccountModal({
     mountReviewModal(
       `
       <div class="review-acc-header">
-        <h2 style="margin:0;font-size:20px;font-weight:700;color:#f5f5f5;">Account &amp; Plan</h2>
-        <p style="margin:4px 0 0;font-size:12.5px;color:#9a9a9a;">${escapeHtml(email)} · ${escapeHtml(roleLabel)} · ${escapeHtml(planName)}</p>
+        <h2 style="margin:0;font-size:20px;font-weight:700;color:var(--ink,#f5f5f5);">Account &amp; Plan</h2>
+        <p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft,#9a9a9a);">${escapeHtml(email)} · ${escapeHtml(roleLabel)} · ${escapeHtml(planName)}</p>
       </div>
 
       <div class="review-acc-tabs" role="tablist" aria-label="Account and Plan sections">
@@ -529,12 +529,12 @@ export function openReviewReportIssueModal({ session, profile = null } = {}) {
 
   const render = () => {
     mountReviewModal(`
-      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:#f0f0f0;">Report an Issue</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">Tell us what went wrong and we'll look into it right away.</p>
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Report an Issue</h2>
+      <p style="margin:0 0 14px;font-size:13px;color:var(--ink-soft,#9a9a9a);">Tell us what went wrong and we'll look into it right away.</p>
       ${errMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errMsg)}</div>` : ''}
       <form id="rev-issue-form">
         <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">What happened?</label>
+          <label class="field-label" style="color:var(--ink-soft,#b5b5b5);">What happened?</label>
           <textarea class="review-textarea review-textarea--wide" id="rev-issue-text" placeholder="Describe the issue or share feedback..." required></textarea>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;">

@@ -109,7 +109,7 @@ function openManageRolesModal({ onUpdated }) {
       `
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px;padding-right:32px;flex-wrap:wrap;">
         <div>
-          <h2 style="margin:0;font-size:20px;font-weight:700;color:#f5f5f5;">Manage Roles</h2>
+          <h2 style="margin:0;font-size:20px;font-weight:700;color:var(--ink,#f5f5f5);">Manage Roles</h2>
           <p style="margin:4px 0 0;font-size:12.5px;color:#9a9a9a;">Customize capability switches for your Studio team.</p>
         </div>
         <button type="button" class="review-ss-btn-outline" id="rmr-new-role-btn" ${busy ? 'disabled' : ''}>+ Create Custom Role</button>
@@ -274,7 +274,7 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
     ${teamState.error ? `<div class="review-ss-error">${escapeHtml(teamState.error)}</div>` : ''}
     <div class="review-ss-card">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
-        <div style="font-weight:700;font-size:14px;color:#f2f2f2;">Studio Members (${teamState.members.length})</div>
+        <div style="font-weight:700;font-size:14px;color:var(--ink,#f2f2f2);">Studio Members (${teamState.members.length})</div>
         ${
           canManageTeamFlag
             ? `<button type="button" class="review-ss-btn-outline" id="rst-manage-roles-btn">Manage Roles</button>`
@@ -320,7 +320,7 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
 
       ${
         teamState.invites.length > 0
-          ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid #2A2A2A;">
+          ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line,#2A2A2A);">
               <div class="review-ss-label" style="margin-bottom:8px;">PENDING INVITES (${teamState.invites.length})</div>
               <div class="review-ss-list">
                 ${teamState.invites
@@ -341,8 +341,8 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
 
       ${
         canManageTeamFlag
-          ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid #2A2A2A;">
-              <div style="font-weight:700;font-size:13.5px;color:#f0f0f0;margin-bottom:4px;">Invite Team Member</div>
+          ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line,#2A2A2A);">
+              <div style="font-weight:700;font-size:13.5px;color:var(--ink,#f0f0f0);margin-bottom:4px;">Invite Team Member</div>
               <div style="font-size:12px;color:#9a9a9a;margin-bottom:10px;">New invites default to the <strong>Editor</strong> role. You can reassign roles anytime.</div>
               <form id="rst-invite-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                 <input class="review-input" id="rst-inv-name" type="text" placeholder="Member name" style="flex:1;min-width:140px;" required />
@@ -358,7 +358,7 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
 
 function openAddClientModal({ profile, onSaved }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Client</h2>
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Client</h2>
     <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Photographer or filmmaking studio added to your shared directory.</p>
     <form id="rev-st-add-client-form">
       <div class="field-group">
@@ -407,7 +407,7 @@ function openAddClientModal({ profile, onSaved }) {
 
 function openEditClientModal({ client, onSaved }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Edit Client</h2>
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Edit Client</h2>
     <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Updates reflect across your shared Studio directory.</p>
     <form id="rev-st-edit-client-form">
       <div class="field-group">
@@ -450,7 +450,7 @@ function openEditClientModal({ client, onSaved }) {
 
 function openDeleteClientModal({ client, coupleCount, deliverableCount, onDeleted }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:#f0f0f0;">Delete Client?</h2>
+    <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete Client?</h2>
     <p style="margin:0 0 16px;font-size:13px;color:#b5b5b5;line-height:1.5;">
       Deleting <strong>${escapeHtml(client.name)}</strong> removes ${coupleCount} couple${coupleCount === 1 ? '' : 's'}
       and ${deliverableCount} review deliverable${deliverableCount === 1 ? '' : 's'} across your shared workspace. This cannot be undone.
@@ -477,7 +477,7 @@ function openDeleteClientModal({ client, coupleCount, deliverableCount, onDelete
 
 function openAddCoupleModal({ profile, client, onSaved }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Couple</h2>
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Couple</h2>
     <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Under <strong>${escapeHtml(client.name)}</strong></p>
     <form id="rev-st-add-couple-form">
       <div class="field-group">
@@ -542,7 +542,7 @@ function openEditCoupleModal({ client, couple, onSaved }) {
   const curMonth = couple.weddingMonth || 'Dec';
   const curYear = couple.weddingYear || '2026';
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Edit Couple</h2>
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Edit Couple</h2>
     <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Under <strong>${escapeHtml(client.name)}</strong></p>
     <form id="rev-st-edit-couple-form">
       <div class="field-group">
@@ -596,7 +596,7 @@ function openEditCoupleModal({ client, couple, onSaved }) {
 
 function openDeleteCoupleModal({ couple, onDeleted }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:#f0f0f0;">Delete Couple?</h2>
+    <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete Couple?</h2>
     <p style="margin:0 0 16px;font-size:13px;color:#b5b5b5;line-height:1.5;">
       Deleting <strong>${escapeHtml(couple.names)}</strong> removes them from your shared Studio directory. Linked review deliverables will stay accessible under their client.
     </p>
@@ -689,7 +689,7 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
     clients.length === 0
       ? `
         <div class="review-flat-empty">
-          <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:#f0f0f0;">No clients added yet</div>
+          <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:var(--ink,#f0f0f0);">No clients added yet</div>
           <div style="font-size:13px;color:var(--ink-soft);margin-bottom:16px;">
             Create your shared Clients &amp; Couples directory here—every WedHub app uses this list automatically.
           </div>
@@ -762,7 +762,7 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
       <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
         <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
           <div>
-            <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Studio</h2>
+            <h2 class="section-title" style="font-size:20px;color:var(--ink,#f0f0f0);">Studio</h2>
             <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
               ${
                 activeStudioTab === 'team'

@@ -118,7 +118,7 @@ export function renderProjectsView({ profile, bundle, capabilities = null, isPro
     : `<div class="review-flat-empty">
         ${
           projects.length === 0
-            ? `<div style="font-weight:700;font-size:15px;color:#f0f0f0;margin-bottom:6px;">No deliverables yet</div>
+            ? `<div style="font-weight:700;font-size:15px;color:var(--ink,#f0f0f0);margin-bottom:6px;">No deliverables yet</div>
                <div style="font-size:13px;color:#9a9a9a;margin-bottom:14px;">Create your first film deliverable to start reviewing cuts with timecoded comments, voice notes, and NLE markers.</div>
                ${canCreate ? `<button type="button" class="review-cta-primary" id="prj-empty-create-btn">+ New Deliverable</button>` : ''}`
             : `No deliverables match your current search or filters.`
@@ -129,7 +129,7 @@ export function renderProjectsView({ profile, bundle, capabilities = null, isPro
     <div>
       <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
         <div>
-          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Projects</h2>
+          <h2 class="section-title" style="font-size:20px;color:var(--ink,#f0f0f0);">Projects</h2>
           <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
             ${projects.length} deliverable${projects.length === 1 ? '' : 's'} · ${inReviewCount} in review · ${approvedCount} approved
           </div>

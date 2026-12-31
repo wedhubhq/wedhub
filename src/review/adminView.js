@@ -342,7 +342,7 @@ function openCustomerHistoryModal(customer) {
   const events = Array.isArray(customer?.events) ? customer.events : [];
   mountReviewModal(
     `
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">History — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">History — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
     <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">
       ${escapeHtml(customer?.email || '')}${customer?.firstRegisteredSite ? ` · Origin: ${customer.firstRegisteredSite === 'music' ? 'Music' : 'Review'}` : ''} · Total Paid: ${escapeHtml(formatInr(customer?.totalPaidInr || 0))}
     </p>
@@ -389,7 +389,7 @@ function openAddCustomerEventModal(customer, onReloadAdmin) {
   const renderModal = () => {
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Event — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Event — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
       <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">Record a payment, plan change, beta grant, coupon, or note on this customer's Review ledger.</p>
       ${errMsg ? `<div class="review-ss-error">${escapeHtml(errMsg)}</div>` : ''}
       <form id="ss-cust-event-form">

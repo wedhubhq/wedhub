@@ -140,7 +140,7 @@ function openPubFileDetailsModal({ project, version, videoInfo }) {
   const providerLabel = formatProviderLabel(version?.source_provider || videoInfo?.provider || '');
 
   mountReviewModal(`
-    <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:#f0f0f0;">File details</h2>
+    <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:var(--ink,#f0f0f0);">File details</h2>
     <div class="review-details-grid">
       <div class="review-details-col">
         <div class="review-details-heading">File</div>
@@ -228,7 +228,7 @@ export function renderGalleryView({ galleryState }) {
     return `
       <main class="review-shell review-shell--narrow">
         <div class="pin-gate-card">
-          <h1 style="margin:0 0 8px;font-size:22px;color:#f0f0f0;">Gallery Not Found</h1>
+          <h1 style="margin:0 0 8px;font-size:22px;color:var(--ink,#f0f0f0);">Gallery Not Found</h1>
           <p style="margin:0;color:#9a9a9a;font-size:13px;">${escapeHtml(error)}</p>
         </div>
       </main>
@@ -577,7 +577,7 @@ export function renderPublicView({ state, gallerySlug = '' }) {
     return `
       <main class="review-shell review-shell--narrow">
         <div class="pin-gate-card">
-          <h1 style="margin:0 0 8px;font-size:22px;color:#f0f0f0;">Review Link Expired</h1>
+          <h1 style="margin:0 0 8px;font-size:22px;color:var(--ink,#f0f0f0);">Review Link Expired</h1>
           <p style="margin:0;color:#9a9a9a;font-size:13px;">${escapeHtml(error || 'This review link has expired. Ask your filmmaker for an updated link.')}</p>
         </div>
       </main>
@@ -588,7 +588,7 @@ export function renderPublicView({ state, gallerySlug = '' }) {
     return `
       <main class="review-shell review-shell--narrow">
         <div class="pin-gate-card">
-          <h1 style="margin:0 0 8px;font-size:22px;color:#f0f0f0;">Review Link Not Found</h1>
+          <h1 style="margin:0 0 8px;font-size:22px;color:var(--ink,#f0f0f0);">Review Link Not Found</h1>
           <p style="margin:0;color:#9a9a9a;font-size:13px;">${escapeHtml(error)}</p>
         </div>
       </main>

@@ -277,8 +277,8 @@ export function renderPinGateCard({
 } = {}) {
   return `
     <div class="pin-gate-card">
-      <h1 style="margin:0 0 8px;font-size:24px;font-weight:700;color:#f0f0f0;">${escapeHtml(title)}</h1>
-      <p style="margin:0 0 18px;font-size:13px;color:#9a9a9a;">${escapeHtml(subtitle)}</p>
+      <h1 style="margin:0 0 8px;font-size:24px;font-weight:700;color:var(--ink,#f0f0f0);">${escapeHtml(title)}</h1>
+      <p style="margin:0 0 18px;font-size:13px;color:var(--ink-soft,#9a9a9a);">${escapeHtml(subtitle)}</p>
       ${
         error
           ? `<div style="padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:14px;">${escapeHtml(error)}</div>`
@@ -294,7 +294,7 @@ export function renderPinGateCard({
           autocomplete="one-time-code"
           maxlength="4"
           placeholder="••••"
-          style="text-align:center;font-size:22px;font-weight:700;letter-spacing:0.35em;max-width:210px;margin:0 auto 14px;background:#141414;border-color:#2f2f32;color:#f0f0f0;"
+          style="text-align:center;font-size:22px;font-weight:700;letter-spacing:0.35em;max-width:210px;margin:0 auto 14px;"
           ${locked ? 'disabled' : 'required'}
         />
         <div>
