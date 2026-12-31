@@ -13,6 +13,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service';
 
 const { POST: publicPost, GET: publicGet } = await import('../../api/review/public.js');
 const { POST: adminPost, GET: adminGet } = await import('../../api/review/admin.js');
+const { POST: sessionTouchPost } = await import('../../api/review/session-touch.js');
 const { default: middleware } = await import('../../middleware.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
 const {
@@ -103,25 +104,61 @@ beforeEach(() => {
       return world.users[tok] ? json(world.users[tok]) : json({ msg: 'bad' }, 401);
     }
     if (u.includes('/rest/v1/profiles?')) {
-      if (u.includes('select=id,name,email')) {
-        return json(
-          world.adminProfiles || [
-            {
-              id: 'u-cust-1',
-              name: 'Aarav Films',
-              email: 'aarav@films.test',
-              role: 'studio_owner',
-              workspace_id: WS_ID,
-              plan: 'studio_paid',
-              plan_status: 'active',
-              created_at: '2026-11-01T10:00:00Z'
-            }
-          ]
-        );
+      if (u.includes('select=id,workspace_id')) {
+        return json(world.adminProfiles || [{ id: 'u-cust-1', workspace_id: WS_ID }]);
+      }
+      if (u.includes('select=name,email,workspace_id')) {
+        return json(world.touchProfile ? [world.touchProfile] : []);
       }
       const id = decodeURIComponent(u.match(/id=eq\.([^&]+)/)[1]);
       return json([{ role: world.roles[id] }]);
     }
+    if (u.includes('/rest/v1/review_customers')) {
+      world.reviewCustomers = world.reviewCustomers || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        if (world.reviewCustomers.some((c) => c.user_id === row.user_id)) {
+          return json({ code: '23505', message: 'duplicate' }, 409);
+        }
+        const created = { id: `77777777-7777-4777-8777-${String(world.reviewCustomers.length + 1).padStart(12, '0')}`, total_paid_inr: 0, ...row };
+        world.reviewCustomers.unshift(created);
+        return json([created], 201);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const patch = JSON.parse(opts.body);
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const uidMatch = u.match(/[?&]user_id=eq\.([^&]+)/);
+        world.reviewCustomers = world.reviewCustomers.map((c) => {
+          if (idMatch && c.id === decodeURIComponent(idMatch[1])) return { ...c, ...patch };
+          if (uidMatch && c.user_id === decodeURIComponent(uidMatch[1])) return { ...c, ...patch };
+          return c;
+        });
+        const matched = world.reviewCustomers.filter((c) => {
+          if (idMatch) return c.id === decodeURIComponent(idMatch[1]);
+          if (uidMatch) return c.user_id === decodeURIComponent(uidMatch[1]);
+          return false;
+        });
+        return json(matched);
+      }
+      const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+      const uidMatch = u.match(/[?&]user_id=eq\.([^&]+)/);
+      if (idMatch) return json(world.reviewCustomers.filter((c) => c.id === decodeURIComponent(idMatch[1])));
+      if (uidMatch) return json(world.reviewCustomers.filter((c) => c.user_id === decodeURIComponent(uidMatch[1])));
+      return json(world.reviewCustomers);
+    }
+    if (u.includes('/rest/v1/review_customer_events')) {
+      world.reviewCustomerEvents = world.reviewCustomerEvents || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = { id: `66666666-6666-4666-8666-${String(world.reviewCustomerEvents.length + 1).padStart(12, '0')}`, created_at: '2026-12-31T02:00:00Z', ...row };
+        world.reviewCustomerEvents.unshift(created);
+        return json([created], 201);
+      }
+      return json(world.reviewCustomerEvents);
+    }
+    if (u.includes('/rest/v1/playlists?')) return json(world.musicPlaylists || []);
+    if (u.includes('/rest/v1/usage_history?')) return json(world.musicUsage || []);
+    if (u.includes('/rest/v1/couple_portals?')) return json(world.musicPortals || []);
     if (u.includes('/rest/v1/review_feedback')) {
       if ((opts.method || 'GET') === 'DELETE') {
         const id = decodeURIComponent(u.match(/id=eq\.([^&]+)/)[1]);
@@ -1453,6 +1490,25 @@ test('054 Site Settings API: customers, feedback, coupons CRUD, logo_light/logo_
     }
   ];
 
+  const CUST_ID = '77777777-7777-4777-8777-000000000001';
+  world.reviewCustomers = [
+    {
+      id: CUST_ID,
+      user_id: 'u-cust-1',
+      email: 'aarav@films.test',
+      display_name: 'Aarav Films',
+      workspace_name: 'Aarav Studio',
+      status: 'active',
+      plan_key: 'studio_pro',
+      billing_cycle: 'Monthly',
+      first_registered_site: 'music',
+      first_review_login_at: '2026-12-20T10:00:00Z',
+      last_review_login_at: '2026-12-30T10:00:00Z',
+      total_paid_inr: 1999
+    }
+  ];
+  world.reviewCustomerEvents = [];
+
   // list_customers
   const custRes = await adminPost(
     req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'list_customers' } })
@@ -1464,6 +1520,8 @@ test('054 Site Settings API: customers, feedback, coupons CRUD, logo_light/logo_
   assert.equal(custJson.customers[0].deliverableCount, 1);
   assert.equal(custJson.customers[0].versionCount, 1);
   assert.equal(custJson.customers[0].storageLabel, 'R2 Ready');
+  assert.equal(custJson.customers[0].firstRegisteredSite, 'music');
+  assert.equal(custJson.customers[0].feedbackSubmitted, true);
 
   // Non-admin blocked from feedback/coupons
   assert.equal(
@@ -1660,4 +1718,89 @@ test('portals delete deliverable contract & search icon overlap CSS fix', () => 
   assert.ok(cssSrc.includes(':not(.search-pill-input)'));
   assert.ok(cssSrc.includes('padding-left: 38px;'));
   assert.ok(cssSrc.includes('.review-btn--danger-solid'));
+});
+
+test('055 session-touch & customer events: origin detection, immutable origin, and add_customer_event updates', async () => {
+  // 401 without Bearer token
+  assert.equal((await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch'))).status, 401);
+
+  world.reviewCustomers = [];
+  world.reviewCustomerEvents = [];
+  world.musicPlaylists = [];
+  world.musicUsage = [];
+  world.musicPortals = [];
+
+  // Fresh account created within 2 min and zero prior Music data -> 'review'
+  world.users['fresh-rev'] = {
+    id: 'u-fresh',
+    email: 'fresh@review.test',
+    created_at: new Date(Date.now() - 30_000).toISOString(),
+    user_metadata: { name: 'Fresh User' }
+  };
+  const r1 = await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'fresh-rev' }));
+  assert.equal(r1.status, 201);
+  const j1 = await r1.json();
+  assert.equal(j1.created, true);
+  assert.equal(j1.customer.first_registered_site, 'review');
+
+  // Repeat login NEVER overwrites first_registered_site even if Music data shows up later
+  world.musicPlaylists = [{ id: 'pl-1' }];
+  const r1Repeat = await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'fresh-rev' }));
+  assert.equal(r1Repeat.status, 200);
+  const j1Repeat = await r1Repeat.json();
+  assert.equal(j1Repeat.created, false);
+  assert.equal(j1Repeat.customer.first_registered_site, 'review');
+
+  // Older account -> 'music'
+  world.musicPlaylists = [];
+  world.users['old-music'] = {
+    id: 'u-old',
+    email: 'old@music.test',
+    created_at: new Date(Date.now() - 86400_000 * 30).toISOString(),
+    user_metadata: { name: 'Music User' }
+  };
+  const r2 = await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'old-music' }));
+  assert.equal(r2.status, 201);
+  assert.equal((await r2.json()).customer.first_registered_site, 'music');
+
+  // add_customer_event updates total_paid_inr, plan_key, last_plan_label, beta dates, and status
+  const custId = j1.customer.id;
+  const evRes = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: {
+        action: 'add_customer_event',
+        customerId: custId,
+        eventType: 'payment',
+        title: 'Studio Pro Monthly',
+        amountInr: 1499,
+        planKey: 'studio_pro',
+        billingCycle: 'Monthly',
+        betaStartAt: '2026-12-01',
+        betaEndAt: '2026-12-31',
+        couponCode: 'beta30',
+        note: 'UPI ref 123'
+      }
+    })
+  );
+  assert.equal(evRes.status, 201);
+  const evJson = await evRes.json();
+  assert.equal(evJson.customer.total_paid_inr, 1499);
+  assert.equal(evJson.customer.plan_key, 'studio_pro');
+  assert.equal(evJson.customer.last_plan_label, 'Freelancer (Basic)');
+  assert.equal(evJson.customer.billing_cycle, 'Monthly');
+  assert.equal(evJson.customer.coupon_code, 'BETA30');
+
+  // Non-admin cannot add customer event
+  assert.equal(
+    (
+      await adminPost(
+        req('POST', 'https://r.test/api/review/admin', {
+          token: 'editor-tok',
+          body: { action: 'add_customer_event', customerId: custId, eventType: 'note', title: 'Nope' }
+        })
+      )
+    ).status,
+    403
+  );
 });

@@ -628,3 +628,18 @@ export function revokeAdminCoupon(id) {
 export function deleteAdminCoupon(id) {
   return postAdmin({ action: 'delete_coupon', id });
 }
+
+export function addAdminCustomerEvent(payload) {
+  return postAdmin({ action: 'add_customer_event', ...payload });
+}
+
+export async function touchReviewSession() {
+  const authHeaders = await getAuthHeaders();
+  if (!authHeaders.Authorization) return { ok: false, status: 401 };
+  const res = await fetch('/api/review/session-touch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders }
+  });
+  const data = await res.json().catch(() => ({ ok: false }));
+  return { status: res.status, ...data };
+}

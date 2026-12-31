@@ -16,6 +16,7 @@ import {
   fetchPublicReviewSiteSettings,
   fetchSessionAndProfile,
   fetchWorkspaceReviewBundle,
+  touchReviewSession,
   unlockPublicGallery,
   unlockPublicProject
 } from './api.js';
@@ -48,6 +49,37 @@ let adminInFlight = null;
 const projectDetailCache = new Map();
 const galleryPayloadCache = new Map();
 const publicPayloadCache = new Map();
+const sessionTouchedUserIds = new Set();
+
+function maybeTouchReviewSession(session) {
+  const uid = session?.user?.id || '';
+  if (!uid || sessionTouchedUserIds.has(uid)) return;
+  const key = `wedhub_review_session_touched:${uid}`;
+  try {
+    if (sessionStorage.getItem(key) === '1') {
+      sessionTouchedUserIds.add(uid);
+      return;
+    }
+  } catch {
+    // ignore storage failures
+  }
+  sessionTouchedUserIds.add(uid);
+  touchReviewSession()
+    .then((res) => {
+      if (res?.ok) {
+        try {
+          sessionStorage.setItem(key, '1');
+        } catch {
+          // ignore
+        }
+      } else {
+        sessionTouchedUserIds.delete(uid);
+      }
+    })
+    .catch(() => {
+      sessionTouchedUserIds.delete(uid);
+    });
+}
 
 function readSessionCache(key) {
   try {
@@ -1475,6 +1507,7 @@ async function boot() {
         if (authRes?.session) {
           state.session = authRes.session;
           state.profile = authRes.profile || null;
+          maybeTouchReviewSession(state.session);
           routeCurrent();
           return;
         }
@@ -1495,6 +1528,7 @@ async function boot() {
   if (siteSettings) state.settings = siteSettings;
   state.session = authRes.session || null;
   state.profile = authRes.profile || null;
+  if (state.session) maybeTouchReviewSession(state.session);
   routeCurrent();
 }
 

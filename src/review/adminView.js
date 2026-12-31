@@ -1,4 +1,5 @@
 import {
+  addAdminCustomerEvent,
   createAdminCoupon,
   deleteAdminCoupon,
   deleteAdminFeedback,
@@ -9,7 +10,7 @@ import {
   saveAdminSettings,
   uploadAdminMedia
 } from './api.js';
-import { openReviewSignInModal, showToast } from './components.js';
+import { closeReviewModal, mountReviewModal, openReviewSignInModal, showToast } from './components.js';
 import {
   DEFAULT_DELIVERABLE_TYPES,
   escapeHtml,
@@ -68,7 +69,8 @@ const ui = {
     items: [],
     search: '',
     planFilter: 'all',
-    statusFilter: 'all'
+    statusFilter: 'all',
+    originFilter: 'all'
   },
   feedback: {
     loaded: false,
@@ -291,77 +293,321 @@ function renderGeneralTab() {
   `;
 }
 
+function formatInr(amount = 0) {
+  const n = Number(amount) || 0;
+  try {
+    return `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  } catch {
+    return `₹${n}`;
+  }
+}
+
+function formatCustomerPlanLabel(planKey = '') {
+  const key = String(planKey || '').toLowerCase();
+  if (key === 'studio_pro' || key === 'studio_paid') return 'Studio Pro';
+  if (key === 'freelancer_pro' || key === 'individual_pro' || key === 'individual_paid') return 'Freelancer (Pro)';
+  return 'Freelancer (Basic)';
+}
+
+function formatEventTypeLabel(eventType = '') {
+  const map = {
+    payment: 'Payment',
+    plan_change: 'Plan Change',
+    beta_grant: 'Beta Grant',
+    coupon_redeemed: 'Coupon Redeemed',
+    note: 'Note',
+    account_deleted: 'Account Deleted'
+  };
+  return map[eventType] || eventType || 'Event';
+}
+
 function getFilteredCustomers() {
   const q = ui.customers.search.trim().toLowerCase();
   return ui.customers.items.filter((c) => {
-    const planKey = formatPlanBadge(c.plan).toLowerCase();
+    const planKey = String(c.planKey || 'freelancer_basic').toLowerCase();
     if (ui.customers.planFilter !== 'all' && planKey !== ui.customers.planFilter) return false;
-    const statusKey = String(c.planStatus || 'active').toLowerCase();
+    const statusKey = String(c.status || 'active').toLowerCase();
     if (ui.customers.statusFilter !== 'all' && statusKey !== ui.customers.statusFilter) return false;
+    const originKey = c.firstRegisteredSite === 'music' ? 'music' : 'review';
+    if (ui.customers.originFilter !== 'all' && originKey !== ui.customers.originFilter) return false;
     if (q) {
-      const hay = `${c.name} ${c.email} ${c.workspaceName}`.toLowerCase();
+      const hay = `${c.name || ''} ${c.email || ''} ${c.workspaceName || ''} ${c.couponCode || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 }
 
+function openCustomerHistoryModal(customer) {
+  const events = Array.isArray(customer?.events) ? customer.events : [];
+  mountReviewModal(
+    `
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">History — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
+    <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">
+      ${escapeHtml(customer?.email || '')}${customer?.firstRegisteredSite ? ` · Origin: ${customer.firstRegisteredSite === 'music' ? 'Music' : 'Review'}` : ''} · Total Paid: ${escapeHtml(formatInr(customer?.totalPaidInr || 0))}
+    </p>
+    ${
+      events.length === 0
+        ? `<div class="review-ss-empty" style="padding:24px 8px;">No events logged for this customer yet.</div>`
+        : `<div class="review-ss-event-list">
+            ${events
+              .map(
+                (ev) => `
+              <div class="review-ss-event-row">
+                <div class="review-ss-event-main">
+                  <div class="review-ss-event-title">
+                    <span>${escapeHtml(ev.title || formatEventTypeLabel(ev.event_type))}</span>
+                    <span class="review-ss-event-type">${escapeHtml(formatEventTypeLabel(ev.event_type))}</span>
+                  </div>
+                  ${ev.note ? `<div class="review-ss-event-note">${escapeHtml(ev.note)}</div>` : ''}
+                </div>
+                <div class="review-ss-event-meta">
+                  ${Number(ev.amount_inr) ? `<strong style="color:#ededed;">${escapeHtml(formatInr(ev.amount_inr))}</strong>` : ''}
+                  ${ev.plan_label ? `<span>${escapeHtml(ev.plan_label)}</span>` : ''}
+                  <span>${escapeHtml(formatDateTime(ev.created_at))}</span>
+                </div>
+              </div>`
+              )
+              .join('')}
+          </div>`
+    }
+    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+      <button type="button" class="review-ss-btn-outline" id="ss-hist-close">Close</button>
+    </div>
+    `,
+    { wide: true }
+  );
+  document.getElementById('ss-hist-close')?.addEventListener('click', closeReviewModal);
+}
+
+function openAddCustomerEventModal(customer, onReloadAdmin) {
+  let busy = false;
+  let errMsg = '';
+  const currentPlan = customer?.planKey || 'freelancer_basic';
+  const currentCycle = customer?.billingCycle || 'Free';
+
+  const renderModal = () => {
+    mountReviewModal(
+      `
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Event — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
+      <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">Record a payment, plan change, beta grant, coupon, or note on this customer's Review ledger.</p>
+      ${errMsg ? `<div class="review-ss-error">${escapeHtml(errMsg)}</div>` : ''}
+      <form id="ss-cust-event-form">
+        <div class="review-ss-coupon-grid-2">
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-ev-type">EVENT TYPE</label>
+            <select class="review-select" id="ss-ev-type" required>
+              <option value="payment">Payment</option>
+              <option value="plan_change">Plan Change</option>
+              <option value="beta_grant">Beta Grant</option>
+              <option value="coupon_redeemed">Coupon Redeemed</option>
+              <option value="note">Note</option>
+              <option value="account_deleted">Account Deleted</option>
+            </select>
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-ev-amount">AMOUNT (₹)</label>
+            <input class="review-input" id="ss-ev-amount" type="number" step="0.01" placeholder="0" value="0" />
+          </div>
+        </div>
+        <div class="review-ss-field" style="margin-top:10px;">
+          <label class="review-ss-label" for="ss-ev-title">EVENT TITLE</label>
+          <input class="review-input" id="ss-ev-title" type="text" maxlength="180" placeholder="e.g. Monthly Studio Pro Renewal" required />
+        </div>
+        <div class="review-ss-coupon-grid-2" style="margin-top:10px;">
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-ev-plan">PLAN (OPTIONAL)</label>
+            <select class="review-select" id="ss-ev-plan">
+              <option value="">Keep current (${escapeHtml(formatCustomerPlanLabel(currentPlan))})</option>
+              <option value="freelancer_basic">Freelancer (Basic)</option>
+              <option value="freelancer_pro">Freelancer (Pro)</option>
+              <option value="studio_pro">Studio Pro</option>
+            </select>
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-ev-cycle">BILLING CYCLE</label>
+            <select class="review-select" id="ss-ev-cycle">
+              <option value="">Keep current (${escapeHtml(currentCycle)})</option>
+              <option value="Free">Free</option>
+              <option value="Monthly">Monthly</option>
+              <option value="Yearly">Yearly</option>
+              <option value="Beta">Beta</option>
+            </select>
+          </div>
+        </div>
+        <div class="review-ss-coupon-grid-2" style="margin-top:10px;">
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-ev-beta-start">BETA START (OPTIONAL)</label>
+            <input class="review-input" id="ss-ev-beta-start" type="date" />
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-ev-beta-end">BETA END (OPTIONAL)</label>
+            <input class="review-input" id="ss-ev-beta-end" type="date" />
+          </div>
+        </div>
+        <div class="review-ss-field" style="margin-top:10px;">
+          <label class="review-ss-label" for="ss-ev-coupon">COUPON CODE (OPTIONAL)</label>
+          <input class="review-input" id="ss-ev-coupon" type="text" maxlength="40" style="text-transform:uppercase;" placeholder="E.G. PRO30" />
+        </div>
+        <div class="review-ss-field" style="margin-top:10px;">
+          <label class="review-ss-label" for="ss-ev-note">NOTE (OPTIONAL)</label>
+          <textarea class="review-textarea" id="ss-ev-note" rows="2" maxlength="1000" placeholder="Payment reference or admin note..."></textarea>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+          <button type="button" class="review-btn" id="ss-ev-cancel" ${busy ? 'disabled' : ''}>Cancel</button>
+          <button type="submit" class="review-btn review-btn--primary" id="ss-ev-save" ${busy ? 'disabled' : ''}>${busy ? 'Saving...' : 'Save Event'}</button>
+        </div>
+      </form>
+      `,
+      { wide: true }
+    );
+
+    document.getElementById('ss-ev-cancel')?.addEventListener('click', closeReviewModal);
+    document.getElementById('ss-cust-event-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const title = String(document.getElementById('ss-ev-title')?.value || '').trim();
+      if (!title) return;
+      const payload = {
+        customerId: customer.id,
+        eventType: document.getElementById('ss-ev-type')?.value || 'note',
+        title,
+        amountInr: Number(document.getElementById('ss-ev-amount')?.value || 0),
+        planKey: document.getElementById('ss-ev-plan')?.value || '',
+        billingCycle: document.getElementById('ss-ev-cycle')?.value || '',
+        betaStartAt: document.getElementById('ss-ev-beta-start')?.value || undefined,
+        betaEndAt: document.getElementById('ss-ev-beta-end')?.value || undefined,
+        couponCode: String(document.getElementById('ss-ev-coupon')?.value || '').trim().toUpperCase(),
+        note: String(document.getElementById('ss-ev-note')?.value || '').trim()
+      };
+      busy = true;
+      errMsg = '';
+      renderModal();
+      const res = await addAdminCustomerEvent(payload);
+      busy = false;
+      if (!res.ok) {
+        errMsg = res.error || 'Could not save event.';
+        renderModal();
+        return;
+      }
+      const updated = res.customer || {};
+      ui.customers.items = ui.customers.items.map((c) => {
+        if (c.id !== customer.id) return c;
+        return {
+          ...c,
+          status: updated.status || c.status,
+          planKey: updated.plan_key || c.planKey,
+          billingCycle: updated.billing_cycle || c.billingCycle,
+          betaStartAt: updated.beta_start_at !== undefined ? updated.beta_start_at : c.betaStartAt,
+          betaEndAt: updated.beta_end_at !== undefined ? updated.beta_end_at : c.betaEndAt,
+          couponCode: updated.coupon_code !== undefined ? updated.coupon_code || '' : c.couponCode,
+          lastPlanLabel: updated.last_plan_label !== undefined ? updated.last_plan_label || '' : c.lastPlanLabel,
+          lastPlanEndedAt: updated.last_plan_ended_at !== undefined ? updated.last_plan_ended_at : c.lastPlanEndedAt,
+          totalPaidInr: updated.total_paid_inr !== undefined ? Number(updated.total_paid_inr) || 0 : c.totalPaidInr,
+          events: [res.event, ...(Array.isArray(c.events) ? c.events : [])]
+        };
+      });
+      closeReviewModal();
+      showToast('Event recorded.', 'success');
+      onReloadAdmin({ renderOnly: true });
+    });
+  };
+
+  renderModal();
+}
+
 function renderCustomersTab() {
   const { loading, error, items } = ui.customers;
   const filtered = getFilteredCustomers();
+  const activeCount = items.filter((c) => c.status !== 'deleted').length;
+  const totalPaidSum = items.reduce((sum, c) => sum + (Number(c.totalPaidInr) || 0), 0);
+
   return `
-    <div class="review-ss-toolbar">
-      <input class="review-search-input review-ss-search" type="text" id="ss-cust-search" placeholder="Search name, email, or workspace..." value="${escapeHtml(ui.customers.search)}" />
-      <select class="review-select" id="ss-cust-plan">
-        <option value="all" ${ui.customers.planFilter === 'all' ? 'selected' : ''}>All Plans</option>
-        <option value="free" ${ui.customers.planFilter === 'free' ? 'selected' : ''}>Free</option>
-        <option value="freelancer pro" ${ui.customers.planFilter === 'freelancer pro' ? 'selected' : ''}>Freelancer Pro</option>
-        <option value="studio pro" ${ui.customers.planFilter === 'studio pro' ? 'selected' : ''}>Studio Pro</option>
-      </select>
-      <select class="review-select" id="ss-cust-status">
-        <option value="all" ${ui.customers.statusFilter === 'all' ? 'selected' : ''}>All Statuses</option>
-        <option value="active" ${ui.customers.statusFilter === 'active' ? 'selected' : ''}>Active</option>
-        <option value="trialing" ${ui.customers.statusFilter === 'trialing' ? 'selected' : ''}>Trialing</option>
-        <option value="past_due" ${ui.customers.statusFilter === 'past_due' ? 'selected' : ''}>Past Due</option>
-        <option value="canceled" ${ui.customers.statusFilter === 'canceled' ? 'selected' : ''}>Canceled</option>
-      </select>
-      <span class="review-ss-count">${filtered.length} of ${items.length}</span>
-      <button type="button" class="review-ss-btn-outline" id="ss-cust-refresh" ${loading ? 'disabled' : ''}>
-        ${loading ? 'Refreshing...' : 'Refresh'}
-      </button>
+    <div class="review-ss-toolbar review-ss-cust-toolbar">
+      <div class="review-ss-cust-filters">
+        <input class="review-search-input review-ss-search" type="text" id="ss-cust-search" placeholder="Search name, email, workspace, code..." value="${escapeHtml(ui.customers.search)}" />
+        <select class="review-select" id="ss-cust-plan">
+          <option value="all" ${ui.customers.planFilter === 'all' ? 'selected' : ''}>All Plans</option>
+          <option value="freelancer_basic" ${ui.customers.planFilter === 'freelancer_basic' ? 'selected' : ''}>Freelancer (Basic)</option>
+          <option value="freelancer_pro" ${ui.customers.planFilter === 'freelancer_pro' ? 'selected' : ''}>Freelancer (Pro)</option>
+          <option value="studio_pro" ${ui.customers.planFilter === 'studio_pro' ? 'selected' : ''}>Studio Pro</option>
+        </select>
+        <select class="review-select" id="ss-cust-status">
+          <option value="all" ${ui.customers.statusFilter === 'all' ? 'selected' : ''}>All Statuses</option>
+          <option value="active" ${ui.customers.statusFilter === 'active' ? 'selected' : ''}>Active</option>
+          <option value="deleted" ${ui.customers.statusFilter === 'deleted' ? 'selected' : ''}>Deleted</option>
+        </select>
+        <select class="review-select" id="ss-cust-origin">
+          <option value="all" ${ui.customers.originFilter === 'all' ? 'selected' : ''}>All Origins</option>
+          <option value="music" ${ui.customers.originFilter === 'music' ? 'selected' : ''}>Music</option>
+          <option value="review" ${ui.customers.originFilter === 'review' ? 'selected' : ''}>Review</option>
+        </select>
+      </div>
+      <div class="review-ss-cust-summary">
+        <span class="review-ss-count">${activeCount} active · Total Paid: ${escapeHtml(formatInr(totalPaidSum))}</span>
+        <button type="button" class="review-ss-btn-outline" id="ss-cust-refresh" ${loading ? 'disabled' : ''}>
+          ${loading ? 'Refreshing...' : 'Refresh'}
+        </button>
+      </div>
     </div>
 
     ${error ? `<div class="review-ss-error">${escapeHtml(error)}</div>` : ''}
     ${
       loading && !items.length
-        ? `<div class="review-ss-empty">Loading customers...</div>`
+        ? `<div class="review-ss-empty">Loading Review customers...</div>`
         : !filtered.length
-          ? `<div class="review-ss-empty">No customers match these filters.</div>`
+          ? `<div class="review-ss-empty">No Review customers match these filters.</div>`
           : `
-      <div class="review-ss-list">
+      <div class="review-ss-cust-list">
         ${filtered
           .map((c) => {
-            const metaParts = [c.email, c.workspaceName || 'No workspace', `Joined ${formatShortDate(c.joinedAt)}`].filter(Boolean);
+            const isDeleted = c.status === 'deleted';
+            const events = Array.isArray(c.events) ? c.events : [];
+            const originLabel = c.firstRegisteredSite === 'music' ? 'Music' : 'Review';
+            const betaWindow =
+              c.betaStartAt || c.betaEndAt
+                ? `${c.betaStartAt ? formatShortDate(c.betaStartAt) : '—'} → ${c.betaEndAt ? formatShortDate(c.betaEndAt) : 'Active'}`
+                : '—';
             return `
-              <div class="review-ss-row">
-                <div class="review-ss-row-main">
-                  <div class="review-ss-row-title-line">
-                    <span class="review-ss-row-title">${escapeHtml(c.name)}</span>
-                    <span class="review-ss-dot">·</span>
-                    <span class="review-ss-status">${escapeHtml(String(c.planStatus || 'active').replace(/_/g, ' '))}</span>
-                    <span class="review-ss-dot">·</span>
-                    <span class="review-ss-plan-text">${escapeHtml(formatPlanBadge(c.plan))}</span>
+              <article class="review-ss-cust-card ${isDeleted ? 'is-deleted' : ''}" data-customer-id="${escapeHtml(c.id)}">
+                <div class="review-ss-cust-top">
+                  <div class="review-ss-cust-identity">
+                    <div class="review-ss-cust-name-line">
+                      <strong>${escapeHtml(c.name)}</strong>
+                      <span class="review-ss-badge ${isDeleted ? 'is-danger' : 'is-success'}">${isDeleted ? 'Deleted' : 'Active'}</span>
+                      <span class="review-ss-plan-text">${escapeHtml(formatCustomerPlanLabel(c.planKey))}</span>
+                    </div>
+                    <div class="review-ss-cust-meta">
+                      <span>${escapeHtml(c.email || '—')}</span>
+                      ${c.workspaceName ? `<span>· ${escapeHtml(c.workspaceName)}</span>` : ''}
+                      <span>· Joined ${escapeHtml(formatShortDate(c.joinedAt))}</span>
+                      ${c.couponCode ? `<span>· Code: <strong>${escapeHtml(c.couponCode)}</strong></span>` : ''}
+                      <span>· Origin: <strong>${escapeHtml(originLabel)}</strong></span>
+                    </div>
                   </div>
-                  <div class="review-ss-row-meta">${escapeHtml(metaParts.join(' · '))}</div>
+
+                  <div class="review-ss-cust-right">
+                    <div class="review-ss-total-paid">
+                      <span class="review-ss-total-label">TOTAL PAID</span>
+                      <strong>${escapeHtml(formatInr(c.totalPaidInr || 0))}</strong>
+                    </div>
+                    <button type="button" class="review-ss-btn-outline" data-ss-cust-history="${escapeHtml(c.id)}">History (${events.length})</button>
+                    ${
+                      isDeleted
+                        ? ''
+                        : `<button type="button" class="review-ss-text-btn" data-ss-cust-add-event="${escapeHtml(c.id)}">+ Event</button>`
+                    }
+                  </div>
                 </div>
-                <div class="review-ss-row-stats">
-                  <span>${Number(c.deliverableCount) || 0} Deliverables</span>
-                  <span class="review-ss-dot">·</span>
-                  <span>${Number(c.versionCount) || 0} Versions</span>
-                  <span class="review-ss-dot">·</span>
-                  <span>Storage: ${escapeHtml(c.storageLabel || 'R2 Ready')}</span>
+
+                <div class="review-ss-cust-milestones">
+                  <span>Cycle: <strong>${escapeHtml(c.billingCycle || 'Free')}</strong></span>
+                  <span>Beta: <strong>${escapeHtml(betaWindow)}</strong></span>
+                  <span>Feedback: <strong>${c.feedbackSubmitted ? 'Submitted' : 'No'}</strong></span>
+                  ${c.lastPlanLabel ? `<span>Last Plan: <strong>${escapeHtml(c.lastPlanLabel)}</strong>${c.lastPlanEndedAt ? ` (${escapeHtml(formatShortDate(c.lastPlanEndedAt))})` : ''}</span>` : ''}
+                  ${Number(c.priorAccountsCount) > 0 ? `<span>Prior Accounts: <strong>${Number(c.priorAccountsCount)}</strong></span>` : ''}
+                  <span class="review-ss-cust-usage"><strong>${Number(c.deliverableCount) || 0} Deliverables · ${Number(c.versionCount) || 0} Versions · Storage: ${escapeHtml(c.storageLabel || 'R2 Ready')}</strong></span>
                 </div>
-              </div>
+              </article>
             `;
           })
           .join('')}
@@ -881,8 +1127,24 @@ export function bindAdminEvents({ onBack, onReloadAdmin, onSettingsUpdated }) {
     ui.customers.statusFilter = e.target.value;
     onReloadAdmin({ renderOnly: true });
   });
+  document.getElementById('ss-cust-origin')?.addEventListener('change', (e) => {
+    ui.customers.originFilter = e.target.value;
+    onReloadAdmin({ renderOnly: true });
+  });
   document.getElementById('ss-cust-refresh')?.addEventListener('click', () => {
     loadTabData('customers', onReloadAdmin, { force: true });
+  });
+  document.querySelectorAll('[data-ss-cust-history]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cust = ui.customers.items.find((c) => c.id === btn.dataset.ssCustHistory);
+      if (cust) openCustomerHistoryModal(cust);
+    });
+  });
+  document.querySelectorAll('[data-ss-cust-add-event]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cust = ui.customers.items.find((c) => c.id === btn.dataset.ssCustAddEvent);
+      if (cust) openAddCustomerEventModal(cust, onReloadAdmin);
+    });
   });
 
   // ---- Feedback Tab ----

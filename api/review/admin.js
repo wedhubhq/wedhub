@@ -11,6 +11,14 @@ const DEFAULT_DELIVERABLE_TYPES = ['Highlight Film', 'Teaser', 'Full Film', 'San
 const ALLOWED_MEDIA_KINDS = new Set(['logo', 'logo_light', 'logo_dark', 'favicon', 'og_image']);
 const COUPON_CODE_RE = /^[A-Z0-9_-]{3,40}$/;
 const COUPON_PLAN_KEYS = new Set(['freelancer_pro', 'studio_pro']);
+const CUSTOMER_EVENT_TYPES = new Set(['payment', 'plan_change', 'beta_grant', 'coupon_redeemed', 'note', 'account_deleted']);
+const CUSTOMER_PLAN_KEYS = new Set(['freelancer_basic', 'freelancer_pro', 'studio_pro']);
+const CUSTOMER_BILLING_CYCLES = new Set(['Free', 'Monthly', 'Yearly', 'Beta']);
+const PLAN_LABEL_BY_KEY = {
+  freelancer_basic: 'Freelancer (Basic)',
+  freelancer_pro: 'Freelancer (Pro)',
+  studio_pro: 'Studio Pro'
+};
 
 function normalizeDeliverableTypesServer(raw) {
   if (!Array.isArray(raw)) return null;
@@ -612,22 +620,33 @@ export async function POST(request) {
     }
 
     if (action === 'list_customers') {
-      const [profilesRes, workspacesRes, projectsRes, versionsRes] = await Promise.all([
+      const [custRes, eventsRes, profilesRes, projectsRes, versionsRes, feedbackRes] = await Promise.all([
         restGet(
           config,
-          'profiles?select=id,name,email,role,workspace_id,plan,plan_status,created_at&order=created_at.desc&limit=500'
+          'review_customers?select=id,user_id,email,display_name,workspace_name,status,plan_key,billing_cycle,first_registered_site,first_review_login_at,last_review_login_at,beta_start_at,beta_end_at,coupon_code,last_plan_label,last_plan_ended_at,total_paid_inr,created_at,updated_at&order=last_review_login_at.desc&limit=500'
         ),
-        restGet(config, 'workspaces?select=id,name,plan,plan_status,owner_id&limit=500'),
-        restGet(config, 'review_projects?select=id,workspace_id,owner_id,plan_tier&limit=1000'),
-        restGet(config, 'review_versions?select=id,project_id&limit=5000')
+        restGet(
+          config,
+          'review_customer_events?select=id,customer_id,event_type,title,amount_inr,plan_label,note,created_by,created_at&order=created_at.desc&limit=2000'
+        ),
+        restGet(config, 'profiles?select=id,workspace_id&limit=1000'),
+        restGet(config, 'review_projects?select=id,workspace_id,owner_id&limit=2000'),
+        restGet(config, 'review_versions?select=id,project_id&limit=5000'),
+        restGet(config, 'review_feedback?select=id,user_id,user_email&limit=1000')
       ]);
 
+      if (!custRes.ok) {
+        return jsonResponse({ ok: false, error: 'Could not load Review customers.' }, 502);
+      }
+
+      const rows = Array.isArray(custRes.data) ? custRes.data : [];
+      const eventRows = Array.isArray(eventsRes.data) ? eventsRes.data : [];
       const profiles = Array.isArray(profilesRes.data) ? profilesRes.data : [];
-      const workspaces = Array.isArray(workspacesRes.data) ? workspacesRes.data : [];
       const projects = Array.isArray(projectsRes.data) ? projectsRes.data : [];
       const versions = Array.isArray(versionsRes.data) ? versionsRes.data : [];
+      const feedbacks = Array.isArray(feedbackRes.data) ? feedbackRes.data : [];
 
-      const wsMap = new Map(workspaces.map((w) => [w.id, w]));
+      const wsByUser = new Map(profiles.map((p) => [p.id, p.workspace_id || '']));
       const versionCountByProj = new Map();
       for (const v of versions) {
         versionCountByProj.set(v.project_id, (versionCountByProj.get(v.project_id) || 0) + 1);
@@ -649,33 +668,163 @@ export async function POST(request) {
         }
       }
 
-      const customers = profiles.map((prof) => {
-        const ws = prof.workspace_id ? wsMap.get(prof.workspace_id) : null;
-        const plan = ws?.plan || prof.plan || 'individual_free';
-        const planStatus = ws?.plan_status || prof.plan_status || 'active';
-        const deliverableCount = prof.workspace_id
-          ? projCountByWs.get(prof.workspace_id) || 0
-          : projCountByOwner.get(prof.id) || 0;
-        const versionCount = prof.workspace_id
-          ? verCountByWs.get(prof.workspace_id) || 0
-          : verCountByOwner.get(prof.id) || 0;
+      const eventsByCustomer = new Map();
+      for (const ev of eventRows) {
+        if (!eventsByCustomer.has(ev.customer_id)) eventsByCustomer.set(ev.customer_id, []);
+        eventsByCustomer.get(ev.customer_id).push(ev);
+      }
+
+      const feedbackUserIds = new Set();
+      const feedbackEmails = new Set();
+      for (const fb of feedbacks) {
+        if (fb.user_id) feedbackUserIds.add(fb.user_id);
+        if (fb.user_email) feedbackEmails.add(String(fb.user_email).trim().toLowerCase());
+      }
+
+      const deletedCountByEmail = new Map();
+      for (const r of rows) {
+        if (r.status === 'deleted' && r.email) {
+          const em = String(r.email).trim().toLowerCase();
+          deletedCountByEmail.set(em, (deletedCountByEmail.get(em) || 0) + 1);
+        }
+      }
+
+      const customers = rows.map((r) => {
+        const wsId = r.user_id ? wsByUser.get(r.user_id) || '' : '';
+        const deliverableCount = wsId
+          ? projCountByWs.get(wsId) || 0
+          : r.user_id
+            ? projCountByOwner.get(r.user_id) || 0
+            : 0;
+        const versionCount = wsId
+          ? verCountByWs.get(wsId) || 0
+          : r.user_id
+            ? verCountByOwner.get(r.user_id) || 0
+            : 0;
+        const emailLower = String(r.email || '').trim().toLowerCase();
+        const feedbackSubmitted = Boolean(
+          (r.user_id && feedbackUserIds.has(r.user_id)) || (emailLower && feedbackEmails.has(emailLower))
+        );
+        const priorAccountsCount =
+          r.status === 'deleted'
+            ? Math.max(0, (deletedCountByEmail.get(emailLower) || 0) - 1)
+            : deletedCountByEmail.get(emailLower) || 0;
+
         return {
-          id: prof.id,
-          name: prof.name || prof.email || 'Unknown User',
-          email: prof.email || '',
-          role: prof.role || '',
-          workspaceId: prof.workspace_id || '',
-          workspaceName: ws?.name || '',
-          plan,
-          planStatus,
-          joinedAt: prof.created_at || '',
+          id: r.id,
+          userId: r.user_id || '',
+          name: r.display_name || r.email || 'Unknown User',
+          email: r.email || '',
+          workspaceName: r.workspace_name || '',
+          status: r.status || 'active',
+          planKey: r.plan_key || 'freelancer_basic',
+          billingCycle: r.billing_cycle || 'Free',
+          firstRegisteredSite: r.first_registered_site === 'music' ? 'music' : 'review',
+          joinedAt: r.first_review_login_at || r.created_at || '',
+          lastLoginAt: r.last_review_login_at || r.created_at || '',
+          betaStartAt: r.beta_start_at || null,
+          betaEndAt: r.beta_end_at || null,
+          couponCode: r.coupon_code || '',
+          lastPlanLabel: r.last_plan_label || '',
+          lastPlanEndedAt: r.last_plan_ended_at || null,
+          totalPaidInr: Number(r.total_paid_inr) || 0,
           deliverableCount,
           versionCount,
-          storageLabel: 'R2 Ready'
+          feedbackSubmitted,
+          priorAccountsCount,
+          storageLabel: 'R2 Ready',
+          events: eventsByCustomer.get(r.id) || []
         };
       });
 
       return jsonResponse({ ok: true, customers });
+    }
+
+    if (action === 'add_customer_event') {
+      const customerId = String(body?.customerId ?? body?.customer_id ?? '').trim();
+      if (!UUID_RE.test(customerId)) {
+        return jsonResponse({ ok: false, error: 'Invalid customer id.' }, 400);
+      }
+      const eventType = String(body?.eventType ?? body?.event_type ?? '').trim();
+      if (!CUSTOMER_EVENT_TYPES.has(eventType)) {
+        return jsonResponse({ ok: false, error: 'Unsupported customer event type.' }, 400);
+      }
+      const title = String(body?.title || '').trim().slice(0, 180);
+      if (!title) {
+        return jsonResponse({ ok: false, error: 'Event title is required.' }, 400);
+      }
+      const rawAmount = Number(body?.amountInr ?? body?.amount_inr ?? 0);
+      const amountInr = Number.isFinite(rawAmount) ? rawAmount : 0;
+      const planKeyRaw = body?.planKey ?? body?.plan_key;
+      const planKey = planKeyRaw !== undefined && planKeyRaw !== '' ? String(planKeyRaw).trim() : '';
+      if (planKey && !CUSTOMER_PLAN_KEYS.has(planKey)) {
+        return jsonResponse({ ok: false, error: 'Invalid plan key.' }, 400);
+      }
+      const billingCycleRaw = body?.billingCycle ?? body?.billing_cycle;
+      const billingCycle = billingCycleRaw !== undefined && billingCycleRaw !== '' ? String(billingCycleRaw).trim() : '';
+      if (billingCycle && !CUSTOMER_BILLING_CYCLES.has(billingCycle)) {
+        return jsonResponse({ ok: false, error: 'Invalid billing cycle.' }, 400);
+      }
+      const note = String(body?.note || '').trim().slice(0, 1000) || null;
+      const couponCode = String(body?.couponCode ?? body?.coupon_code ?? '').trim().toUpperCase().slice(0, 40) || '';
+      const betaStartRaw = body?.betaStartAt ?? body?.beta_start_at;
+      const betaEndRaw = body?.betaEndAt ?? body?.beta_end_at;
+      const toIsoOrNull = (val) => {
+        if (!val) return null;
+        const d = new Date(val);
+        return Number.isNaN(d.getTime()) ? null : d.toISOString();
+      };
+      const betaStartAt = betaStartRaw !== undefined ? toIsoOrNull(betaStartRaw) : undefined;
+      const betaEndAt = betaEndRaw !== undefined ? toIsoOrNull(betaEndRaw) : undefined;
+
+      const custRes = await restGet(
+        config,
+        `review_customers?id=eq.${encodeURIComponent(customerId)}&select=*&limit=1`
+      );
+      const existing = Array.isArray(custRes.data) ? custRes.data[0] || null : null;
+      if (!existing) {
+        return jsonResponse({ ok: false, error: 'Customer not found.' }, 404);
+      }
+
+      const planLabel = planKey ? PLAN_LABEL_BY_KEY[planKey] : existing.plan_key ? PLAN_LABEL_BY_KEY[existing.plan_key] || '' : '';
+      const evRes = await restInsert(config, 'review_customer_events', {
+        customer_id: customerId,
+        event_type: eventType,
+        title,
+        amount_inr: amountInr,
+        plan_label: planLabel || null,
+        note,
+        created_by: guard.auth.userId
+      });
+      if (!evRes.ok || !Array.isArray(evRes.data) || !evRes.data[0]) {
+        return jsonResponse({ ok: false, error: 'Could not save customer event.' }, 502);
+      }
+
+      const nowIso = new Date().toISOString();
+      const patch = {};
+      if (amountInr !== 0) {
+        patch.total_paid_inr = Math.max(0, (Number(existing.total_paid_inr) || 0) + amountInr);
+      }
+      if (planKey && planKey !== existing.plan_key) {
+        patch.last_plan_label = PLAN_LABEL_BY_KEY[existing.plan_key] || existing.plan_key || null;
+        patch.last_plan_ended_at = nowIso;
+        patch.plan_key = planKey;
+      }
+      if (billingCycle) patch.billing_cycle = billingCycle;
+      if (betaStartAt !== undefined) patch.beta_start_at = betaStartAt;
+      if (betaEndAt !== undefined) patch.beta_end_at = betaEndAt;
+      if (couponCode) patch.coupon_code = couponCode;
+      if (eventType === 'account_deleted') patch.status = 'deleted';
+
+      let updatedCustomer = existing;
+      if (Object.keys(patch).length > 0) {
+        const upRes = await restPatch(config, `review_customers?id=eq.${encodeURIComponent(customerId)}`, patch);
+        if (upRes.ok && Array.isArray(upRes.data) && upRes.data[0]) {
+          updatedCustomer = upRes.data[0];
+        }
+      }
+
+      return jsonResponse({ ok: true, event: evRes.data[0], customer: updatedCustomer }, 201);
     }
 
     if (action === 'list_feedback') {
