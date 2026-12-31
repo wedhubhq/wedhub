@@ -1050,10 +1050,32 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     const ver = Array.isArray(vRes.data) ? vRes.data[0] || null : null;
     if (!ver) return jsonResponse({ ok: false, error: 'Version not found.' }, 404);
 
+    // Protect against deleting the last remaining version on a deliverable
+    const allVersRes = await restGet(
+      config,
+      `review_versions?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id&limit=2`
+    );
+    const allVers = Array.isArray(allVersRes.data) ? allVersRes.data : [];
+    if (allVers.length <= 1) {
+      return jsonResponse(
+        { ok: false, error: 'Cannot delete the last remaining version. Delete the deliverable instead.' },
+        400
+      );
+    }
+
+    // Collect any R2 voice-note objects tied to comments on this version
+    const cmtRes = await restGet(
+      config,
+      `review_comments?version_id=eq.${encodeURIComponent(versionId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=voice_r2_key&limit=500`
+    );
+    const voiceKeys = (Array.isArray(cmtRes.data) ? cmtRes.data : [])
+      .map((c) => c?.voice_r2_key)
+      .filter(Boolean);
+
     const objKey = ver.r2_object_key || (ver.storage_provider === 'r2' ? ver.storage_key : '') || '';
     const r2Cleanup = await deleteR2ObjectsForVersion(
       config,
-      { versionId, objectKey: objKey, workspaceId: wsId },
+      { versionId, objectKey: objKey, extraObjectKeys: voiceKeys, workspaceId: wsId },
       { restGet, restPatch }
     ).catch(() => ({ deletedCount: 0 }));
 

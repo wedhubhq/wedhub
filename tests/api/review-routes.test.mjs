@@ -580,6 +580,11 @@ beforeEach(() => {
       if (u.includes('visibility=eq.public')) {
         return json(world.comments.filter((c) => c.visibility !== 'team_only'));
       }
+      const vIdMatch = u.match(/[?&]version_id=eq\.([^&]+)/);
+      if (vIdMatch) {
+        const vid = decodeURIComponent(vIdMatch[1]);
+        return json(world.comments.filter((c) => c.version_id === vid));
+      }
       const vKeyInMatch = u.match(/[?&]voice_r2_key=in\.([^&]+)/);
       if (vKeyInMatch) {
         const rawList = decodeURIComponent(vKeyInMatch[1]).replace(/^\(|\)$/g, '');
@@ -2844,9 +2849,13 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
   ).json();
   assert.equal(usageAfterVoice.usedBytes, FIVE_GB);
 
-  // delete_version: Editor rejected (403); Owner deletes R2 version -> calls R2 DELETE, logs version_deleted, reclaims quota
+  // delete_version: Editor rejected (403); nonexistent/IDOR rejected (404);
+  // Owner deletes R2 version + comment voice note when 2 versions exist -> calls R2 DELETE for both, logs version_deleted, reclaims quota;
+  // Deleting the last remaining version is blocked (400).
   const OLD_VER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000099';
+  const NEW_VER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000100';
   const OLD_OBJ_KEY = `workspaces/${WS_ID}/videos/old-cut.mp4`;
+  const OLD_VOICE_KEY = `workspaces/${WS_ID}/voice-notes/old-note.webm`;
   world.versions = [
     {
       id: OLD_VER_ID,
@@ -2858,7 +2867,20 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
       storage_provider: 'r2',
       r2_object_key: OLD_OBJ_KEY,
       file_size_bytes: 200 * 1024 * 1024
+    },
+    {
+      id: NEW_VER_ID,
+      project_id: PROJ_ID,
+      workspace_id: WS_ID,
+      draft_number: 1,
+      version_number: 2,
+      version_label: 'Draft-01v2',
+      storage_provider: 'stream_link',
+      file_size_bytes: 0
     }
+  ];
+  world.comments = [
+    { id: 'c-del-ver', version_id: OLD_VER_ID, project_id: PROJ_ID, workspace_id: WS_ID, voice_r2_key: OLD_VOICE_KEY }
   ];
   world.storageObjects = [
     {
@@ -2869,6 +2891,15 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
       object_key: OLD_OBJ_KEY,
       asset_kind: 'video',
       size_bytes: 200 * 1024 * 1024,
+      status: 'ready'
+    },
+    {
+      id: '55555555-5555-4555-8555-888888888889',
+      workspace_id: WS_ID,
+      project_id: PROJ_ID,
+      object_key: OLD_VOICE_KEY,
+      asset_kind: 'voice_note',
+      size_bytes: 64 * 1024,
       status: 'ready'
     }
   ];
@@ -2883,6 +2914,14 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
   );
   assert.equal(edDelVer.status, 403);
 
+  const idorDelVer = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'delete_version', projectId: PROJ_ID, versionId: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000777' }
+    })
+  );
+  assert.equal(idorDelVer.status, 404);
+
   const ownDelVer = await sessionTouchPost(
     req('POST', 'https://r.test/api/review/session-touch', {
       token: 'r2-own',
@@ -2892,11 +2931,22 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
   assert.equal(ownDelVer.status, 200);
   const delVerJson = await ownDelVer.json();
   assert.equal(delVerJson.ok, true);
-  assert.equal(delVerJson.r2DeletedCount, 1);
+  assert.equal(delVerJson.r2DeletedCount, 2);
   assert.equal(delVerJson.quota.usedBytes, 0);
   assert.ok(world.r2Calls.some((c) => c.method === 'DELETE' && c.url.includes(OLD_OBJ_KEY)));
+  assert.ok(world.r2Calls.some((c) => c.method === 'DELETE' && c.url.includes(OLD_VOICE_KEY)));
   assert.equal(world.storageObjects[0].status, 'deleted');
+  assert.equal(world.storageObjects[1].status, 'deleted');
   assert.ok(world.activityLog.some((e) => e.event_type === 'version_deleted'));
+
+  // Deleting the last remaining version must be blocked with HTTP 400
+  const lastDelVer = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'delete_version', projectId: PROJ_ID, versionId: NEW_VER_ID }
+    })
+  );
+  assert.equal(lastDelVer.status, 400);
   world.versions = undefined;
 
   delete process.env.R2_ACCOUNT_ID;

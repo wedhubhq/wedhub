@@ -379,7 +379,7 @@ export async function deleteR2ObjectsForProject(config, projectId, helpers, r2 =
 
 export async function deleteR2ObjectsForVersion(
   config,
-  { versionId, objectKey = '', workspaceId = '' } = {},
+  { versionId, objectKey = '', extraObjectKeys = [], workspaceId = '' } = {},
   helpers,
   r2 = readR2Config()
 ) {
@@ -397,10 +397,14 @@ export async function deleteR2ObjectsForVersion(
       }
     }
   }
-  if (objectKey && workspaceId && !seenKeys.has(objectKey)) {
+  const candidateKeys = [objectKey, ...(Array.isArray(extraObjectKeys) ? extraObjectKeys : [])]
+    .map((k) => sanitizeObjectKey(k))
+    .filter(Boolean);
+  for (const key of candidateKeys) {
+    if (seenKeys.has(key) || !workspaceId || !key.startsWith(`workspaces/${workspaceId}/`)) continue;
     const resByKey = await helpers.restGet(
       config,
-      `review_storage_objects?workspace_id=eq.${encodeURIComponent(workspaceId)}&object_key=eq.${encodeURIComponent(objectKey)}&status=in.(uploading,ready)&select=id,object_key&limit=10`
+      `review_storage_objects?workspace_id=eq.${encodeURIComponent(workspaceId)}&object_key=eq.${encodeURIComponent(key)}&status=in.(uploading,ready)&select=id,object_key&limit=10`
     );
     if (Array.isArray(resByKey?.data)) {
       for (const r of resByKey.data) {
@@ -421,9 +425,13 @@ export async function deleteR2ObjectsForVersion(
     deletedCount += 1;
   }
 
-  if (objectKey && !seenKeys.has(objectKey) && isR2Configured(r2)) {
-    await r2SignedRequest({ method: 'DELETE', objectKey, r2 }).catch(() => null);
-    deletedCount += 1;
+  for (const key of candidateKeys) {
+    if (seenKeys.has(key) || !workspaceId || !key.startsWith(`workspaces/${workspaceId}/`)) continue;
+    seenKeys.add(key);
+    if (isR2Configured(r2)) {
+      await r2SignedRequest({ method: 'DELETE', objectKey: key, r2 }).catch(() => null);
+      deletedCount += 1;
+    }
   }
 
   return { deletedCount };
