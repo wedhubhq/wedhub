@@ -23,9 +23,9 @@ export function inferVideoMime(file) {
   return 'video/mp4';
 }
 
-export function emitStorageChanged() {
+export function emitStorageChanged(quota = null) {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
-    window.dispatchEvent(new CustomEvent('wedhub:storage-changed'));
+    window.dispatchEvent(new CustomEvent('wedhub:storage-changed', { detail: quota ? { quota } : null }));
   }
 }
 

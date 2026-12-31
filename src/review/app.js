@@ -1774,7 +1774,21 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-window.addEventListener('wedhub:storage-changed', () => {
+window.addEventListener('wedhub:storage-changed', (e) => {
+  const q = e?.detail?.quota;
+  if (q && Number.isFinite(Number(q.usedBytes)) && Number.isFinite(Number(q.limitBytes))) {
+    state.storageUsage = {
+      ...(state.storageUsage || {}),
+      ok: true,
+      usedBytes: Number(q.usedBytes),
+      limitBytes: Number(q.limitBytes),
+      ...(q.tier ? { tier: q.tier } : {}),
+      ...(q.retentionDays !== undefined ? { retentionDays: q.retentionDays } : {})
+    };
+    storageFetchedAt = Date.now();
+    updateSidebarStorageInPlace();
+    return;
+  }
   refreshSidebarStorage({ force: true });
 });
 

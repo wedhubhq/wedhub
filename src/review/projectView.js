@@ -471,7 +471,7 @@ function bindVersionsManagerEvents({ project, state, renderModal, onVersionDelet
         renderModal();
         return;
       }
-      emitStorageChanged();
+      emitStorageChanged(res.quota || null);
       closeReviewModal();
       showToast('Version deleted and storage reclaimed.', 'success');
       onVersionDeleted?.(vid, res.quota || null);
@@ -1559,6 +1559,28 @@ export function bindProjectEvents({
     ? comments.filter((c) => c.version_id === activeVersion.id && !c.parent_id)
     : [];
 
+  const handleVersionDeleted = (deletedId, nextQuota = null) => {
+    detail.versions = (detail.versions || []).filter((v) => v.id !== deletedId);
+    detail.comments = (detail.comments || []).filter((c) => c.version_id !== deletedId);
+    const wasActive =
+      selectedVersionId === deletedId ||
+      !detail.versions.some((v) => v.id === selectedVersionId);
+    if (wasActive) {
+      const fallbackVer = getLatestVersion(detail.versions) || detail.versions[0] || null;
+      selectedVersionId = fallbackVer?.id || '';
+      notesVersionId = selectedVersionId;
+      replyingToId = '';
+      editingCommentId = '';
+      confirmingDeleteId = '';
+      resetComposerModeState();
+      resetComposerAttachments();
+    }
+    if (nextQuota) emitStorageChanged(nextQuota);
+    onDetailMutated?.(detail, { syncBundle: true });
+    onSwitchView?.();
+    onSilentRefresh?.();
+  };
+
   const syncComposerModeUi = () => {
     const atBtn = document.getElementById('rev-mode-at-tc');
     const tcLabel = document.getElementById('rev-mode-tc-label');
@@ -1629,17 +1651,7 @@ export function bindProjectEvents({
           videoInfo,
           capabilities,
           isCollaborator,
-          onVersionDeleted: (deletedId) => {
-            detail.versions = (detail.versions || []).filter((v) => v.id !== deletedId);
-            detail.comments = (detail.comments || []).filter((c) => c.version_id !== deletedId);
-            if (selectedVersionId === deletedId) {
-              const fallbackVer = getLatestVersion(detail.versions) || detail.versions[0] || null;
-              selectedVersionId = fallbackVer?.id || '';
-              notesVersionId = selectedVersionId;
-            }
-            onDetailMutated?.(detail);
-            onSilentRefresh?.();
-          }
+          onVersionDeleted: handleVersionDeleted
         });
       }
     });
@@ -2349,17 +2361,7 @@ export function bindProjectEvents({
         resetComposerAttachments();
         onBack();
       },
-      onVersionDeleted: (deletedId) => {
-        detail.versions = (detail.versions || []).filter((v) => v.id !== deletedId);
-        detail.comments = (detail.comments || []).filter((c) => c.version_id !== deletedId);
-        if (selectedVersionId === deletedId) {
-          const fallbackVer = getLatestVersion(detail.versions) || detail.versions[0] || null;
-          selectedVersionId = fallbackVer?.id || '';
-          notesVersionId = selectedVersionId;
-        }
-        onDetailMutated?.(detail, { syncBundle: true });
-        onSilentRefresh?.();
-      }
+      onVersionDeleted: handleVersionDeleted
     });
   });
 
