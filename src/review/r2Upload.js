@@ -251,14 +251,15 @@ export async function uploadVideoDirectToR2({
   }
 }
 
-function putBlobDirectToR2(url, blob, timeoutMs = 10000) {
+function putBlobDirectToR2Once(url, rawBody, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
-    // Use XMLHttpRequest (same proven transport as the 92 MB video multipart uploader)
-    // and strip MediaRecorder MIME type so zero Content-Type header is sent on host-only presign.
-    const rawBody = new Blob([blob]);
     if (typeof XMLHttpRequest === 'undefined') {
       fetch(url, { method: 'PUT', body: rawBody })
-        .then((res) => (res.ok ? resolve({ ok: true }) : reject(Object.assign(new Error(`Could not upload voice note (HTTP ${res.status}).`), { httpStatus: res.status }))))
+        .then((res) =>
+          res.ok
+            ? resolve({ ok: true })
+            : reject(Object.assign(new Error(`Could not upload voice note (HTTP ${res.status}).`), { httpStatus: res.status }))
+        )
         .catch((err) => reject(Object.assign(err || new Error('Network error'), { httpStatus: 0 })));
       return;
     }
@@ -280,6 +281,25 @@ function putBlobDirectToR2(url, blob, timeoutMs = 10000) {
     };
     xhr.send(rawBody);
   });
+}
+
+async function putBlobDirectToR2(url, blob, timeoutMs = 10000) {
+  // Use XMLHttpRequest (same proven transport as the 92 MB video multipart uploader)
+  // and strip MediaRecorder MIME type so zero Content-Type header is sent on host-only presign.
+  const rawBody = new Blob([blob]);
+  let lastErr = null;
+  for (let attempt = 0; attempt <= 1; attempt += 1) {
+    try {
+      return await putBlobDirectToR2Once(url, rawBody, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      const isTransient = err?.httpStatus === 0 || err?.httpStatus === 504;
+      if (!isTransient || attempt >= 1) throw err;
+      console.warn(`[r2Upload] stage=put_voice attempt=${attempt + 1} retrying transient error: ${err?.message || err}`);
+      await sleep(400);
+    }
+  }
+  throw lastErr || new Error('Could not upload voice note to R2.');
 }
 
 export async function uploadVoiceDirectToR2({

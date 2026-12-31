@@ -207,16 +207,22 @@ async function parsePayload(request) {
   } catch {
     return { error: 'Invalid request body.', status: 400 };
   }
+  const mode = String(body?.mode || '').trim().toLowerCase();
+  const voiceR2Key = String(body?.voiceR2Key || body?.voice_r2_key || '').trim();
   const b64 = String(body?.audioBase64 || '').trim().replace(/^data:[^;]+;base64,/, '');
-  if (!b64) return { error: 'Missing audioBase64 payload.', status: 400 };
-  let buffer;
-  try {
-    buffer = Buffer.from(b64, 'base64');
-  } catch {
-    return { error: 'Invalid base64 audio data.', status: 400 };
+  let buffer = null;
+  if (b64) {
+    try {
+      buffer = Buffer.from(b64, 'base64');
+    } catch {
+      return { error: 'Invalid base64 audio data.', status: 400 };
+    }
+  } else if (!(mode === 'transcribe_only' && voiceR2Key)) {
+    return { error: 'Missing audioBase64 payload.', status: 400 };
   }
   return {
-    mode: String(body?.mode || '').trim().toLowerCase(),
+    mode,
+    voiceR2Key,
     buffer,
     rawMime: String(body?.mimeType || '').trim(),
     projectId: String(body?.projectId || '').trim(),
@@ -454,11 +460,14 @@ export async function POST(request) {
   if (payload.error) return jsonResponse({ ok: false, error: payload.error }, payload.status || 400);
 
   // Audio size & MIME validation before spending auth/AI calls
-  if (!payload.buffer || payload.buffer.length === 0) {
-    return jsonResponse({ ok: false, error: 'Recorded audio is empty.' }, 400);
-  }
-  if (payload.buffer.length > MAX_VOICE_BYTES) {
-    return jsonResponse({ ok: false, error: 'Voice note exceeds the 5 MB limit.' }, 413);
+  const isR2KeyTranscribe = payload.mode === 'transcribe_only' && Boolean(payload.voiceR2Key) && !payload.buffer;
+  if (!isR2KeyTranscribe) {
+    if (!payload.buffer || payload.buffer.length === 0) {
+      return jsonResponse({ ok: false, error: 'Recorded audio is empty.' }, 400);
+    }
+    if (payload.buffer.length > MAX_VOICE_BYTES) {
+      return jsonResponse({ ok: false, error: 'Voice note exceeds the 5 MB limit.' }, 413);
+    }
   }
   const mimeType = normalizeAudioMime(payload.rawMime);
   if (!mimeType) {
@@ -670,9 +679,49 @@ export async function POST(request) {
       if (parentRow.visibility === 'team_only') visibility = 'team_only';
     }
 
-    // Best-effort transcription-only mode: audio is uploaded directly browser -> R2,
-    // so skip storage upload and DB insert and return Gemini JSON fast.
+    // Best-effort transcription-only mode: supports tiny 180-byte JSON referencing voiceR2Key
+    // (fetching audio server-side from R2 — zero double upload!) as well as direct FormData fallback.
     if (payload.mode === 'transcribe_only') {
+      let audioBuffer = payload.buffer;
+      if (!audioBuffer && payload.voiceR2Key) {
+        const expectedPrefix = `workspaces/${project.workspace_id}/voice-notes/`;
+        const cleanKey = String(payload.voiceR2Key || '').trim();
+        if (
+          !cleanKey ||
+          cleanKey.startsWith('/') ||
+          cleanKey.includes('..') ||
+          /^https?:/i.test(cleanKey) ||
+          !cleanKey.startsWith(expectedPrefix)
+        ) {
+          return jsonResponse({ ok: false, error: 'Invalid voiceR2Key.' }, 400);
+        }
+        const getUrl = signR2GetUrl(cleanKey, 120);
+        if (!getUrl) {
+          return jsonResponse({ ok: false, error: 'R2 storage is not configured.' }, 500);
+        }
+        const r2Res = await fetch(getUrl).catch(() => null);
+        if (!r2Res || !r2Res.ok) {
+          console.warn(`[review/voice-note] R2 fetch for transcribe_only failed: HTTP ${r2Res?.status || 0}`);
+          return jsonResponse(
+            {
+              ok: true,
+              mode: 'transcribe_only',
+              transcript: '',
+              transcriptEn: '',
+              transcriptionStatus: 'failed',
+              transcriptionCode: 'r2_fetch_failed',
+              transcriptionError: `Could not read audio from storage (HTTP ${r2Res?.status || 0}).`
+            },
+            200
+          );
+        }
+        const ab = await r2Res.arrayBuffer();
+        if (!ab.byteLength || ab.byteLength > MAX_VOICE_BYTES) {
+          return jsonResponse({ ok: false, error: 'Audio file is empty or exceeds 5 MB.' }, 400);
+        }
+        audioBuffer = Buffer.from(ab);
+      }
+
       let coupleNames = '';
       if (project.couple_id) {
         const cplRes = await restGet(
@@ -681,7 +730,7 @@ export async function POST(request) {
         );
         coupleNames = Array.isArray(cplRes.data) ? cplRes.data[0]?.names || '' : '';
       }
-      const tx = await transcribeWithGemini(config, payload.buffer, mimeType, {
+      const tx = await transcribeWithGemini(config, audioBuffer, mimeType, {
         projectTitle: project.title || '',
         coupleNames
       });

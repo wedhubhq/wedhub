@@ -553,3 +553,66 @@ test('voice-note: mode=upload_only uploads audio, skips Gemini and DB comment in
   assert.equal(calls.some((c) => c.url.includes('generativelanguage.googleapis.com')), false);
   assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments') && c.method === 'POST'), false);
 });
+
+test('voice-note: JSON mode=transcribe_only with voiceR2Key fetches from R2 & rejects cross-workspace keys', async () => {
+  process.env.R2_ACCOUNT_ID = 'acct-test';
+  process.env.R2_ACCESS_KEY_ID = 'key-test';
+  process.env.R2_SECRET_ACCESS_KEY = 'sec-test';
+  process.env.R2_BUCKET_NAME = 'bucket-test';
+
+  // Reject cross-workspace voiceR2Key (400)
+  const badRes = await voicePost(
+    new Request('https://review.wedhubhq.com/api/review/voice-note', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-ws-a' },
+      body: JSON.stringify({
+        mode: 'transcribe_only',
+        voiceR2Key: 'workspaces/other-ws/voice-notes/evil.webm',
+        mimeType: 'audio/webm',
+        projectId: PROJ_ID,
+        versionId: VER_ID,
+        durationSec: 5
+      })
+    })
+  );
+  assert.equal(badRes.status, 400);
+
+  // Valid workspace voiceR2Key fetches bytes from R2 and transcribes cleanly
+  const validKey = `workspaces/${WS_A}/voice-notes/abc123.webm`;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).includes('r2.cloudflarestorage.com')) {
+      return new Response(Buffer.from('WEBM_AUDIO_BYTES'), { status: 200, headers: { 'Content-Type': 'audio/webm' } });
+    }
+    return origFetch(url, opts);
+  };
+  try {
+    world.geminiMode = 'ok';
+    const okRes = await voicePost(
+      new Request('https://review.wedhubhq.com/api/review/voice-note', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok-ws-a' },
+        body: JSON.stringify({
+          mode: 'transcribe_only',
+          voiceR2Key: validKey,
+          mimeType: 'audio/webm;codecs=opus',
+          projectId: PROJ_ID,
+          versionId: VER_ID,
+          durationSec: 5
+        })
+      })
+    );
+    assert.equal(okRes.status, 200);
+    const okJson = await okRes.json();
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.mode, 'transcribe_only');
+    assert.equal(okJson.transcriptionStatus, 'ok');
+    assert.equal(okJson.transcript, world.geminiTranscript);
+  } finally {
+    globalThis.fetch = origFetch;
+    delete process.env.R2_ACCOUNT_ID;
+    delete process.env.R2_ACCESS_KEY_ID;
+    delete process.env.R2_SECRET_ACCESS_KEY;
+    delete process.env.R2_BUCKET_NAME;
+  }
+});

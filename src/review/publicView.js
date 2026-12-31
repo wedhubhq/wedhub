@@ -3,6 +3,7 @@ import {
   editPublicComment,
   postPublicComment,
   submitPublicApproval,
+  transcribeR2VoiceNote,
   unlockPublicGallery,
   unlockPublicProject,
   uploadPublicVoiceNote
@@ -1192,20 +1193,35 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           voiceObj.transcriptFailed = false;
           if (pubAttachedVoice === voiceObj) renderPubAudioChip();
 
-          const txFd = new FormData();
-          txFd.append('mode', 'transcribe_only');
-          txFd.append('audio', cleanBlob, 'voice-note.audio');
-          txFd.append('mimeType', cleanMime);
-          txFd.append('slug', slug);
-          txFd.append('pin', state.pin || '');
-          txFd.append('authorName', guestName || 'Guest');
-          txFd.append('versionId', activeVersion.id);
-          txFd.append('durationSec', String(recording.durationSec));
-          if (composerMode === 'timestamped' && pubLockedTimecode !== null) {
-            txFd.append('timecodeSeconds', String(pubLockedTimecode));
-          }
+          // Preferred path: tiny 180-byte JSON referencing voiceR2Key (zero double audio upload!)
+          const txPromise = voiceObj.voiceR2Key
+            ? transcribeR2VoiceNote({
+                voiceR2Key: voiceObj.voiceR2Key,
+                mimeType: cleanMime,
+                slug,
+                pin: state.pin || '',
+                versionId: activeVersion.id,
+                durationSec: recording.durationSec,
+                timecodeSeconds: composerMode === 'timestamped' && pubLockedTimecode !== null ? pubLockedTimecode : null,
+                isStudio: false
+              })
+            : (() => {
+                const txFd = new FormData();
+                txFd.append('mode', 'transcribe_only');
+                txFd.append('audio', cleanBlob, 'voice-note.audio');
+                txFd.append('mimeType', cleanMime);
+                txFd.append('slug', slug);
+                txFd.append('pin', state.pin || '');
+                txFd.append('authorName', guestName || 'Guest');
+                txFd.append('versionId', activeVersion.id);
+                txFd.append('durationSec', String(recording.durationSec));
+                if (composerMode === 'timestamped' && pubLockedTimecode !== null) {
+                  txFd.append('timecodeSeconds', String(pubLockedTimecode));
+                }
+                return uploadPublicVoiceNote(txFd);
+              })();
 
-          uploadPublicVoiceNote(txFd)
+          txPromise
             .then((txRes) => {
               voiceObj.transcribing = false;
               const okTx = Boolean(txRes?.ok && txRes.transcriptionStatus === 'ok' && txRes.transcript);
@@ -1237,6 +1253,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
 
         const runVoiceUpload = () => {
           voiceObj.uploading = true;
+          voiceObj.transcribing = false;
+          voiceObj.transcriptFailed = false;
           voiceObj.error = '';
           if (pubAttachedVoice === voiceObj) renderPubAudioChip();
 
@@ -1292,6 +1310,9 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
               voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
               voiceObj.durationSec = res.durationSec || recording.durationSec;
               voiceObj.signedUrl = res.signedUrl || '';
+              voiceObj.uploading = false;
+              // Upload finished ONCE -> now trigger tiny 180-byte JSON transcription (zero network contention!)
+              runBestEffortTranscribe();
             })
             .catch((err) => {
               voiceObj.error = err?.message || 'Could not upload voice note.';
@@ -1310,7 +1331,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         renderPubVoicePanel('idle');
         renderPubAudioChip();
         runVoiceUpload();
-        runBestEffortTranscribe();
       },
       onError: (msg) => {
         pubIsTranscribing = false;

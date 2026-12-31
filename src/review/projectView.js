@@ -11,6 +11,7 @@ import {
   recallVersionFromCouple,
   removeProjectCollaborator,
   toggleResolveComment,
+  transcribeR2VoiceNote,
   updateDeliverableSettingsChecked,
   updateReviewCommentBody,
   uploadStudioVoiceNote
@@ -1971,18 +1972,32 @@ export function bindProjectEvents({
           voiceObj.transcriptFailed = false;
           if (attachedVoice === voiceObj) renderAttachedAudioChip();
 
-          const txFd = new FormData();
-          txFd.append('mode', 'transcribe_only');
-          txFd.append('audio', cleanBlob, 'voice-note.audio');
-          txFd.append('mimeType', cleanMime);
-          txFd.append('projectId', project.id);
-          txFd.append('versionId', activeVersion.id);
-          txFd.append('durationSec', String(recording.durationSec));
-          if (composerMode === 'timestamped' && lockedTimecode !== null) {
-            txFd.append('timecodeSeconds', String(lockedTimecode));
-          }
+          // Preferred path: tiny 180-byte JSON referencing voiceR2Key (zero double audio upload!)
+          const txPromise = voiceObj.voiceR2Key
+            ? transcribeR2VoiceNote({
+                voiceR2Key: voiceObj.voiceR2Key,
+                mimeType: cleanMime,
+                projectId: project.id,
+                versionId: activeVersion.id,
+                durationSec: recording.durationSec,
+                timecodeSeconds: composerMode === 'timestamped' && lockedTimecode !== null ? lockedTimecode : null,
+                isStudio: true
+              })
+            : (() => {
+                const txFd = new FormData();
+                txFd.append('mode', 'transcribe_only');
+                txFd.append('audio', cleanBlob, 'voice-note.audio');
+                txFd.append('mimeType', cleanMime);
+                txFd.append('projectId', project.id);
+                txFd.append('versionId', activeVersion.id);
+                txFd.append('durationSec', String(recording.durationSec));
+                if (composerMode === 'timestamped' && lockedTimecode !== null) {
+                  txFd.append('timecodeSeconds', String(lockedTimecode));
+                }
+                return uploadStudioVoiceNote(txFd);
+              })();
 
-          uploadStudioVoiceNote(txFd)
+          txPromise
             .then((txRes) => {
               voiceObj.transcribing = false;
               const okTx = Boolean(txRes?.ok && txRes.transcriptionStatus === 'ok' && txRes.transcript);
@@ -2014,6 +2029,8 @@ export function bindProjectEvents({
 
         const runVoiceUpload = () => {
           voiceObj.uploading = true;
+          voiceObj.transcribing = false;
+          voiceObj.transcriptFailed = false;
           voiceObj.error = '';
           if (attachedVoice === voiceObj) renderAttachedAudioChip();
 
@@ -2060,6 +2077,9 @@ export function bindProjectEvents({
               voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
               voiceObj.durationSec = res.durationSec || recording.durationSec;
               voiceObj.signedUrl = res.signedUrl || '';
+              voiceObj.uploading = false;
+              // Upload finished ONCE -> now trigger tiny 180-byte JSON transcription (zero network contention!)
+              runBestEffortTranscribe();
             })
             .catch((err) => {
               voiceObj.error = err?.message || 'Could not upload voice note.';
@@ -2078,7 +2098,6 @@ export function bindProjectEvents({
         renderVoicePanel('idle');
         renderAttachedAudioChip();
         runVoiceUpload();
-        runBestEffortTranscribe();
       },
       onError: (msg) => {
         isTranscribingVoice = false;
