@@ -315,7 +315,7 @@ export function openReviewAccountModal({ profile, session, initialTab = 'account
   if (tab === 'billing') loadHistory(false);
 }
 
-export function openReviewReportIssueModal({ session } = {}) {
+export function openReviewReportIssueModal({ session, profile = null } = {}) {
   let busy = false;
   let errMsg = '';
   const userId = session?.user?.id || '';
@@ -340,15 +340,21 @@ export function openReviewReportIssueModal({ session } = {}) {
     document.getElementById('rev-issue-cancel')?.addEventListener('click', closeReviewModal);
     document.getElementById('rev-issue-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const comment = String(document.getElementById('rev-issue-text')?.value || '').trim();
-      if (!comment || !userId) return;
+      const message = String(document.getElementById('rev-issue-text')?.value || '').trim();
+      if (!message || !userId) return;
       busy = true;
       errMsg = '';
       render();
+      const userName = profile?.name || session?.user?.user_metadata?.name || '';
+      const userEmail = profile?.email || session?.user?.email || '';
+      const planLabel = formatReviewPlanName(profile?.workspace?.plan || profile?.plan || 'individual_free');
       const res = await submitReviewFeedback({
         userId,
-        comment,
-        pageUrl: window.location.href
+        userName,
+        userEmail,
+        planLabel,
+        pageRoute: window.location.pathname + window.location.search,
+        message
       });
       busy = false;
       if (!res.ok) {

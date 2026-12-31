@@ -1,32 +1,597 @@
-import { runBulkProjectStatus, saveAdminSettings, uploadAdminMedia } from './api.js';
+import {
+  createAdminCoupon,
+  deleteAdminCoupon,
+  deleteAdminFeedback,
+  fetchAdminCoupons,
+  fetchAdminCustomers,
+  fetchAdminFeedback,
+  revokeAdminCoupon,
+  saveAdminSettings,
+  uploadAdminMedia
+} from './api.js';
 import { openReviewSignInModal, showToast } from './components.js';
-import { escapeHtml, getDeliverableTypesFromSettings, normalizeDeliverableTypes } from './utils.js';
+import {
+  DEFAULT_DELIVERABLE_TYPES,
+  escapeHtml,
+  getDeliverableTypesFromSettings,
+  safeHttpUrl
+} from './utils.js';
 
-let dryRunPreview = '';
-let bulkPreview = '';
-let lastSettingsRef = null;
-let deliverableTypesDraft = null;
+const DEFAULT_TAGLINE = 'timecoded wedding film review for filmmakers';
+const DEFAULT_BRIEF =
+  'Share cuts without scattered feedback. Upload drafts or paste unlisted links, collect frame-accurate timecode notes, compare versions, and track final approvals with couples through PIN-protected links.';
+const DEFAULT_FEATURE_CHIPS = [
+  'Stream Links & Uploads',
+  'Timecoded Comments',
+  'Version Stacking',
+  'PIN-Protected Review Links'
+];
+const DEFAULT_FOOTER_LEFT = 'ESTD. 2026';
+const DEFAULT_FOOTER_RIGHT_TOP = 'BUILT BY ARTISTS';
+const DEFAULT_FOOTER_RIGHT_BOTTOM = 'FOR ARTISTS';
+const DEFAULT_DRAFT_EXPIRY_DAYS = 60;
 
-function renderDeliverableTypesListHtml(list) {
-  return list
-    .map((label, idx) => {
-      const isCustom = label.toLowerCase() === 'custom';
-      return `
-        <div class="review-type-row" data-type-idx="${idx}">
-          <span>${escapeHtml(label)}${isCustom ? ' <span style="font-size:11px;color:#767676;">(always kept)</span>' : ''}</span>
-          <div class="review-type-row-actions">
-            <button type="button" class="review-type-btn" data-type-move="up" data-type-idx="${idx}" title="Move up" ${idx === 0 ? 'disabled' : ''}>↑</button>
-            <button type="button" class="review-type-btn" data-type-move="down" data-type-idx="${idx}" title="Move down" ${idx === list.length - 1 ? 'disabled' : ''}>↓</button>
-            ${
-              isCustom
-                ? `<button type="button" class="review-type-btn" disabled title="Custom cannot be removed">×</button>`
-                : `<button type="button" class="review-type-btn" data-type-remove="${idx}" title="Remove">×</button>`
-            }
-          </div>
+const TABS = [
+  { id: 'general', label: 'General' },
+  { id: 'customers', label: 'Customers' },
+  { id: 'feedback', label: 'Feedback' },
+  { id: 'coupons', label: 'Coupons' }
+];
+
+const ui = {
+  activeTab: 'general',
+  hydratedFromUpdatedAt: null,
+  savingSettings: false,
+  uploadingKind: '',
+  media: {
+    logoLightUrl: '',
+    logoDarkUrl: '',
+    faviconUrl: ''
+  },
+  general: {
+    tagline: '',
+    heroSubheading: '',
+    featureChipsText: '',
+    footerLeft: '',
+    footerRightTop: '',
+    footerRightBottom: '',
+    defaultDraftExpiryDays: DEFAULT_DRAFT_EXPIRY_DAYS,
+    allowlistText: ''
+  },
+  deliverableTypes: [...DEFAULT_DELIVERABLE_TYPES],
+  newDeliverableType: '',
+  customers: {
+    loaded: false,
+    loading: false,
+    error: '',
+    items: [],
+    search: '',
+    planFilter: 'all',
+    statusFilter: 'all'
+  },
+  feedback: {
+    loaded: false,
+    loading: false,
+    error: '',
+    items: [],
+    deletingId: ''
+  },
+  coupons: {
+    loaded: false,
+    loading: false,
+    error: '',
+    items: [],
+    creating: false,
+    busyId: '',
+    form: {
+      code: '',
+      planKey: 'studio_pro',
+      maxRedemptions: '10',
+      durationDays: '30',
+      note: ''
+    }
+  }
+};
+
+function hydrateGeneralDraft(settings, { force = false } = {}) {
+  if (!settings) return;
+  const sig = `${settings.updated_at || ''}:${settings.site_title || ''}`;
+  if (!force && ui.hydratedFromUpdatedAt === sig) return;
+  ui.hydratedFromUpdatedAt = sig;
+  const flags = settings.feature_flags && typeof settings.feature_flags === 'object' ? settings.feature_flags : {};
+  const chips = Array.isArray(flags.landingFeatureChips) && flags.landingFeatureChips.length
+    ? flags.landingFeatureChips
+    : DEFAULT_FEATURE_CHIPS;
+  ui.media = {
+    logoLightUrl: String(flags.logoLightUrl || ''),
+    logoDarkUrl: String(flags.logoDarkUrl || settings.logo_url || ''),
+    faviconUrl: String(settings.favicon_url || '')
+  };
+  ui.general = {
+    tagline: String(settings.tagline || DEFAULT_TAGLINE),
+    heroSubheading: String(settings.hero_subheading || DEFAULT_BRIEF),
+    featureChipsText: chips.join(', '),
+    footerLeft: String(flags.footerLeft || DEFAULT_FOOTER_LEFT),
+    footerRightTop: String(flags.footerRightTop || DEFAULT_FOOTER_RIGHT_TOP),
+    footerRightBottom: String(flags.footerRightBottom || DEFAULT_FOOTER_RIGHT_BOTTOM),
+    defaultDraftExpiryDays: Number(flags.defaultDraftExpiryDays) || DEFAULT_DRAFT_EXPIRY_DAYS,
+    allowlistText: Array.isArray(settings.admin_allowlist_emails) ? settings.admin_allowlist_emails.join(', ') : ''
+  };
+  ui.deliverableTypes = getDeliverableTypesFromSettings(settings);
+}
+
+function formatPlanBadge(plan = '') {
+  const key = String(plan || '').toLowerCase();
+  if (key === 'studio_pro' || key === 'studio_paid') return 'Studio Pro';
+  if (key === 'freelancer_pro' || key === 'individual_pro' || key === 'individual_paid') return 'Freelancer Pro';
+  if (key === 'beta') return 'Beta';
+  return 'Free';
+}
+
+function formatShortDate(raw = '') {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function formatDateTime(raw = '') {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+function renderMediaCard({ kind, title, hint, currentUrl, defaultPreviewClass }) {
+  const safeUrl = safeHttpUrl(currentUrl);
+  const busy = ui.uploadingKind === kind;
+  const isCustom = Boolean(safeUrl);
+  const previewSrc = safeUrl || '/assets/logo-black-trimmed.png';
+  return `
+    <div class="review-ss-media-card">
+      <div class="review-ss-media-preview ${defaultPreviewClass}">
+        <img src="${escapeHtml(previewSrc)}" alt="${escapeHtml(title)}" class="${!isCustom && kind === 'logo_dark' ? 'brand-mark-img--auto-invert' : ''}" />
+      </div>
+      <div class="review-ss-media-meta">
+        <div class="review-ss-media-title">${escapeHtml(title)}</div>
+        <div class="review-ss-media-hint">${escapeHtml(hint)}</div>
+      </div>
+      <div class="review-ss-media-actions">
+        <label class="review-ss-btn-outline ${busy ? 'is-disabled' : ''}">
+          <input type="file" accept="image/png,image/jpeg,image/webp,image/x-icon" data-ss-upload="${escapeHtml(kind)}" hidden ${busy ? 'disabled' : ''} />
+          ${busy ? 'Uploading...' : `Upload ${escapeHtml(title)}`}
+        </label>
+        <button type="button" class="review-ss-text-btn" data-ss-reset-media="${escapeHtml(kind)}" ${!isCustom || busy ? 'disabled' : ''}>
+          Use Default
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+function renderGeneralTab() {
+  const types = ui.deliverableTypes;
+  return `
+    <section class="review-ss-section">
+      <h2 class="review-ss-section-title">Brand Assets</h2>
+      <p class="review-ss-section-desc">Upload PNG, JPG, WebP, or ICO files (max 2 MB) to customize the Review landing page and browser icon.</p>
+      <div class="review-ss-media-grid">
+        ${renderMediaCard({
+          kind: 'logo_light',
+          title: 'Light Logo',
+          hint: 'Used when light theme is active.',
+          currentUrl: ui.media.logoLightUrl,
+          defaultPreviewClass: 'is-light-bg'
+        })}
+        ${renderMediaCard({
+          kind: 'logo_dark',
+          title: 'Dark Logo',
+          hint: 'Used on the dark #141414 workspace.',
+          currentUrl: ui.media.logoDarkUrl,
+          defaultPreviewClass: 'is-dark-bg'
+        })}
+        ${renderMediaCard({
+          kind: 'favicon',
+          title: 'Favicon',
+          hint: 'Shown in browser tabs & bookmarks.',
+          currentUrl: ui.media.faviconUrl,
+          defaultPreviewClass: 'is-dark-bg is-favicon'
+        })}
+      </div>
+    </section>
+
+    <section class="review-ss-section">
+      <h2 class="review-ss-section-title">Landing Page Copy</h2>
+      <div class="review-ss-form-grid">
+        <div class="review-ss-field review-ss-field--full">
+          <label class="review-ss-label" for="ss-tagline">Landing Tagline Pill</label>
+          <input class="review-input" id="ss-tagline" type="text" maxlength="160" value="${escapeHtml(ui.general.tagline)}" />
         </div>
-      `;
-    })
-    .join('');
+        <div class="review-ss-field review-ss-field--full">
+          <label class="review-ss-label" for="ss-brief">Landing Product Brief</label>
+          <textarea class="review-textarea review-textarea--wide" id="ss-brief" rows="3" maxlength="360">${escapeHtml(ui.general.heroSubheading)}</textarea>
+        </div>
+        <div class="review-ss-field review-ss-field--full">
+          <label class="review-ss-label" for="ss-chips">Landing Feature Chips (comma-separated)</label>
+          <input class="review-input" id="ss-chips" type="text" value="${escapeHtml(ui.general.featureChipsText)}" placeholder="Stream Links & Uploads, Timecoded Comments, ..." />
+        </div>
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-footer-left">Footer Left</label>
+          <input class="review-input" id="ss-footer-left" type="text" maxlength="80" value="${escapeHtml(ui.general.footerLeft)}" />
+        </div>
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-footer-rt">Footer Right Top</label>
+          <input class="review-input" id="ss-footer-rt" type="text" maxlength="60" value="${escapeHtml(ui.general.footerRightTop)}" />
+        </div>
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-footer-rb">Footer Right Bottom</label>
+          <input class="review-input" id="ss-footer-rb" type="text" maxlength="60" value="${escapeHtml(ui.general.footerRightBottom)}" />
+        </div>
+      </div>
+    </section>
+
+    <section class="review-ss-section">
+      <h2 class="review-ss-section-title">Review Operations</h2>
+      <div class="review-ss-form-grid">
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-expiry-days">Default Draft Expiry (Days)</label>
+          <input class="review-input" id="ss-expiry-days" type="number" min="1" max="365" value="${escapeHtml(String(ui.general.defaultDraftExpiryDays))}" />
+        </div>
+        <div class="review-ss-field review-ss-field--wide">
+          <label class="review-ss-label" for="ss-allowlist">Admin Allowlist Emails (comma-separated)</label>
+          <input class="review-input" id="ss-allowlist" type="text" value="${escapeHtml(ui.general.allowlistText)}" placeholder="admin@studio.com, owner@wedhubhq.com" />
+        </div>
+      </div>
+    </section>
+
+    <section class="review-ss-section">
+      <h2 class="review-ss-section-title">Deliverable Types</h2>
+      <p class="review-ss-section-desc">Options shown when creating a new deliverable. “Custom” always remains available.</p>
+      <div class="review-ss-types-list">
+        ${types
+          .map((label, idx) => {
+            const isCustom = label.toLowerCase() === 'custom';
+            return `
+              <div class="review-ss-type-row">
+                <span class="review-ss-type-name">${escapeHtml(label)}${isCustom ? ' <span class="review-ss-muted">(locked)</span>' : ''}</span>
+                <div class="review-ss-type-actions">
+                  <button type="button" class="review-ss-text-btn" data-ss-type-up="${idx}" ${idx === 0 ? 'disabled' : ''}>Up</button>
+                  <button type="button" class="review-ss-text-btn" data-ss-type-down="${idx}" ${idx >= types.length - 1 ? 'disabled' : ''}>Down</button>
+                  ${isCustom ? '' : `<button type="button" class="review-ss-text-btn is-danger" data-ss-type-del="${idx}">Remove</button>`}
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+      <div class="review-ss-type-add">
+        <input class="review-input" id="ss-new-type" type="text" maxlength="48" placeholder="Add deliverable type (e.g. Pre-Wedding Film)" value="${escapeHtml(ui.newDeliverableType)}" />
+        <button type="button" class="review-ss-btn-outline" id="ss-add-type-btn">Add Type</button>
+      </div>
+    </section>
+
+    <div class="review-ss-save-bar">
+      <button type="button" class="review-ss-btn-gold" id="ss-save-btn" ${ui.savingSettings ? 'disabled' : ''}>
+        ${ui.savingSettings ? 'Saving...' : 'Save Site Settings'}
+      </button>
+    </div>
+  `;
+}
+
+function getFilteredCustomers() {
+  const q = ui.customers.search.trim().toLowerCase();
+  return ui.customers.items.filter((c) => {
+    const planKey = formatPlanBadge(c.plan).toLowerCase();
+    if (ui.customers.planFilter !== 'all' && planKey !== ui.customers.planFilter) return false;
+    const statusKey = String(c.planStatus || 'active').toLowerCase();
+    if (ui.customers.statusFilter !== 'all' && statusKey !== ui.customers.statusFilter) return false;
+    if (q) {
+      const hay = `${c.name} ${c.email} ${c.workspaceName}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function renderCustomersTab() {
+  const { loading, error, items } = ui.customers;
+  const filtered = getFilteredCustomers();
+  return `
+    <div class="review-ss-toolbar">
+      <input class="review-search-input review-ss-search" type="text" id="ss-cust-search" placeholder="Search name, email, or workspace..." value="${escapeHtml(ui.customers.search)}" />
+      <select class="review-select" id="ss-cust-plan">
+        <option value="all" ${ui.customers.planFilter === 'all' ? 'selected' : ''}>All Plans</option>
+        <option value="free" ${ui.customers.planFilter === 'free' ? 'selected' : ''}>Free</option>
+        <option value="freelancer pro" ${ui.customers.planFilter === 'freelancer pro' ? 'selected' : ''}>Freelancer Pro</option>
+        <option value="studio pro" ${ui.customers.planFilter === 'studio pro' ? 'selected' : ''}>Studio Pro</option>
+      </select>
+      <select class="review-select" id="ss-cust-status">
+        <option value="all" ${ui.customers.statusFilter === 'all' ? 'selected' : ''}>All Statuses</option>
+        <option value="active" ${ui.customers.statusFilter === 'active' ? 'selected' : ''}>Active</option>
+        <option value="trialing" ${ui.customers.statusFilter === 'trialing' ? 'selected' : ''}>Trialing</option>
+        <option value="past_due" ${ui.customers.statusFilter === 'past_due' ? 'selected' : ''}>Past Due</option>
+        <option value="canceled" ${ui.customers.statusFilter === 'canceled' ? 'selected' : ''}>Canceled</option>
+      </select>
+      <span class="review-ss-count">${filtered.length} of ${items.length}</span>
+      <button type="button" class="review-ss-btn-outline" id="ss-cust-refresh" ${loading ? 'disabled' : ''}>
+        ${loading ? 'Refreshing...' : 'Refresh'}
+      </button>
+    </div>
+
+    ${error ? `<div class="review-ss-error">${escapeHtml(error)}</div>` : ''}
+    ${
+      loading && !items.length
+        ? `<div class="review-ss-empty">Loading customers...</div>`
+        : !filtered.length
+          ? `<div class="review-ss-empty">No customers match these filters.</div>`
+          : `
+      <div class="review-ss-list">
+        ${filtered
+          .map((c) => {
+            const metaParts = [c.email, c.workspaceName || 'No workspace', `Joined ${formatShortDate(c.joinedAt)}`].filter(Boolean);
+            return `
+              <div class="review-ss-row">
+                <div class="review-ss-row-main">
+                  <div class="review-ss-row-title-line">
+                    <span class="review-ss-row-title">${escapeHtml(c.name)}</span>
+                    <span class="review-ss-dot">·</span>
+                    <span class="review-ss-status">${escapeHtml(String(c.planStatus || 'active').replace(/_/g, ' '))}</span>
+                    <span class="review-ss-dot">·</span>
+                    <span class="review-ss-plan-text">${escapeHtml(formatPlanBadge(c.plan))}</span>
+                  </div>
+                  <div class="review-ss-row-meta">${escapeHtml(metaParts.join(' · '))}</div>
+                </div>
+                <div class="review-ss-row-stats">
+                  <span>${Number(c.deliverableCount) || 0} Deliverables</span>
+                  <span class="review-ss-dot">·</span>
+                  <span>${Number(c.versionCount) || 0} Versions</span>
+                  <span class="review-ss-dot">·</span>
+                  <span>Storage: ${escapeHtml(c.storageLabel || 'R2 Ready')}</span>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>`
+    }
+  `;
+}
+
+function renderFeedbackTab() {
+  const { loading, error, items, deletingId } = ui.feedback;
+  const countLabel = `${items.length} feedback submission${items.length === 1 ? '' : 's'}`;
+  return `
+    <div class="review-ss-toolbar review-ss-toolbar--spread">
+      <span class="review-ss-count-strong">${escapeHtml(countLabel)}</span>
+      <button type="button" class="review-ss-btn-outline" id="ss-fb-refresh" ${loading ? 'disabled' : ''}>
+        ${loading ? 'Refreshing...' : 'Refresh Feedback'}
+      </button>
+    </div>
+
+    ${error ? `<div class="review-ss-error">${escapeHtml(error)}</div>` : ''}
+    ${
+      loading && !items.length
+        ? `<div class="review-ss-empty">Loading feedback...</div>`
+        : !items.length
+          ? `<div class="review-ss-empty">No Review feedback submissions yet.</div>`
+          : `
+      <div class="review-ss-list">
+        ${items
+          .map((item) => {
+            const name = item.user_name || item.user_email || 'Anonymous User';
+            const meta = [item.user_email, item.plan_label || 'Free', formatDateTime(item.created_at), item.page_route]
+              .filter(Boolean)
+              .join(' · ');
+            return `
+              <div class="review-ss-row review-ss-row--stack">
+                <div class="review-ss-row-top">
+                  <div class="review-ss-row-main">
+                    <div class="review-ss-row-title">${escapeHtml(name)}</div>
+                    <div class="review-ss-row-meta">${escapeHtml(meta)}</div>
+                  </div>
+                  <button type="button" class="review-ss-text-btn is-danger" data-ss-fb-del="${escapeHtml(item.id)}" ${deletingId === item.id ? 'disabled' : ''}>
+                    ${deletingId === item.id ? 'Deleting...' : 'Delete'}
+                  </button>
+                </div>
+                <p class="review-ss-fb-msg">${escapeHtml(item.message || '')}</p>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>`
+    }
+  `;
+}
+
+function getCouponStatusLabel(coupon) {
+  if (coupon.status === 'revoked') return 'Revoked';
+  if ((Number(coupon.redeemed_count) || 0) >= (Number(coupon.max_redemptions) || 1)) return 'Used';
+  return 'Active';
+}
+
+function renderCouponsTab() {
+  const { loading, error, items, creating, busyId, form } = ui.coupons;
+  return `
+    <section class="review-ss-section review-ss-coupon-create">
+      <h2 class="review-ss-section-title">Create Coupon</h2>
+      <form id="ss-coupon-form" class="review-ss-coupon-grid">
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-cpn-code">Coupon Code</label>
+          <input class="review-input" id="ss-cpn-code" type="text" maxlength="40" placeholder="REVIEWLAUNCH" value="${escapeHtml(form.code)}" required />
+        </div>
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-cpn-plan">Plan</label>
+          <select class="review-select" id="ss-cpn-plan">
+            <option value="freelancer_pro" ${form.planKey === 'freelancer_pro' ? 'selected' : ''}>Freelancer Pro</option>
+            <option value="studio_pro" ${form.planKey === 'studio_pro' ? 'selected' : ''}>Studio Pro</option>
+          </select>
+        </div>
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-cpn-max">Max Redemptions</label>
+          <input class="review-input" id="ss-cpn-max" type="number" min="1" max="10000" value="${escapeHtml(form.maxRedemptions)}" required />
+        </div>
+        <div class="review-ss-field">
+          <label class="review-ss-label" for="ss-cpn-days">Access Duration</label>
+          <select class="review-select" id="ss-cpn-days">
+            ${[2, 7, 14, 30, 90]
+              .map((d) => `<option value="${d}" ${String(form.durationDays) === String(d) ? 'selected' : ''}>${d} Days</option>`)
+              .join('')}
+          </select>
+        </div>
+        <div class="review-ss-field review-ss-field--wide">
+          <label class="review-ss-label" for="ss-cpn-note">Note (optional)</label>
+          <input class="review-input" id="ss-cpn-note" type="text" maxlength="240" placeholder="e.g. Early filmmaker beta cohort" value="${escapeHtml(form.note)}" />
+        </div>
+        <div class="review-ss-field review-ss-field--action">
+          <button type="submit" class="review-ss-btn-gold" id="ss-cpn-create-btn" ${creating ? 'disabled' : ''}>
+            ${creating ? 'Creating...' : 'Create Coupon'}
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <div class="review-ss-toolbar review-ss-toolbar--spread">
+      <span class="review-ss-count-strong">Created Coupons (${items.length})</span>
+      <button type="button" class="review-ss-btn-outline" id="ss-cpn-refresh" ${loading ? 'disabled' : ''}>
+        ${loading ? 'Refreshing...' : 'Refresh'}
+      </button>
+    </div>
+
+    ${error ? `<div class="review-ss-error">${escapeHtml(error)}</div>` : ''}
+    ${
+      loading && !items.length
+        ? `<div class="review-ss-empty">Loading coupons...</div>`
+        : !items.length
+          ? `<div class="review-ss-empty">No Review coupons created yet.</div>`
+          : `
+      <div class="review-ss-list">
+        ${items
+          .map((c) => {
+            const statusLabel = getCouponStatusLabel(c);
+            const isRevoked = c.status === 'revoked';
+            const planLabel = c.plan_key === 'studio_pro' ? 'Studio Pro' : 'Freelancer Pro';
+            const redemptions = Array.isArray(c.redemptions) ? c.redemptions : [];
+            const meta = [
+              planLabel,
+              `${Number(c.duration_days) || 30} Days`,
+              `${Number(c.redeemed_count) || 0} / ${Number(c.max_redemptions) || 1} redeemed`,
+              c.note || ''
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return `
+              <div class="review-ss-row review-ss-row--stack">
+                <div class="review-ss-row-top">
+                  <div class="review-ss-row-main">
+                    <div class="review-ss-row-title-line">
+                      <span class="review-ss-coupon-code">${escapeHtml(c.code)}</span>
+                      <span class="review-ss-dot">·</span>
+                      <span class="review-ss-coupon-status is-${statusLabel.toLowerCase()}">${escapeHtml(statusLabel)}</span>
+                    </div>
+                    <div class="review-ss-row-meta">${escapeHtml(meta)}</div>
+                  </div>
+                  <div class="review-ss-coupon-actions">
+                    <button type="button" class="review-ss-text-btn" data-ss-cpn-copy="${escapeHtml(c.code)}">Copy Code</button>
+                    ${
+                      isRevoked
+                        ? ''
+                        : `<button type="button" class="review-ss-text-btn" data-ss-cpn-revoke="${escapeHtml(c.id)}" ${busyId === c.id ? 'disabled' : ''}>Revoke</button>`
+                    }
+                    <button type="button" class="review-ss-text-btn is-danger" data-ss-cpn-remove="${escapeHtml(c.id)}" ${busyId === c.id ? 'disabled' : ''}>Remove</button>
+                  </div>
+                </div>
+                ${
+                  redemptions.length
+                    ? `
+                  <div class="review-ss-redemptions">
+                    ${redemptions
+                      .map((r) => {
+                        const who = r.user_name || r.user_email || 'Unknown';
+                        const exp = r.expires_at ? ` · expires ${formatShortDate(r.expires_at)}` : '';
+                        return `<div class="review-ss-redemption-line">${escapeHtml(who)}${r.user_email && r.user_name ? ` (${escapeHtml(r.user_email)})` : ''} · redeemed ${escapeHtml(formatShortDate(r.redeemed_at))}${escapeHtml(exp)}</div>`;
+                      })
+                      .join('')}
+                  </div>`
+                    : ''
+                }
+              </div>
+            `;
+          })
+          .join('')}
+      </div>`
+    }
+  `;
+}
+
+export function renderAdminView({ session, adminState }) {
+  if (!session) {
+    return `
+      <main class="review-shell" style="max-width:520px;margin:60px auto;text-align:center;">
+        <h1 style="margin:0 0 8px;font-size:24px;font-weight:700;">Site Settings</h1>
+        <p style="margin:0 0 20px;font-size:13.5px;color:#9a9a9a;">Sign in with a WedHub Admin account to manage Review site settings.</p>
+        <button type="button" class="review-ss-btn-gold" id="ss-signin-btn">Sign in</button>
+      </main>
+    `;
+  }
+
+  if (adminState?.loading) {
+    return `
+      <main class="review-shell">
+        <div class="review-ss-header">
+          <h1 class="review-ss-title">Site Settings</h1>
+        </div>
+        <div class="review-ss-empty">Loading Site Settings...</div>
+      </main>
+    `;
+  }
+
+  if (adminState?.error) {
+    return `
+      <main class="review-shell" style="max-width:600px;margin:48px auto;">
+        <div class="review-ss-error">${escapeHtml(adminState.error)}</div>
+        <button type="button" class="review-ss-btn-outline" id="ss-back-projects">Back to Projects</button>
+      </main>
+    `;
+  }
+
+  const s = adminState?.settings || {};
+  hydrateGeneralDraft(s);
+
+  let tabBody = '';
+  if (ui.activeTab === 'customers') tabBody = renderCustomersTab();
+  else if (ui.activeTab === 'feedback') tabBody = renderFeedbackTab();
+  else if (ui.activeTab === 'coupons') tabBody = renderCouponsTab();
+  else tabBody = renderGeneralTab();
+
+  return `
+    <main class="review-shell review-ss-shell">
+      <header class="review-ss-header">
+        <h1 class="review-ss-title">Site Settings</h1>
+        <nav class="review-ss-tabs" role="tablist" aria-label="Site Settings sections">
+          ${TABS.map(
+            (t) => `
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${ui.activeTab === t.id ? 'true' : 'false'}"
+              class="review-ss-tab ${ui.activeTab === t.id ? 'is-active' : ''}"
+              data-ss-tab="${t.id}"
+            >${escapeHtml(t.label)}</button>`
+          ).join('')}
+        </nav>
+      </header>
+
+      <div class="review-ss-body">
+        ${tabBody}
+      </div>
+    </main>
+  `;
 }
 
 function readFileAsBase64(file) {
@@ -38,435 +603,352 @@ function readFileAsBase64(file) {
   });
 }
 
-function collectSettingsPatchFromForm() {
-  let navLinks = [];
-  let featuredSections = [];
-  try {
-    navLinks = JSON.parse(document.getElementById('adm-nav-json')?.value || '[]');
-  } catch {
-    return { error: 'Nav Links must be valid JSON.' };
-  }
-  try {
-    featuredSections = JSON.parse(document.getElementById('adm-featured-json')?.value || '[]');
-  } catch {
-    return { error: 'Featured Sections must be valid JSON.' };
-  }
-
-  const allowlist = String(document.getElementById('adm-allowlist')?.value || '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-
-  return {
-    patch: {
-      site_title: String(document.getElementById('adm-title')?.value || '').trim(),
-      tagline: String(document.getElementById('adm-tagline')?.value || '').trim(),
-      hero_heading: String(document.getElementById('adm-hero-heading')?.value || '').trim(),
-      hero_subheading: String(document.getElementById('adm-hero-sub')?.value || '').trim(),
-      nav_links: navLinks,
-      featured_sections: featuredSections,
-      logo_url: String(document.getElementById('adm-logo-url')?.value || '').trim(),
-      favicon_url: String(document.getElementById('adm-favicon-url')?.value || '').trim(),
-      og_image_url: String(document.getElementById('adm-og-url')?.value || '').trim(),
-      admin_allowlist_emails: allowlist,
-      deliverable_types: normalizeDeliverableTypes(deliverableTypesDraft || []),
-      visibility_toggles: {
-        showLandingHero: Boolean(document.getElementById('adm-vis-hero')?.checked),
-        showRecentShelf: Boolean(document.getElementById('adm-vis-recent')?.checked),
-        showFeaturedShelf: Boolean(document.getElementById('adm-vis-featured')?.checked),
-        showStatusFilters: Boolean(document.getElementById('adm-vis-filters')?.checked),
-        showGuestApprovalButton: Boolean(document.getElementById('adm-vis-approve')?.checked),
-        showDirectUploadBadge: Boolean(document.getElementById('adm-vis-badge')?.checked)
-      },
-      feature_flags: {
-        freeMaxProjects: Number(document.getElementById('adm-flag-free-proj')?.value || 0),
-        freeMaxVersionsPerProject: Number(document.getElementById('adm-flag-free-ver')?.value || 1),
-        paidDirectUploadEnabled: Boolean(document.getElementById('adm-flag-direct')?.checked),
-        paidCouplePortalPinReuse: Boolean(document.getElementById('adm-flag-portal-pin')?.checked),
-        paidCustomBranding: Boolean(document.getElementById('adm-flag-branding')?.checked),
-        requirePinForGuests: Boolean(document.getElementById('adm-flag-req-pin')?.checked)
-      }
-    }
-  };
+function syncGeneralInputsFromDom() {
+  const getVal = (id) => document.getElementById(id)?.value;
+  const tagline = getVal('ss-tagline');
+  if (tagline !== undefined) ui.general.tagline = tagline;
+  const brief = getVal('ss-brief');
+  if (brief !== undefined) ui.general.heroSubheading = brief;
+  const chips = getVal('ss-chips');
+  if (chips !== undefined) ui.general.featureChipsText = chips;
+  const fl = getVal('ss-footer-left');
+  if (fl !== undefined) ui.general.footerLeft = fl;
+  const frt = getVal('ss-footer-rt');
+  if (frt !== undefined) ui.general.footerRightTop = frt;
+  const frb = getVal('ss-footer-rb');
+  if (frb !== undefined) ui.general.footerRightBottom = frb;
+  const exp = getVal('ss-expiry-days');
+  if (exp !== undefined) ui.general.defaultDraftExpiryDays = Number(exp) || DEFAULT_DRAFT_EXPIRY_DAYS;
+  const allow = getVal('ss-allowlist');
+  if (allow !== undefined) ui.general.allowlistText = allow;
+  const newType = getVal('ss-new-type');
+  if (newType !== undefined) ui.newDeliverableType = newType;
 }
 
-export function renderAdminView({ session, adminState }) {
-  if (!session) {
-    return `
-      <main class="review-shell review-shell--narrow">
-        <div class="pin-gate-card">
-          <h1 style="margin:0 0 8px;font-size:22px;color:#f0f0f0;">Review Admin Console</h1>
-          <p style="margin:0 0 18px;font-size:13px;color:#9a9a9a;">Sign in with an allowlisted WedHub Admin account to manage review site settings.</p>
-          <button type="button" class="review-btn review-btn--primary" id="adm-signin-btn">Sign in as Admin</button>
-        </div>
-      </main>
-    `;
+async function loadTabData(tabId, onReloadAdmin, { force = false } = {}) {
+  if (tabId === 'customers' && (force || (!ui.customers.loaded && !ui.customers.loading && !ui.customers.error))) {
+    ui.customers.loading = true;
+    ui.customers.error = '';
+    onReloadAdmin({ renderOnly: true });
+    const res = await fetchAdminCustomers();
+    ui.customers.loading = false;
+    if (!res.ok) {
+      ui.customers.error = res.error || 'Could not load customers.';
+    } else {
+      ui.customers.loaded = true;
+      ui.customers.items = Array.isArray(res.customers) ? res.customers : [];
+    }
+    onReloadAdmin({ renderOnly: true });
+  } else if (tabId === 'feedback' && (force || (!ui.feedback.loaded && !ui.feedback.loading && !ui.feedback.error))) {
+    ui.feedback.loading = true;
+    ui.feedback.error = '';
+    onReloadAdmin({ renderOnly: true });
+    const res = await fetchAdminFeedback();
+    ui.feedback.loading = false;
+    if (!res.ok) {
+      ui.feedback.error = res.error || 'Could not load feedback.';
+    } else {
+      ui.feedback.loaded = true;
+      ui.feedback.items = Array.isArray(res.feedback) ? res.feedback : [];
+    }
+    onReloadAdmin({ renderOnly: true });
+  } else if (tabId === 'coupons' && (force || (!ui.coupons.loaded && !ui.coupons.loading && !ui.coupons.error))) {
+    ui.coupons.loading = true;
+    ui.coupons.error = '';
+    onReloadAdmin({ renderOnly: true });
+    const res = await fetchAdminCoupons();
+    ui.coupons.loading = false;
+    if (!res.ok) {
+      ui.coupons.error = res.error || 'Could not load coupons.';
+    } else {
+      ui.coupons.loaded = true;
+      ui.coupons.items = Array.isArray(res.coupons) ? res.coupons : [];
+    }
+    onReloadAdmin({ renderOnly: true });
   }
-
-  if (adminState?.loading) {
-    return `
-      <main class="review-shell review-shell--narrow">
-        <div class="review-empty">Verifying Review Admin access...</div>
-      </main>
-    `;
-  }
-
-  if (adminState?.error) {
-    return `
-      <main class="review-shell review-shell--narrow">
-        <div class="pin-gate-card">
-          <h1 style="margin:0 0 8px;font-size:22px;color:#f87171;">Access Denied</h1>
-          <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">${escapeHtml(adminState.error)}</p>
-          <button type="button" class="review-btn" id="adm-back-btn">Back to Projects</button>
-        </div>
-      </main>
-    `;
-  }
-
-  const s = adminState?.settings || {};
-  if (s !== lastSettingsRef || !Array.isArray(deliverableTypesDraft)) {
-    lastSettingsRef = s;
-    deliverableTypesDraft = [...getDeliverableTypesFromSettings(s)];
-  }
-  const vis = s.visibility_toggles || {};
-  const flags = s.feature_flags || {};
-  const stats = adminState?.stats || { projects: 0, versions: 0, comments: 0 };
-
-  return `
-    <main class="review-shell">
-      <div class="review-page-head">
-        <div>
-          <h1 class="review-page-title">Review Admin Console</h1>
-          <p class="review-page-subtitle">
-            Signed in as ${escapeHtml(adminState?.admin?.email || session.user.email)}
-            ${s.manually_edited ? ' · Manual edit lock active' : ''}
-          </p>
-        </div>
-        <button type="button" class="review-btn review-btn--sm" id="adm-back-btn">← Back to Projects</button>
-      </div>
-
-      <div class="review-stat-row">
-        <div class="review-stat-card"><div class="review-stat-label">Review Projects</div><div class="review-stat-val">${stats.projects}</div></div>
-        <div class="review-stat-card"><div class="review-stat-label">Versions</div><div class="review-stat-val">${stats.versions}</div></div>
-        <div class="review-stat-card"><div class="review-stat-label">Comments</div><div class="review-stat-val">${stats.comments}</div></div>
-      </div>
-
-      <form id="adm-settings-form">
-        <div class="review-panel">
-          <h2 class="review-panel-title">Site Copy & Identity</h2>
-          <div class="grid-2" style="gap:12px;">
-            <div class="field-group">
-              <label class="field-label" style="color:#b5b5b5;">Site Title</label>
-              <input class="field-input" id="adm-title" value="${escapeHtml(s.site_title || 'WedHub Review')}" required />
-            </div>
-            <div class="field-group">
-              <label class="field-label" style="color:#b5b5b5;">Tagline</label>
-              <input class="field-input" id="adm-tagline" value="${escapeHtml(s.tagline || '')}" />
-            </div>
-          </div>
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Hero Heading</label>
-            <input class="field-input" id="adm-hero-heading" value="${escapeHtml(s.hero_heading || '')}" />
-          </div>
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Hero Subheading</label>
-            <textarea class="review-textarea" id="adm-hero-sub">${escapeHtml(s.hero_subheading || '')}</textarea>
-          </div>
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Admin Allowlist Emails (comma-separated)</label>
-            <input class="field-input" id="adm-allowlist" value="${escapeHtml((s.admin_allowlist_emails || []).join(', '))}" />
-          </div>
-        </div>
-
-        <div class="review-admin-grid">
-          <div class="review-panel">
-            <h2 class="review-panel-title">Visibility Toggles</h2>
-            ${[
-              ['adm-vis-hero', 'Show Landing Hero', vis.showLandingHero !== false],
-              ['adm-vis-recent', 'Show Recent Cuts Shelf', vis.showRecentShelf !== false],
-              ['adm-vis-featured', 'Show Awaiting Review Shelf', vis.showFeaturedShelf !== false],
-              ['adm-vis-filters', 'Show Search & Status Filters', vis.showStatusFilters !== false],
-              ['adm-vis-approve', 'Show Guest Approval Buttons', vis.showGuestApprovalButton !== false],
-              ['adm-vis-badge', 'Show Direct Upload Step-4 Badge', vis.showDirectUploadBadge !== false]
-            ]
-              .map(
-                ([id, label, checked]) => `
-              <label class="review-toggle-row">
-                <span>${escapeHtml(label)}</span>
-                <input type="checkbox" id="${id}" ${checked ? 'checked' : ''} />
-              </label>`
-              )
-              .join('')}
-          </div>
-
-          <div class="review-panel">
-            <h2 class="review-panel-title">Free vs Paid Feature Flags</h2>
-            <div class="grid-2" style="gap:10px;margin-bottom:8px;">
-              <div class="field-group" style="margin-bottom:0;">
-                <label class="field-label" style="color:#b5b5b5;">Free Max Projects</label>
-                <input class="field-input" type="number" min="0" id="adm-flag-free-proj" value="${Number(flags.freeMaxProjects ?? 3)}" />
-              </div>
-              <div class="field-group" style="margin-bottom:0;">
-                <label class="field-label" style="color:#b5b5b5;">Free Max Versions</label>
-                <input class="field-input" type="number" min="1" id="adm-flag-free-ver" value="${Number(flags.freeMaxVersionsPerProject ?? 2)}" />
-              </div>
-            </div>
-            ${[
-              ['adm-flag-direct', 'Paid Direct Upload (Step 4)', Boolean(flags.paidDirectUploadEnabled)],
-              ['adm-flag-portal-pin', 'Paid Couple Portal PIN Reuse', flags.paidCouplePortalPinReuse !== false],
-              ['adm-flag-branding', 'Paid Custom Branding', flags.paidCustomBranding !== false],
-              ['adm-flag-req-pin', 'Require PIN for Guests', Boolean(flags.requirePinForGuests)]
-            ]
-              .map(
-                ([id, label, checked]) => `
-              <label class="review-toggle-row">
-                <span>${escapeHtml(label)}</span>
-                <input type="checkbox" id="${id}" ${checked ? 'checked' : ''} />
-              </label>`
-              )
-              .join('')}
-          </div>
-        </div>
-
-        <div class="review-admin-grid">
-          <div class="review-panel">
-            <h2 class="review-panel-title">Navigation Links (JSON)</h2>
-            <textarea class="review-textarea" id="adm-nav-json" style="min-height:110px;font-family:monospace;font-size:12px;">${escapeHtml(JSON.stringify(s.nav_links || [], null, 2))}</textarea>
-          </div>
-          <div class="review-panel">
-            <h2 class="review-panel-title">Featured Sections (JSON)</h2>
-            <textarea class="review-textarea" id="adm-featured-json" style="min-height:110px;font-family:monospace;font-size:12px;">${escapeHtml(JSON.stringify(s.featured_sections || [], null, 2))}</textarea>
-          </div>
-        </div>
-
-        <div class="review-panel">
-          <h2 class="review-panel-title">Deliverable Types</h2>
-          <p style="margin:0 0 10px;font-size:12.5px;color:#9a9a9a;">
-            Controls the Deliverable Type dropdown when creating a new Review Portal or deliverable. <strong>Custom</strong> stays enabled so titles can be entered manually when needed.
-          </p>
-          <div class="review-type-list" id="adm-deliverable-types-list">
-            ${renderDeliverableTypesListHtml(deliverableTypesDraft)}
-          </div>
-          <div class="review-type-add-row">
-            <input class="field-input" id="adm-new-type-input" placeholder="e.g. Pre-Wedding Film" maxlength="48" />
-            <button type="button" class="review-btn review-btn--sm" id="adm-add-type-btn">+ Add Type</button>
-          </div>
-        </div>
-
-        <div class="review-panel">
-          <h2 class="review-panel-title">Logo & Media Uploads (Supabase Storage: review-assets)</h2>
-          <div class="review-admin-grid">
-            ${[
-              ['logo', 'Logo URL', 'adm-logo-url', s.logo_url || ''],
-              ['favicon', 'Favicon URL', 'adm-favicon-url', s.favicon_url || ''],
-              ['og_image', 'Open Graph Image URL', 'adm-og-url', s.og_image_url || '']
-            ]
-              .map(
-                ([kind, label, inputId, val]) => `
-              <div class="field-group" style="margin-bottom:0;">
-                <label class="field-label" style="color:#b5b5b5;">${escapeHtml(label)}</label>
-                <input class="field-input" id="${inputId}" value="${escapeHtml(val)}" placeholder="https://..." style="margin-bottom:8px;" />
-                <label class="review-btn review-btn--sm" style="cursor:pointer;">
-                  Upload ${escapeHtml(kind.replace('_', ' '))}
-                  <input type="file" data-adm-upload="${kind}" data-target-input="${inputId}" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/x-icon" style="display:none;" />
-                </label>
-              </div>`
-              )
-              .join('')}
-          </div>
-        </div>
-
-        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px;">
-          <button type="button" class="review-btn" id="adm-dry-run-btn">Dry-Run Preview</button>
-          <button type="submit" class="review-btn review-btn--primary" id="adm-save-btn">Save Settings</button>
-        </div>
-        ${dryRunPreview ? `<pre class="review-pre" id="adm-dry-run-out">${escapeHtml(dryRunPreview)}</pre>` : ''}
-      </form>
-
-      <div class="review-panel" style="margin-top:20px;">
-        <h2 class="review-panel-title">Bulk Project Status (Batches of 20)</h2>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
-          <div style="flex:1;min-width:240px;">
-            <label class="field-label" style="color:#b5b5b5;">Project UUIDs (comma or newline separated)</label>
-            <textarea class="review-textarea" id="adm-bulk-ids" placeholder="uuid-1, uuid-2..."></textarea>
-          </div>
-          <div>
-            <label class="field-label" style="color:#b5b5b5;">Target Status</label>
-            <select class="review-select" id="adm-bulk-status">
-              <option value="archived">Archived</option>
-              <option value="in_review">In Review</option>
-              <option value="approved">Approved</option>
-              <option value="draft">Draft</option>
-            </select>
-          </div>
-          <button type="button" class="review-btn" id="adm-bulk-dry">Dry-Run</button>
-          <button type="button" class="review-btn review-btn--warn" id="adm-bulk-run">Execute</button>
-        </div>
-        ${bulkPreview ? `<pre class="review-pre" style="margin-top:10px;">${escapeHtml(bulkPreview)}</pre>` : ''}
-      </div>
-    </main>
-  `;
 }
 
 export function bindAdminEvents({ onBack, onReloadAdmin, onSettingsUpdated }) {
-  document.getElementById('adm-signin-btn')?.addEventListener('click', () => {
-    openReviewSignInModal({
-      title: 'Review Admin Sign In',
-      subtitle: 'Use an allowlisted WedHub Admin account.',
-      onSuccess: () => onReloadAdmin()
+  document.getElementById('ss-signin-btn')?.addEventListener('click', () => {
+    openReviewSignInModal({ onSuccess: () => onReloadAdmin() });
+  });
+  document.getElementById('ss-back-projects')?.addEventListener('click', onBack);
+
+  document.querySelectorAll('[data-ss-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (ui.activeTab === 'general') syncGeneralInputsFromDom();
+      const next = btn.dataset.ssTab;
+      if (!next || next === ui.activeTab) return;
+      ui.activeTab = next;
+      onReloadAdmin({ renderOnly: true });
+      loadTabData(next, onReloadAdmin);
     });
   });
 
-  document.getElementById('adm-back-btn')?.addEventListener('click', onBack);
+  // Trigger lazy load if the active tab needs data right after mount
+  if (ui.activeTab !== 'general') {
+    loadTabData(ui.activeTab, onReloadAdmin);
+  }
 
-  const rerenderDeliverableTypes = () => {
-    const container = document.getElementById('adm-deliverable-types-list');
-    if (!container) return;
-    container.innerHTML = renderDeliverableTypesListHtml(deliverableTypesDraft || []);
-    bindDeliverableTypeButtons();
-  };
-
-  const bindDeliverableTypeButtons = () => {
-    document.querySelectorAll('[data-type-move]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (!Array.isArray(deliverableTypesDraft)) return;
-        const idx = Number(btn.dataset.typeIdx);
-        const dir = btn.dataset.typeMove === 'up' ? -1 : 1;
-        const nextIdx = idx + dir;
-        if (nextIdx < 0 || nextIdx >= deliverableTypesDraft.length) return;
-        const copy = [...deliverableTypesDraft];
-        [copy[idx], copy[nextIdx]] = [copy[nextIdx], copy[idx]];
-        deliverableTypesDraft = copy;
-        rerenderDeliverableTypes();
-      });
-    });
-
-    document.querySelectorAll('[data-type-remove]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        if (!Array.isArray(deliverableTypesDraft)) return;
-        const idx = Number(btn.dataset.typeRemove);
-        const item = deliverableTypesDraft[idx];
-        if (!item || item.toLowerCase() === 'custom') return;
-        deliverableTypesDraft = deliverableTypesDraft.filter((_, i) => i !== idx);
-        rerenderDeliverableTypes();
-      });
-    });
-  };
-
-  bindDeliverableTypeButtons();
-
-  const addTypeFromInput = () => {
-    const input = document.getElementById('adm-new-type-input');
-    const val = String(input?.value || '').trim().slice(0, 48);
-    if (!val) return;
-    if (!Array.isArray(deliverableTypesDraft)) deliverableTypesDraft = [];
-    if (deliverableTypesDraft.some((t) => t.toLowerCase() === val.toLowerCase())) {
-      showToast(`"${val}" is already in the list.`, 'error');
-      return;
-    }
-    if (deliverableTypesDraft.length >= 25) {
-      showToast('Maximum 25 deliverable types.', 'error');
-      return;
-    }
-    const customIdx = deliverableTypesDraft.findIndex((t) => t.toLowerCase() === 'custom');
-    if (customIdx >= 0) {
-      deliverableTypesDraft = [
-        ...deliverableTypesDraft.slice(0, customIdx),
-        val,
-        ...deliverableTypesDraft.slice(customIdx)
-      ];
-    } else {
-      deliverableTypesDraft = [...deliverableTypesDraft, val, 'Custom'];
-    }
-    if (input) input.value = '';
-    rerenderDeliverableTypes();
-  };
-
-  document.getElementById('adm-add-type-btn')?.addEventListener('click', addTypeFromInput);
-  document.getElementById('adm-new-type-input')?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      addTypeFromInput();
-    }
-  });
-
-  document.querySelectorAll('[data-adm-upload]').forEach((input) => {
-    input.addEventListener('change', async (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
+  // ---- General Tab ----
+  document.querySelectorAll('[data-ss-upload]').forEach((input) => {
+    input.addEventListener('change', async () => {
+      const file = input.files?.[0];
+      const kind = input.dataset.ssUpload;
+      if (!file || !kind) return;
+      syncGeneralInputsFromDom();
+      ui.uploadingKind = kind;
+      onReloadAdmin({ renderOnly: true });
       try {
         const dataBase64 = await readFileAsBase64(file);
-        const res = await uploadAdminMedia({
-          kind: input.dataset.admUpload,
-          contentType: file.type || 'image/png',
-          dataBase64
-        });
+        const res = await uploadAdminMedia({ kind, contentType: file.type, dataBase64 });
         if (!res.ok) {
           showToast(res.error || 'Upload failed.', 'error');
-          return;
+        } else {
+          if (kind === 'logo_light') ui.media.logoLightUrl = res.url;
+          if (kind === 'logo_dark') ui.media.logoDarkUrl = res.url;
+          if (kind === 'favicon') ui.media.faviconUrl = res.url;
+          showToast('Image uploaded. Click Save Site Settings to publish.', 'success');
         }
-        const target = document.getElementById(input.dataset.targetInput);
-        if (target) target.value = res.url;
-        showToast('Asset uploaded. Save settings to apply.', 'success');
       } catch (err) {
-        showToast(err?.message || 'Upload failed.', 'error');
+        showToast(err.message || 'Upload failed.', 'error');
       } finally {
-        e.target.value = '';
+        ui.uploadingKind = '';
+        onReloadAdmin({ renderOnly: true });
       }
     });
   });
 
-  document.getElementById('adm-dry-run-btn')?.addEventListener('click', async () => {
-    const collected = collectSettingsPatchFromForm();
-    if (collected.error) {
-      showToast(collected.error, 'error');
+  document.querySelectorAll('[data-ss-reset-media]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncGeneralInputsFromDom();
+      const kind = btn.dataset.ssResetMedia;
+      if (kind === 'logo_light') ui.media.logoLightUrl = '';
+      if (kind === 'logo_dark') ui.media.logoDarkUrl = '';
+      if (kind === 'favicon') ui.media.faviconUrl = '';
+      onReloadAdmin({ renderOnly: true });
+    });
+  });
+
+  document.getElementById('ss-add-type-btn')?.addEventListener('click', () => {
+    syncGeneralInputsFromDom();
+    const label = String(ui.newDeliverableType || '').trim().slice(0, 48);
+    if (!label) return;
+    if (ui.deliverableTypes.some((t) => t.toLowerCase() === label.toLowerCase())) {
+      showToast('That deliverable type already exists.', 'error');
       return;
     }
-    const res = await saveAdminSettings(collected.patch, { dryRun: true });
-    if (!res.ok) {
-      showToast(res.error || 'Dry-run failed.', 'error');
+    if (ui.deliverableTypes.length >= 25) {
+      showToast('Maximum 25 deliverable types allowed.', 'error');
       return;
     }
-    dryRunPreview = JSON.stringify(res, null, 2);
-    showToast('Dry-run validated (no changes written).', 'success');
+    const customIdx = ui.deliverableTypes.findIndex((t) => t.toLowerCase() === 'custom');
+    if (customIdx >= 0) ui.deliverableTypes.splice(customIdx, 0, label);
+    else ui.deliverableTypes.push(label);
+    ui.newDeliverableType = '';
     onReloadAdmin({ renderOnly: true });
   });
 
-  document.getElementById('adm-settings-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const collected = collectSettingsPatchFromForm();
-    if (collected.error) {
-      showToast(collected.error, 'error');
-      return;
-    }
-    const btn = document.getElementById('adm-save-btn');
-    if (btn) btn.disabled = true;
-    const res = await saveAdminSettings(collected.patch, { dryRun: false });
-    if (btn) btn.disabled = false;
+  document.querySelectorAll('[data-ss-type-up]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncGeneralInputsFromDom();
+      const idx = Number(btn.dataset.ssTypeUp);
+      if (idx > 0 && idx < ui.deliverableTypes.length) {
+        [ui.deliverableTypes[idx - 1], ui.deliverableTypes[idx]] = [ui.deliverableTypes[idx], ui.deliverableTypes[idx - 1]];
+        onReloadAdmin({ renderOnly: true });
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-ss-type-down]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncGeneralInputsFromDom();
+      const idx = Number(btn.dataset.ssTypeDown);
+      if (idx >= 0 && idx < ui.deliverableTypes.length - 1) {
+        [ui.deliverableTypes[idx], ui.deliverableTypes[idx + 1]] = [ui.deliverableTypes[idx + 1], ui.deliverableTypes[idx]];
+        onReloadAdmin({ renderOnly: true });
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-ss-type-del]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      syncGeneralInputsFromDom();
+      const idx = Number(btn.dataset.ssTypeDel);
+      if (idx >= 0 && idx < ui.deliverableTypes.length && ui.deliverableTypes[idx].toLowerCase() !== 'custom') {
+        ui.deliverableTypes.splice(idx, 1);
+        onReloadAdmin({ renderOnly: true });
+      }
+    });
+  });
+
+  document.getElementById('ss-save-btn')?.addEventListener('click', async () => {
+    syncGeneralInputsFromDom();
+    const allowlist = ui.general.allowlistText
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    const chips = ui.general.featureChipsText
+      .split(',')
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const expiryDays = Math.max(1, Math.min(365, Math.round(Number(ui.general.defaultDraftExpiryDays) || DEFAULT_DRAFT_EXPIRY_DAYS)));
+
+    const patch = {
+      tagline: ui.general.tagline.trim(),
+      hero_subheading: ui.general.heroSubheading.trim(),
+      logo_url: ui.media.logoDarkUrl.trim(),
+      favicon_url: ui.media.faviconUrl.trim(),
+      admin_allowlist_emails: allowlist,
+      deliverable_types: ui.deliverableTypes,
+      feature_flags: {
+        logoLightUrl: ui.media.logoLightUrl.trim(),
+        logoDarkUrl: ui.media.logoDarkUrl.trim(),
+        landingFeatureChips: chips,
+        footerLeft: ui.general.footerLeft.trim(),
+        footerRightTop: ui.general.footerRightTop.trim(),
+        footerRightBottom: ui.general.footerRightBottom.trim(),
+        defaultDraftExpiryDays: expiryDays
+      }
+    };
+
+    ui.savingSettings = true;
+    onReloadAdmin({ renderOnly: true });
+    const res = await saveAdminSettings(patch, { dryRun: false });
+    ui.savingSettings = false;
     if (!res.ok) {
-      showToast(res.error || 'Could not save settings.', 'error');
+      showToast(res.error || 'Could not save site settings.', 'error');
+      onReloadAdmin({ renderOnly: true });
       return;
     }
-    dryRunPreview = '';
-    lastSettingsRef = res.settings;
-    deliverableTypesDraft = [...getDeliverableTypesFromSettings(res.settings)];
-    showToast('Settings saved (manual edit lock enabled).', 'success');
+    hydrateGeneralDraft(res.settings, { force: true });
+    showToast('Site settings saved.', 'success');
     onSettingsUpdated(res.settings);
   });
 
-  const runBulk = async (dryRun) => {
-    const ids = String(document.getElementById('adm-bulk-ids')?.value || '')
-      .split(/[\s,]+/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const status = String(document.getElementById('adm-bulk-status')?.value || 'archived');
-    const res = await runBulkProjectStatus({ projectIds: ids, status, dryRun });
-    bulkPreview = JSON.stringify(res, null, 2);
-    if (!res.ok) showToast(res.error || 'Bulk request failed.', 'error');
-    else showToast(dryRun ? 'Bulk dry-run complete.' : `Updated ${res.processedCount} projects.`, 'success');
+  // ---- Customers Tab ----
+  document.getElementById('ss-cust-search')?.addEventListener('input', (e) => {
+    ui.customers.search = e.target.value;
+    const caret = e.target.selectionStart;
     onReloadAdmin({ renderOnly: true });
-  };
+    const next = document.getElementById('ss-cust-search');
+    if (next) {
+      next.focus();
+      if (typeof caret === 'number') next.setSelectionRange(caret, caret);
+    }
+  });
+  document.getElementById('ss-cust-plan')?.addEventListener('change', (e) => {
+    ui.customers.planFilter = e.target.value;
+    onReloadAdmin({ renderOnly: true });
+  });
+  document.getElementById('ss-cust-status')?.addEventListener('change', (e) => {
+    ui.customers.statusFilter = e.target.value;
+    onReloadAdmin({ renderOnly: true });
+  });
+  document.getElementById('ss-cust-refresh')?.addEventListener('click', () => {
+    loadTabData('customers', onReloadAdmin, { force: true });
+  });
 
-  document.getElementById('adm-bulk-dry')?.addEventListener('click', () => runBulk(true));
-  document.getElementById('adm-bulk-run')?.addEventListener('click', () => runBulk(false));
+  // ---- Feedback Tab ----
+  document.getElementById('ss-fb-refresh')?.addEventListener('click', () => {
+    loadTabData('feedback', onReloadAdmin, { force: true });
+  });
+  document.querySelectorAll('[data-ss-fb-del]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.ssFbDel;
+      if (!id) return;
+      ui.feedback.deletingId = id;
+      onReloadAdmin({ renderOnly: true });
+      const res = await deleteAdminFeedback(id);
+      ui.feedback.deletingId = '';
+      if (!res.ok) {
+        showToast(res.error || 'Could not delete feedback.', 'error');
+      } else {
+        ui.feedback.items = ui.feedback.items.filter((i) => i.id !== id);
+        showToast('Feedback deleted.', 'success');
+      }
+      onReloadAdmin({ renderOnly: true });
+    });
+  });
+
+  // ---- Coupons Tab ----
+  document.getElementById('ss-cpn-refresh')?.addEventListener('click', () => {
+    loadTabData('coupons', onReloadAdmin, { force: true });
+  });
+  document.getElementById('ss-coupon-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    ui.coupons.form = {
+      code: String(document.getElementById('ss-cpn-code')?.value || '').trim().toUpperCase(),
+      planKey: document.getElementById('ss-cpn-plan')?.value || 'studio_pro',
+      maxRedemptions: String(document.getElementById('ss-cpn-max')?.value || '1'),
+      durationDays: String(document.getElementById('ss-cpn-days')?.value || '30'),
+      note: String(document.getElementById('ss-cpn-note')?.value || '').trim()
+    };
+    ui.coupons.creating = true;
+    onReloadAdmin({ renderOnly: true });
+    const res = await createAdminCoupon({
+      code: ui.coupons.form.code,
+      plan_key: ui.coupons.form.planKey,
+      max_redemptions: Number(ui.coupons.form.maxRedemptions),
+      duration_days: Number(ui.coupons.form.durationDays),
+      note: ui.coupons.form.note
+    });
+    ui.coupons.creating = false;
+    if (!res.ok) {
+      showToast(res.error || 'Could not create coupon.', 'error');
+    } else {
+      ui.coupons.items = [res.coupon, ...ui.coupons.items];
+      ui.coupons.form = { ...ui.coupons.form, code: '', note: '' };
+      showToast(`Coupon ${res.coupon.code} created.`, 'success');
+    }
+    onReloadAdmin({ renderOnly: true });
+  });
+
+  document.querySelectorAll('[data-ss-cpn-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const code = btn.dataset.ssCpnCopy || '';
+      try {
+        await navigator.clipboard.writeText(code);
+        showToast(`Copied ${code}.`, 'success');
+      } catch {
+        showToast(code, 'info');
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-ss-cpn-revoke]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.ssCpnRevoke;
+      if (!id) return;
+      ui.coupons.busyId = id;
+      onReloadAdmin({ renderOnly: true });
+      const res = await revokeAdminCoupon(id);
+      ui.coupons.busyId = '';
+      if (!res.ok) {
+        showToast(res.error || 'Could not revoke coupon.', 'error');
+      } else {
+        ui.coupons.items = ui.coupons.items.map((c) => (c.id === id ? { ...c, status: 'revoked' } : c));
+        showToast('Coupon revoked.', 'success');
+      }
+      onReloadAdmin({ renderOnly: true });
+    });
+  });
+
+  document.querySelectorAll('[data-ss-cpn-remove]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.dataset.ssCpnRemove;
+      if (!id) return;
+      ui.coupons.busyId = id;
+      onReloadAdmin({ renderOnly: true });
+      const res = await deleteAdminCoupon(id);
+      ui.coupons.busyId = '';
+      if (!res.ok) {
+        showToast(res.error || 'Could not remove coupon.', 'error');
+      } else {
+        ui.coupons.items = ui.coupons.items.filter((c) => c.id !== id);
+        showToast('Coupon removed.', 'success');
+      }
+      onReloadAdmin({ renderOnly: true });
+    });
+  });
 }

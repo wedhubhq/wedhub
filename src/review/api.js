@@ -85,11 +85,26 @@ export async function redeemReviewCoupon({ code, studioName = '', weddingFocus =
   return data || { ok: true };
 }
 
-export async function submitReviewFeedback({ userId, comment, pageUrl }) {
-  const { error } = await supabase.from('feedback').insert({
+export async function submitReviewFeedback({
+  userId,
+  userName = '',
+  userEmail = '',
+  planLabel = '',
+  pageRoute = '',
+  message = '',
+  comment = '',
+  pageUrl = ''
+}) {
+  const cleanMessage = String(message || comment || '').trim();
+  if (!cleanMessage) return { ok: false, error: 'Message is required.' };
+  const routeVal = String(pageRoute || pageUrl || '').trim().slice(0, 260);
+  const { error } = await supabase.from('review_feedback').insert({
     user_id: userId,
-    page_url: String(pageUrl || '').slice(0, 260),
-    comment: String(comment || '').trim()
+    user_name: String(userName || '').trim().slice(0, 120) || null,
+    user_email: String(userEmail || '').trim().slice(0, 180) || null,
+    plan_label: String(planLabel || '').trim().slice(0, 80) || null,
+    page_route: routeVal || null,
+    message: cleanMessage.slice(0, 4000)
   });
   if (error) return { ok: false, error: error.message };
   return { ok: true };
@@ -579,4 +594,32 @@ export function uploadAdminMedia({ kind, contentType, dataBase64 }) {
 
 export function runBulkProjectStatus({ projectIds, status, dryRun = true }) {
   return postAdmin({ action: 'bulk_project_status', projectIds, status, dryRun });
+}
+
+export function fetchAdminCustomers() {
+  return postAdmin({ action: 'list_customers' });
+}
+
+export function fetchAdminFeedback() {
+  return postAdmin({ action: 'list_feedback' });
+}
+
+export function deleteAdminFeedback(id) {
+  return postAdmin({ action: 'delete_feedback', id });
+}
+
+export function fetchAdminCoupons() {
+  return postAdmin({ action: 'list_coupons' });
+}
+
+export function createAdminCoupon(payload) {
+  return postAdmin({ action: 'create_coupon', ...payload });
+}
+
+export function revokeAdminCoupon(id) {
+  return postAdmin({ action: 'revoke_coupon', id });
+}
+
+export function deleteAdminCoupon(id) {
+  return postAdmin({ action: 'delete_coupon', id });
 }

@@ -8,7 +8,9 @@ const BULK_BATCH_SIZE = 20;
 const BULK_MAX_ITEMS = 100;
 const MAX_MEDIA_BYTES = 2 * 1024 * 1024;
 const DEFAULT_DELIVERABLE_TYPES = ['Highlight Film', 'Teaser', 'Full Film', 'Sangeet Film', 'Reel', 'Custom'];
-const ALLOWED_MEDIA_KINDS = new Set(['logo', 'favicon', 'og_image']);
+const ALLOWED_MEDIA_KINDS = new Set(['logo', 'logo_light', 'logo_dark', 'favicon', 'og_image']);
+const COUPON_CODE_RE = /^[A-Z0-9_-]{3,40}$/;
+const COUPON_PLAN_KEYS = new Set(['freelancer_pro', 'studio_pro']);
 
 function normalizeDeliverableTypesServer(raw) {
   if (!Array.isArray(raw)) return null;
@@ -114,6 +116,28 @@ async function restPatch(config, path, patch) {
   return { ok: res.ok, status: res.status, data };
 }
 
+async function restInsert(config, table, row) {
+  const res = await fetch(`${config.supabaseUrl}/rest/v1/${table}`, {
+    method: 'POST',
+    headers: adminHeaders(config.serviceKey, {
+      'Content-Type': 'application/json',
+      Prefer: 'return=representation'
+    }),
+    body: JSON.stringify(row)
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
+async function restDelete(config, path) {
+  const res = await fetch(`${config.supabaseUrl}/rest/v1/${path}`, {
+    method: 'DELETE',
+    headers: adminHeaders(config.serviceKey, { Prefer: 'return=representation' })
+  });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data };
+}
+
 function isSafeNavHref(raw) {
   const val = String(raw || '').trim();
   if (!val) return false;
@@ -213,14 +237,62 @@ function sanitizeSettingsInput(input = {}) {
       return { error: 'feature_flags must be an object.' };
     }
     const f = input.feature_flags;
-    patch.feature_flags = {
-      freeMaxProjects: Math.max(0, Math.min(1000, Number(f.freeMaxProjects ?? 3) || 0)),
-      freeMaxVersionsPerProject: Math.max(1, Math.min(100, Number(f.freeMaxVersionsPerProject ?? 2) || 1)),
-      paidDirectUploadEnabled: Boolean(f.paidDirectUploadEnabled),
-      paidCouplePortalPinReuse: f.paidCouplePortalPinReuse !== false,
-      paidCustomBranding: f.paidCustomBranding !== false,
-      requirePinForGuests: Boolean(f.requirePinForGuests)
-    };
+    const nextFlags = {};
+    if (f.freeMaxProjects !== undefined) nextFlags.freeMaxProjects = Math.max(0, Math.min(1000, Number(f.freeMaxProjects) || 0));
+    if (f.freeMaxVersionsPerProject !== undefined) nextFlags.freeMaxVersionsPerProject = Math.max(1, Math.min(100, Number(f.freeMaxVersionsPerProject) || 1));
+    if (f.paidDirectUploadEnabled !== undefined) nextFlags.paidDirectUploadEnabled = Boolean(f.paidDirectUploadEnabled);
+    if (f.paidCouplePortalPinReuse !== undefined) nextFlags.paidCouplePortalPinReuse = Boolean(f.paidCouplePortalPinReuse);
+    if (f.paidCustomBranding !== undefined) nextFlags.paidCustomBranding = Boolean(f.paidCustomBranding);
+    if (f.requirePinForGuests !== undefined) nextFlags.requirePinForGuests = Boolean(f.requirePinForGuests);
+    patch.feature_flags = nextFlags;
+  }
+
+  const ffIn = input.feature_flags && typeof input.feature_flags === 'object' ? input.feature_flags : {};
+  const setFlag = (key, val) => {
+    patch.feature_flags = { ...(patch.feature_flags || {}), [key]: val };
+  };
+
+  for (const [key, alias] of [
+    ['logoLightUrl', 'logo_light_url'],
+    ['logoDarkUrl', 'logo_dark_url']
+  ]) {
+    const raw = ffIn[key] !== undefined ? ffIn[key] : input[alias];
+    if (raw !== undefined) {
+      const val = String(raw || '').trim();
+      if (!isSafeMediaUrl(val)) return { error: `Invalid URL for ${alias}.` };
+      setFlag(key, val);
+    }
+  }
+
+  const rawChips = ffIn.landingFeatureChips !== undefined ? ffIn.landingFeatureChips : input.landing_feature_chips;
+  if (rawChips !== undefined) {
+    if (!Array.isArray(rawChips)) return { error: 'landing_feature_chips must be an array of strings.' };
+    const cleanChips = rawChips
+      .map((item) => String(item ?? '').trim().slice(0, 60))
+      .filter(Boolean)
+      .slice(0, 8);
+    setFlag('landingFeatureChips', cleanChips);
+  }
+
+  for (const [key, alias, maxLen] of [
+    ['footerLeft', 'footer_left', 80],
+    ['footerRightTop', 'footer_right_top', 60],
+    ['footerRightBottom', 'footer_right_bottom', 60]
+  ]) {
+    const raw = ffIn[key] !== undefined ? ffIn[key] : input[alias];
+    if (raw !== undefined) {
+      setFlag(key, String(raw ?? '').trim().slice(0, maxLen));
+    }
+  }
+
+  const rawExpiry =
+    ffIn.defaultDraftExpiryDays !== undefined ? ffIn.defaultDraftExpiryDays : input.default_draft_expiry_days;
+  if (rawExpiry !== undefined) {
+    const num = Math.round(Number(rawExpiry));
+    if (!Number.isFinite(num) || num < 1 || num > 365) {
+      return { error: 'default_draft_expiry_days must be between 1 and 365.' };
+    }
+    setFlag('defaultDraftExpiryDays', num);
   }
   const rawDeliverableTypes =
     input.deliverable_types !== undefined
@@ -537,6 +609,170 @@ export async function POST(request) {
         processedCount,
         batchCount: batches.length
       });
+    }
+
+    if (action === 'list_customers') {
+      const [profilesRes, workspacesRes, projectsRes, versionsRes] = await Promise.all([
+        restGet(
+          config,
+          'profiles?select=id,name,email,role,workspace_id,plan,plan_status,created_at&order=created_at.desc&limit=500'
+        ),
+        restGet(config, 'workspaces?select=id,name,plan,plan_status,owner_id&limit=500'),
+        restGet(config, 'review_projects?select=id,workspace_id,owner_id,plan_tier&limit=1000'),
+        restGet(config, 'review_versions?select=id,project_id&limit=5000')
+      ]);
+
+      const profiles = Array.isArray(profilesRes.data) ? profilesRes.data : [];
+      const workspaces = Array.isArray(workspacesRes.data) ? workspacesRes.data : [];
+      const projects = Array.isArray(projectsRes.data) ? projectsRes.data : [];
+      const versions = Array.isArray(versionsRes.data) ? versionsRes.data : [];
+
+      const wsMap = new Map(workspaces.map((w) => [w.id, w]));
+      const versionCountByProj = new Map();
+      for (const v of versions) {
+        versionCountByProj.set(v.project_id, (versionCountByProj.get(v.project_id) || 0) + 1);
+      }
+
+      const projCountByWs = new Map();
+      const verCountByWs = new Map();
+      const projCountByOwner = new Map();
+      const verCountByOwner = new Map();
+      for (const p of projects) {
+        const vc = versionCountByProj.get(p.id) || 0;
+        if (p.workspace_id) {
+          projCountByWs.set(p.workspace_id, (projCountByWs.get(p.workspace_id) || 0) + 1);
+          verCountByWs.set(p.workspace_id, (verCountByWs.get(p.workspace_id) || 0) + vc);
+        }
+        if (p.owner_id) {
+          projCountByOwner.set(p.owner_id, (projCountByOwner.get(p.owner_id) || 0) + 1);
+          verCountByOwner.set(p.owner_id, (verCountByOwner.get(p.owner_id) || 0) + vc);
+        }
+      }
+
+      const customers = profiles.map((prof) => {
+        const ws = prof.workspace_id ? wsMap.get(prof.workspace_id) : null;
+        const plan = ws?.plan || prof.plan || 'individual_free';
+        const planStatus = ws?.plan_status || prof.plan_status || 'active';
+        const deliverableCount = prof.workspace_id
+          ? projCountByWs.get(prof.workspace_id) || 0
+          : projCountByOwner.get(prof.id) || 0;
+        const versionCount = prof.workspace_id
+          ? verCountByWs.get(prof.workspace_id) || 0
+          : verCountByOwner.get(prof.id) || 0;
+        return {
+          id: prof.id,
+          name: prof.name || prof.email || 'Unknown User',
+          email: prof.email || '',
+          role: prof.role || '',
+          workspaceId: prof.workspace_id || '',
+          workspaceName: ws?.name || '',
+          plan,
+          planStatus,
+          joinedAt: prof.created_at || '',
+          deliverableCount,
+          versionCount,
+          storageLabel: 'R2 Ready'
+        };
+      });
+
+      return jsonResponse({ ok: true, customers });
+    }
+
+    if (action === 'list_feedback') {
+      const res = await restGet(
+        config,
+        'review_feedback?select=id,user_id,user_name,user_email,plan_label,page_route,message,created_at&order=created_at.desc&limit=200'
+      );
+      if (!res.ok) return jsonResponse({ ok: false, error: 'Could not load feedback submissions.' }, 502);
+      return jsonResponse({ ok: true, feedback: Array.isArray(res.data) ? res.data : [] });
+    }
+
+    if (action === 'delete_feedback') {
+      const id = String(body?.id || '').trim();
+      if (!UUID_RE.test(id)) return jsonResponse({ ok: false, error: 'Invalid feedback id.' }, 400);
+      const res = await restDelete(config, `review_feedback?id=eq.${encodeURIComponent(id)}`);
+      if (!res.ok) return jsonResponse({ ok: false, error: 'Could not delete feedback submission.' }, 502);
+      return jsonResponse({ ok: true, id });
+    }
+
+    if (action === 'list_coupons') {
+      const [couponsRes, redemptionsRes] = await Promise.all([
+        restGet(
+          config,
+          'review_coupons?select=id,code,plan_key,max_redemptions,redeemed_count,duration_days,note,status,created_by,created_at&order=created_at.desc&limit=200'
+        ),
+        restGet(
+          config,
+          'review_coupon_redemptions?select=id,coupon_id,user_id,user_name,user_email,redeemed_at,expires_at&order=redeemed_at.desc&limit=500'
+        )
+      ]);
+      if (!couponsRes.ok) return jsonResponse({ ok: false, error: 'Could not load coupons.' }, 502);
+      const redemptions = Array.isArray(redemptionsRes.data) ? redemptionsRes.data : [];
+      const byCoupon = new Map();
+      for (const r of redemptions) {
+        if (!byCoupon.has(r.coupon_id)) byCoupon.set(r.coupon_id, []);
+        byCoupon.get(r.coupon_id).push(r);
+      }
+      const coupons = (Array.isArray(couponsRes.data) ? couponsRes.data : []).map((c) => ({
+        ...c,
+        redemptions: byCoupon.get(c.id) || []
+      }));
+      return jsonResponse({ ok: true, coupons });
+    }
+
+    if (action === 'create_coupon') {
+      const code = String(body?.code || '').trim().toUpperCase();
+      if (!COUPON_CODE_RE.test(code)) {
+        return jsonResponse({ ok: false, error: 'Coupon code must be 3–40 characters (A–Z, 0–9, _, -).' }, 400);
+      }
+      const planKey = String(body?.plan_key ?? body?.planKey ?? '').trim();
+      if (!COUPON_PLAN_KEYS.has(planKey)) {
+        return jsonResponse({ ok: false, error: 'Plan must be freelancer_pro or studio_pro.' }, 400);
+      }
+      const maxRedemptions = Math.round(Number(body?.max_redemptions ?? body?.maxRedemptions ?? 1));
+      if (!Number.isFinite(maxRedemptions) || maxRedemptions < 1 || maxRedemptions > 10000) {
+        return jsonResponse({ ok: false, error: 'Max redemptions must be between 1 and 10,000.' }, 400);
+      }
+      const durationDays = Math.round(Number(body?.duration_days ?? body?.durationDays ?? 30));
+      if (!Number.isFinite(durationDays) || durationDays < 1 || durationDays > 3650) {
+        return jsonResponse({ ok: false, error: 'Access duration must be between 1 and 3,650 days.' }, 400);
+      }
+      const note = String(body?.note || '').trim().slice(0, 240);
+
+      const res = await restInsert(config, 'review_coupons', {
+        code,
+        plan_key: planKey,
+        max_redemptions: maxRedemptions,
+        duration_days: durationDays,
+        note: note || null,
+        status: 'active',
+        created_by: guard.auth.userId
+      });
+      if (res.status === 409 || (res.data && res.data.code === '23505')) {
+        return jsonResponse({ ok: false, error: `Coupon code "${code}" already exists.` }, 409);
+      }
+      if (!res.ok || !Array.isArray(res.data) || !res.data[0]) {
+        return jsonResponse({ ok: false, error: 'Could not create coupon.' }, 502);
+      }
+      return jsonResponse({ ok: true, coupon: { ...res.data[0], redemptions: [] } }, 201);
+    }
+
+    if (action === 'revoke_coupon') {
+      const id = String(body?.id || '').trim();
+      if (!UUID_RE.test(id)) return jsonResponse({ ok: false, error: 'Invalid coupon id.' }, 400);
+      const res = await restPatch(config, `review_coupons?id=eq.${encodeURIComponent(id)}`, { status: 'revoked' });
+      if (!res.ok || !Array.isArray(res.data) || !res.data[0]) {
+        return jsonResponse({ ok: false, error: 'Could not revoke coupon.' }, 502);
+      }
+      return jsonResponse({ ok: true, coupon: res.data[0] });
+    }
+
+    if (action === 'delete_coupon') {
+      const id = String(body?.id || '').trim();
+      if (!UUID_RE.test(id)) return jsonResponse({ ok: false, error: 'Invalid coupon id.' }, 400);
+      const res = await restDelete(config, `review_coupons?id=eq.${encodeURIComponent(id)}`);
+      if (!res.ok) return jsonResponse({ ok: false, error: 'Could not delete coupon.' }, 502);
+      return jsonResponse({ ok: true, id });
     }
 
     return jsonResponse({ ok: false, error: 'Unsupported admin action.' }, 400);

@@ -102,8 +102,61 @@ beforeEach(() => {
       return world.users[tok] ? json(world.users[tok]) : json({ msg: 'bad' }, 401);
     }
     if (u.includes('/rest/v1/profiles?')) {
+      if (u.includes('select=id,name,email')) {
+        return json(
+          world.adminProfiles || [
+            {
+              id: 'u-cust-1',
+              name: 'Aarav Films',
+              email: 'aarav@films.test',
+              role: 'studio_owner',
+              workspace_id: WS_ID,
+              plan: 'studio_paid',
+              plan_status: 'active',
+              created_at: '2026-11-01T10:00:00Z'
+            }
+          ]
+        );
+      }
       const id = decodeURIComponent(u.match(/id=eq\.([^&]+)/)[1]);
       return json([{ role: world.roles[id] }]);
+    }
+    if (u.includes('/rest/v1/review_feedback')) {
+      if ((opts.method || 'GET') === 'DELETE') {
+        const id = decodeURIComponent(u.match(/id=eq\.([^&]+)/)[1]);
+        world.adminFeedback = (world.adminFeedback || []).filter((f) => f.id !== id);
+        return json([{ id }]);
+      }
+      return json(world.adminFeedback || []);
+    }
+    if (u.includes('/rest/v1/review_coupons')) {
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        if ((world.adminCoupons || []).some((c) => c.code === row.code)) {
+          return json({ code: '23505', message: 'duplicate key value' }, 409);
+        }
+        const created = { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1', redeemed_count: 0, created_at: '2026-12-31T00:00:00Z', ...row };
+        world.adminCoupons = [created, ...(world.adminCoupons || [])];
+        return json([created], 201);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const id = decodeURIComponent(u.match(/id=eq\.([^&]+)/)[1]);
+        const patch = JSON.parse(opts.body);
+        world.adminCoupons = (world.adminCoupons || []).map((c) => (c.id === id ? { ...c, ...patch } : c));
+        return json(world.adminCoupons.filter((c) => c.id === id));
+      }
+      if ((opts.method || 'GET') === 'DELETE') {
+        const id = decodeURIComponent(u.match(/id=eq\.([^&]+)/)[1]);
+        world.adminCoupons = (world.adminCoupons || []).filter((c) => c.id !== id);
+        return json([{ id }]);
+      }
+      return json(world.adminCoupons || []);
+    }
+    if (u.includes('/rest/v1/review_coupon_redemptions')) {
+      return json(world.adminCouponRedemptions || []);
+    }
+    if (u.includes('/storage/v1/object/review-assets/')) {
+      return json({ Key: 'review-assets/uploaded.png' }, 200);
     }
     if (u.includes('/rest/v1/platform_admins?')) return json([]);
     if (u.includes('/rest/v1/rpc/api_rate_limit_hit')) return json(world.rateLimitVerdict || { allowed: true, retry_after_seconds: 10 });
@@ -137,6 +190,9 @@ beforeEach(() => {
       return json(world.galleryPinVerdict);
     }
     if (u.includes('/rest/v1/workspaces?')) {
+      if (u.includes('select=id,name,plan')) {
+        return json([{ id: WS_ID, name: 'Aarav Studio', plan: 'studio_paid', plan_status: 'active', owner_id: 'u-cust-1' }]);
+      }
       return json(world.workspace ? [world.workspace] : []);
     }
     if (u.includes('/rest/v1/review_projects?')) {
@@ -1368,4 +1424,163 @@ test('053 PIN lock & transcript_en: 4-digit PIN gate attributes + transcript_en 
   assert.equal(res.status, 201);
   const data = await res.json();
   assert.equal(data.comment.transcript_en, 'Make it shorter');
+});
+
+test('054 Site Settings API: customers, feedback, coupons CRUD, logo_light/logo_dark uploads, General feature_flags', async () => {
+  const FB_ID = 'ffffffff-ffff-4fff-8fff-fffffffffff1';
+  const CPN_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1';
+  world.adminFeedback = [
+    {
+      id: FB_ID,
+      user_name: 'Aarav',
+      user_email: 'aarav@films.test',
+      plan_label: 'Studio Pro',
+      page_route: '/projects',
+      message: 'Love the marker sync!',
+      created_at: '2026-12-30T10:00:00Z'
+    }
+  ];
+  world.adminCoupons = [];
+  world.adminCouponRedemptions = [
+    {
+      id: 'dddddddd-dddd-4ddd-8ddd-ddddddddddd9',
+      coupon_id: CPN_ID,
+      user_name: 'Aarav',
+      user_email: 'aarav@films.test',
+      redeemed_at: '2026-12-31T01:00:00Z',
+      expires_at: '2027-01-30T01:00:00Z'
+    }
+  ];
+
+  // list_customers
+  const custRes = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'list_customers' } })
+  );
+  assert.equal(custRes.status, 200);
+  const custJson = await custRes.json();
+  assert.equal(custJson.customers.length, 1);
+  assert.equal(custJson.customers[0].workspaceName, 'Aarav Studio');
+  assert.equal(custJson.customers[0].deliverableCount, 1);
+  assert.equal(custJson.customers[0].versionCount, 1);
+  assert.equal(custJson.customers[0].storageLabel, 'R2 Ready');
+
+  // Non-admin blocked from feedback/coupons
+  assert.equal(
+    (await adminPost(req('POST', 'https://r.test/api/review/admin', { token: 'editor-tok', body: { action: 'list_feedback' } }))).status,
+    403
+  );
+  assert.equal(
+    (await adminPost(req('POST', 'https://r.test/api/review/admin', { token: 'editor-tok', body: { action: 'list_coupons' } }))).status,
+    403
+  );
+
+  // list_feedback & delete_feedback
+  const fbRes = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'list_feedback' } })
+  );
+  assert.equal(fbRes.status, 200);
+  assert.equal((await fbRes.json()).feedback.length, 1);
+
+  assert.equal(
+    (await adminPost(req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'delete_feedback', id: 'not-a-uuid' } }))).status,
+    400
+  );
+  const delFb = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'delete_feedback', id: FB_ID } })
+  );
+  assert.equal(delFb.status, 200);
+  assert.equal(world.adminFeedback.length, 0);
+
+  // create_coupon validation + 201 + 409 duplicate
+  assert.equal(
+    (await adminPost(req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'create_coupon', code: 'x', plan_key: 'studio_pro' } }))).status,
+    400
+  );
+  assert.equal(
+    (await adminPost(req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'create_coupon', code: 'VALID1', plan_key: 'bad_plan' } }))).status,
+    400
+  );
+
+  const mkCpn = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: { action: 'create_coupon', code: 'launch50', plan_key: 'studio_pro', max_redemptions: 5, duration_days: 30, note: 'Cohort A' }
+    })
+  );
+  assert.equal(mkCpn.status, 201);
+  assert.equal((await mkCpn.json()).coupon.code, 'LAUNCH50');
+
+  const dupCpn = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: { action: 'create_coupon', code: 'LAUNCH50', plan_key: 'studio_pro', max_redemptions: 5, duration_days: 30 }
+    })
+  );
+  assert.equal(dupCpn.status, 409);
+
+  // list_coupons attaches redemptions
+  const listCpn = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'list_coupons' } })
+  );
+  assert.equal(listCpn.status, 200);
+  const cpnData = await listCpn.json();
+  assert.equal(cpnData.coupons.length, 1);
+  assert.equal(cpnData.coupons[0].redemptions.length, 1);
+
+  // revoke_coupon & delete_coupon
+  const revCpn = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'revoke_coupon', id: CPN_ID } })
+  );
+  assert.equal(revCpn.status, 200);
+  assert.equal((await revCpn.json()).coupon.status, 'revoked');
+
+  const delCpn = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', { token: 'admin-ok', body: { action: 'delete_coupon', id: CPN_ID } })
+  );
+  assert.equal(delCpn.status, 200);
+  assert.equal(world.adminCoupons.length, 0);
+
+  // logo_light and logo_dark uploads accepted
+  const tinyPng = Buffer.from('iVBORw0KGgo=', 'base64').toString('base64');
+  for (const kind of ['logo_light', 'logo_dark']) {
+    const up = await adminPost(
+      req('POST', 'https://r.test/api/review/admin', {
+        token: 'admin-ok',
+        body: { action: 'upload_media', kind, contentType: 'image/png', dataBase64: tinyPng }
+      })
+    );
+    assert.equal(up.status, 200);
+    assert.ok((await up.json()).url.includes(`review-assets/${kind}-`));
+  }
+
+  // General feature_flags persist without wiping freeMaxProjects or deliverableTypes
+  const genSave = await adminPost(
+    req('POST', 'https://r.test/api/review/admin', {
+      token: 'admin-ok',
+      body: {
+        action: 'save_settings',
+        dryRun: true,
+        patch: {
+          deliverable_types: ['Highlight Film', 'Teaser'],
+          feature_flags: {
+            logoLightUrl: 'https://cdn.example.com/light.png',
+            logoDarkUrl: 'https://cdn.example.com/dark.png',
+            landingFeatureChips: ['Links', 'Timecodes'],
+            footerLeft: 'ESTD. 2026',
+            footerRightTop: 'BUILT BY',
+            footerRightBottom: 'FILMMAKERS',
+            defaultDraftExpiryDays: 45
+          }
+        }
+      }
+    })
+  );
+  assert.equal(genSave.status, 200);
+  const savedFlags = (await genSave.json()).patch.feature_flags;
+  assert.equal(savedFlags.freeMaxProjects, 3);
+  assert.deepEqual(savedFlags.deliverableTypes, ['Highlight Film', 'Teaser', 'Custom']);
+  assert.equal(savedFlags.logoLightUrl, 'https://cdn.example.com/light.png');
+  assert.equal(savedFlags.logoDarkUrl, 'https://cdn.example.com/dark.png');
+  assert.deepEqual(savedFlags.landingFeatureChips, ['Links', 'Timecodes']);
+  assert.equal(savedFlags.defaultDraftExpiryDays, 45);
 });

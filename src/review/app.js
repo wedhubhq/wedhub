@@ -253,7 +253,7 @@ function renderTopbar() {
               .join('')}
             ${
               state.profile?.role === 'wedhub_admin'
-                ? `<button type="button" class="review-nav-link ${state.route === 'admin' ? 'is-active' : ''}" id="rev-nav-admin">Admin</button>`
+                ? `<button type="button" class="review-nav-link ${state.route === 'admin' ? 'is-active' : ''}" id="rev-nav-admin">Site Settings</button>`
                 : ''
             }
           </nav>`
@@ -279,11 +279,22 @@ const MOON_SVG = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" st
 
 function renderLanding() {
   const s = state.settings || {};
+  const flags = s.feature_flags && typeof s.feature_flags === 'object' ? s.feature_flags : {};
   const rawTagline = String(s.tagline || '').trim();
   const tagline = !rawTagline || rawTagline === LEGACY_TAGLINE ? DEFAULT_TAGLINE : rawTagline;
   const rawBrief = String(s.hero_subheading || '').trim();
   const brief = !rawBrief || rawBrief === LEGACY_BRIEF ? DEFAULT_BRIEF : rawBrief;
   const isLight = document.documentElement.dataset.theme === 'light';
+  const heroLogoUrl = isLight
+    ? flags.logoLightUrl || s.logo_url || ''
+    : flags.logoDarkUrl || s.logo_url || '';
+  const featureChips =
+    Array.isArray(flags.landingFeatureChips) && flags.landingFeatureChips.length
+      ? flags.landingFeatureChips
+      : FEATURE_CHIPS;
+  const footerLeft = String(flags.footerLeft || '').trim() || 'ESTD. 2026';
+  const footerRightTop = String(flags.footerRightTop || '').trim() || 'BUILT BY ARTISTS';
+  const footerRightBottom = String(flags.footerRightBottom || '').trim() || 'FOR ARTISTS';
 
   return `
     <div class="landing-page">
@@ -295,7 +306,7 @@ function renderLanding() {
       </div>
 
       <main class="landing-center">
-        ${renderReviewLogo({ size: 'hero', logoUrl: s.logo_url || '' })}
+        ${renderReviewLogo({ size: 'hero', logoUrl: heroLogoUrl })}
         <div class="tagline-pill">${escapeHtml(tagline)}</div>
         <p class="landing-brief">${escapeHtml(brief)}</p>
 
@@ -307,13 +318,13 @@ function renderLanding() {
         </div>
 
         <div class="landing-features-strip">
-          ${FEATURE_CHIPS.map((chip) => `<span class="feature-chip">${escapeHtml(chip)}</span>`).join('')}
+          ${featureChips.map((chip) => `<span class="feature-chip">${escapeHtml(chip)}</span>`).join('')}
         </div>
       </main>
 
       <footer class="landing-footer">
         <div class="landing-footer-left">
-          <span>ESTD. 2026</span>
+          <span>${escapeHtml(footerLeft)}</span>
           <a href="https://www.instagram.com/wedhubhq/" target="_blank" rel="noopener noreferrer" class="landing-footer-icon-link" title="Instagram (@wedhubhq)" aria-label="WedHub on Instagram">
             ${reviewIcons.instagram}
           </a>
@@ -322,8 +333,8 @@ function renderLanding() {
           </a>
         </div>
         <div class="landing-footer-right">
-          <div>BUILT BY ARTISTS</div>
-          <div>FOR ARTISTS</div>
+          <div>${escapeHtml(footerRightTop)}</div>
+          <div>${escapeHtml(footerRightBottom)}</div>
         </div>
       </footer>
     </div>
@@ -354,7 +365,7 @@ function bindTopbar() {
   });
   document.getElementById('rev-nav-admin')?.addEventListener('click', (e) => {
     e.preventDefault();
-    navigate('/admin');
+    navigate('/site-settings');
   });
   document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
     openReviewSignInModal({ onSuccess: () => boot() });
@@ -427,7 +438,7 @@ function renderSidebarNav() {
         }
       ];
   if (!isCollabOnly && state.profile?.role === 'wedhub_admin') {
-    navItems.push({ id: 'admin', label: 'ADMIN', path: '/admin', icon: reviewIcons.shield, active: state.route === 'admin' });
+    navItems.push({ id: 'admin', label: 'SITE SETTINGS', path: '/site-settings', icon: reviewIcons.sliders, active: state.route === 'admin' });
   }
   return `
     <div class="mobile-drawer-head">
@@ -610,11 +621,11 @@ function bindShellEvents() {
   document.getElementById('rev-dd-issue')?.addEventListener('click', () => {
     profileMenuOpen = false;
     render();
-    openReviewReportIssueModal({ session: state.session });
+    openReviewReportIssueModal({ session: state.session, profile: state.profile });
   });
   document.getElementById('rev-sidebar-feedback-btn')?.addEventListener('click', () => {
     mobileSidebarOpen = false;
-    openReviewReportIssueModal({ session: state.session });
+    openReviewReportIssueModal({ session: state.session, profile: state.profile });
   });
   document.getElementById('rev-signout-btn')?.addEventListener('click', performSignOut);
 }

@@ -372,7 +372,7 @@ export function formatExpiryInfo(expiresAt, nowMs = Date.now()) {
 
 // ---- Pass 2: Draft-XXvY versioning, timecode ranges, and path routing ----
 
-const RESERVED_REVIEW_PREFIXES = new Set(['projects', 'portals', 'studio', 'admin', 'project', 'api', 'r']);
+const RESERVED_REVIEW_PREFIXES = new Set(['projects', 'portals', 'studio', 'admin', 'site-settings', 'project', 'api', 'r']);
 
 export function formatDraftVersionLabel(version) {
   const draftNum = Math.max(1, Number(version?.draft_number) || 1);
@@ -463,7 +463,15 @@ export function parseReviewPathname(pathname = '/', search = '') {
 
   const qView = String(params.get('view') || '').trim().toLowerCase();
   const cleanPath = String(pathname || '/').trim() || '/';
-  if (qView === 'admin' || cleanPath === '/admin' || cleanPath === '/admin/') return { route: 'admin' };
+  if (
+    qView === 'admin' ||
+    qView === 'site-settings' ||
+    cleanPath === '/admin' ||
+    cleanPath === '/admin/' ||
+    cleanPath === '/site-settings' ||
+    cleanPath === '/site-settings/'
+  )
+    return { route: 'admin' };
   if (qView === 'studio' || cleanPath === '/studio' || cleanPath === '/studio/') return { route: 'studio' };
   if (qView === 'portals' || cleanPath === '/portals' || cleanPath === '/portals/') return { route: 'couple-portal' };
   if (qView === 'projects' || cleanPath === '/projects' || cleanPath === '/projects/') return { route: 'projects' };
