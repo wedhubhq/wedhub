@@ -190,8 +190,8 @@ test('voice-note: studio JWT happy path uploads private audio, transcribes via G
   assert.ok(body.comment.voice_note_url.startsWith(`${WS_A}/${PROJ_ID}/${VER_ID}/`));
   assert.ok(body.comment.voice_note_signed_url.includes('token=sig123'));
 
-  const geminiCall = calls.find((c) => c.url.includes('gemini-2.5-flash'));
-  assert.ok(geminiCall, 'should invoke gemini-2.5-flash');
+  const geminiCall = calls.find((c) => c.url.includes('gemini-3.8-flash'));
+  assert.ok(geminiCall, 'should invoke gemini-3.8-flash');
   assert.ok(geminiCall.body.includes('Asha & Dev'), 'prompt should include couple names');
   assert.ok(geminiCall.body.includes('Haldi'), 'prompt should include wedding terms');
 });
@@ -404,7 +404,7 @@ test('voice-note Pass 2: audio/x-m4a normalized for Gemini, octet-stream fallbac
   assert.equal(m4aRes.status, 200);
   const m4aBody = await m4aRes.json();
   assert.equal(m4aBody.transcriptionCode, 'ok');
-  const gemCall = calls.find((c) => c.url.includes('gemini-2.5-flash'));
+  const gemCall = calls.find((c) => c.url.includes('gemini-3.8-flash'));
   assert.ok(gemCall.body.includes('"mime_type":"audio/mp4"'));
 
   // application/octet-stream falls back to explicit mimeType field
@@ -529,5 +529,27 @@ test('voice-note: mode=transcribe_only skips storage upload and DB insert and ha
   assert.equal(failBody.mode, 'transcribe_only');
   assert.equal(failBody.transcriptionStatus, 'failed');
   assert.equal(calls.some((c) => c.url.includes('/storage/v1/object/')), false);
+  assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments') && c.method === 'POST'), false);
+});
+
+test('voice-note: mode=upload_only uploads audio, skips Gemini and DB comment insert, returns signedUrl', async () => {
+  calls = [];
+  const res = await voicePost(
+    makeFormReq(
+      {
+        mode: 'upload_only',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: VER_ID,
+        durationSec: '6.5'
+      }
+    )
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.mode, 'upload_only');
+  assert.ok(body.signedUrl.includes('token=sig123'));
+  assert.equal(calls.some((c) => c.url.includes('generativelanguage.googleapis.com')), false);
   assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments') && c.method === 'POST'), false);
 });

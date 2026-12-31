@@ -251,41 +251,35 @@ export async function uploadVideoDirectToR2({
   }
 }
 
-async function putBlobDirectToR2(url, blob, timeoutMs = 15000) {
-  let lastErr = null;
-  // Strip MediaRecorder MIME type so Chrome sends zero Content-Type header,
-  // matching host-only SigV4 presigning (X-Amz-SignedHeaders=host) without CORS preflight failures.
-  const rawBody = new Blob([blob]);
-  for (let attempt = 0; attempt <= 1; attempt += 1) {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    try {
-      const res = await fetch(url, {
-        method: 'PUT',
-        body: rawBody,
-        ...(controller ? { signal: controller.signal } : {})
-      });
-      if (res.ok) return { ok: true };
-      const err = new Error(`Could not upload voice note (HTTP ${res.status}).`);
-      err.httpStatus = res.status;
-      err.noRetry = res.status >= 400 && res.status < 500 && res.status !== 429;
-      throw err;
-    } catch (err) {
-      const normalizedErr =
-        err?.name === 'AbortError'
-          ? Object.assign(new Error('Voice note upload timed out. Please try again.'), { httpStatus: 504 })
-          : err;
-      lastErr = normalizedErr;
-      if (normalizedErr?.noRetry) throw normalizedErr;
-      console.error(
-        `[r2Upload] stage=put_voice attempt=${attempt + 1} status=${normalizedErr?.httpStatus ?? 'err'}: ${normalizedErr?.message || normalizedErr}`
-      );
-      if (attempt < 1) await sleep(500);
-    } finally {
-      if (timer) clearTimeout(timer);
+function putBlobDirectToR2(url, blob, timeoutMs = 10000) {
+  return new Promise((resolve, reject) => {
+    // Use XMLHttpRequest (same proven transport as the 92 MB video multipart uploader)
+    // and strip MediaRecorder MIME type so zero Content-Type header is sent on host-only presign.
+    const rawBody = new Blob([blob]);
+    if (typeof XMLHttpRequest === 'undefined') {
+      fetch(url, { method: 'PUT', body: rawBody })
+        .then((res) => (res.ok ? resolve({ ok: true }) : reject(Object.assign(new Error(`Could not upload voice note (HTTP ${res.status}).`), { httpStatus: res.status }))))
+        .catch((err) => reject(Object.assign(err || new Error('Network error'), { httpStatus: 0 })));
+      return;
     }
-  }
-  throw lastErr || new Error('Could not upload voice note to storage.');
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url, true);
+    xhr.timeout = timeoutMs;
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve({ ok: true });
+      } else {
+        reject(Object.assign(new Error(`Could not upload voice note (HTTP ${xhr.status}).`), { httpStatus: xhr.status }));
+      }
+    };
+    xhr.onerror = () => {
+      reject(Object.assign(new Error('Network or CORS error uploading voice note to R2.'), { httpStatus: 0 }));
+    };
+    xhr.ontimeout = () => {
+      reject(Object.assign(new Error('Direct R2 voice upload timed out.'), { httpStatus: 504 }));
+    };
+    xhr.send(rawBody);
+  });
 }
 
 export async function uploadVoiceDirectToR2({
@@ -301,13 +295,25 @@ export async function uploadVoiceDirectToR2({
   const cleanMime = String(mimeType || blob.type || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
   const isGuest = Boolean(slug);
 
-  const initRes = isGuest
-    ? await initPublicR2VoiceUpload({ slug, pin, mimeType: cleanMime, sizeBytes: blob.size })
-    : await initR2VoiceUpload({ projectId, mimeType: cleanMime, sizeBytes: blob.size });
+  let initRes;
+  try {
+    initRes = isGuest
+      ? await initPublicR2VoiceUpload({ slug, pin, mimeType: cleanMime, sizeBytes: blob.size })
+      : await initR2VoiceUpload({ projectId, mimeType: cleanMime, sizeBytes: blob.size });
+  } catch (err) {
+    console.error(`[r2Upload] stage=init_voice error: ${err?.message || err}`);
+    return {
+      ok: false,
+      status: 0,
+      fallbackToServer: true,
+      error: err?.message || 'Could not initialize voice note upload.'
+    };
+  }
 
   if (!initRes?.ok || !initRes.uploadUrl || !initRes.objectKey) {
     const status = Number(initRes?.status) || 0;
-    const fallbackToServer = status === 500 || status === 503;
+    const fallbackToServer = status === 0 || status === 500 || status === 502 || status === 503 || status === 504;
+    console.error(`[r2Upload] stage=init_voice status=${status}: ${initRes?.error || 'init failed'}`);
     return {
       ok: false,
       status,
@@ -321,9 +327,11 @@ export async function uploadVoiceDirectToR2({
   try {
     await putBlobDirectToR2(initRes.uploadUrl, blob);
   } catch (err) {
+    console.error(`[r2Upload] stage=put_voice status=${err?.httpStatus ?? 'err'}: ${err?.message || err}`);
     return {
       ok: false,
       status: err?.httpStatus || 0,
+      fallbackToServer: true,
       error: err?.message || 'Could not upload voice note to Cloudflare R2.'
     };
   }
@@ -332,7 +340,10 @@ export async function uploadVoiceDirectToR2({
     await completeR2VoiceUpload({
       objectKey: initRes.objectKey,
       storageObjectId: initRes.storageObjectId || ''
-    }).catch(() => null);
+    }).catch((err) => {
+      console.error(`[r2Upload] stage=complete_voice error: ${err?.message || err}`);
+      return null;
+    });
     emitStorageChanged();
   }
 

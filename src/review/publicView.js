@@ -972,8 +972,14 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="pub-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
       <span class="review-chip-dur">${escapeHtml(formatMiniDuration(pubAttachedVoice.durationSec))}${statusSuffix}</span>
+      ${!pubAttachedVoice.uploading && pubAttachedVoice.error ? `<button type="button" class="review-voice-tx-retry" id="pub-voice-upload-retry">Retry</button>` : ''}
       <button type="button" class="review-chip-remove" id="pub-chip-remove" aria-label="Remove voice note">×</button>
     `;
+    chip.querySelector('#pub-voice-upload-retry')?.addEventListener('click', () => {
+      if (pubAttachedVoice && typeof pubAttachedVoice.retryUpload === 'function') {
+        pubAttachedVoice.retryUpload();
+      }
+    });
     if (txNote) {
       if (pubAttachedVoice.transcriptFailed && !pubAttachedVoice.transcribing) {
         txNote.hidden = false;
@@ -1209,11 +1215,13 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
                   }
                 }
               } else {
+                console.error(`[review/voice] transcribe failed status=${txRes?.status} code=${txRes?.transcriptionCode}: ${txRes?.transcriptionError || txRes?.error || 'unknown'}`);
                 voiceObj.transcriptFailed = true;
               }
               if (pubAttachedVoice === voiceObj) renderPubAudioChip();
             })
-            .catch(() => {
+            .catch((err) => {
+              console.error(`[review/voice] transcribe exception: ${err?.message || err}`);
               voiceObj.transcribing = false;
               voiceObj.transcriptFailed = true;
               if (pubAttachedVoice === voiceObj) renderPubAudioChip();
@@ -1221,64 +1229,79 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         };
         voiceObj.retryTranscribe = runBestEffortTranscribe;
 
-        const uploadPromise = (async () => {
-          const directRes = await uploadVoiceDirectToR2({
-            blob: recording.blob,
-            mimeType: recording.mimeType,
-            slug,
-            pin: state.pin || ''
-          });
-          if (directRes?.ok) return directRes;
-          if (directRes?.fallbackToServer) {
-            const fd = new FormData();
-            fd.append('mode', 'transcribe');
-            fd.append('audio', recording.blob, 'voice-note.audio');
-            fd.append('mimeType', recording.mimeType);
-            fd.append('slug', slug);
-            fd.append('pin', state.pin || '');
-            fd.append('authorName', guestName || 'Guest');
-            fd.append('versionId', activeVersion.id);
-            fd.append('durationSec', String(recording.durationSec));
-            return uploadPublicVoiceNote(fd);
-          }
-          return directRes;
-        })();
+        const runVoiceUpload = () => {
+          voiceObj.uploading = true;
+          voiceObj.error = '';
+          if (pubAttachedVoice === voiceObj) renderPubAudioChip();
 
-        voiceObj.uploadPromise = uploadPromise;
+          const uploadPromise = (async () => {
+            try {
+              const directRes = await uploadVoiceDirectToR2({
+                blob: recording.blob,
+                mimeType: recording.mimeType,
+                slug,
+                pin: state.pin || ''
+              });
+              if (directRes?.ok) return directRes;
+              if (directRes?.fallbackToServer) {
+                console.warn('[review/voice] falling back to server-side upload_only');
+                const fd = new FormData();
+                fd.append('mode', 'upload_only');
+                fd.append('audio', recording.blob, 'voice-note.audio');
+                fd.append('mimeType', recording.mimeType);
+                fd.append('slug', slug);
+                fd.append('pin', state.pin || '');
+                fd.append('authorName', guestName || 'Guest');
+                fd.append('versionId', activeVersion.id);
+                fd.append('durationSec', String(recording.durationSec));
+                return await uploadPublicVoiceNote(fd);
+              }
+              return directRes || { ok: false, error: 'Could not upload voice note.' };
+            } catch (err) {
+              console.error(`[review/voice] upload exception: ${err?.message || err}`);
+              return { ok: false, error: err?.message || 'Could not upload voice note.' };
+            }
+          })();
+
+          voiceObj.uploadPromise = uploadPromise;
+          uploadPromise
+            .then((res) => {
+              if (!res?.ok || (!res.objectPath && !res.voiceR2Key)) {
+                voiceObj.error = res?.error || 'Could not upload voice note.';
+                console.error(`[review/voice] upload failed: ${voiceObj.error}`);
+                if (pubAttachedVoice === voiceObj) {
+                  if (res?.status === 403 || res?.feedbackClosed) {
+                    handleClosed403(res);
+                    return;
+                  }
+                  showToast(voiceObj.error, 'error');
+                }
+                return;
+              }
+              voiceObj.error = '';
+              voiceObj.objectPath = res.objectPath || '';
+              voiceObj.voiceR2Key = res.voiceR2Key || '';
+              voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
+              voiceObj.durationSec = res.durationSec || recording.durationSec;
+              voiceObj.signedUrl = res.signedUrl || '';
+            })
+            .catch((err) => {
+              voiceObj.error = err?.message || 'Could not upload voice note.';
+              console.error(`[review/voice] upload error: ${voiceObj.error}`);
+              if (pubAttachedVoice === voiceObj) showToast(voiceObj.error, 'error');
+            })
+            .finally(() => {
+              voiceObj.uploading = false;
+              if (pubAttachedVoice === voiceObj) renderPubAudioChip();
+            });
+        };
+        voiceObj.retryUpload = runVoiceUpload;
+
         pubAttachedVoice = voiceObj;
         pubIsTranscribing = false;
         renderPubVoicePanel('idle');
         renderPubAudioChip();
-
-        uploadPromise.then((res) => {
-          voiceObj.uploading = false;
-          const stillInComposer = pubAttachedVoice === voiceObj;
-          if (!res?.ok) {
-            voiceObj.error = res?.error || 'Could not upload voice note.';
-            if (stillInComposer) {
-              renderPubAudioChip();
-              if (res?.status === 403 || res?.feedbackClosed) {
-                handleClosed403(res);
-                return;
-              }
-              showToast(voiceObj.error, 'error');
-            }
-            return;
-          }
-          voiceObj.objectPath = res.objectPath || '';
-          voiceObj.voiceR2Key = res.voiceR2Key || '';
-          voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
-          voiceObj.durationSec = res.durationSec || recording.durationSec;
-          voiceObj.signedUrl = res.signedUrl || '';
-          if (res.transcript && !voiceObj.transcript) {
-            voiceObj.transcript = res.transcript;
-            voiceObj.transcriptEn = res.transcriptEn || '';
-            voiceObj.transcribing = false;
-            voiceObj.transcriptFailed = false;
-          }
-          if (stillInComposer) renderPubAudioChip();
-        });
-
+        runVoiceUpload();
         runBestEffortTranscribe();
       },
       onError: (msg) => {

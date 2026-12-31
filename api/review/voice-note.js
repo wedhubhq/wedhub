@@ -331,7 +331,7 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
   const prompt = buildTranscriptionPrompt(context);
   const b64 = buffer.toString('base64');
   const geminiMime = toGeminiAudioMime(mimeType);
-  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const models = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'];
   const deadlineMs = Date.now() + GEMINI_TOTAL_DEADLINE_MS;
   let lastError = '';
   let lastCode = 'api_error';
@@ -560,7 +560,7 @@ export async function POST(request) {
       if (!payload.slug || payload.slug.length > 160) {
         return jsonResponse({ ok: false, error: 'Missing or invalid review slug.' }, 400);
       }
-      if (payload.mode !== 'transcribe' && payload.mode !== 'transcribe_only' && !payload.authorName) {
+      if (payload.mode !== 'transcribe' && payload.mode !== 'transcribe_only' && payload.mode !== 'upload_only' && !payload.authorName) {
         return jsonResponse({ ok: false, error: 'Please enter your name.' }, 400);
       }
       if (payload.guestEmail && !EMAIL_RE.test(payload.guestEmail)) {
@@ -749,6 +749,21 @@ export async function POST(request) {
         return jsonResponse({ ok: false, code: uploaded.code || 'storage_upload_failed', error: uploaded.error }, 500);
       }
       signedUrl = uploaded.signedUrl || '';
+    }
+
+    // Fast server-side R2 upload fallback: skip Gemini & DB comment insert.
+    if (payload.mode === 'upload_only') {
+      return jsonResponse(
+        {
+          ok: true,
+          mode: 'upload_only',
+          objectPath,
+          ...(voiceR2Key ? { voiceR2Key, voiceSizeBytes } : {}),
+          durationSec: clampedDuration,
+          signedUrl
+        },
+        200
+      );
     }
 
     // Optional couple name context for Gemini Hinglish/Marathi transcription
