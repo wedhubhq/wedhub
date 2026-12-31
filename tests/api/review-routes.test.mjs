@@ -14,6 +14,7 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service';
 const { POST: publicPost, GET: publicGet } = await import('../../api/review/public.js');
 const { POST: adminPost, GET: adminGet } = await import('../../api/review/admin.js');
 const { POST: sessionTouchPost } = await import('../../api/review/session-touch.js');
+const { GET: accountGet, POST: accountPost } = await import('../../api/review/account.js');
 const { default: middleware } = await import('../../middleware.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
 const {
@@ -107,6 +108,19 @@ beforeEach(() => {
       if (u.includes('select=id,workspace_id')) {
         return json(world.adminProfiles || [{ id: 'u-cust-1', workspace_id: WS_ID }]);
       }
+      if (u.includes('select=id,role,workspace_id,agency') || u.includes('select=id,name,email,workspace_id')) {
+        if ((opts.method || 'GET') === 'PATCH') {
+          const patch = JSON.parse(opts.body);
+          world.accountProfile = { ...(world.accountProfile || {}), ...patch };
+          return json([world.accountProfile]);
+        }
+        return json(world.accountProfile ? [world.accountProfile] : []);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const patch = JSON.parse(opts.body);
+        world.accountProfile = { ...(world.accountProfile || {}), ...patch };
+        return json([world.accountProfile]);
+      }
       if (u.includes('select=name,email,workspace_id')) {
         return json(world.touchProfile ? [world.touchProfile] : []);
       }
@@ -188,10 +202,31 @@ beforeEach(() => {
         world.adminCoupons = (world.adminCoupons || []).filter((c) => c.id !== id);
         return json([{ id }]);
       }
+      const codeMatch = u.match(/[?&]code=eq\.([^&]+)/);
+      if (codeMatch) {
+        const target = decodeURIComponent(codeMatch[1]).toUpperCase();
+        return json((world.adminCoupons || []).filter((c) => String(c.code || '').toUpperCase() === target));
+      }
       return json(world.adminCoupons || []);
     }
     if (u.includes('/rest/v1/review_coupon_redemptions')) {
-      return json(world.adminCouponRedemptions || []);
+      world.adminCouponRedemptions = world.adminCouponRedemptions || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = { id: 'red-1', ...row };
+        world.adminCouponRedemptions.push(created);
+        return json([created], 201);
+      }
+      const cMatch = u.match(/coupon_id=eq\.([^&]+)/);
+      const uMatch = u.match(/user_id=eq\.([^&]+)/);
+      if (cMatch && uMatch) {
+        return json(
+          world.adminCouponRedemptions.filter(
+            (r) => r.coupon_id === decodeURIComponent(cMatch[1]) && r.user_id === decodeURIComponent(uMatch[1])
+          )
+        );
+      }
+      return json(world.adminCouponRedemptions);
     }
     if (u.includes('/storage/v1/object/review-assets/')) {
       return json({ Key: 'review-assets/uploaded.png' }, 200);
@@ -228,6 +263,10 @@ beforeEach(() => {
       return json(world.galleryPinVerdict);
     }
     if (u.includes('/rest/v1/workspaces?')) {
+      if ((opts.method || 'GET') === 'PATCH') {
+        world.lastWorkspacePatch = JSON.parse(opts.body);
+        return json([{ id: WS_ID, ...world.lastWorkspacePatch }]);
+      }
       if (u.includes('select=id,name,plan')) {
         return json([{ id: WS_ID, name: 'Aarav Studio', plan: 'studio_paid', plan_status: 'active', owner_id: 'u-cust-1' }]);
       }
@@ -1802,5 +1841,103 @@ test('055 session-touch & customer events: origin detection, immutable origin, a
       )
     ).status,
     403
+  );
+});
+
+test('api/review/account: 401 guard, GET billing history, update_profile (strips agency for editor), redeem_coupon', async () => {
+  assert.equal((await accountGet(req('GET', 'https://r.test/api/review/account'))).status, 401);
+  assert.equal((await accountPost(req('POST', 'https://r.test/api/review/account', { body: { action: 'update_profile', name: 'X' } }))).status, 401);
+
+  const CUST_ID = '77777777-7777-4777-8777-000000000099';
+  world.reviewCustomers = [
+    {
+      id: CUST_ID,
+      user_id: 'u3',
+      email: 'editor@test.local',
+      display_name: 'Editor',
+      workspace_name: 'Orig Studio',
+      status: 'active',
+      plan_key: 'freelancer_basic',
+      billing_cycle: 'Free',
+      first_registered_site: 'review',
+      total_paid_inr: 0
+    }
+  ];
+  world.reviewCustomerEvents = [
+    { id: 'ev-1', customer_id: CUST_ID, event_type: 'note', title: 'Joined', amount_inr: 0, created_at: '2026-12-30T00:00:00Z' }
+  ];
+  world.accountProfile = { id: 'u3', role: 'studio_editor', workspace_id: WS_ID, agency: 'Orig Studio', name: 'Editor', phone: '' };
+  world.lastWorkspacePatch = null;
+
+  // GET returns customer + events
+  const getRes = await accountGet(req('GET', 'https://r.test/api/review/account', { token: 'editor-tok' }));
+  assert.equal(getRes.status, 200);
+  const getJson = await getRes.json();
+  assert.equal(getJson.customer.id, CUST_ID);
+  assert.equal(getJson.events.length, 1);
+
+  // update_profile rejects invalid avatar id
+  assert.equal(
+    (
+      await accountPost(
+        req('POST', 'https://r.test/api/review/account', {
+          token: 'editor-tok',
+          body: { action: 'update_profile', name: 'New Name', avatar: { type: 'character', value: 'bad-id' } }
+        })
+      )
+    ).status,
+    400
+  );
+
+  // update_profile for studio_editor ignores agency & does not patch workspace
+  const upRes = await accountPost(
+    req('POST', 'https://r.test/api/review/account', {
+      token: 'editor-tok',
+      body: {
+        action: 'update_profile',
+        name: 'Paritosh',
+        phone: '+91 9999999999',
+        agency: 'Hacked Studio',
+        avatar: { type: 'character', value: 'char-editor' }
+      }
+    })
+  );
+  assert.equal(upRes.status, 200);
+  const upJson = await upRes.json();
+  assert.equal(upJson.profile.name, 'Paritosh');
+  assert.equal(upJson.profile.agency, 'Orig Studio');
+  assert.deepEqual(upJson.profile.avatar, { type: 'character', value: 'char-editor' });
+  assert.equal(world.lastWorkspacePatch, null);
+  assert.equal(world.reviewCustomers[0].display_name, 'Paritosh');
+
+  // redeem_coupon against independent review_coupons
+  world.adminCoupons = [
+    { id: 'cpn-rev-1', code: 'PRO30', plan_key: 'studio_pro', max_redemptions: 2, redeemed_count: 0, duration_days: 30, status: 'active' }
+  ];
+  world.adminCouponRedemptions = [];
+
+  assert.equal(
+    (await accountPost(req('POST', 'https://r.test/api/review/account', { token: 'editor-tok', body: { action: 'redeem_coupon', code: 'NOPE' } }))).status,
+    404
+  );
+
+  const redOk = await accountPost(
+    req('POST', 'https://r.test/api/review/account', {
+      token: 'editor-tok',
+      body: { action: 'redeem_coupon', code: 'pro30' }
+    })
+  );
+  assert.equal(redOk.status, 200);
+  const redJson = await redOk.json();
+  assert.equal(redJson.customer.plan_key, 'studio_pro');
+  assert.equal(redJson.customer.last_plan_label, 'Solo (Basic)');
+  assert.equal(redJson.customer.coupon_code, 'PRO30');
+  assert.equal(redJson.event.event_type, 'coupon_redeemed');
+  assert.equal(world.adminCoupons[0].redeemed_count, 1);
+
+  // Duplicate redemption by same user -> 409
+  assert.equal(
+    (await accountPost(req('POST', 'https://r.test/api/review/account', { token: 'editor-tok', body: { action: 'redeem_coupon', code: 'PRO30' } }))).status,
+    409
   );
 });

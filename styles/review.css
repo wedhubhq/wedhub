@@ -6183,3 +6183,374 @@ body.review-body .landing-page .landing-footer-right {
     margin-left: 0;
   }
 }
+
+/* Profile Dropdown & Theme Switch (exact match to music.wedhubhq.com) */
+.review-body .review-profile-dropdown {
+  width: 268px;
+  background: #1c1c1c;
+  border: 1px solid #262626;
+  border-radius: 8px;
+  padding: 10px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+
+.review-body .review-profile-dropdown-header {
+  padding: 8px 10px 10px;
+  border-bottom: 1px solid #2a2a2a;
+  margin-bottom: 6px;
+}
+
+.review-body .review-profile-dropdown-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #e3e3e3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.review-body .review-profile-dropdown-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.review-body .review-profile-dropdown-item.is-danger {
+  color: #f87171;
+}
+
+.review-body .review-profile-theme-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.review-body .review-theme-switch {
+  width: 34px;
+  height: 19px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  position: relative;
+  transition: background 0.18s ease, border-color 0.18s ease;
+  flex-shrink: 0;
+}
+
+.review-body .review-theme-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #e3e3e3;
+  transition: transform 0.18s ease, background 0.18s ease;
+}
+
+.review-body .review-theme-switch.is-dark {
+  background: rgba(250, 199, 65, 0.18);
+  border-color: rgba(250, 199, 65, 0.38);
+}
+
+.review-body .review-theme-switch.is-dark .review-theme-switch-thumb {
+  transform: translateX(15px);
+  background: #FAC741;
+}
+
+/* Unified Account & Plan Modal (exact match to music.wedhubhq.com) */
+#review-modal-root .review-acc-header {
+  margin-bottom: 16px;
+  padding-right: 34px;
+}
+
+#review-modal-root .review-acc-tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid #2A2A2A;
+  margin-bottom: 18px;
+}
+
+#review-modal-root .review-acc-tab {
+  appearance: none;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 6px 2px 10px;
+  margin-bottom: -1px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9a9a9a;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+#review-modal-root .review-acc-tab:hover {
+  color: #e5e5e5;
+}
+
+#review-modal-root .review-acc-tab.is-active {
+  color: #FAC741;
+  border-bottom-color: #FAC741;
+}
+
+#review-modal-root .review-acc-avatar-section {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+#review-modal-root .review-acc-avatar-ring {
+  width: 66px;
+  height: 66px;
+  border-radius: 50%;
+  border: 2px solid #2e2e30;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #141414;
+  flex-shrink: 0;
+}
+
+#review-modal-root .review-acc-avatar-chooser {
+  flex: 1;
+  min-width: 200px;
+}
+
+#review-modal-root .review-acc-avatar-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #9a9a9a;
+  margin-bottom: 6px;
+}
+
+#review-modal-root .review-acc-char-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#review-modal-root .review-acc-char-btn {
+  padding: 2px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.12s ease;
+}
+
+#review-modal-root .review-acc-char-btn:hover {
+  transform: scale(1.06);
+}
+
+#review-modal-root .review-acc-char-btn.is-selected {
+  border-color: #FAC741;
+  background: rgba(250, 199, 65, 0.14);
+}
+
+#review-modal-root .review-acc-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+#review-modal-root .review-acc-helper {
+  font-size: 11px;
+  color: #8f8f96;
+  margin-top: 2px;
+}
+
+#review-modal-root .review-acc-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+
+#review-modal-root .review-acc-btn-dark {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #2A2A2A;
+  background: #1c1c1c;
+  color: #e3e3e3;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+#review-modal-root .review-acc-btn-dark:hover:not(:disabled) {
+  background: #252527;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+#review-modal-root .review-acc-btn-dark.is-danger {
+  color: #f87171;
+}
+
+#review-modal-root .review-acc-btn-dark.is-danger:hover:not(:disabled) {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+#review-modal-root .review-acc-btn-dark:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+#review-modal-root .review-acc-btn-gold {
+  appearance: none;
+  border: 1px solid #FAC741;
+  background: #FAC741;
+  color: #0A0805;
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 9px 16px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#review-modal-root .review-acc-btn-gold:hover:not(:disabled) {
+  background: #f5bc29;
+  border-color: #f5bc29;
+}
+
+#review-modal-root .review-acc-btn-gold:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#review-modal-root .review-acc-delete-panel {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: 8px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+#review-modal-root .review-acc-card {
+  background: #141414;
+  border: 1px solid #2A2A2A;
+  border-radius: 9px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+
+#review-modal-root .review-acc-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid #2a2a2a;
+}
+
+#review-modal-root .review-acc-badge.is-success {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.32);
+}
+
+#review-modal-root .review-acc-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #2a2a2a;
+}
+
+#review-modal-root .review-acc-meta-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #7c7c84;
+}
+
+#review-modal-root .review-acc-meta-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ededed;
+  margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+}
+
+#review-modal-root .review-acc-coupon-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#review-modal-root .review-acc-coupon-row .review-input {
+  flex: 1;
+  min-width: 170px;
+}
+
+#review-modal-root .review-acc-tiers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+#review-modal-root .review-acc-tier {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px;
+  background: #141414;
+  border: 1px solid #2A2A2A;
+  border-radius: 9px;
+}
+
+#review-modal-root .review-acc-tier.is-active {
+  border-color: #FAC741;
+  background: #1a1915;
+}
+
+#review-modal-root .review-acc-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid #2A2A2A;
+  background: #1c1c1c;
+  color: #9a9a9a;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#review-modal-root .review-acc-tier.is-active .review-acc-tier-badge {
+  color: #e3e3e3;
+}
+
+@media (max-width: 640px) {
+  #review-modal-root .review-acc-grid-2,
+  #review-modal-root .review-acc-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}

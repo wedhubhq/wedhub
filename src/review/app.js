@@ -518,6 +518,7 @@ function renderWorkspaceTopbar() {
   const userName = state.profile?.name || state.session?.user?.email || 'Account';
   const studioName = state.profile?.workspace?.name || state.profile?.agency || 'WedHub Review';
   const avatarUser = { name: userName, avatar: state.profile?.avatar || null };
+  const isDarkTheme = document.documentElement.dataset.theme !== 'light';
   return `
     <div class="topbar-left">
       <button type="button" class="hamburger-btn" id="rev-toggle-sidebar-btn" aria-label="Toggle navigation">${reviewIcons.menu}</button>
@@ -540,10 +541,24 @@ function renderWorkspaceTopbar() {
               <div style="font-weight:700;font-size:13.5px;color:#f5f5f5;">${escapeHtml(userName)}</div>
               <div style="font-size:11.5px;color:#9a9a9a;margin-top:2px;">${escapeHtml(formatReviewRoleLabel(state.profile?.role))} · ${escapeHtml(studioName)}</div>
             </div>
-            <button type="button" class="review-profile-dropdown-item" id="rev-dd-account" role="menuitem">Profile / Workspace</button>
-            <button type="button" class="review-profile-dropdown-item" id="rev-dd-billing" role="menuitem">Manage Plan</button>
-            <button type="button" class="review-profile-dropdown-item" id="rev-dd-issue" role="menuitem">Report an Issue</button>
-            <button type="button" class="review-profile-dropdown-item is-danger" id="rev-signout-btn" role="menuitem">Sign Out</button>
+            <button type="button" class="review-profile-dropdown-item" id="rev-dd-account" role="menuitem">Account Details</button>
+            <button type="button" class="review-profile-dropdown-item" id="rev-dd-billing" role="menuitem">Billing Details</button>
+            <button
+              type="button"
+              class="review-profile-dropdown-item review-profile-theme-item"
+              id="rev-dd-theme-toggle"
+              role="switch"
+              aria-checked="${isDarkTheme ? 'true' : 'false'}"
+            >
+              <span class="review-profile-theme-label">
+                ${isDarkTheme ? MOON_SVG : SUN_SVG}
+                <span>Theme: ${isDarkTheme ? 'Dark' : 'Light'}</span>
+              </span>
+              <span class="review-theme-switch ${isDarkTheme ? 'is-dark' : 'is-light'}" aria-hidden="true">
+                <span class="review-theme-switch-thumb"></span>
+              </span>
+            </button>
+            <button type="button" class="review-profile-dropdown-item is-danger" id="rev-signout-btn" role="menuitem">Log out</button>
           </div>`
             : ''
         }`
@@ -629,7 +644,8 @@ function bindShellEvents() {
       profile: state.profile,
       session: state.session,
       initialTab: 'account',
-      onProfileRefresh: refreshProfileFromDb
+      onProfileRefresh: refreshProfileFromDb,
+      onSignedOut: performSignOut
     });
   });
   document.getElementById('rev-dd-billing')?.addEventListener('click', () => {
@@ -639,8 +655,20 @@ function bindShellEvents() {
       profile: state.profile,
       session: state.session,
       initialTab: 'billing',
-      onProfileRefresh: refreshProfileFromDb
+      onProfileRefresh: refreshProfileFromDb,
+      onSignedOut: performSignOut
     });
+  });
+  document.getElementById('rev-dd-theme-toggle')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem('wedhub_review_theme', next);
+    } catch {
+      // ignore storage errors
+    }
+    render();
   });
   document.getElementById('rev-sidebar-plan-btn')?.addEventListener('click', () => {
     mobileSidebarOpen = false;
@@ -648,7 +676,8 @@ function bindShellEvents() {
       profile: state.profile,
       session: state.session,
       initialTab: 'billing',
-      onProfileRefresh: refreshProfileFromDb
+      onProfileRefresh: refreshProfileFromDb,
+      onSignedOut: performSignOut
     });
   });
   document.getElementById('rev-dd-issue')?.addEventListener('click', () => {
@@ -1472,6 +1501,14 @@ function hasLocalSupabaseSession() {
 }
 
 async function boot() {
+  try {
+    const savedTheme = localStorage.getItem('wedhub_review_theme');
+    if (savedTheme === 'light' || savedTheme === 'dark') {
+      document.documentElement.dataset.theme = savedTheme;
+    }
+  } catch {
+    // ignore
+  }
   const parsed = parseRouteFromUrl();
   state.route = parsed.route;
   state.projectId = parsed.projectId || '';

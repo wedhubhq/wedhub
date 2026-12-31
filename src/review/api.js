@@ -643,3 +643,46 @@ export async function touchReviewSession() {
   const data = await res.json().catch(() => ({ ok: false }));
   return { status: res.status, ...data };
 }
+
+export async function fetchReviewAccountBilling() {
+  const authHeaders = await getAuthHeaders();
+  if (!authHeaders.Authorization) return { ok: false, status: 401, error: 'Authentication required.' };
+  const res = await fetch('/api/review/account', { headers: authHeaders });
+  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+  return { status: res.status, ...data };
+}
+
+export async function updateReviewAccountProfile(payload) {
+  const authHeaders = await getAuthHeaders();
+  if (!authHeaders.Authorization) return { ok: false, status: 401, error: 'Authentication required.' };
+  const res = await fetch('/api/review/account', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
+    body: JSON.stringify({ action: 'update_profile', ...payload })
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+  return { status: res.status, ...data };
+}
+
+export async function redeemReviewCouponCode(code) {
+  const authHeaders = await getAuthHeaders();
+  if (!authHeaders.Authorization) return { ok: false, status: 401, error: 'Authentication required.' };
+  const res = await fetch('/api/review/account', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
+    body: JSON.stringify({ action: 'redeem_coupon', code })
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+  return { status: res.status, ...data };
+}
+
+export async function deleteReviewAccount(confirmPhrase = '') {
+  if (String(confirmPhrase || '').trim() !== 'DELETE') {
+    return { ok: false, error: 'Type DELETE to confirm account deletion.' };
+  }
+  const { data, error } = await supabase.rpc('delete_my_account', { p_confirm: 'DELETE' });
+  if (error || data?.error) {
+    return { ok: false, error: data?.error || error?.message || 'Could not delete account.' };
+  }
+  return { ok: true };
+}
