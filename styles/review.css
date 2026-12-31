@@ -7421,10 +7421,20 @@ body.review-body .landing-page .landing-footer-right {
   color: #0a0805 !important;
 }
 
-:root[data-theme='light'] body.review-body .review-controls-root {
+:root[data-theme='light'] body.review-body .review-controls-root,
+:root[data-theme='light'] body.review-body .review-controls-bar {
   background: #f3efe7 !important;
   border-top-color: #e5ded2 !important;
   color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body :is(.review-ctrl-time, .review-ctrl-rate) {
+  color: #0a0805 !important;
+  border-color: #d4cab9 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ctrl-rate {
+  background: #faf8f4 !important;
 }
 
 :root[data-theme='light'] body.review-body .review-ruler-deck {
@@ -7519,22 +7529,128 @@ body.review-body .landing-page .landing-footer-right {
 }
 
 /* Account & Plan modal inner cards, tabs, tiers, badges, storage meter */
-:root[data-theme='light'] #review-modal-root .review-acc-tabs,
-:root[data-theme='light'] #review-modal-root .review-mode-tabs {
+:root[data-theme='light'] #review-modal-root .review-acc-tabs {
   border-bottom-color: #e5ded2 !important;
 }
 
-:root[data-theme='light'] #review-modal-root :is(.review-acc-tab, .review-mode-tab) {
+:root[data-theme='light'] #review-modal-root .review-acc-tab {
   color: #6e6a63 !important;
 }
 
-:root[data-theme='light'] #review-modal-root :is(.review-acc-tab:hover, .review-mode-tab:hover) {
+:root[data-theme='light'] #review-modal-root .review-acc-tab:hover {
   color: #0a0805 !important;
 }
 
-:root[data-theme='light'] #review-modal-root :is(.review-acc-tab.is-active, .review-mode-tab.is-active) {
+:root[data-theme='light'] #review-modal-root .review-acc-tab.is-active {
   color: #9a7218 !important;
   border-bottom-color: #9a7218 !important;
+}
+
+/* Segmented Mode Tabs (Export/Import, Upload Video/External Link) */
+:root[data-theme='light'] #review-modal-root .review-mode-tabs {
+  background: #ece6db !important;
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-mode-tab {
+  color: #6e6a63 !important;
+  background: transparent !important;
+  border-color: transparent !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-mode-tab:hover:not(:disabled) {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-mode-tab.is-active {
+  background: #faf8f4 !important;
+  border-color: #d4cab9 !important;
+  color: #0a0805 !important;
+  box-shadow: 0 1px 2px rgba(10, 8, 5, 0.06);
+}
+
+/* Export Notes language toggle & Advanced (FPS / Start TC) accordion */
+:root[data-theme='light'] #review-modal-root .review-tc-toggle {
+  background: #ece6db !important;
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-tc-toggle-btn {
+  color: #6e6a63 !important;
+  background: transparent !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-tc-toggle-btn:hover {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-tc-toggle-btn.is-active {
+  background: #faf8f4 !important;
+  border-color: #d4cab9 !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-advanced-details {
+  background: #f3efe7 !important;
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-advanced-summary {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-advanced-meta {
+  color: #6e6a63 !important;
+}
+
+/* Share modal inner cards (Team / Freelancers & Couple) */
+:root[data-theme='light'] #review-modal-root .review-share-section {
+  background: #f3efe7 !important;
+  border-color: #e5ded2 !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-share-section-title {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-share-warn-note {
+  color: #9a7218 !important;
+}
+
+/* Activity modal readability */
+:root[data-theme='light'] #review-modal-root .review-activity-text {
+  color: #1c1a16 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-activity-time {
+  color: #6e6a63 !important;
+}
+
+/* Studio -> Team tab & shared Site Settings row readability */
+:root[data-theme='light'] body.review-body :is(.review-ss-row-title, .review-ss-section-title) {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body :is(.review-ss-row-meta, .review-ss-empty) {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-roles-lock {
+  background: #ece6db !important;
+  border-color: #d4cab9 !important;
+  color: #9a7218 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-btn-outline {
+  background: #faf8f4 !important;
+  border-color: #d4cab9 !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-btn-outline:hover {
+  background: #ece6db !important;
+  border-color: #c4b8a4 !important;
 }
 
 :root[data-theme='light'] #review-modal-root .review-acc-avatar-ring {
