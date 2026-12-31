@@ -419,7 +419,7 @@ function bindPubMiniAudioPlayers(scopeEl) {
 
 function renderPubNoteEntry(c, replies, { isTimestamped = false, canReply = true } = {}) {
   const voiceUrl = safePubAudioSrc(c.voice_note_signed_url || '');
-  const hasVoice = Boolean(voiceUrl || c.voice_note_url);
+  const hasVoice = Boolean(voiceUrl || c.voice_r2_key || c.voice_note_url);
   const hasTranscript = Boolean(c.voice_note_transcript && String(c.voice_note_transcript).trim());
   const transcriptEn = String(c.transcript_en || '').trim();
   const hasTranslation = Boolean(transcriptEn && transcriptEn.toLowerCase() !== String(c.body || '').trim().toLowerCase());
@@ -963,9 +963,11 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     const src = pubAttachedVoice.previewUrl || pubAttachedVoice.signedUrl || '';
     const statusSuffix = pubAttachedVoice.uploading
       ? ' · Uploading...'
-      : pubAttachedVoice.transcribing
-        ? ' · Transcribing...'
-        : '';
+      : pubAttachedVoice.error
+        ? ' · Upload failed'
+        : pubAttachedVoice.transcribing
+          ? ' · Ready · Transcribing...'
+          : ' · Ready';
     chip.hidden = false;
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="pub-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
@@ -1525,9 +1527,20 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
 
   bindPubNotesInteractions(document.getElementById('pub-notes-list'));
 
-  document.getElementById('pub-comment-form')?.addEventListener('submit', (e) => {
+  document.getElementById('pub-comment-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!activeVersion) return;
+
+    const submitBtn = document.getElementById('pub-comment-submit');
+    const origSubmitHtml = submitBtn ? submitBtn.innerHTML : '+ Add note';
+    const setSubmitSaving = (saving) => {
+      if (!submitBtn) return;
+      submitBtn.disabled = saving;
+      submitBtn.innerHTML = saving
+        ? `<span class="review-btn-spinner" aria-hidden="true"></span><span>Saving...</span>`
+        : origSubmitHtml;
+    };
+
     const nameInput = document.getElementById('pub-author-name');
     guestName = String(nameInput ? nameInput.value : guestName || '').trim();
     if (!guestName) {
@@ -1577,21 +1590,99 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     }
 
     const voiceObj = pubAttachedVoice;
+    let resolvedVoice = voiceObj;
     const isVoicePending = Boolean(voiceObj?.uploading && voiceObj?.uploadPromise);
     if (voiceObj && !isVoicePending && !voiceObj.objectPath && !voiceObj.voiceR2Key) {
       showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
       return;
     }
-    const localUrl = voiceObj?.previewUrl || '';
-    if (localUrl) {
-      pubRetainedPreviewUrls.add(localUrl);
-      voiceObj.previewUrl = '';
-    }
-    const immediateAudioUrl = localUrl || voiceObj?.signedUrl || '';
-    const effectiveBody = rawBody || (voiceObj ? voiceObj.transcript || 'Voice note' : '');
     const guestToken = getOrCreateGuestToken();
-    const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
 
+    // For voice comments, await R2 upload + Postgres INSERT before clearing composer
+    if (voiceObj) {
+      setSubmitSaving(true);
+      try {
+        if (isVoicePending) {
+          const upRes = await voiceObj.uploadPromise;
+          if (!upRes?.ok || (!upRes.objectPath && !upRes.voiceR2Key)) {
+            if (upRes?.status === 403 || upRes?.feedbackClosed) {
+              handleClosed403(upRes);
+              return;
+            }
+            showToast(upRes?.error || 'Could not upload voice note.', 'error');
+            setSubmitSaving(false);
+            return;
+          }
+          resolvedVoice = {
+            ...voiceObj,
+            objectPath: upRes.objectPath || '',
+            voiceR2Key: upRes.voiceR2Key || '',
+            voiceSizeBytes: Number.isFinite(Number(upRes.voiceSizeBytes)) ? Number(upRes.voiceSizeBytes) : null,
+            durationSec: upRes.durationSec || voiceObj.durationSec,
+            signedUrl: upRes.signedUrl || '',
+            transcript: voiceObj.transcript || upRes.transcript || '',
+            transcriptEn: voiceObj.transcriptEn || upRes.transcriptEn || ''
+          };
+        }
+
+        const finalBody = rawBody || (resolvedVoice.transcript || 'Voice note');
+        const payload = {
+          slug,
+          pin: state.pin || '',
+          versionId: activeVersion.id,
+          authorName: guestName,
+          authorRole: 'couple',
+          guestToken,
+          visibility: 'public',
+          timecodeSeconds: tcSec,
+          body: finalBody,
+          voiceNoteDurationSec: resolvedVoice.durationSec,
+          voiceNoteTranscript: resolvedVoice.transcript || ''
+        };
+        if (resolvedVoice.objectPath) payload.voiceNoteUrl = resolvedVoice.objectPath;
+        if (resolvedVoice.voiceR2Key) {
+          payload.voiceR2Key = resolvedVoice.voiceR2Key;
+          if (resolvedVoice.voiceSizeBytes) payload.voiceSizeBytes = resolvedVoice.voiceSizeBytes;
+        }
+        if (resolvedVoice.transcriptEn) payload.transcriptEn = resolvedVoice.transcriptEn;
+
+        const res = await postPublicComment(payload);
+        if (!res.ok || !res.comment) {
+          if (res.status === 403 || res.feedbackClosed) {
+            handleClosed403(res);
+            return;
+          }
+          showToast(res.error || 'Could not save voice note comment.', 'error');
+          setSubmitSaving(false);
+          return;
+        }
+
+        const localUrl = voiceObj.previewUrl || '';
+        if (localUrl) {
+          pubRetainedPreviewUrls.add(localUrl);
+          voiceObj.previewUrl = '';
+        }
+        const stableAudioUrl = localUrl || res.comment?.voice_note_signed_url || resolvedVoice.signedUrl || '';
+        const finalComment = stableAudioUrl
+          ? { ...res.comment, voice_note_signed_url: stableAudioUrl }
+          : res.comment;
+
+        state.data.comments = [...(state.data.comments || []), finalComment];
+        if (bodyEl) bodyEl.value = '';
+        pubAttachedVoice = null;
+        resetPubLockState();
+        renderPubAudioChip();
+        syncPubComposerUi();
+        refreshPubNotesInPlace();
+      } catch (err) {
+        showToast(err?.message || 'Could not save voice note comment.', 'error');
+      } finally {
+        setSubmitSaving(false);
+      }
+      return;
+    }
+
+    const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
     const optComment = {
       id: tempId,
       _optimistic: true,
@@ -1603,98 +1694,42 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       author_role: 'couple',
       visibility: 'public',
       canEdit: Boolean(guestToken),
-      body: effectiveBody,
+      body: rawBody,
       resolved: false,
-      created_at: new Date().toISOString(),
-      ...(voiceObj
-        ? {
-            ...(voiceObj.objectPath ? { voice_note_url: voiceObj.objectPath } : {}),
-            ...(voiceObj.voiceR2Key ? { voice_r2_key: voiceObj.voiceR2Key } : {}),
-            voice_note_duration_sec: voiceObj.durationSec,
-            voice_note_transcript: voiceObj.transcript || '',
-            ...(voiceObj.transcriptEn ? { transcript_en: voiceObj.transcriptEn } : {})
-          }
-        : {}),
-      ...(immediateAudioUrl ? { voice_note_signed_url: immediateAudioUrl } : {})
+      created_at: new Date().toISOString()
     };
 
-    // Instant optimistic UI (< 50ms)
     state.data.comments = [...(state.data.comments || []), optComment];
     if (bodyEl) bodyEl.value = '';
     resetPubLockState();
-    renderPubAudioChip();
     syncPubComposerUi();
     refreshPubNotesInPlace();
 
-    (async () => {
-      let resolvedVoice = voiceObj;
-      if (isVoicePending) {
-        const upRes = await voiceObj.uploadPromise;
-        if (!upRes?.ok) {
-          state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
-          if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
-          refreshPubNotesInPlace();
-          if (upRes?.status === 403 || upRes?.feedbackClosed) {
-            handleClosed403(upRes);
-            return;
-          }
-          showToast(upRes?.error || 'Could not upload voice note.', 'error');
-          return;
-        }
-        resolvedVoice = {
-          objectPath: upRes.objectPath || '',
-          voiceR2Key: upRes.voiceR2Key || '',
-          voiceSizeBytes: Number.isFinite(Number(upRes.voiceSizeBytes)) ? Number(upRes.voiceSizeBytes) : null,
-          durationSec: upRes.durationSec || voiceObj.durationSec,
-          signedUrl: upRes.signedUrl || '',
-          transcript: upRes.transcript || '',
-          transcriptEn: upRes.transcriptEn || ''
-        };
-      }
-
-      const finalBody = rawBody || (resolvedVoice ? resolvedVoice.transcript || 'Voice note' : '');
-      const payload = {
-        slug,
-        pin: state.pin || '',
-        versionId: activeVersion.id,
-        authorName: guestName,
-        authorRole: 'couple',
-        guestToken,
-        visibility: 'public',
-        timecodeSeconds: tcSec,
-        body: finalBody
-      };
-      if (resolvedVoice?.objectPath || resolvedVoice?.voiceR2Key) {
-        if (resolvedVoice.objectPath) payload.voiceNoteUrl = resolvedVoice.objectPath;
-        if (resolvedVoice.voiceR2Key) {
-          payload.voiceR2Key = resolvedVoice.voiceR2Key;
-          if (resolvedVoice.voiceSizeBytes) payload.voiceSizeBytes = resolvedVoice.voiceSizeBytes;
-        }
-        payload.voiceNoteDurationSec = resolvedVoice.durationSec;
-        payload.voiceNoteTranscript = resolvedVoice.transcript || '';
-        if (resolvedVoice.transcriptEn) payload.transcriptEn = resolvedVoice.transcriptEn;
-      }
-
-      const res = await postPublicComment(payload);
-      if (!res.ok) {
-        state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
-        if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
-        refreshPubNotesInPlace();
-        if (res.status === 403 || res.feedbackClosed) {
-          handleClosed403(res);
-          return;
-        }
-        showToast(res.error || 'Could not post note.', 'error');
+    const res = await postPublicComment({
+      slug,
+      pin: state.pin || '',
+      versionId: activeVersion.id,
+      authorName: guestName,
+      authorRole: 'couple',
+      guestToken,
+      visibility: 'public',
+      timecodeSeconds: tcSec,
+      body: rawBody
+    });
+    if (!res.ok || !res.comment) {
+      state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
+      if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
+      refreshPubNotesInPlace();
+      if (res.status === 403 || res.feedbackClosed) {
+        handleClosed403(res);
         return;
       }
+      showToast(res.error || 'Could not post note.', 'error');
+      return;
+    }
 
-      const stableAudioUrl = localUrl || res.comment?.voice_note_signed_url || resolvedVoice?.signedUrl || '';
-      const finalComment = stableAudioUrl
-        ? { ...res.comment, voice_note_signed_url: stableAudioUrl }
-        : res.comment;
-      state.data.comments = (state.data.comments || []).map((c) => (c.id === tempId ? finalComment : c));
-      refreshPubNotesInPlace();
-    })();
+    state.data.comments = (state.data.comments || []).map((c) => (c.id === tempId ? res.comment : c));
+    refreshPubNotesInPlace();
   });
 
   const handleApproval = (status) => {

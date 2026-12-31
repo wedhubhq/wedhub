@@ -7047,7 +7047,7 @@ body.review-body .landing-page .landing-footer-right {
 }
 
 :root[data-theme='light'] body.review-body .brand-mark-img--auto-invert {
-  filter: invert(1);
+  filter: none !important;
 }
 
 :root[data-theme='light'] body.review-body :is(.brand-wordmark, .brand-sublabel, .section-title, .review-theater-title, .review-flat-row-title, .review-flat-client-name, .review-flat-couple-name, .review-studio-client-name, .review-studio-couple-name, .review-notes-title, .review-note-author, .review-recalled-title) {

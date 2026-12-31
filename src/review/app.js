@@ -308,6 +308,13 @@ function isCrossPromoNavItem(item) {
   return /wedhub\s+music/i.test(label) || /music\.wedhubhq\.com/i.test(href);
 }
 
+function getThemedLogoUrl() {
+  const s = state.settings || {};
+  const flags = s.feature_flags && typeof s.feature_flags === 'object' ? s.feature_flags : {};
+  const isLight = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
+  return isLight ? flags.logoLightUrl || '' : flags.logoDarkUrl || s.logo_url || '';
+}
+
 function renderTopbar() {
   const navLinks = Array.isArray(state.settings?.nav_links)
     ? state.settings.nav_links.filter((l) => l && l.visible !== false && safeHttpUrl(l.href) && !isCrossPromoNavItem(l))
@@ -319,7 +326,7 @@ function renderTopbar() {
     <header class="review-topbar">
       <div class="review-topbar-left">
         <button type="button" class="review-brand-btn" id="rev-home-logo" aria-label="WedHub Review">
-          ${renderReviewLogo({ size: 'nav', logoUrl: state.settings?.logo_url || '' })}
+          ${renderReviewLogo({ size: 'nav', logoUrl: getThemedLogoUrl() })}
         </button>
         ${
           isPublic
@@ -369,9 +376,7 @@ function renderLanding() {
   const rawBrief = String(s.hero_subheading || '').trim();
   const brief = !rawBrief || rawBrief === LEGACY_BRIEF ? DEFAULT_BRIEF : rawBrief;
   const isLight = document.documentElement.dataset.theme === 'light';
-  const heroLogoUrl = isLight
-    ? flags.logoLightUrl || s.logo_url || ''
-    : flags.logoDarkUrl || s.logo_url || '';
+  const heroLogoUrl = getThemedLogoUrl();
   const featureChips =
     Array.isArray(flags.landingFeatureChips) && flags.landingFeatureChips.length
       ? flags.landingFeatureChips
@@ -526,7 +531,7 @@ function renderSidebarNav() {
   }
   return `
     <div class="mobile-drawer-head">
-      ${renderReviewLogo({ size: 'nav', logoUrl: state.settings?.logo_url || '' })}
+      ${renderReviewLogo({ size: 'nav', logoUrl: getThemedLogoUrl() })}
       <button type="button" class="icon-action-btn" id="rev-mobile-close-btn" aria-label="Close menu">✕</button>
     </div>
     <nav class="nav-list" aria-label="Review navigation">
@@ -575,7 +580,7 @@ function renderWorkspaceTopbar() {
     <div class="topbar-left">
       <button type="button" class="hamburger-btn" id="rev-toggle-sidebar-btn" aria-label="Toggle navigation">${reviewIcons.menu}</button>
       <button type="button" class="review-brand-btn" id="rev-home-logo" aria-label="WedHub Review">
-        ${renderReviewLogo({ size: 'nav', logoUrl: state.settings?.logo_url || '' })}
+        ${renderReviewLogo({ size: 'nav', logoUrl: getThemedLogoUrl() })}
       </button>
     </div>
     <div class="topbar-right">

@@ -2733,6 +2733,40 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
   assert.ok(cR2.voice_note_signed_url.includes('r2.cloudflarestorage.com'));
   assert.ok(cLeg.voice_note_signed_url.includes('review-voice-notes'));
 
+  // Voice-only comment (empty body + voiceR2Key) persists and returns signed R2 GET URL
+  const voiceOnlyPost = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: {
+        action: 'comment',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: VER_ID,
+        authorName: 'Asha',
+        timecodeSeconds: 12,
+        body: '',
+        voiceR2Key: gvJson.objectKey,
+        voiceSizeBytes: 1024,
+        voiceNoteDurationSec: 12
+      }
+    })
+  );
+  assert.equal(voiceOnlyPost.status, 201);
+  const voJson = await voiceOnlyPost.json();
+  assert.equal(voJson.comment.body, 'Voice note');
+  assert.equal(voJson.comment.voice_r2_key, gvJson.objectKey);
+  assert.ok(voJson.comment.voice_note_signed_url.includes('r2.cloudflarestorage.com'));
+
+  // Studio reload: r2_sign_voice_urls signs voice_r2_key cleanly
+  const signBatch = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'r2_sign_voice_urls', keys: [gvJson.objectKey] }
+    })
+  );
+  assert.equal(signBatch.status, 200);
+  const sbJson = await signBatch.json();
+  assert.ok(sbJson.urls[gvJson.objectKey].includes('X-Amz-Signature='));
+
   delete process.env.R2_ACCOUNT_ID;
   delete process.env.R2_ACCESS_KEY_ID;
   delete process.env.R2_SECRET_ACCESS_KEY;

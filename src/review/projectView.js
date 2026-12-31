@@ -1,5 +1,6 @@
 import {
   addReviewVersionChecked,
+  completeR2VoiceUpload,
   createReviewComment,
   deleteReviewComment,
   deleteReviewDeliverableChecked,
@@ -864,7 +865,7 @@ function renderMiniAudioPlayerHtml(srcUrl, durationSec) {
 
 function renderCommentEntry(comment, replies, { isTimestamped = false, canInteract = true } = {}) {
   const voiceUrl = safeAudioPlaySrc(comment.voice_note_signed_url || '');
-  const hasVoice = Boolean(voiceUrl || comment.voice_note_url);
+  const hasVoice = Boolean(voiceUrl || comment.voice_r2_key || comment.voice_note_url);
   const hasTranscript = Boolean(comment.voice_note_transcript && String(comment.voice_note_transcript).trim());
   const transcriptEn = String(comment.transcript_en || '').trim();
   const hasTranslation = Boolean(transcriptEn && transcriptEn.toLowerCase() !== String(comment.body || '').trim().toLowerCase());
@@ -1504,9 +1505,11 @@ export function bindProjectEvents({
     const durStr = formatMiniDuration(attachedVoice.durationSec);
     const statusSuffix = attachedVoice.uploading
       ? ' · Uploading...'
-      : attachedVoice.transcribing
-        ? ' · Transcribing...'
-        : '';
+      : attachedVoice.error
+        ? ' · Upload failed'
+        : attachedVoice.transcribing
+          ? ' · Ready · Transcribing...'
+          : ' · Ready';
     chip.hidden = false;
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="rev-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
@@ -2324,9 +2327,19 @@ export function bindProjectEvents({
     });
   });
 
-  document.getElementById('rev-comment-form')?.addEventListener('submit', (e) => {
+  document.getElementById('rev-comment-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!activeVersion) return;
+
+    const submitBtn = document.getElementById('rev-comment-submit');
+    const origSubmitHtml = submitBtn ? submitBtn.innerHTML : '+ Add note';
+    const setSubmitSaving = (saving) => {
+      if (!submitBtn) return;
+      submitBtn.disabled = saving;
+      submitBtn.innerHTML = saving
+        ? `<span class="review-btn-spinner" aria-hidden="true"></span><span>Saving...</span>`
+        : origSubmitHtml;
+    };
 
     let tcSec = null;
     if (composerMode === 'timestamped') {
@@ -2352,18 +2365,13 @@ export function bindProjectEvents({
     }
 
     const voiceObj = attachedVoice;
+    let resolvedVoice = voiceObj;
     const isVoicePending = Boolean(voiceObj?.uploading && voiceObj?.uploadPromise);
     if (voiceObj && !isVoicePending && !voiceObj.objectPath && !voiceObj.voiceR2Key) {
       showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
       return;
     }
-    const localUrl = voiceObj?.previewUrl || '';
-    if (localUrl) {
-      retainedPreviewUrls.add(localUrl);
-      voiceObj.previewUrl = ''; // transferred to retainedPreviewUrls so resetComposerAttachments won't revoke it
-    }
-    const immediateAudioUrl = localUrl || voiceObj?.signedUrl || '';
-    const effectiveBody = rawBody || (voiceObj ? voiceObj.transcript || 'Voice note' : '');
+
     const wsId = project.workspace_id || activeVersion.workspace_id;
     const authorRole = isCollaborator
       ? project.collaborator_role === 'senior_reviewer'
@@ -2372,8 +2380,97 @@ export function bindProjectEvents({
       : profile.role === 'studio_editor'
         ? 'studio_editor'
         : 'studio_admin';
-    const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
 
+    // For voice comments, await R2 upload + Postgres INSERT before clearing composer
+    // so a refresh never drops a comment and failures keep the user's draft intact.
+    if (voiceObj) {
+      setSubmitSaving(true);
+      try {
+        if (isVoicePending) {
+          const upRes = await voiceObj.uploadPromise;
+          if (!upRes?.ok || (!upRes.objectPath && !upRes.voiceR2Key)) {
+            showToast(upRes?.error || 'Could not upload voice note.', 'error');
+            setSubmitSaving(false);
+            return;
+          }
+          resolvedVoice = {
+            ...voiceObj,
+            objectPath: upRes.objectPath || '',
+            voiceR2Key: upRes.voiceR2Key || '',
+            voiceSizeBytes: Number.isFinite(Number(upRes.voiceSizeBytes)) ? Number(upRes.voiceSizeBytes) : null,
+            durationSec: upRes.durationSec || voiceObj.durationSec,
+            signedUrl: upRes.signedUrl || '',
+            transcript: voiceObj.transcript || upRes.transcript || '',
+            transcriptEn: voiceObj.transcriptEn || upRes.transcriptEn || ''
+          };
+        }
+
+        const finalBody = rawBody || (resolvedVoice.transcript || 'Voice note');
+        const payload = {
+          version_id: activeVersion.id,
+          project_id: project.id,
+          workspace_id: wsId,
+          timecode_seconds: tcSec,
+          author_user_id: profile.id,
+          author_name: profile.name || profile.email || 'Studio',
+          author_role: authorRole,
+          author_type: 'team',
+          visibility: 'team_only',
+          body: finalBody,
+          voice_note_duration_sec: resolvedVoice.durationSec,
+          voice_note_transcript: resolvedVoice.transcript || ''
+        };
+        if (resolvedVoice.objectPath) payload.voice_note_url = resolvedVoice.objectPath;
+        if (resolvedVoice.voiceR2Key) {
+          payload.voice_r2_key = resolvedVoice.voiceR2Key;
+          if (resolvedVoice.voiceSizeBytes) payload.voice_size_bytes = resolvedVoice.voiceSizeBytes;
+        }
+        if (resolvedVoice.transcriptEn) payload.transcript_en = resolvedVoice.transcriptEn;
+
+        const res = await createReviewComment(payload);
+        if (res.error || !res.comment) {
+          showToast(res.error || 'Could not save voice note comment.', 'error');
+          setSubmitSaving(false);
+          return;
+        }
+
+        if (resolvedVoice.voiceR2Key) {
+          completeR2VoiceUpload({
+            objectKey: resolvedVoice.voiceR2Key,
+            commentId: res.comment.id
+          }).catch(() => null);
+        }
+
+        const localUrl = voiceObj.previewUrl || '';
+        if (localUrl) {
+          retainedPreviewUrls.add(localUrl);
+          voiceObj.previewUrl = '';
+        }
+        const stableAudioUrl = localUrl || resolvedVoice.signedUrl || '';
+        const finalComment = stableAudioUrl
+          ? { ...res.comment, voice_note_signed_url: stableAudioUrl }
+          : res.comment;
+
+        detail.comments.push(finalComment);
+        if (bodyEl) bodyEl.value = '';
+        const tcInput = document.getElementById('rev-tc-input');
+        if (tcInput) tcInput.value = '';
+        lockedTimecode = null;
+        resetComposerAttachments();
+        renderAttachedAudioChip();
+        notesVersionId = activeVersion.id;
+        syncComposerModeUi();
+        onDetailMutated?.(detail);
+        refreshNotesPanelOnly();
+      } catch (err) {
+        showToast(err?.message || 'Could not save voice note comment.', 'error');
+      } finally {
+        setSubmitSaving(false);
+      }
+      return;
+    }
+
+    const tempId = `temp-${crypto.randomUUID ? crypto.randomUUID() : Date.now()}`;
     const optimisticComment = {
       id: tempId,
       _optimistic: true,
@@ -2388,102 +2485,44 @@ export function bindProjectEvents({
       author_role: authorRole,
       author_type: 'team',
       visibility: 'team_only',
-      body: effectiveBody,
+      body: rawBody,
       resolved: false,
-      created_at: new Date().toISOString(),
-      ...(voiceObj
-        ? {
-            ...(voiceObj.objectPath ? { voice_note_url: voiceObj.objectPath } : {}),
-            ...(voiceObj.voiceR2Key ? { voice_r2_key: voiceObj.voiceR2Key } : {}),
-            voice_note_duration_sec: voiceObj.durationSec,
-            voice_note_transcript: voiceObj.transcript || '',
-            ...(voiceObj.transcriptEn ? { transcript_en: voiceObj.transcriptEn } : {})
-          }
-        : {}),
-      ...(immediateAudioUrl ? { voice_note_signed_url: immediateAudioUrl } : {})
+      created_at: new Date().toISOString()
     };
 
-    // Instant optimistic UI (< 50ms): push note, clear composer, drop pin dot immediately
     detail.comments.push(optimisticComment);
     if (bodyEl) bodyEl.value = '';
     const tcInput = document.getElementById('rev-tc-input');
     if (tcInput) tcInput.value = '';
     lockedTimecode = null;
-    resetComposerAttachments();
-    renderAttachedAudioChip();
     notesVersionId = activeVersion.id;
     syncComposerModeUi();
     onDetailMutated?.(detail);
     refreshNotesPanelOnly();
 
-    // Persist immediately (await ONLY R2 audio upload if still in flight — never block on transcription)
-    (async () => {
-      let resolvedVoice = voiceObj;
-      if (isVoicePending) {
-        const upRes = await voiceObj.uploadPromise;
-        if (!upRes?.ok) {
-          const idx = detail.comments.findIndex((c) => c.id === tempId);
-          if (idx >= 0) detail.comments.splice(idx, 1);
-          if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
-          onDetailMutated?.(detail);
-          refreshNotesPanelOnly();
-          showToast(upRes?.error || 'Could not upload voice note.', 'error');
-          return;
-        }
-        resolvedVoice = {
-          objectPath: upRes.objectPath || '',
-          voiceR2Key: upRes.voiceR2Key || '',
-          voiceSizeBytes: Number.isFinite(Number(upRes.voiceSizeBytes)) ? Number(upRes.voiceSizeBytes) : null,
-          durationSec: upRes.durationSec || voiceObj.durationSec,
-          signedUrl: upRes.signedUrl || '',
-          transcript: upRes.transcript || '',
-          transcriptEn: upRes.transcriptEn || ''
-        };
-      }
-
-      const finalBody = rawBody || (resolvedVoice ? resolvedVoice.transcript || 'Voice note' : '');
-      const payload = {
-        version_id: activeVersion.id,
-        project_id: project.id,
-        workspace_id: wsId,
-        timecode_seconds: tcSec,
-        author_user_id: profile.id,
-        author_name: profile.name || profile.email || 'Studio',
-        author_role: authorRole,
-        author_type: 'team',
-        visibility: 'team_only',
-        body: finalBody
-      };
-      if (resolvedVoice?.objectPath || resolvedVoice?.voiceR2Key) {
-        if (resolvedVoice.objectPath) payload.voice_note_url = resolvedVoice.objectPath;
-        if (resolvedVoice.voiceR2Key) {
-          payload.voice_r2_key = resolvedVoice.voiceR2Key;
-          if (resolvedVoice.voiceSizeBytes) payload.voice_size_bytes = resolvedVoice.voiceSizeBytes;
-        }
-        payload.voice_note_duration_sec = resolvedVoice.durationSec;
-        payload.voice_note_transcript = resolvedVoice.transcript || '';
-        if (resolvedVoice.transcriptEn) payload.transcript_en = resolvedVoice.transcriptEn;
-      }
-
-      const res = await createReviewComment(payload);
-      const idx = detail.comments.findIndex((c) => c.id === tempId);
-      if (res.error) {
-        if (idx >= 0) detail.comments.splice(idx, 1);
-        if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
-        onDetailMutated?.(detail);
-        refreshNotesPanelOnly();
-        showToast(res.error, 'error');
-        return;
-      }
-
-      // Keep local blob URL active so playing audio never glitches
-      const stableAudioUrl = localUrl || resolvedVoice?.signedUrl || '';
-      const finalComment = stableAudioUrl
-        ? { ...res.comment, voice_note_signed_url: stableAudioUrl }
-        : res.comment;
-      if (idx >= 0) detail.comments[idx] = finalComment;
+    const res = await createReviewComment({
+      version_id: activeVersion.id,
+      project_id: project.id,
+      workspace_id: wsId,
+      timecode_seconds: tcSec,
+      author_user_id: profile.id,
+      author_name: profile.name || profile.email || 'Studio',
+      author_role: authorRole,
+      author_type: 'team',
+      visibility: 'team_only',
+      body: rawBody
+    });
+    const idx = detail.comments.findIndex((c) => c.id === tempId);
+    if (res.error || !res.comment) {
+      if (idx >= 0) detail.comments.splice(idx, 1);
+      if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;
       onDetailMutated?.(detail);
       refreshNotesPanelOnly();
-    })();
+      showToast(res.error || 'Could not save comment.', 'error');
+      return;
+    }
+    if (idx >= 0) detail.comments[idx] = res.comment;
+    onDetailMutated?.(detail);
+    refreshNotesPanelOnly();
   });
 }

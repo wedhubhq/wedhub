@@ -15,8 +15,8 @@ const ALLOWED_VISIBILITIES = new Set(['public', 'team_only']);
 const VOICE_BUCKET = 'review-voice-notes';
 const VOICE_SIGN_TTL_SECONDS = 3600;
 const MAX_VOICE_BYTES = 5 * 1024 * 1024;
-const GEMINI_TIMEOUT_MS = 6500;
-const GEMINI_TOTAL_DEADLINE_MS = 8500;
+const GEMINI_TIMEOUT_MS = 20000;
+const GEMINI_TOTAL_DEADLINE_MS = 24000;
 const FEEDBACK_CLOSED_MSG = 'Feedback is closed for this film. You can continue watching it here.';
 
 const ALLOWED_AUDIO_MIMES = new Map([

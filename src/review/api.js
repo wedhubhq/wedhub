@@ -575,7 +575,7 @@ export function unlockPublicGallery(gallerySlug, pin) {
 
 // ---- Voice Note Upload & Transcription API (/api/review/voice-note) ----
 
-async function postVoiceNoteForm(formData, headers = {}, timeoutMs = 20000) {
+async function postVoiceNoteForm(formData, headers = {}, timeoutMs = 25000) {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {

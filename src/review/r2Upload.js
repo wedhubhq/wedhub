@@ -251,22 +251,38 @@ export async function uploadVideoDirectToR2({
   }
 }
 
-async function putBlobDirectToR2(url, blob) {
+async function putBlobDirectToR2(url, blob, timeoutMs = 15000) {
   let lastErr = null;
+  // Strip MediaRecorder MIME type so Chrome sends zero Content-Type header,
+  // matching host-only SigV4 presigning (X-Amz-SignedHeaders=host) without CORS preflight failures.
+  const rawBody = new Blob([blob]);
   for (let attempt = 0; attempt <= 1; attempt += 1) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
-      // Raw Blob body with NO custom headers so host-only SigV4 presign stays CORS-safe.
-      const res = await fetch(url, { method: 'PUT', body: blob });
+      const res = await fetch(url, {
+        method: 'PUT',
+        body: rawBody,
+        ...(controller ? { signal: controller.signal } : {})
+      });
       if (res.ok) return { ok: true };
       const err = new Error(`Could not upload voice note (HTTP ${res.status}).`);
       err.httpStatus = res.status;
       err.noRetry = res.status >= 400 && res.status < 500 && res.status !== 429;
       throw err;
     } catch (err) {
-      lastErr = err;
-      if (err?.noRetry) throw err;
-      console.error(`[r2Upload] stage=put_voice attempt=${attempt + 1} status=${err?.httpStatus ?? 'err'}: ${err?.message || err}`);
+      const normalizedErr =
+        err?.name === 'AbortError'
+          ? Object.assign(new Error('Voice note upload timed out. Please try again.'), { httpStatus: 504 })
+          : err;
+      lastErr = normalizedErr;
+      if (normalizedErr?.noRetry) throw normalizedErr;
+      console.error(
+        `[r2Upload] stage=put_voice attempt=${attempt + 1} status=${normalizedErr?.httpStatus ?? 'err'}: ${normalizedErr?.message || normalizedErr}`
+      );
       if (attempt < 1) await sleep(500);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
   throw lastErr || new Error('Could not upload voice note to storage.');
