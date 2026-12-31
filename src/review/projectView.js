@@ -379,15 +379,15 @@ function openFileDetailsModal({
   const formatVerSize = (v) => {
     const bytes = Number(v?.file_size_bytes || 0);
     if (bytes > 0) return formatBytes(bytes);
-    return isR2Ver(v) ? '—' : 'External link';
+    return isR2Ver(v) ? '-' : 'External link';
   };
   const formatStorageType = (v) => (isR2Ver(v) ? 'Direct Upload (R2)' : 'External Link');
 
   const renderModal = () => {
     const curVer = versions.find((x) => x.id === version?.id) || version || versions[0] || null;
     const resolution =
-      videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '—';
-    const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '—';
+      videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '-';
+    const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '-';
     const providerLabel = formatProviderLabel(curVer?.source_provider || videoInfo?.provider || '');
     const fileName =
       curVer?.original_filename ||
@@ -407,11 +407,11 @@ function openFileDetailsModal({
           </div>
           <div class="review-details-row">
             <span class="review-details-key">File size</span>
-            <span class="review-details-val">${escapeHtml(curVer ? formatVerSize(curVer) : '—')}</span>
+            <span class="review-details-val">${escapeHtml(curVer ? formatVerSize(curVer) : '-')}</span>
           </div>
           <div class="review-details-row">
             <span class="review-details-key">Storage</span>
-            <span class="review-details-val">${escapeHtml(curVer ? formatStorageType(curVer) : '—')}</span>
+            <span class="review-details-val">${escapeHtml(curVer ? formatStorageType(curVer) : '-')}</span>
           </div>
           <div class="review-details-row">
             <span class="review-details-key">Source</span>
@@ -422,7 +422,7 @@ function openFileDetailsModal({
           <div class="review-details-heading">Video</div>
           <div class="review-details-row">
             <span class="review-details-key">Version</span>
-            <span class="review-details-val">${escapeHtml(curVer ? formatDraftVersionLabel(curVer) : '—')}</span>
+            <span class="review-details-val">${escapeHtml(curVer ? formatDraftVersionLabel(curVer) : '-')}</span>
           </div>
           <div class="review-details-row">
             <span class="review-details-key">Uploaded</span>
@@ -813,7 +813,7 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
       statusText = '';
       pct = 0;
       uploadedBytes = 0;
-      errMsg = 'Upload cancelled — storage quota released.';
+      errMsg = 'Upload cancelled - storage quota released.';
       renderModal();
     });
 
@@ -1152,7 +1152,7 @@ function formatActivityLine(ev) {
     version_deleted: `${who} deleted ${meta.versionLabel || 'a cut'}`,
     submitted_for_qc: `${who} submitted ${meta.versionLabel || 'the cut'} for internal review`,
     promoted_to_couple_draft: `${who} approved ${meta.versionLabel || 'cut'} as ${meta.draftLabel || 'Draft'} for couple`,
-    recalled_from_couple: `${who} recalled ${meta.draftLabel || meta.versionLabel || 'cut'} from couple${meta.reason ? ` — "${meta.reason}"` : ''}`,
+    recalled_from_couple: `${who} recalled ${meta.draftLabel || meta.versionLabel || 'cut'} from couple${meta.reason ? ` - "${meta.reason}"` : ''}`,
     couple_viewed: `${who} viewed ${meta.draftLabel || 'the cut'}`,
     couple_requested_changes: `${who} requested changes`,
     couple_approved_cut: `${who} approved the cut`,
@@ -1668,7 +1668,7 @@ export function bindProjectEvents({
     if (txNote) {
       if (attachedVoice.transcriptFailed && !attachedVoice.transcribing) {
         txNote.hidden = false;
-        txNote.innerHTML = `<span>Transcript unavailable — you can still post this voice note</span> <button type="button" class="review-voice-tx-retry" id="rev-tx-retry-btn">Retry</button>`;
+        txNote.innerHTML = `<span>Transcript unavailable - you can still post this voice note</span> <button type="button" class="review-voice-tx-retry" id="rev-tx-retry-btn">Retry</button>`;
         txNote.querySelector('#rev-tx-retry-btn')?.addEventListener('click', () => {
           if (attachedVoice && typeof attachedVoice.retryTranscribe === 'function') {
             attachedVoice.retryTranscribe();
@@ -2374,7 +2374,7 @@ export function bindProjectEvents({
       mountReviewModal(`
         <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:var(--ink,#f5f5f5);">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}?</h2>
         <p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:#a0a0a6;">
-          There ${openTeamNotesCount === 1 ? 'is' : 'are'} <strong>${openTeamNotesCount} open Team note${openTeamNotesCount === 1 ? '' : 's'}</strong> on this cut. Team notes stay hidden from the couple — push to couple anyway?
+          There ${openTeamNotesCount === 1 ? 'is' : 'are'} <strong>${openTeamNotesCount} open Team note${openTeamNotesCount === 1 ? '' : 's'}</strong> on this cut. Team notes stay hidden from the couple - push to couple anyway?
         </p>
         <div style="display:flex;justify-content:flex-end;gap:8px;">
           <button type="button" class="review-acc-btn-dark" id="rev-aprv-cancel">Cancel</button>

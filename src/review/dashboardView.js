@@ -312,7 +312,7 @@ export function openCreateReviewPortalModal({
           <div class="field-group">
             <label class="field-label" style="color:#b5b5b5;">Couple</label>
             <select class="field-select" id="rcp-couple-select" ${selectedClientId ? '' : 'disabled'} required>
-              <option value="">${selectedClientId ? (clientCouples.length ? 'Select couple...' : 'No couples yet — add one in Studio') : 'Select a client first'}</option>
+              <option value="">${selectedClientId ? (clientCouples.length ? 'Select couple...' : 'No couples yet - add one in Studio') : 'Select a client first'}</option>
               ${clientCouples.map((cp) => `<option value="${escapeHtml(cp.id)}" ${cp.id === selectedCoupleId ? 'selected' : ''}>${escapeHtml(cp.names)}</option>`).join('')}
             </select>
           </div>
@@ -451,7 +451,7 @@ export function openCreateReviewPortalModal({
       uploadController = null;
       uploadingFile = false;
       submitting = false;
-      errorMsg = 'Upload cancelled — storage quota released. The empty portal was created.';
+      errorMsg = 'Upload cancelled - storage quota released. The empty portal was created.';
       renderModal();
     });
     document.getElementById('rcp-tab-upload')?.addEventListener('click', () => {

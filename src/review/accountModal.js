@@ -92,9 +92,9 @@ function formatInr(amount) {
 }
 
 function formatDate(iso) {
-  if (!iso) return '—';
+  if (!iso) return '-';
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '-';
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
@@ -168,7 +168,7 @@ export function openReviewAccountModal({
   };
 
   const render = () => {
-    const email = profile?.email || session?.user?.email || '—';
+    const email = profile?.email || session?.user?.email || '-';
     const roleLabel = formatReviewRoleLabel(profile?.role);
     const effPlanKey = getEffectivePlanKey();
     const planName = getEffectivePlanName();
@@ -287,11 +287,11 @@ export function openReviewAccountModal({
             </div>
             <div>
               <div class="review-acc-meta-label">LAST PLAN</div>
-              <div class="review-acc-meta-value">${effLastPlan ? `${escapeHtml(effLastPlan)}${effLastEnded ? ` (${escapeHtml(formatDate(effLastEnded))})` : ''}` : '—'}</div>
+              <div class="review-acc-meta-value">${effLastPlan ? `${escapeHtml(effLastPlan)}${effLastEnded ? ` (${escapeHtml(formatDate(effLastEnded))})` : ''}` : '-'}</div>
             </div>
             <div>
               <div class="review-acc-meta-label">BETA CODE USED</div>
-              <div class="review-acc-meta-value">${effBetaCode ? escapeHtml(effBetaCode) : '—'}</div>
+              <div class="review-acc-meta-value">${effBetaCode ? escapeHtml(effBetaCode) : '-'}</div>
             </div>
           </div>
           ${

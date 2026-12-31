@@ -136,12 +136,12 @@ function resetPubLockState() {
 
 function openPubFileDetailsModal({ project, version, videoInfo }) {
   const resolution =
-    videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '—';
-  const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '—';
+    videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '-';
+  const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '-';
   const providerLabel = formatProviderLabel(version?.source_provider || videoInfo?.provider || '');
   const isR2 = version?.storage_provider === 'r2' || Boolean(version?.r2_object_key);
   const sizeLabel =
-    Number(version?.file_size_bytes) > 0 ? formatBytes(Number(version.file_size_bytes)) : isR2 ? '—' : 'External link';
+    Number(version?.file_size_bytes) > 0 ? formatBytes(Number(version.file_size_bytes)) : isR2 ? '-' : 'External link';
   const storageLabel = isR2 ? 'Direct Upload (R2)' : 'External Link';
 
   mountReviewModal(`
@@ -178,7 +178,7 @@ function openPubFileDetailsModal({ project, version, videoInfo }) {
         </div>
         <div class="review-details-row">
           <span class="review-details-key">Draft</span>
-          <span class="review-details-val">${escapeHtml(version ? formatClientDraftLabel(version) : '—')}</span>
+          <span class="review-details-val">${escapeHtml(version ? formatClientDraftLabel(version) : '-')}</span>
         </div>
       </div>
     </div>
@@ -251,7 +251,7 @@ export function renderGalleryView({ galleryState }) {
   if (!unlocked) {
     const title = header?.coupleNames || 'Wedding Films';
     const sub = header?.clientName
-      ? `${header.clientName} — Enter your PIN to watch your films.`
+      ? `${header.clientName} - Enter your PIN to watch your films.`
       : 'Enter your PIN to watch your films.';
     return `
       <main class="review-shell review-shell--narrow">
@@ -293,7 +293,7 @@ export function renderGalleryView({ galleryState }) {
           : `
         <div class="review-gallery-empty">
           <h2>Your films are being prepared.</h2>
-          <p>Check back soon — approved cuts will appear here automatically.</p>
+          <p>Check back soon - approved cuts will appear here automatically.</p>
         </div>`
       }
     </main>
@@ -613,7 +613,7 @@ export function renderPublicView({ state, gallerySlug = '' }) {
     if (header?.coupleNames) subParts.push(header.coupleNames);
     if (header?.clientName) subParts.push(header.clientName);
     const sub = subParts.length
-      ? `${subParts.join(' · ')} — Enter your PIN to watch and leave notes.`
+      ? `${subParts.join(' · ')} - Enter your PIN to watch and leave notes.`
       : 'Enter your PIN to watch and leave notes.';
     return `
       <main class="review-shell review-shell--narrow">
@@ -997,7 +997,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     if (txNote) {
       if (pubAttachedVoice.transcriptFailed && !pubAttachedVoice.transcribing) {
         txNote.hidden = false;
-        txNote.innerHTML = `<span>Transcript unavailable — you can still post this voice note</span> <button type="button" class="review-voice-tx-retry" id="pub-tx-retry-btn">Retry</button>`;
+        txNote.innerHTML = `<span>Transcript unavailable - you can still post this voice note</span> <button type="button" class="review-voice-tx-retry" id="pub-tx-retry-btn">Retry</button>`;
         txNote.querySelector('#pub-tx-retry-btn')?.addEventListener('click', () => {
           if (pubAttachedVoice && typeof pubAttachedVoice.retryTranscribe === 'function') {
             pubAttachedVoice.retryTranscribe();

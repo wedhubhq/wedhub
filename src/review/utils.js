@@ -455,7 +455,7 @@ export function formatTimecodeRange(startSec, endSec = null) {
   const s = Number(startSec);
   const e = Number(endSec);
   if (!Number.isFinite(e) || !Number.isFinite(s) || e <= s) return startLabel;
-  return `${startLabel} – ${formatTimecode(e)}`;
+  return `${startLabel} - ${formatTimecode(e)}`;
 }
 
 export function extractGalleryPrefix(slug = '') {

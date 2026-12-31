@@ -103,6 +103,8 @@ async function putChunkWithRetry({ url, chunk, partNumber, onProgress, registerX
   throw lastErr || new Error('Upload part failed.');
 }
 
+const UPLOAD_CONCURRENCY = 4;
+
 export async function uploadVideoDirectToR2({
   projectId,
   file,
@@ -115,28 +117,30 @@ export async function uploadVideoDirectToR2({
   onController = null
 }) {
   let cancelled = false;
-  let activeXhr = null;
+  const activeXhrs = new Set();
   let activeMeta = null;
 
   const cancel = async () => {
     cancelled = true;
-    try {
-      activeXhr?.abort();
-    } catch {
-      // ignore
+    for (const xhr of activeXhrs) {
+      try {
+        xhr.abort();
+      } catch {
+        // ignore
+      }
     }
+    activeXhrs.clear();
     if (activeMeta) {
       const meta = activeMeta;
       activeMeta = null;
       await abortR2VideoUpload(meta).catch(() => null);
       emitStorageChanged();
     }
-    activeXhr = null;
   };
   onController?.({ cancel });
 
   const mimeType = inferVideoMime(file);
-  onProgress?.({ pct: 0, uploadedBytes: 0, totalBytes: file.size, statusText: 'Reserving storage...' });
+  onProgress?.({ pct: 0, uploadedBytes: 0, totalBytes: file.size, statusText: 'Preparing upload...' });
 
   const initRes = await initR2VideoUpload({
     projectId,
@@ -159,65 +163,101 @@ export async function uploadVideoDirectToR2({
     const partSize = initRes.partSize;
     const partCount = initRes.partCount;
     const partUrlMap = new Map((initRes.partUrls || []).map((p) => [p.partNumber, p.url]));
-    const completedParts = [];
-    let committedBytes = 0;
 
-    for (let partNum = 1; partNum <= partCount; partNum += 1) {
+    // Pre-sign any remaining part URLs in batches up front so workers never stall.
+    for (let nextSign = 1; nextSign <= partCount; nextSign += 100) {
       if (cancelled) throw Object.assign(new Error('UPLOAD_ABORTED'), { aborted: true });
-      if (!partUrlMap.has(partNum)) {
-        const need = [];
-        for (let n = partNum; n <= Math.min(partCount, partNum + 99); n += 1) need.push(n);
-        const more = await signR2VideoParts({
-          objectKey: initRes.objectKey,
-          uploadId: initRes.uploadId,
-          partNumbers: need
-        });
-        if (!more?.ok) throw new Error(more?.error || 'Could not sign next upload batch.');
-        for (const p of more.partUrls || []) partUrlMap.set(p.partNumber, p.url);
+      const missing = [];
+      for (let n = nextSign; n <= Math.min(partCount, nextSign + 99); n += 1) {
+        if (!partUrlMap.has(n)) missing.push(n);
       }
-
-      const start = (partNum - 1) * partSize;
-      const end = Math.min(file.size, start + partSize);
-      // Slice without forcing Content-Type header to match host-only UploadPart SigV4 signing.
-      const chunk = file.slice(start, end);
-      onProgress?.({
-        pct: file.size > 0 ? (committedBytes / file.size) * 100 : 0,
-        uploadedBytes: committedBytes,
-        totalBytes: file.size,
-        statusText: `Uploading part ${partNum} of ${partCount}...`
+      if (!missing.length) continue;
+      const more = await signR2VideoParts({
+        objectKey: initRes.objectKey,
+        uploadId: initRes.uploadId,
+        partNumbers: missing
       });
-
-      const { etag } = await putChunkWithRetry({
-        url: partUrlMap.get(partNum),
-        chunk,
-        partNumber: partNum,
-        isCancelled: () => cancelled,
-        registerXhr: (xhr) => {
-          activeXhr = xhr;
-        },
-        onProgress: (loaded) => {
-          const uploadedBytes = committedBytes + loaded;
-          onProgress?.({
-            pct: file.size > 0 ? (uploadedBytes / file.size) * 100 : 100,
-            uploadedBytes,
-            totalBytes: file.size,
-            statusText: `Uploading part ${partNum} of ${partCount}...`
-          });
-        }
-      });
-
-      committedBytes += chunk.size;
-      onProgress?.({
-        pct: file.size > 0 ? (committedBytes / file.size) * 100 : 100,
-        uploadedBytes: committedBytes,
-        totalBytes: file.size,
-        statusText: `Uploading part ${partNum} of ${partCount}...`
-      });
-      completedParts.push({ PartNumber: partNum, ETag: etag });
+      if (!more?.ok) throw new Error(more?.error || 'Could not prepare upload.');
+      for (const p of more.partUrls || []) partUrlMap.set(p.partNumber, p.url);
     }
 
+    const partLoaded = new Array(partCount + 1).fill(0);
+    let highWaterBytes = 0;
+    const emitProgress = () => {
+      let sum = 0;
+      for (let i = 1; i <= partCount; i += 1) sum += partLoaded[i];
+      if (sum > highWaterBytes) highWaterBytes = sum;
+      const uploadedBytes = Math.min(file.size, highWaterBytes);
+      onProgress?.({
+        pct: file.size > 0 ? (uploadedBytes / file.size) * 100 : 100,
+        uploadedBytes,
+        totalBytes: file.size,
+        statusText: 'Uploading...'
+      });
+    };
+
+    const completedParts = [];
+    let nextPartIdx = 1;
+    let firstErr = null;
+    const workerCount = Math.min(UPLOAD_CONCURRENCY, partCount);
+
+    onProgress?.({ pct: 0, uploadedBytes: 0, totalBytes: file.size, statusText: 'Uploading...' });
+
+    const runWorker = async () => {
+      while (!cancelled && !firstErr) {
+        const partNum = nextPartIdx;
+        if (partNum > partCount) return;
+        nextPartIdx += 1;
+
+        const start = (partNum - 1) * partSize;
+        const end = Math.min(file.size, start + partSize);
+        // Slice without forcing Content-Type header to match host-only UploadPart SigV4 signing.
+        const chunk = file.slice(start, end);
+        let currentXhr = null;
+
+        try {
+          const { etag } = await putChunkWithRetry({
+            url: partUrlMap.get(partNum),
+            chunk,
+            partNumber: partNum,
+            isCancelled: () => cancelled || Boolean(firstErr),
+            registerXhr: (xhr) => {
+              if (currentXhr) activeXhrs.delete(currentXhr);
+              currentXhr = xhr;
+              activeXhrs.add(xhr);
+            },
+            onProgress: (loaded) => {
+              partLoaded[partNum] = Math.max(0, Math.min(chunk.size, loaded));
+              emitProgress();
+            }
+          });
+          partLoaded[partNum] = chunk.size;
+          emitProgress();
+          completedParts.push({ PartNumber: partNum, ETag: etag });
+        } catch (err) {
+          if (!firstErr) {
+            firstErr = err;
+            for (const xhr of activeXhrs) {
+              if (xhr === currentXhr) continue;
+              try {
+                xhr.abort();
+              } catch {
+                // ignore
+              }
+            }
+          }
+        } finally {
+          if (currentXhr) activeXhrs.delete(currentXhr);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+    if (firstErr) throw firstErr;
     if (cancelled) throw Object.assign(new Error('UPLOAD_ABORTED'), { aborted: true });
-    onProgress?.({ pct: 100, uploadedBytes: file.size, totalBytes: file.size, statusText: 'Finalizing video...' });
+
+    completedParts.sort((a, b) => a.PartNumber - b.PartNumber);
+    onProgress?.({ pct: 100, uploadedBytes: file.size, totalBytes: file.size, statusText: 'Finalizing...' });
 
     const doneRes = await completeR2VideoUpload({
       projectId,
@@ -238,13 +278,13 @@ export async function uploadVideoDirectToR2({
     }
 
     activeMeta = null;
-    activeXhr = null;
+    activeXhrs.clear();
     emitStorageChanged();
     return { ok: true, version: doneRes.version, playbackUrl: doneRes.playbackUrl };
   } catch (err) {
     if (err?.aborted || err?.message === 'UPLOAD_ABORTED' || cancelled) {
       await cancel();
-      return { ok: false, aborted: true, error: 'Upload cancelled — storage quota released.' };
+      return { ok: false, aborted: true, error: 'Upload cancelled - storage quota released.' };
     }
     await cancel();
     return { ok: false, stage: 'put_part', error: err?.message || 'Upload failed.' };

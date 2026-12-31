@@ -1590,7 +1590,7 @@ test('Pass 2 Step 2: Draft-XXvY helpers, timecode ranges, and parseReviewPathnam
   assert.equal(formatTimecodeRange(72, null), '01:12');
   assert.equal(formatTimecodeRange(72, 72), '01:12');
   assert.equal(formatTimecodeRange(72, 60), '01:12');
-  assert.equal(formatTimecodeRange(72, 88), '01:12 – 01:28');
+  assert.equal(formatTimecodeRange(72, 88), '01:12 - 01:28');
 
   // Gallery prefix extraction
   assert.equal(extractGalleryPrefix('ishan-wadke/arjun-ananya/2026/highlightfilm'), 'ishan-wadke/arjun-ananya');

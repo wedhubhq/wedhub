@@ -58,9 +58,9 @@ function canManageTeam(profile, capabilities = null) {
 }
 
 function formatJoinedDate(raw = '') {
-  if (!raw) return '—';
+  if (!raw) return '-';
   const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '-';
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
@@ -674,7 +674,7 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
         <div class="review-flat-empty">
           <div style="font-weight:700;font-size:15px;margin-bottom:6px;color:var(--ink,#f0f0f0);">No clients added yet</div>
           <div style="font-size:13px;color:var(--ink-soft);margin-bottom:16px;">
-            Create your shared Clients &amp; Couples directory here—every WedHub app uses this list automatically.
+            Create your shared Clients &amp; Couples directory here - every WedHub app uses this list automatically.
           </div>
           ${canManage ? `<button type="button" class="review-cta-primary" id="rst-empty-add-client">+ Add Client</button>` : ''}
         </div>`

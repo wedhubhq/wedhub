@@ -58,13 +58,13 @@ function renderPreviewBuckets(previewRes) {
         'Auto-Resolve (Done)',
         toResolve,
         'review-status-pill review-status-pill--approved',
-        (r) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(r.timecode || '—')}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
+        (r) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(r.timecode || '-')}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
       )}
       ${renderList(
         'Replies (Unresolved)',
         toReply,
         'review-status-pill review-status-pill--changes_requested',
-        (r) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(r.timecode || '—')}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
+        (r) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(r.timecode || '-')}</span> <span>${escapeHtml(r.editorNote)}</span></div>`
       )}
       ${renderList(
         'New Editor Comments (Locked)',
@@ -76,7 +76,7 @@ function renderPreviewBuckets(previewRes) {
         'Skipped',
         skipped,
         'review-code-pill',
-        (s) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(s.marker?.timecode || '—')}</span> <span style="color:#8c8c92;">${escapeHtml(s.reason)}</span></div>`
+        (s) => `<div class="review-marker-row"><span class="review-tc-chip">${escapeHtml(s.marker?.timecode || '-')}</span> <span style="color:#8c8c92;">${escapeHtml(s.reason)}</span></div>`
       )}
     </div>
   `;
@@ -169,8 +169,8 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Export Format</label>
           <select class="field-select" id="mk-exp-format">
-            <option value="edl" ${exportFormat === 'edl' ? 'selected' : ''}>.EDL (CMX 3600 — DaVinci Resolve &amp; Premiere Pro)</option>
-            <option value="fcpxml" ${exportFormat === 'fcpxml' ? 'selected' : ''}>.FCPXML (v1.10 — Final Cut Pro)</option>
+            <option value="edl" ${exportFormat === 'edl' ? 'selected' : ''}>.EDL (CMX 3600 - DaVinci Resolve &amp; Premiere Pro)</option>
+            <option value="fcpxml" ${exportFormat === 'fcpxml' ? 'selected' : ''}>.FCPXML (v1.10 - Final Cut Pro)</option>
             <option value="csv" ${exportFormat === 'csv' ? 'selected' : ''}>.CSV (Spreadsheet &amp; Generic)</option>
           </select>
         </div>

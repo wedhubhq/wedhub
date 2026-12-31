@@ -132,16 +132,16 @@ function formatPlanBadge(plan = '') {
 }
 
 function formatShortDate(raw = '') {
-  if (!raw) return '—';
+  if (!raw) return '-';
   const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '-';
   return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 function formatDateTime(raw = '') {
-  if (!raw) return '—';
+  if (!raw) return '-';
   const d = new Date(raw);
-  if (Number.isNaN(d.getTime())) return '—';
+  if (Number.isNaN(d.getTime())) return '-';
   return d.toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
@@ -349,7 +349,7 @@ function openCustomerHistoryModal(customer) {
   const events = Array.isArray(customer?.events) ? customer.events : [];
   mountReviewModal(
     `
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">History — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">History - ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
     <p style="margin:0 0 14px;font-size:12.5px;color:var(--ink-soft,#9a9a9a);">
       ${escapeHtml(customer?.email || '')}${customer?.firstRegisteredSite ? ` · Origin: ${customer.firstRegisteredSite === 'music' ? 'Music' : 'Review'}` : ''} · Total Paid: ${escapeHtml(formatInr(customer?.totalPaidInr || 0))}
     </p>
@@ -396,7 +396,7 @@ function openAddCustomerEventModal(customer, onReloadAdmin) {
   const renderModal = () => {
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Event — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
+      <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Event - ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
       <p style="margin:0 0 14px;font-size:12.5px;color:var(--ink-soft,#9a9a9a);">Record a payment, plan change, beta grant, coupon, or note on this customer's Review ledger.</p>
       ${errMsg ? `<div class="review-ss-error">${escapeHtml(errMsg)}</div>` : ''}
       <form id="ss-cust-event-form">
@@ -572,8 +572,8 @@ function renderCustomersTab() {
             const originLabel = c.firstRegisteredSite === 'music' ? 'Music' : 'Review';
             const betaWindow =
               c.betaStartAt || c.betaEndAt
-                ? `${c.betaStartAt ? formatShortDate(c.betaStartAt) : '—'} → ${c.betaEndAt ? formatShortDate(c.betaEndAt) : 'Active'}`
-                : '—';
+                ? `${c.betaStartAt ? formatShortDate(c.betaStartAt) : '-'} → ${c.betaEndAt ? formatShortDate(c.betaEndAt) : 'Active'}`
+                : '-';
             return `
               <article class="review-ss-cust-card ${isDeleted ? 'is-deleted' : ''}" data-customer-id="${escapeHtml(c.id)}">
                 <div class="review-ss-cust-top">
@@ -584,7 +584,7 @@ function renderCustomersTab() {
                       <span class="review-ss-plan-text">${escapeHtml(formatCustomerPlanLabel(c.planKey))}</span>
                     </div>
                     <div class="review-ss-cust-meta">
-                      <span>${escapeHtml(c.email || '—')}</span>
+                      <span>${escapeHtml(c.email || '-')}</span>
                       ${c.workspaceName ? `<span>· ${escapeHtml(c.workspaceName)}</span>` : ''}
                       <span>· Joined ${escapeHtml(formatShortDate(c.joinedAt))}</span>
                       ${c.couponCode ? `<span>· Code: <strong>${escapeHtml(c.couponCode)}</strong></span>` : ''}
