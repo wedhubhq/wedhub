@@ -1547,7 +1547,8 @@ export function bindProjectEvents({
   onBack,
   onDetailMutated,
   onSilentRefresh,
-  onSwitchView
+  onSwitchView,
+  onVersionDeleted
 }) {
   const { project, versions = [], comments = [], isCollaborator = false, loadingVersions = false } = detail;
   const isInitialCutLoading = Boolean(loadingVersions && versions.length === 0);
@@ -1560,23 +1561,34 @@ export function bindProjectEvents({
     : [];
 
   const handleVersionDeleted = (deletedId, nextQuota = null) => {
-    detail.versions = (detail.versions || []).filter((v) => v.id !== deletedId);
-    detail.comments = (detail.comments || []).filter((c) => c.version_id !== deletedId);
+    destroyProjectPlayer();
+    const nextVersions = (detail.versions || []).filter((v) => v.id !== deletedId);
+    const nextComments = (detail.comments || []).filter((c) => c.version_id !== deletedId);
+    detail.versions = nextVersions;
+    detail.comments = nextComments;
+    const nextDetail = { ...detail, versions: nextVersions, comments: nextComments };
     const wasActive =
       selectedVersionId === deletedId ||
-      !detail.versions.some((v) => v.id === selectedVersionId);
+      !nextVersions.some((v) => v.id === selectedVersionId);
     if (wasActive) {
-      const fallbackVer = getLatestVersion(detail.versions) || detail.versions[0] || null;
+      const fallbackVer = getLatestVersion(nextVersions) || nextVersions[0] || null;
       selectedVersionId = fallbackVer?.id || '';
       notesVersionId = selectedVersionId;
+      lastBoundVersionId = '';
       replyingToId = '';
       editingCommentId = '';
       confirmingDeleteId = '';
+      fallbackManualMode = false;
+      livePlayheadSec = 0;
       resetComposerModeState();
       resetComposerAttachments();
     }
+    if (typeof onVersionDeleted === 'function') {
+      onVersionDeleted({ deletedId, nextDetail, nextQuota });
+      return;
+    }
     if (nextQuota) emitStorageChanged(nextQuota);
-    onDetailMutated?.(detail, { syncBundle: true });
+    onDetailMutated?.(nextDetail, { syncBundle: true });
     onSwitchView?.();
     onSilentRefresh?.();
   };

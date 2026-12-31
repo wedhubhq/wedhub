@@ -270,6 +270,23 @@ function updateSidebarStorageInPlace() {
   if (slot) slot.innerHTML = renderSidebarStorageHtml();
 }
 
+function applyStorageQuotaPayload(q) {
+  if (!q || !Number.isFinite(Number(q.usedBytes)) || !Number.isFinite(Number(q.limitBytes))) {
+    return false;
+  }
+  state.storageUsage = {
+    ...(state.storageUsage || {}),
+    ok: true,
+    usedBytes: Number(q.usedBytes),
+    limitBytes: Number(q.limitBytes),
+    ...(q.tier ? { tier: q.tier } : {}),
+    ...(q.retentionDays !== undefined ? { retentionDays: q.retentionDays } : {})
+  };
+  storageFetchedAt = Date.now();
+  updateSidebarStorageInPlace();
+  return true;
+}
+
 function refreshSidebarStorage({ force = false } = {}) {
   if (!state.session) return;
   if (!force && storageFetchedAt > 0 && Date.now() - storageFetchedAt < CACHE_STALE_MS) return;
@@ -1091,7 +1108,62 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
         projectDetailCache.set(state.projectId, { detail: fresh, fetchedAt: Date.now() });
         return fresh;
       },
-      onSwitchView: () => render()
+      onSwitchView: () => render(),
+      onVersionDeleted: ({ deletedId, nextDetail, nextQuota } = {}) => {
+        const pid = nextDetail?.project?.id || state.projectId;
+        const filtered = nextDetail || (state.detail
+          ? {
+              ...state.detail,
+              versions: (state.detail.versions || []).filter((v) => v.id !== deletedId),
+              comments: (state.detail.comments || []).filter((c) => c.version_id !== deletedId)
+            }
+          : null);
+        if (filtered) {
+          state.detail = filtered;
+          if (pid) {
+            projectDetailCache.set(pid, { detail: filtered, fetchedAt: Date.now() });
+            if (bundleFetchedAt > 0 && state.bundle) {
+              const latestVer = sortVersionsByDraftDesc(filtered.versions || [])[0] || null;
+              const nextLatest = new Map(state.bundle.latestVersionByProject || []);
+              const nextCounts = new Map(state.bundle.versionCountByProject || []);
+              const nextApproved = new Map(state.bundle.approvedDraftByProject || []);
+              if (latestVer) nextLatest.set(pid, latestVer);
+              else nextLatest.delete(pid);
+              nextCounts.set(pid, (filtered.versions || []).length);
+              const latestApproved = sortVersionsByDraftDesc(
+                (filtered.versions || []).filter((v) => v.approved_for_client_at)
+              )[0] || null;
+              if (latestApproved) nextApproved.set(pid, latestApproved);
+              else nextApproved.delete(pid);
+              state.bundle = {
+                ...state.bundle,
+                latestVersionByProject: nextLatest,
+                versionCountByProject: nextCounts,
+                approvedDraftByProject: nextApproved
+              };
+            }
+          }
+        }
+        if (nextQuota) applyStorageQuotaPayload(nextQuota);
+        else refreshSidebarStorage({ force: true });
+        destroyProjectPlayer();
+        render();
+        // Quiet background sync so any freshly signed playback_url or server state stays in sync
+        if (pid) {
+          fetchProjectDetail(pid)
+            .then((fresh) => {
+              if (fresh?.error) return;
+              projectDetailCache.set(pid, { detail: fresh, fetchedAt: Date.now() });
+              if (state.route === 'project' && state.projectId === pid) {
+                const prevSig = (state.detail?.versions || []).map((v) => `${v.id}:${v.playback_url ? 1 : 0}`).join('|');
+                const nextSig = (fresh.versions || []).map((v) => `${v.id}:${v.playback_url ? 1 : 0}`).join('|');
+                state.detail = fresh;
+                if (prevSig !== nextSig && !isUserActivelyEditing()) render();
+              }
+            })
+            .catch(() => {});
+        }
+      }
     });
   } else if (state.session) {
     bindProjectsEvents({
@@ -1775,20 +1847,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 window.addEventListener('wedhub:storage-changed', (e) => {
-  const q = e?.detail?.quota;
-  if (q && Number.isFinite(Number(q.usedBytes)) && Number.isFinite(Number(q.limitBytes))) {
-    state.storageUsage = {
-      ...(state.storageUsage || {}),
-      ok: true,
-      usedBytes: Number(q.usedBytes),
-      limitBytes: Number(q.limitBytes),
-      ...(q.tier ? { tier: q.tier } : {}),
-      ...(q.retentionDays !== undefined ? { retentionDays: q.retentionDays } : {})
-    };
-    storageFetchedAt = Date.now();
-    updateSidebarStorageInPlace();
-    return;
-  }
+  if (applyStorageQuotaPayload(e?.detail?.quota)) return;
   refreshSidebarStorage({ force: true });
 });
 
