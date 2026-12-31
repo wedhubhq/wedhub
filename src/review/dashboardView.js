@@ -6,6 +6,7 @@ import {
   escapeHtml,
   extractGalleryPrefix,
   formatBytes,
+  formatDeliverableTitle,
   formatDraftVersionLabel,
   formatExpiryInfo,
   formatProviderLabel,
@@ -81,7 +82,7 @@ function renderDeliverableRow(project, latestVer, { canDelete = false, isPro = f
   return `
     <div class="review-flat-row" data-project-id="${escapeHtml(project.id)}">
       <div class="review-flat-row-main">
-        <div class="review-flat-row-title">${escapeHtml(project.title)}</div>
+        <div class="review-flat-row-title">${escapeHtml(formatDeliverableTitle(project.title))}</div>
         <div class="review-flat-row-meta">${metaParts.join('<span class="review-meta-dot" aria-hidden="true">·</span>')}</div>
       </div>
       <div class="review-flat-row-actions">
@@ -94,7 +95,7 @@ function renderDeliverableRow(project, latestVer, { canDelete = false, isPro = f
 }
 
 function openDeleteDeliverableModal({ project, onConfirm }) {
-  const safeTitle = escapeHtml(project?.title || 'this deliverable');
+  const safeTitle = escapeHtml(formatDeliverableTitle(project?.title || 'this deliverable'));
   mountReviewModal(`
     <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:#f0f0f0;">Delete &ldquo;${safeTitle}&rdquo;?</h2>
     <p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:#a0a0a6;">
@@ -193,7 +194,7 @@ export function openCreateReviewPortalModal({
   const buildPresetTitle = (cp, preset) => {
     const label = isCustomType(preset) ? '' : preset;
     if (!label) return '';
-    return cp?.names ? `${cp.names} — ${label}` : label;
+    return cp?.names ? `${cp.names} - ${label}` : label;
   };
   let customTitleDraft = '';
   let firstCutMode = 'upload'; // upload | link

@@ -10,6 +10,12 @@ export function escapeHtml(value = '') {
   return String(value ?? '').replace(/[&<>"']/g, (ch) => HTML_ESC[ch]);
 }
 
+export function formatDeliverableTitle(raw = '') {
+  return String(raw ?? '')
+    .replace(/\s*—\s*/g, ' - ')
+    .trim();
+}
+
 export function safeHttpUrl(raw = '', { allowRelative = true } = {}) {
   const val = String(raw || '').trim();
   if (!val) return '';

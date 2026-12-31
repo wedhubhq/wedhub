@@ -2,6 +2,7 @@ import { reviewIcons } from './components.js';
 import { openCreateReviewPortalModal } from './dashboardView.js';
 import {
   escapeHtml,
+  formatDeliverableTitle,
   formatDraftVersionLabel,
   formatExpiryInfo,
   formatShareRoleLabel,
@@ -104,7 +105,7 @@ export function renderProjectsView({ profile, bundle, capabilities = null, isPro
           return `
             <div class="review-flat-row" data-open-project-row="${escapeHtml(p.id)}" role="button" tabindex="0">
               <div class="review-flat-row-main">
-                <div class="review-flat-row-title">${escapeHtml(p.title)}</div>
+                <div class="review-flat-row-title">${escapeHtml(formatDeliverableTitle(p.title))}</div>
                 <div class="review-flat-row-meta">${metaParts.join('<span class="review-meta-dot" aria-hidden="true">·</span>')}</div>
               </div>
               <div class="review-flat-row-actions">

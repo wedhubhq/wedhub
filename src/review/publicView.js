@@ -9,9 +9,11 @@ import {
 } from './api.js';
 import { bindFourDigitPinInput, closeReviewModal, mountReviewModal, renderPinGateCard, showToast } from './components.js';
 import { createPlayerController, renderVideoPlayerHtml } from './player.js';
+import { uploadVoiceDirectToR2 } from './r2Upload.js';
 import {
   escapeHtml,
   formatClientDraftLabel,
+  formatDeliverableTitle,
   formatProviderLabel,
   formatTimecode,
   formatTimecodeRange,
@@ -265,7 +267,7 @@ export function renderGalleryView({ galleryState }) {
               const dt = formatShortDate(item.updatedAt);
               return `
                 <button type="button" class="review-gallery-card" data-gallery-open="${escapeHtml(item.path)}">
-                  <div class="review-gallery-card-title">${escapeHtml(item.title || 'Film')}</div>
+                  <div class="review-gallery-card-title">${escapeHtml(formatDeliverableTitle(item.title || 'Film'))}</div>
                   <div class="review-gallery-card-meta">
                     <span class="review-gallery-draft-pill">${escapeHtml(draftLbl)}</span>
                     <span>${escapeHtml(dt)}</span>
@@ -602,7 +604,7 @@ export function renderPublicView({ state, gallerySlug = '' }) {
     return `
       <main class="review-shell review-shell--narrow">
         ${renderPinGateCard({
-          title: header?.title || 'Wedding Film Review',
+          title: formatDeliverableTitle(header?.title || 'Wedding Film Review'),
           subtitle: sub,
           error,
           locked
@@ -682,7 +684,7 @@ export function renderPublicView({ state, gallerySlug = '' }) {
               ? `<button type="button" class="review-back-btn" id="pub-back-gallery">← All Films</button>`
               : ''
           }
-          <h1 class="review-theater-title">${escapeHtml(project.title)}</h1>
+          <h1 class="review-theater-title">${escapeHtml(formatDeliverableTitle(project.title))}</h1>
         </div>
         <div class="review-theater-header-right">
           ${
@@ -762,6 +764,7 @@ export function renderPublicView({ state, gallerySlug = '' }) {
                 </div>
                 <button type="submit" class="review-add-note-btn" id="pub-comment-submit">+ Add note</button>
               </div>
+              <div class="review-voice-tx-note" id="pub-voice-tx-note" hidden></div>
             </form>`
           }
         </div>
@@ -946,19 +949,43 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
 
   const renderPubAudioChip = () => {
     const chip = document.getElementById('pub-attached-audio');
+    const txNote = document.getElementById('pub-voice-tx-note');
     if (!chip) return;
     if (!pubAttachedVoice) {
       chip.hidden = true;
       chip.innerHTML = '';
+      if (txNote) {
+        txNote.hidden = true;
+        txNote.innerHTML = '';
+      }
       return;
     }
     const src = pubAttachedVoice.previewUrl || pubAttachedVoice.signedUrl || '';
+    const statusSuffix = pubAttachedVoice.uploading
+      ? ' · Uploading...'
+      : pubAttachedVoice.transcribing
+        ? ' · Transcribing...'
+        : '';
     chip.hidden = false;
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="pub-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
-      <span class="review-chip-dur">${escapeHtml(formatMiniDuration(pubAttachedVoice.durationSec))}${pubAttachedVoice.transcribing ? ' · Transcribing...' : ''}</span>
+      <span class="review-chip-dur">${escapeHtml(formatMiniDuration(pubAttachedVoice.durationSec))}${statusSuffix}</span>
       <button type="button" class="review-chip-remove" id="pub-chip-remove" aria-label="Remove voice note">×</button>
     `;
+    if (txNote) {
+      if (pubAttachedVoice.transcriptFailed && !pubAttachedVoice.transcribing) {
+        txNote.hidden = false;
+        txNote.innerHTML = `<span>Transcript unavailable — you can still post this voice note</span> <button type="button" class="review-voice-tx-retry" id="pub-tx-retry-btn">Retry</button>`;
+        txNote.querySelector('#pub-tx-retry-btn')?.addEventListener('click', () => {
+          if (pubAttachedVoice && typeof pubAttachedVoice.retryTranscribe === 'function') {
+            pubAttachedVoice.retryTranscribe();
+          }
+        });
+      } else {
+        txNote.hidden = true;
+        txNote.innerHTML = '';
+      }
+    }
     let chipAudio = null;
     chip.querySelector('#pub-chip-play')?.addEventListener('click', () => {
       if (!src) return;
@@ -1116,19 +1143,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         if (fill) fill.style.width = `${Math.round(level * 100)}%`;
       },
       onRecorded: (recording) => {
-        const fd = new FormData();
-        fd.append('mode', 'transcribe');
-        fd.append('audio', recording.blob, 'voice-note.audio');
-        fd.append('mimeType', recording.mimeType);
-        fd.append('slug', slug);
-        fd.append('pin', state.pin || '');
-        fd.append('authorName', guestName || 'Guest');
-        fd.append('versionId', activeVersion.id);
-        fd.append('durationSec', String(recording.durationSec));
-        if (composerMode === 'timestamped' && pubLockedTimecode !== null) {
-          fd.append('timecodeSeconds', String(pubLockedTimecode));
-        }
-
         let localPreviewUrl = '';
         if (recording?.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
           try {
@@ -1139,10 +1153,14 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         }
 
         pubRecorder?.discard();
-        const uploadPromise = uploadPublicVoiceNote(fd);
+
         const voiceObj = {
-          pendingPromise: uploadPromise,
+          blob: recording.blob,
+          mimeType: recording.mimeType,
+          uploading: true,
           transcribing: true,
+          transcriptFailed: false,
+          uploadPromise: null,
           objectPath: '',
           voiceR2Key: '',
           voiceSizeBytes: null,
@@ -1151,17 +1169,89 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           transcript: '',
           transcriptEn: '',
           previewUrl: localPreviewUrl,
-          error: ''
+          error: '',
+          retryTranscribe: null
         };
+
+        const runBestEffortTranscribe = () => {
+          voiceObj.transcribing = true;
+          voiceObj.transcriptFailed = false;
+          if (pubAttachedVoice === voiceObj) renderPubAudioChip();
+
+          const txFd = new FormData();
+          txFd.append('mode', 'transcribe_only');
+          txFd.append('audio', recording.blob, 'voice-note.audio');
+          txFd.append('mimeType', recording.mimeType);
+          txFd.append('slug', slug);
+          txFd.append('pin', state.pin || '');
+          txFd.append('authorName', guestName || 'Guest');
+          txFd.append('versionId', activeVersion.id);
+          txFd.append('durationSec', String(recording.durationSec));
+          if (composerMode === 'timestamped' && pubLockedTimecode !== null) {
+            txFd.append('timecodeSeconds', String(pubLockedTimecode));
+          }
+
+          uploadPublicVoiceNote(txFd)
+            .then((txRes) => {
+              voiceObj.transcribing = false;
+              const okTx = Boolean(txRes?.ok && txRes.transcriptionStatus === 'ok' && txRes.transcript);
+              if (okTx) {
+                voiceObj.transcript = txRes.transcript;
+                voiceObj.transcriptEn = txRes.transcriptEn || '';
+                voiceObj.transcriptFailed = false;
+                if (pubAttachedVoice === voiceObj) {
+                  const bodyEl = document.getElementById('pub-comment-body');
+                  if (bodyEl) {
+                    const existing = bodyEl.value.trim();
+                    bodyEl.value = existing ? `${existing}\n${txRes.transcript}` : txRes.transcript;
+                  }
+                }
+              } else {
+                voiceObj.transcriptFailed = true;
+              }
+              if (pubAttachedVoice === voiceObj) renderPubAudioChip();
+            })
+            .catch(() => {
+              voiceObj.transcribing = false;
+              voiceObj.transcriptFailed = true;
+              if (pubAttachedVoice === voiceObj) renderPubAudioChip();
+            });
+        };
+        voiceObj.retryTranscribe = runBestEffortTranscribe;
+
+        const uploadPromise = (async () => {
+          const directRes = await uploadVoiceDirectToR2({
+            blob: recording.blob,
+            mimeType: recording.mimeType,
+            slug,
+            pin: state.pin || ''
+          });
+          if (directRes?.ok) return directRes;
+          if (directRes?.fallbackToServer) {
+            const fd = new FormData();
+            fd.append('mode', 'transcribe');
+            fd.append('audio', recording.blob, 'voice-note.audio');
+            fd.append('mimeType', recording.mimeType);
+            fd.append('slug', slug);
+            fd.append('pin', state.pin || '');
+            fd.append('authorName', guestName || 'Guest');
+            fd.append('versionId', activeVersion.id);
+            fd.append('durationSec', String(recording.durationSec));
+            return uploadPublicVoiceNote(fd);
+          }
+          return directRes;
+        })();
+
+        voiceObj.uploadPromise = uploadPromise;
         pubAttachedVoice = voiceObj;
         pubIsTranscribing = false;
         renderPubVoicePanel('idle');
         renderPubAudioChip();
 
         uploadPromise.then((res) => {
+          voiceObj.uploading = false;
           const stillInComposer = pubAttachedVoice === voiceObj;
           if (!res?.ok) {
-            voiceObj.transcribing = false;
             voiceObj.error = res?.error || 'Could not upload voice note.';
             if (stillInComposer) {
               renderPubAudioChip();
@@ -1173,23 +1263,21 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
             }
             return;
           }
-          voiceObj.transcribing = false;
           voiceObj.objectPath = res.objectPath || '';
           voiceObj.voiceR2Key = res.voiceR2Key || '';
           voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
           voiceObj.durationSec = res.durationSec || recording.durationSec;
           voiceObj.signedUrl = res.signedUrl || '';
-          voiceObj.transcript = res.transcript || '';
-          voiceObj.transcriptEn = res.transcriptEn || '';
-          if (stillInComposer) {
-            const bodyEl = document.getElementById('pub-comment-body');
-            if (bodyEl && res.transcript) {
-              const existing = bodyEl.value.trim();
-              bodyEl.value = existing ? `${existing}\n${res.transcript}` : res.transcript;
-            }
-            renderPubAudioChip();
+          if (res.transcript && !voiceObj.transcript) {
+            voiceObj.transcript = res.transcript;
+            voiceObj.transcriptEn = res.transcriptEn || '';
+            voiceObj.transcribing = false;
+            voiceObj.transcriptFailed = false;
           }
+          if (stillInComposer) renderPubAudioChip();
         });
+
+        runBestEffortTranscribe();
       },
       onError: (msg) => {
         pubIsTranscribing = false;
@@ -1489,7 +1577,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     }
 
     const voiceObj = pubAttachedVoice;
-    const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
+    const isVoicePending = Boolean(voiceObj?.uploading && voiceObj?.uploadPromise);
     if (voiceObj && !isVoicePending && !voiceObj.objectPath && !voiceObj.voiceR2Key) {
       showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
       return;
@@ -1507,7 +1595,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     const optComment = {
       id: tempId,
       _optimistic: true,
-      _transcribing: isVoicePending,
+      _transcribing: false,
       version_id: activeVersion.id,
       parent_id: null,
       timecode_seconds: tcSec,
@@ -1541,7 +1629,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     (async () => {
       let resolvedVoice = voiceObj;
       if (isVoicePending) {
-        const upRes = await voiceObj.pendingPromise;
+        const upRes = await voiceObj.uploadPromise;
         if (!upRes?.ok) {
           state.data.comments = (state.data.comments || []).filter((c) => c.id !== tempId);
           if (bodyEl && rawBody && !bodyEl.value) bodyEl.value = rawBody;

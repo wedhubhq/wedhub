@@ -15,8 +15,8 @@ const ALLOWED_VISIBILITIES = new Set(['public', 'team_only']);
 const VOICE_BUCKET = 'review-voice-notes';
 const VOICE_SIGN_TTL_SECONDS = 3600;
 const MAX_VOICE_BYTES = 5 * 1024 * 1024;
-const GEMINI_TIMEOUT_MS = 9000;
-const GEMINI_TOTAL_DEADLINE_MS = 16000;
+const GEMINI_TIMEOUT_MS = 6500;
+const GEMINI_TOTAL_DEADLINE_MS = 8500;
 const FEEDBACK_CLOSED_MSG = 'Feedback is closed for this film. You can continue watching it here.';
 
 const ALLOWED_AUDIO_MIMES = new Map([
@@ -560,7 +560,7 @@ export async function POST(request) {
       if (!payload.slug || payload.slug.length > 160) {
         return jsonResponse({ ok: false, error: 'Missing or invalid review slug.' }, 400);
       }
-      if (payload.mode !== 'transcribe' && !payload.authorName) {
+      if (payload.mode !== 'transcribe' && payload.mode !== 'transcribe_only' && !payload.authorName) {
         return jsonResponse({ ok: false, error: 'Please enter your name.' }, 400);
       }
       if (payload.guestEmail && !EMAIL_RE.test(payload.guestEmail)) {
@@ -668,6 +668,36 @@ export async function POST(request) {
         return jsonResponse({ ok: false, error: 'Parent comment not found.' }, 404);
       }
       if (parentRow.visibility === 'team_only') visibility = 'team_only';
+    }
+
+    // Best-effort transcription-only mode: audio is uploaded directly browser -> R2,
+    // so skip storage upload and DB insert and return Gemini JSON fast.
+    if (payload.mode === 'transcribe_only') {
+      let coupleNames = '';
+      if (project.couple_id) {
+        const cplRes = await restGet(
+          config,
+          `couples?id=eq.${encodeURIComponent(project.couple_id)}&select=names&limit=1`
+        );
+        coupleNames = Array.isArray(cplRes.data) ? cplRes.data[0]?.names || '' : '';
+      }
+      const tx = await transcribeWithGemini(config, payload.buffer, mimeType, {
+        projectTitle: project.title || '',
+        coupleNames
+      });
+      return jsonResponse(
+        {
+          ok: true,
+          mode: 'transcribe_only',
+          transcript: tx.transcript,
+          transcriptEn: tx.transcriptEn || '',
+          transcriptionStatus: tx.status,
+          transcriptionCode: tx.code || tx.status,
+          ...(tx.model ? { transcriptionModel: tx.model } : {}),
+          transcriptionError: tx.error || ''
+        },
+        200
+      );
     }
 
     // Upload audio to private R2 when configured (zero Supabase Storage usage),

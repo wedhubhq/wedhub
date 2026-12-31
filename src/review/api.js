@@ -853,6 +853,10 @@ export function initR2VoiceUpload({ projectId = '', mimeType, sizeBytes }) {
   return postSessionTouchAction('r2_init_voice_upload', { projectId, mimeType, sizeBytes });
 }
 
+export function initPublicR2VoiceUpload({ slug, pin = '', mimeType, sizeBytes }) {
+  return postPublic({ action: 'r2_init_voice_upload', slug, pin, mimeType, sizeBytes });
+}
+
 export function completeR2VoiceUpload({ objectKey, storageObjectId = '', commentId = '' }) {
   return postSessionTouchAction('r2_complete_voice_upload', { objectKey, storageObjectId, commentId });
 }

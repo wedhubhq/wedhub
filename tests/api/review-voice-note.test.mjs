@@ -486,3 +486,48 @@ test('voice-note: parseGeminiTranscriptJson handles native script JSON, pure Eng
   assert.equal(plain.transcript, 'Trim two seconds from intro');
   assert.equal(plain.transcriptEn, '');
 });
+
+test('voice-note: mode=transcribe_only skips storage upload and DB insert and handles Gemini success/failure cleanly', async () => {
+  world.geminiMode = 'ok';
+  calls = [];
+  const res = await voicePost(
+    makeFormReq(
+      {
+        mode: 'transcribe_only',
+        projectId: PROJ_ID,
+        versionId: VER_ID,
+        durationSec: '4.2'
+      },
+      { token: 'tok-ws-a' }
+    )
+  );
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.mode, 'transcribe_only');
+  assert.equal(body.transcriptionStatus, 'ok');
+  assert.equal(body.transcript, world.geminiTranscript);
+  assert.equal(calls.some((c) => c.url.includes('/storage/v1/object/')), false);
+  assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments') && c.method === 'POST'), false);
+
+  world.geminiMode = 'fail';
+  calls = [];
+  const failRes = await voicePost(
+    makeFormReq(
+      {
+        mode: 'transcribe_only',
+        slug: 'asha-dev',
+        pin: '4821',
+        versionId: VER_ID,
+        durationSec: '4.2'
+      }
+    )
+  );
+  assert.equal(failRes.status, 200);
+  const failBody = await failRes.json();
+  assert.equal(failBody.ok, true);
+  assert.equal(failBody.mode, 'transcribe_only');
+  assert.equal(failBody.transcriptionStatus, 'failed');
+  assert.equal(calls.some((c) => c.url.includes('/storage/v1/object/')), false);
+  assert.equal(calls.some((c) => c.url.includes('/rest/v1/review_comments') && c.method === 'POST'), false);
+});

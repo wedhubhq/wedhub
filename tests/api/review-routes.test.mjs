@@ -24,6 +24,7 @@ const {
   escapeHtml,
   extractGalleryPrefix,
   formatClientDraftLabel,
+  formatDeliverableTitle,
   formatDraftVersionLabel,
   formatExpiryInfo,
   formatShareRoleLabel,
@@ -610,6 +611,9 @@ test('src/review/utils.js: stream URL parsing, timecodes, exact matching, XSS es
   assert.equal(parseStreamVideoUrl('javascript:alert(1)').ok, false);
   assert.equal(safeHttpUrl('javascript:alert(1)'), '');
   assert.equal(escapeHtml('<script>"x"</script>'), '&lt;script&gt;&quot;x&quot;&lt;/script&gt;');
+  assert.equal(formatDeliverableTitle('Tamara & Rohil — Reel'), 'Tamara & Rohil - Reel');
+  assert.equal(formatDeliverableTitle('Srishty & Tanay — Highlight Film'), 'Srishty & Tanay - Highlight Film');
+  assert.equal(formatDeliverableTitle('Plain - Title'), 'Plain - Title');
 
   assert.equal(formatTimecode(125), '02:05');
   assert.equal(formatTimecode(3665), '1:01:05');

@@ -3,7 +3,10 @@
 import {
   abortR2VideoUpload,
   completeR2VideoUpload,
+  completeR2VoiceUpload,
+  initPublicR2VoiceUpload,
   initR2VideoUpload,
+  initR2VoiceUpload,
   signR2VideoParts
 } from './api.js';
 
@@ -246,4 +249,81 @@ export async function uploadVideoDirectToR2({
     await cancel();
     return { ok: false, stage: 'put_part', error: err?.message || 'Upload failed.' };
   }
+}
+
+async function putBlobDirectToR2(url, blob) {
+  let lastErr = null;
+  for (let attempt = 0; attempt <= 1; attempt += 1) {
+    try {
+      // Raw Blob body with NO custom headers so host-only SigV4 presign stays CORS-safe.
+      const res = await fetch(url, { method: 'PUT', body: blob });
+      if (res.ok) return { ok: true };
+      const err = new Error(`Could not upload voice note (HTTP ${res.status}).`);
+      err.httpStatus = res.status;
+      err.noRetry = res.status >= 400 && res.status < 500 && res.status !== 429;
+      throw err;
+    } catch (err) {
+      lastErr = err;
+      if (err?.noRetry) throw err;
+      console.error(`[r2Upload] stage=put_voice attempt=${attempt + 1} status=${err?.httpStatus ?? 'err'}: ${err?.message || err}`);
+      if (attempt < 1) await sleep(500);
+    }
+  }
+  throw lastErr || new Error('Could not upload voice note to storage.');
+}
+
+export async function uploadVoiceDirectToR2({
+  blob,
+  mimeType = 'audio/webm',
+  projectId = '',
+  slug = '',
+  pin = ''
+} = {}) {
+  if (!blob || !blob.size) {
+    return { ok: false, error: 'Recorded voice note is empty.' };
+  }
+  const cleanMime = String(mimeType || blob.type || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+  const isGuest = Boolean(slug);
+
+  const initRes = isGuest
+    ? await initPublicR2VoiceUpload({ slug, pin, mimeType: cleanMime, sizeBytes: blob.size })
+    : await initR2VoiceUpload({ projectId, mimeType: cleanMime, sizeBytes: blob.size });
+
+  if (!initRes?.ok || !initRes.uploadUrl || !initRes.objectKey) {
+    const status = Number(initRes?.status) || 0;
+    const fallbackToServer = status === 500 || status === 503;
+    return {
+      ok: false,
+      status,
+      feedbackClosed: Boolean(initRes?.feedbackClosed),
+      recalled: Boolean(initRes?.recalled),
+      fallbackToServer,
+      error: initRes?.error || 'Could not reserve storage for voice note.'
+    };
+  }
+
+  try {
+    await putBlobDirectToR2(initRes.uploadUrl, blob);
+  } catch (err) {
+    return {
+      ok: false,
+      status: err?.httpStatus || 0,
+      error: err?.message || 'Could not upload voice note to Cloudflare R2.'
+    };
+  }
+
+  if (!isGuest) {
+    await completeR2VoiceUpload({
+      objectKey: initRes.objectKey,
+      storageObjectId: initRes.storageObjectId || ''
+    }).catch(() => null);
+    emitStorageChanged();
+  }
+
+  return {
+    ok: true,
+    voiceR2Key: initRes.objectKey,
+    voiceSizeBytes: blob.size,
+    signedUrl: initRes.playbackUrl || ''
+  };
 }

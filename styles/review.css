@@ -7283,3 +7283,113 @@ body.review-body .landing-page .landing-footer-right {
 :root[data-theme='light'] #review-modal-root .review-activity-row {
   border-color: #e8e2d7 !important;
 }
+
+/* =========================================================================
+   Decluttered Topbar '+' Icon, Sticky Notes Approval Footer,
+   and Non-Blocking Voice Transcript Note
+   ========================================================================= */
+
+.review-body .review-icon-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  background: #1c1c1c;
+  border: 1px solid #2a2a2a;
+  color: #e5e5e8;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.review-body .review-icon-add-btn:hover {
+  background: #26262a;
+  border-color: #3f3f46;
+  color: #ffffff;
+}
+
+.review-body .review-notes-footer {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid #222226;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review-body .review-notes-footer-status {
+  font-size: 11.5px;
+  color: #8a8a92;
+  font-variant-numeric: tabular-nums;
+}
+
+.review-body .review-notes-footer-approved {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.review-body .review-approve-draft-btn--full {
+  width: 100%;
+  min-height: 36px;
+}
+
+.review-body .review-voice-tx-note {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: #8a8a92;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.review-body .review-voice-tx-note[hidden] {
+  display: none;
+}
+
+.review-body .review-voice-tx-retry {
+  background: none;
+  border: 0;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #FAC741;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.review-body .review-voice-tx-retry:hover {
+  color: #fde073;
+}
+
+/* Light Theme overrides for new elements */
+:root[data-theme='light'] body.review-body .review-icon-add-btn {
+  background: #ffffff !important;
+  border-color: #d5ccbe !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-icon-add-btn:hover {
+  background: #f5f1e8 !important;
+  border-color: #c7bba7 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-notes-footer {
+  border-top-color: #e8e2d7 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-notes-footer-status,
+:root[data-theme='light'] body.review-body .review-voice-tx-note {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-voice-tx-retry {
+  color: #9a7218 !important;
+}

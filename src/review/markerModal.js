@@ -8,7 +8,7 @@ import {
   prepareExportComments,
   validateSmpteTimecode
 } from './markers.js';
-import { escapeHtml, slugify } from './utils.js';
+import { escapeHtml, formatDeliverableTitle, slugify } from './utils.js';
 
 function triggerDownload(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -153,7 +153,7 @@ export function openMarkerSyncModal({ project, version, comments = [], onApplied
       `
       <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Export Notes</h2>
       <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">
-        ${escapeHtml(project.title)} · ${escapeHtml(version.version_label)}
+        ${escapeHtml(formatDeliverableTitle(project.title))} · ${escapeHtml(version.version_label)}
       </p>
 
       <div class="review-mode-tabs" role="tablist">

@@ -217,7 +217,7 @@ function serializePublicProject(row, clientName = '', coupleNames = '', workspac
   return {
     id: row.id,
     slug: row.slug,
-    title: row.title || '',
+    title: String(row.title || '').replace(/\s*—\s*/g, ' - ').trim(),
     description: row.description || '',
     status: row.status || 'in_review',
     pinMode: row.pin_mode || 'custom',

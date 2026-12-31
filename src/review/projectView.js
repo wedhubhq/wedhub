@@ -14,7 +14,7 @@ import {
   updateReviewCommentBody,
   uploadStudioVoiceNote
 } from './api.js';
-import { emitStorageChanged, uploadVideoDirectToR2 } from './r2Upload.js';
+import { emitStorageChanged, uploadVideoDirectToR2, uploadVoiceDirectToR2 } from './r2Upload.js';
 import { closeReviewModal, mountReviewModal, showToast } from './components.js';
 import { openMarkerSyncModal } from './markerModal.js';
 import { createPlayerController, renderVideoPlayerHtml } from './player.js';
@@ -24,6 +24,7 @@ import {
   extractGalleryPrefix,
   formatBytes,
   formatClientDraftLabel,
+  formatDeliverableTitle,
   formatDraftVersionLabel,
   formatExpiryInfo,
   formatProviderLabel,
@@ -235,7 +236,7 @@ function openShareModal({ detail, profile, onCollaboratorsChanged }) {
     mountReviewModal(
       `
       <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f0f0f0;">Share</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${escapeHtml(project.title)}</p>
+      <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${escapeHtml(formatDeliverableTitle(project.title))}</p>
       ${errMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errMsg)}</div>` : ''}
 
       <section class="review-share-section">
@@ -370,7 +371,7 @@ function openFileDetailsModal({ project, version, videoInfo }) {
         <div class="review-details-heading">File</div>
         <div class="review-details-row">
           <span class="review-details-key">Name</span>
-          <span class="review-details-val">${escapeHtml(project.title)}</span>
+          <span class="review-details-val">${escapeHtml(formatDeliverableTitle(project.title))}</span>
         </div>
         <div class="review-details-row">
           <span class="review-details-key">Source</span>
@@ -426,7 +427,7 @@ function openSettingsModal({ project, activeVersion, profile, capabilities = nul
       <form id="rev-settings-form">
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Name</label>
-          <input class="field-input" id="rst-proj-title" value="${escapeHtml(project.title)}" maxlength="180" ${canManageLinks ? 'required' : 'disabled'} />
+          <input class="field-input" id="rst-proj-title" value="${escapeHtml(formatDeliverableTitle(project.title))}" maxlength="180" ${canManageLinks ? 'required' : 'disabled'} />
         </div>
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Status</label>
@@ -466,7 +467,7 @@ function openSettingsModal({ project, activeVersion, profile, capabilities = nul
             confirmingDelete
               ? `
             <div class="review-danger-confirm">
-              <span>Delete "${escapeHtml(project.title)}" and all cuts &amp; notes permanently?</span>
+              <span>Delete "${escapeHtml(formatDeliverableTitle(project.title))}" and all cuts &amp; notes permanently?</span>
               <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">
                 <button type="button" class="review-btn review-btn--sm" id="rst-del-cancel" ${busy ? 'disabled' : ''}>Cancel</button>
                 <button type="button" class="review-btn review-btn--sm review-btn--danger" id="rst-del-confirm" ${busy ? 'disabled' : ''}>${busy ? 'Deleting...' : 'Delete deliverable'}</button>
@@ -509,7 +510,7 @@ function openSettingsModal({ project, activeVersion, profile, capabilities = nul
       }
       closeReviewModal();
       emitStorageChanged();
-      showToast(`Deleted "${project.title}".`, 'success');
+      showToast(`Deleted "${formatDeliverableTitle(project.title)}".`, 'success');
       onDeleted?.();
     });
 
@@ -604,7 +605,7 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
   const renderModal = () => {
     mountReviewModal(`
       <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Version</h2>
-      <p style="margin:0 0 12px;font-size:13px;color:#9a9a9a;">${escapeHtml(project.title)}</p>
+      <p style="margin:0 0 12px;font-size:13px;color:#9a9a9a;">${escapeHtml(formatDeliverableTitle(project.title))}</p>
       <div class="review-next-cut-pill">Next cut: ${escapeHtml(next.label)}</div>
       <div class="review-mode-tabs" role="tablist">
         <button type="button" class="review-mode-tab ${mode === 'upload' ? 'is-active' : ''}" id="av-tab-upload" role="tab" aria-selected="${mode === 'upload' ? 'true' : 'false'}" ${uploading ? 'disabled' : ''}>Upload Video (Direct)</button>
@@ -1044,7 +1045,7 @@ async function openProjectActivityModal(project) {
   mountReviewModal(
     `
     <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f5f5f5;">Activity</h2>
-    <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">Immutable timeline for ${escapeHtml(project.title)}.</p>
+    <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">Immutable timeline for ${escapeHtml(formatDeliverableTitle(project.title))}.</p>
     <div id="rev-act-body" class="review-ss-empty" style="padding:24px 8px;">Loading activity log...</div>
     <div style="display:flex;justify-content:flex-end;margin-top:16px;">
       <button type="button" class="review-acc-btn-dark" id="rev-act-close">Close</button>
@@ -1097,22 +1098,32 @@ function renderVersionSelectOptions(versions = [], activeVersionId = '') {
     .join('');
 }
 
-function renderTopbarApprovalActions({ activeVersion, isCollaborator = false, canApprove = true }) {
+function renderNotesApprovalFooter({ activeVersion, isCollaborator = false, canApprove = true, openCount = 0 }) {
   if (isCollaborator || !activeVersion) return '';
   if (activeVersion.approved_for_client_at) {
     return `
-      <span class="review-approved-draft-badge">✓ Approved · ${escapeHtml(formatClientDraftLabel(activeVersion))}</span>
-      ${
-        canApprove
-          ? `<button type="button" class="review-recall-draft-btn" id="rev-recall-draft-btn">Recall from Couple</button>`
-          : ''
-      }
+      <div class="review-notes-footer" id="rev-notes-footer">
+        <div class="review-notes-footer-approved">
+          <span class="review-approved-draft-badge">✓ Approved · ${escapeHtml(formatClientDraftLabel(activeVersion))}</span>
+          ${
+            canApprove
+              ? `<button type="button" class="review-recall-draft-btn" id="rev-recall-draft-btn">Recall from Couple</button>`
+              : ''
+          }
+        </div>
+      </div>
     `;
   }
-  if (canApprove) {
-    return `<button type="button" class="review-approve-draft-btn" id="rev-approve-draft-btn">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
-  }
-  return `<button type="button" class="review-approve-draft-btn is-disabled" id="rev-approve-draft-btn" disabled title="Approval permission required">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
+  const statusText = openCount > 0 ? `${openCount} open ${openCount === 1 ? 'note' : 'notes'}` : 'All notes resolved';
+  const btnHtml = canApprove
+    ? `<button type="button" class="review-approve-draft-btn review-approve-draft-btn--full" id="rev-approve-draft-btn">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`
+    : `<button type="button" class="review-approve-draft-btn review-approve-draft-btn--full is-disabled" id="rev-approve-draft-btn" disabled title="Approval permission required">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
+  return `
+    <div class="review-notes-footer" id="rev-notes-footer">
+      <div class="review-notes-footer-status" id="rev-notes-approval-status">${escapeHtml(statusText)}</div>
+      ${btnHtml}
+    </div>
+  `;
 }
 
 export function renderProjectView({ detail, backLabel = 'Projects', capabilities = null }) {
@@ -1170,7 +1181,7 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
       <div class="review-theater-header">
         <div class="review-theater-header-left">
           <button type="button" class="review-back-btn" id="rev-back-dashboard">← ${escapeHtml(backLabel)}</button>
-          <h1 class="review-theater-title" id="rev-theater-title">${escapeHtml(project.title)}</h1>
+          <h1 class="review-theater-title" id="rev-theater-title">${escapeHtml(formatDeliverableTitle(project.title))}</h1>
           ${
             isCollaborator
               ? `<span class="review-collab-pill">${project.collaborator_role === 'senior_reviewer' ? 'Senior Reviewer' : 'Freelancer'}</span>`
@@ -1189,9 +1200,8 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
                     : `<option value="">No cuts yet</option>`
               }
             </select>
-            ${!isCollaborator && canUpload ? `<button type="button" class="review-btn review-btn--sm" id="rev-add-ver-topbar-btn">+ Add Version</button>` : ''}
+            ${!isCollaborator && canUpload ? `<button type="button" class="review-icon-add-btn" id="rev-add-ver-topbar-btn" title="Add new version" aria-label="Add new version"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg></button>` : ''}
           </div>
-          ${renderTopbarApprovalActions({ activeVersion, isCollaborator, canApprove })}
           ${!isCollaborator ? `<button type="button" class="review-btn review-btn--sm" id="rev-activity-btn">Activity</button>` : ''}
           ${activeVersion && !isCollaborator ? `<button type="button" class="review-btn review-btn--sm" id="rev-markers-btn">Export Notes</button>` : ''}
           ${!isCollaborator ? `<button type="button" class="review-btn review-btn--sm review-btn--primary" id="rev-share-btn">Share</button>` : ''}
@@ -1245,6 +1255,7 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
                   </div>
                   <button type="submit" class="review-add-note-btn" id="rev-comment-submit">+ Add note</button>
                 </div>
+                <div class="review-voice-tx-note" id="rev-voice-tx-note" hidden></div>
               </form>`
               : `
               <div class="review-readonly-bar">
@@ -1279,6 +1290,7 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
                 : renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion })
             }
           </div>
+          ${renderNotesApprovalFooter({ activeVersion, isCollaborator, canApprove, openCount: counts.open })}
         </aside>
       </div>
 
@@ -1468,24 +1480,54 @@ export function bindProjectEvents({
     if (verSel && detail.versions.length) {
       verSel.innerHTML = renderVersionSelectOptions(detail.versions, activeVersion?.id);
     }
+    const approvalStatusEl = document.getElementById('rev-notes-approval-status');
+    if (approvalStatusEl) {
+      approvalStatusEl.textContent =
+        counts.open > 0 ? `${counts.open} open ${counts.open === 1 ? 'note' : 'notes'}` : 'All notes resolved';
+    }
   };
 
   const renderAttachedAudioChip = () => {
     const chip = document.getElementById('rev-attached-audio');
+    const txNote = document.getElementById('rev-voice-tx-note');
     if (!chip) return;
     if (!attachedVoice) {
       chip.hidden = true;
       chip.innerHTML = '';
+      if (txNote) {
+        txNote.hidden = true;
+        txNote.innerHTML = '';
+      }
       return;
     }
     const src = attachedVoice.previewUrl || attachedVoice.signedUrl || '';
     const durStr = formatMiniDuration(attachedVoice.durationSec);
+    const statusSuffix = attachedVoice.uploading
+      ? ' · Uploading...'
+      : attachedVoice.transcribing
+        ? ' · Transcribing...'
+        : '';
     chip.hidden = false;
     chip.innerHTML = `
       <button type="button" class="review-chip-play" id="rev-chip-play" aria-label="Preview voice note">${MINI_PLAY_SVG}</button>
-      <span class="review-chip-dur">${escapeHtml(durStr)}${attachedVoice.transcribing ? ' · Transcribing...' : ''}</span>
+      <span class="review-chip-dur">${escapeHtml(durStr)}${statusSuffix}</span>
       <button type="button" class="review-chip-remove" id="rev-chip-remove" aria-label="Remove voice note" title="Remove audio">×</button>
     `;
+
+    if (txNote) {
+      if (attachedVoice.transcriptFailed && !attachedVoice.transcribing) {
+        txNote.hidden = false;
+        txNote.innerHTML = `<span>Transcript unavailable — you can still post this voice note</span> <button type="button" class="review-voice-tx-retry" id="rev-tx-retry-btn">Retry</button>`;
+        txNote.querySelector('#rev-tx-retry-btn')?.addEventListener('click', () => {
+          if (attachedVoice && typeof attachedVoice.retryTranscribe === 'function') {
+            attachedVoice.retryTranscribe();
+          }
+        });
+      } else {
+        txNote.hidden = true;
+        txNote.innerHTML = '';
+      }
+    }
 
     let chipAudio = null;
     chip.querySelector('#rev-chip-play')?.addEventListener('click', () => {
@@ -1876,19 +1918,8 @@ export function bindProjectEvents({
         if (fill) fill.style.width = `${Math.round(level * 100)}%`;
       },
       onRecorded: (recording) => {
-        // Non-blocking: kick off upload + Gemini transcription in the background
-        // and immediately unlock + Add note with the playable local blob URL.
-        const fd = new FormData();
-        fd.append('mode', 'transcribe');
-        fd.append('audio', recording.blob, 'voice-note.audio');
-        fd.append('mimeType', recording.mimeType);
-        fd.append('projectId', project.id);
-        fd.append('versionId', activeVersion.id);
-        fd.append('durationSec', String(recording.durationSec));
-        if (composerMode === 'timestamped' && lockedTimecode !== null) {
-          fd.append('timecodeSeconds', String(lockedTimecode));
-        }
-
+        // Strictly decoupled: upload audio directly to R2 immediately (ready to post),
+        // and run Gemini transcription in parallel as best-effort (never blocks posting).
         let localPreviewUrl = '';
         if (recording?.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
           try {
@@ -1901,10 +1932,13 @@ export function bindProjectEvents({
         activeRecorder?.discard();
         resetComposerAttachments();
 
-        const uploadPromise = uploadStudioVoiceNote(fd);
         const voiceObj = {
-          pendingPromise: uploadPromise,
+          blob: recording.blob,
+          mimeType: recording.mimeType,
+          uploading: true,
           transcribing: true,
+          transcriptFailed: false,
+          uploadPromise: null,
           objectPath: '',
           voiceR2Key: '',
           voiceSizeBytes: null,
@@ -1912,17 +1946,85 @@ export function bindProjectEvents({
           signedUrl: '',
           transcript: '',
           transcriptEn: '',
-          previewUrl: localPreviewUrl
+          previewUrl: localPreviewUrl,
+          error: '',
+          retryTranscribe: null
         };
+
+        const runBestEffortTranscribe = () => {
+          voiceObj.transcribing = true;
+          voiceObj.transcriptFailed = false;
+          if (attachedVoice === voiceObj) renderAttachedAudioChip();
+
+          const txFd = new FormData();
+          txFd.append('mode', 'transcribe_only');
+          txFd.append('audio', recording.blob, 'voice-note.audio');
+          txFd.append('mimeType', recording.mimeType);
+          txFd.append('projectId', project.id);
+          txFd.append('versionId', activeVersion.id);
+          txFd.append('durationSec', String(recording.durationSec));
+          if (composerMode === 'timestamped' && lockedTimecode !== null) {
+            txFd.append('timecodeSeconds', String(lockedTimecode));
+          }
+
+          uploadStudioVoiceNote(txFd)
+            .then((txRes) => {
+              voiceObj.transcribing = false;
+              const okTx = Boolean(txRes?.ok && txRes.transcriptionStatus === 'ok' && txRes.transcript);
+              if (okTx) {
+                voiceObj.transcript = txRes.transcript;
+                voiceObj.transcriptEn = txRes.transcriptEn || '';
+                voiceObj.transcriptFailed = false;
+                if (attachedVoice === voiceObj) {
+                  const bodyEl = document.getElementById('rev-comment-body');
+                  if (bodyEl) {
+                    const existing = bodyEl.value.trim();
+                    bodyEl.value = existing ? `${existing}\n${txRes.transcript}` : txRes.transcript;
+                  }
+                }
+              } else {
+                voiceObj.transcriptFailed = true;
+              }
+              if (attachedVoice === voiceObj) renderAttachedAudioChip();
+            })
+            .catch(() => {
+              voiceObj.transcribing = false;
+              voiceObj.transcriptFailed = true;
+              if (attachedVoice === voiceObj) renderAttachedAudioChip();
+            });
+        };
+        voiceObj.retryTranscribe = runBestEffortTranscribe;
+
+        const uploadPromise = (async () => {
+          const directRes = await uploadVoiceDirectToR2({
+            blob: recording.blob,
+            mimeType: recording.mimeType,
+            projectId: project.id
+          });
+          if (directRes?.ok) return directRes;
+          if (directRes?.fallbackToServer) {
+            const fd = new FormData();
+            fd.append('mode', 'transcribe');
+            fd.append('audio', recording.blob, 'voice-note.audio');
+            fd.append('mimeType', recording.mimeType);
+            fd.append('projectId', project.id);
+            fd.append('versionId', activeVersion.id);
+            fd.append('durationSec', String(recording.durationSec));
+            return uploadStudioVoiceNote(fd);
+          }
+          return directRes;
+        })();
+
+        voiceObj.uploadPromise = uploadPromise;
         attachedVoice = voiceObj;
         isTranscribingVoice = false;
         renderVoicePanel('idle');
         renderAttachedAudioChip();
 
         uploadPromise.then((res) => {
+          voiceObj.uploading = false;
           const stillInComposer = attachedVoice === voiceObj;
           if (!res?.ok) {
-            voiceObj.transcribing = false;
             voiceObj.error = res?.error || 'Could not upload voice note.';
             if (stillInComposer) {
               renderAttachedAudioChip();
@@ -1930,26 +2032,21 @@ export function bindProjectEvents({
             }
             return;
           }
-          voiceObj.transcribing = false;
           voiceObj.objectPath = res.objectPath || '';
           voiceObj.voiceR2Key = res.voiceR2Key || '';
           voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
           voiceObj.durationSec = res.durationSec || recording.durationSec;
           voiceObj.signedUrl = res.signedUrl || '';
-          voiceObj.transcript = res.transcript || '';
-          voiceObj.transcriptEn = res.transcriptEn || '';
-          if (stillInComposer) {
-            const bodyEl = document.getElementById('rev-comment-body');
-            if (bodyEl && res.transcript) {
-              const existing = bodyEl.value.trim();
-              bodyEl.value = existing ? `${existing}\n${res.transcript}` : res.transcript;
-            }
-            renderAttachedAudioChip();
-            if (res.transcriptionStatus !== 'ok' && res.transcriptionError) {
-              showToast(`Audio ready — transcription unavailable (${res.transcriptionError}).`, 'info');
-            }
+          if (res.transcript && !voiceObj.transcript) {
+            voiceObj.transcript = res.transcript;
+            voiceObj.transcriptEn = res.transcriptEn || '';
+            voiceObj.transcribing = false;
+            voiceObj.transcriptFailed = false;
           }
+          if (stillInComposer) renderAttachedAudioChip();
         });
+
+        runBestEffortTranscribe();
       },
       onError: (msg) => {
         isTranscribingVoice = false;
@@ -1998,7 +2095,7 @@ export function bindProjectEvents({
         detail.project = { ...detail.project, ...patch };
         if (activeVersion && patch.status) activeVersion.status = patch.status;
         const titleEl = document.getElementById('rev-theater-title');
-        if (titleEl && patch.title) titleEl.textContent = patch.title;
+        if (titleEl && patch.title) titleEl.textContent = formatDeliverableTitle(patch.title);
         onDetailMutated?.(detail, { syncBundle: true });
       },
       onDeleted: () => {
@@ -2255,7 +2352,7 @@ export function bindProjectEvents({
     }
 
     const voiceObj = attachedVoice;
-    const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
+    const isVoicePending = Boolean(voiceObj?.uploading && voiceObj?.uploadPromise);
     if (voiceObj && !isVoicePending && !voiceObj.objectPath && !voiceObj.voiceR2Key) {
       showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
       return;
@@ -2280,7 +2377,7 @@ export function bindProjectEvents({
     const optimisticComment = {
       id: tempId,
       _optimistic: true,
-      _transcribing: isVoicePending,
+      _transcribing: false,
       version_id: activeVersion.id,
       project_id: project.id,
       workspace_id: wsId,
@@ -2319,11 +2416,11 @@ export function bindProjectEvents({
     onDetailMutated?.(detail);
     refreshNotesPanelOnly();
 
-    // Persist in background (awaiting pending voice upload/transcription first if still running)
+    // Persist immediately (await ONLY R2 audio upload if still in flight — never block on transcription)
     (async () => {
       let resolvedVoice = voiceObj;
       if (isVoicePending) {
-        const upRes = await voiceObj.pendingPromise;
+        const upRes = await voiceObj.uploadPromise;
         if (!upRes?.ok) {
           const idx = detail.comments.findIndex((c) => c.id === tempId);
           if (idx >= 0) detail.comments.splice(idx, 1);
