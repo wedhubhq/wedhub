@@ -990,7 +990,8 @@ function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator =
 }
 
 export function renderProjectView({ detail, backLabel = 'Projects', capabilities = null }) {
-  const { project, versions = [], comments = [], isCollaborator = false } = detail;
+  const { project, versions = [], comments = [], isCollaborator = false, loadingVersions = false } = detail;
+  const isInitialCutLoading = Boolean(loadingVersions && versions.length === 0);
   const perms = capabilities?.permissions || null;
   const canUpload = !isCollaborator && Boolean(perms?.can_upload_cuts);
   const canApprove = !isCollaborator && Boolean(perms?.can_approve_for_couple);
@@ -1057,11 +1058,13 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
         <div class="review-theater-header-right">
           <div class="review-topbar-group">
             <span class="review-topbar-kicker">Version</span>
-            <select class="review-select review-version-dropdown" id="rev-version-select" aria-label="Select version">
+            <select class="review-select review-version-dropdown" id="rev-version-select" aria-label="Select version" ${isInitialCutLoading ? 'disabled' : ''}>
               ${
                 versions.length
                   ? renderVersionSelectOptions(versions, comments, activeVersion?.id, { allowAdd: canUpload })
-                  : `<option value="">No cuts yet</option>${canUpload ? `<option value="__add__">+ Add version...</option>` : ''}`
+                  : isInitialCutLoading
+                    ? `<option value="">Loading cuts...</option>`
+                    : `<option value="">No cuts yet</option>${canUpload ? `<option value="__add__">+ Add version...</option>` : ''}`
               }
             </select>
           </div>
@@ -1076,10 +1079,16 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
 
       <div class="review-theater review-theater--editorial" id="rev-theater-grid">
         <div class="review-player-col">
-          ${renderVideoPlayerHtml(activeVersion)}
+          ${
+            isInitialCutLoading
+              ? `<div class="review-skeleton review-skeleton-player" aria-label="Loading video"></div>`
+              : renderVideoPlayerHtml(activeVersion)
+          }
 
           ${
-            activeVersion
+            isInitialCutLoading
+              ? `<div class="review-skeleton" style="height:108px;border-radius:10px;margin-top:12px;" aria-hidden="true"></div>`
+              : activeVersion
               ? isReadOnlyVersion
                 ? `
               <div class="review-readonly-bar" id="rev-readonly-bar">
@@ -1153,7 +1162,11 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
           </div>
 
           <div class="review-notes-scroll" id="rev-notes-list">
-            ${renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion && !isCrossVersionNotes ? true : isCrossVersionNotes })}
+            ${
+              isInitialCutLoading
+                ? `<div class="review-skeleton-sidebar" aria-label="Loading notes"><div class="review-skeleton review-skeleton-card"></div><div class="review-skeleton review-skeleton-card"></div></div>`
+                : renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion && !isCrossVersionNotes ? true : isCrossVersionNotes })
+            }
           </div>
         </aside>
       </div>
@@ -1250,7 +1263,8 @@ export function bindProjectEvents({
   onSilentRefresh,
   onSwitchView
 }) {
-  const { project, versions = [], comments = [], isCollaborator = false } = detail;
+  const { project, versions = [], comments = [], isCollaborator = false, loadingVersions = false } = detail;
+  const isInitialCutLoading = Boolean(loadingVersions && versions.length === 0);
   const latestVersion = getLatestVersion(versions);
   const activeVersion = versions.find((v) => v.id === selectedVersionId) || latestVersion || versions[0] || null;
   const activeNotesVersion = versions.find((v) => v.id === notesVersionId) || activeVersion;

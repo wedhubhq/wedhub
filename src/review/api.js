@@ -53,7 +53,7 @@ export async function fetchSessionAndProfile() {
   if (profile?.workspace_id) {
     const { data: ws } = await supabase
       .from('workspaces')
-      .select('id, name, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, beta_code_used, grace_period_ends_at')
+      .select('id, name, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, grace_period_ends_at')
       .eq('id', profile.workspace_id)
       .maybeSingle();
     if (ws) profile.workspace = ws;

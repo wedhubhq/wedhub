@@ -1098,7 +1098,7 @@ async function loadProject(projectId, { force = false } = {}) {
   // Render immediately from cached project metadata while fetching versions/comments in parallel
   state.loading = !knownProject;
   if (knownProject) {
-    state.detail = { project: knownProject, isCollaborator: isCollaboratorKnown, collaborators: [], versions: [], comments: [] };
+    state.detail = { project: knownProject, isCollaborator: isCollaboratorKnown, loadingVersions: true, collaborators: [], versions: [], comments: [] };
   }
   render();
   const detail = await fetchProjectDetail(projectId, fetchOpts);
