@@ -370,16 +370,76 @@ beforeEach(() => {
       }
       return json(world.invites);
     }
+    if (u.includes('r2.cloudflarestorage.com')) {
+      world.r2Calls = world.r2Calls || [];
+      world.r2Calls.push({ url: u, method: opts.method || 'GET', body: opts.body });
+      if ((opts.method || 'GET') === 'POST' && u.includes('uploads=')) {
+        return new Response('<InitiateMultipartUploadResult><UploadId>up-r2-1</UploadId></InitiateMultipartUploadResult>', {
+          status: 200,
+          headers: { 'Content-Type': 'application/xml' }
+        });
+      }
+      if ((opts.method || 'GET') === 'POST' && u.includes('uploadId=')) {
+        return new Response('<CompleteMultipartUploadResult><ETag>"done"</ETag></CompleteMultipartUploadResult>', {
+          status: 200,
+          headers: { 'Content-Type': 'application/xml' }
+        });
+      }
+      return new Response('', { status: 204 });
+    }
+    if (u.includes('/rest/v1/review_storage_objects')) {
+      world.storageObjects = world.storageObjects || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = {
+          id: `55555555-5555-4555-8555-${String(world.storageObjects.length + 1).padStart(12, '0')}`,
+          created_at: new Date().toISOString(),
+          ...row
+        };
+        world.storageObjects.push(created);
+        return json([created], 201);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const patch = JSON.parse(opts.body);
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const keyMatch = u.match(/[?&]object_key=eq\.([^&]+)/);
+        world.storageObjects = world.storageObjects.map((o) => {
+          if (idMatch && o.id === decodeURIComponent(idMatch[1])) return { ...o, ...patch };
+          if (keyMatch && o.object_key === decodeURIComponent(keyMatch[1])) return { ...o, ...patch };
+          return o;
+        });
+        return json(
+          world.storageObjects.filter((o) => {
+            if (idMatch) return o.id === decodeURIComponent(idMatch[1]);
+            if (keyMatch) return o.object_key === decodeURIComponent(keyMatch[1]);
+            return false;
+          })
+        );
+      }
+      let rows = [...world.storageObjects];
+      const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+      const pMatch = u.match(/[?&]project_id=eq\.([^&]+)/);
+      const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+      const keyMatch = u.match(/[?&]object_key=eq\.([^&]+)/);
+      if (wsMatch) rows = rows.filter((o) => o.workspace_id === decodeURIComponent(wsMatch[1]));
+      if (pMatch) rows = rows.filter((o) => o.project_id === decodeURIComponent(pMatch[1]));
+      if (idMatch) rows = rows.filter((o) => o.id === decodeURIComponent(idMatch[1]));
+      if (keyMatch) rows = rows.filter((o) => o.object_key === decodeURIComponent(keyMatch[1]));
+      if (u.includes('status=in.(uploading,ready)')) {
+        rows = rows.filter((o) => o.status === 'uploading' || o.status === 'ready');
+      }
+      return json(rows);
+    }
     if (u.includes('/rest/v1/workspaces?')) {
       if ((opts.method || 'GET') === 'PATCH') {
         world.lastWorkspacePatch = JSON.parse(opts.body);
         return json([{ id: WS_ID, ...world.lastWorkspacePatch }]);
       }
       if (u.includes('select=id,name,owner_id')) {
-        return json([{ id: WS_ID, name: 'Aarav Studio', owner_id: world.wsOwnerId || 'u1' }]);
+        return json([{ id: WS_ID, name: world.wsName || 'Aarav Studio', owner_id: world.wsOwnerId || 'u1' }]);
       }
       if (u.includes('select=id,name,plan')) {
-        return json([{ id: WS_ID, name: 'Aarav Studio', plan: 'studio_paid', plan_status: 'active', owner_id: 'u-cust-1' }]);
+        return json([{ id: WS_ID, name: world.wsName || 'Aarav Studio', plan: world.workspace?.plan || 'studio_paid', plan_status: 'active', owner_id: 'u-cust-1' }]);
       }
       return json(world.workspace ? [world.workspace] : []);
     }
@@ -2467,4 +2527,153 @@ test('057 RBAC lockdown, explicit Editor beats wedhub_admin, lifecycle logging, 
   // Couple Portal regression check
   const hdr = await publicGet(req('GET', 'https://r.test/api/review/public?slug=asha-dev'));
   assert.equal(hdr.status, 200);
+});
+
+test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro quotas, abort/delete reclaim, and R2 + legacy voice notes', async () => {
+  process.env.R2_ACCOUNT_ID = 'acct123';
+  process.env.R2_ACCESS_KEY_ID = 'AKIA_TEST_KEY';
+  process.env.R2_SECRET_ACCESS_KEY = 'SECRET_TEST_KEY';
+  process.env.R2_BUCKET_NAME = 'wedhub-review-media';
+
+  const { presignR2Url } = await import('../../api/review/_r2Handler.js');
+  const sampleGet = presignR2Url({ method: 'GET', objectKey: 'workspaces/w1/test.mp4', expiresIn: 7200 });
+  assert.ok(sampleGet.startsWith('https://acct123.r2.cloudflarestorage.com/wedhub-review-media/workspaces/w1/test.mp4?'));
+  assert.ok(sampleGet.includes('X-Amz-Algorithm=AWS4-HMAC-SHA256'));
+  assert.ok(sampleGet.includes('X-Amz-Signature='));
+
+  const UID_ED = '30000000-0000-4000-8000-000000000010';
+  const UID_OWN = '30000000-0000-4000-8000-000000000011';
+  world.wsOwnerId = UID_OWN;
+  world.wsName = 'Indie Studio';
+  world.workspace = { plan: 'individual_free', plan_status: 'active' };
+  world.users['r2-own'] = { id: UID_OWN, email: 'own@r2.test' };
+  world.users['r2-ed'] = { id: UID_ED, email: 'ed@r2.test' };
+  world.teamProfiles = [
+    { id: UID_OWN, name: 'Owner', email: 'own@r2.test', role: 'studio_admin', workspace_id: WS_ID, created_at: '2026-12-01T00:00:00Z' },
+    { id: UID_ED, name: 'Editor', email: 'ed@r2.test', role: 'studio_editor', workspace_id: WS_ID, created_at: '2026-12-02T00:00:00Z' }
+  ];
+  world.reviewRoles = [];
+  world.reviewMemberRoles = [];
+  world.storageObjects = [];
+  world.r2Calls = [];
+  world.activityLog = [];
+  world.createdVersions = [];
+
+  // Free tier quota: 5 GB + 90-day retention
+  const freeUsage = await (
+    await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'r2-own', body: { action: 'r2_get_storage_usage' } }))
+  ).json();
+  assert.equal(freeUsage.tier, 'free');
+  assert.equal(freeUsage.limitBytes, 5 * 1024 * 1024 * 1024);
+  assert.equal(freeUsage.retentionDays, 90);
+
+  // Reject overflow > 5 GB on Free with HTTP 413
+  const overflow = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'r2_init_video_upload', projectId: PROJ_ID, mimeType: 'video/mp4', sizeBytes: 6 * 1024 * 1024 * 1024 }
+    })
+  );
+  assert.equal(overflow.status, 413);
+
+  // Editor (can_upload_cuts = true) initiates valid 20 MB upload on Free -> 201 + 90-day expiresAt
+  const initEd = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-ed',
+      body: { action: 'r2_init_video_upload', projectId: PROJ_ID, mimeType: 'video/mp4', sizeBytes: 20 * 1024 * 1024 }
+    })
+  );
+  assert.equal(initEd.status, 201);
+  const initJson = await initEd.json();
+  assert.equal(initJson.uploadId, 'up-r2-1');
+  assert.equal(initJson.partCount, 2);
+  assert.ok(initJson.expiresAt, 'Free uploads must have ~90-day expiresAt');
+  const daysOut = (new Date(initJson.expiresAt).getTime() - Date.now()) / 86400_000;
+  assert.ok(daysOut > 88 && daysOut < 92);
+
+  // Abort reclaims quota immediately
+  const abortRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-ed',
+      body: { action: 'r2_abort_video_upload', objectKey: initJson.objectKey, uploadId: initJson.uploadId, storageObjectId: initJson.storageObjectId }
+    })
+  );
+  assert.equal(abortRes.status, 200);
+  assert.equal((await abortRes.json()).quota.usedBytes, 0);
+
+  // Switch to Pro (100 GB, indefinite expiresAt = null)
+  world.workspace = { plan: 'studio_paid', plan_status: 'active' };
+  const proInit = await (
+    await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'r2-ed',
+        body: { action: 'r2_init_video_upload', projectId: PROJ_ID, mimeType: 'video/mp4', sizeBytes: 10 * 1024 * 1024 * 1024 }
+      })
+    )
+  ).json();
+  assert.equal(proInit.ok, true);
+  assert.equal(proInit.expiresAt, null);
+
+  // Complete multipart upload -> creates review_version with playback_url + activity log
+  const doneRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-ed',
+      body: {
+        action: 'r2_complete_video_upload',
+        projectId: PROJ_ID,
+        objectKey: proInit.objectKey,
+        uploadId: proInit.uploadId,
+        storageObjectId: proInit.storageObjectId,
+        parts: [{ PartNumber: 1, ETag: '"e1"' }],
+        draft_number: 1,
+        version_number: 1,
+        version_label: 'Draft-01v1'
+      }
+    })
+  );
+  assert.equal(doneRes.status, 201);
+  const doneJson = await doneRes.json();
+  assert.equal(doneJson.version.storage_provider, 'r2');
+  assert.ok(doneJson.playbackUrl.includes('X-Amz-Signature='));
+  assert.ok(world.activityLog.some((e) => e.event_type === 'version_uploaded'));
+
+  // Editor cannot delete deliverable (403); Owner deletes deliverable -> calls R2 DELETE & reclaims quota
+  assert.equal(
+    (await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'r2-ed', body: { action: 'delete_deliverable', projectId: PROJ_ID } }))).status,
+    403
+  );
+  world.r2Calls = [];
+  const delRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', { token: 'r2-own', body: { action: 'delete_deliverable', projectId: PROJ_ID } })
+  );
+  assert.equal(delRes.status, 200);
+  assert.equal((await delRes.json()).r2DeletedCount, 1);
+  assert.ok(world.r2Calls.some((c) => c.method === 'DELETE' && c.url.includes(proInit.objectKey)));
+
+  // R2 voice note + legacy Supabase voice note both coexist cleanly on public unlock
+  const guestVoiceInit = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'r2_init_voice_upload', slug: 'asha-dev', pin: '4821', mimeType: 'audio/webm', sizeBytes: 1024 }
+    })
+  );
+  assert.equal(guestVoiceInit.status, 200);
+  const gvJson = await guestVoiceInit.json();
+  assert.ok(gvJson.uploadUrl.includes('X-Amz-Signature='));
+
+  world.comments = [
+    { id: 'c-r2', version_id: VER_ID, project_id: PROJ_ID, visibility: 'public', author_name: 'Asha', body: 'R2 voice', voice_r2_key: gvJson.objectKey },
+    { id: 'c-leg', version_id: VER_ID, project_id: PROJ_ID, visibility: 'public', author_name: 'Dev', body: 'Legacy voice', voice_note_url: `${WS_ID}/${PROJ_ID}/old.webm` }
+  ];
+  const unl = await (
+    await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } }))
+  ).json();
+  const cR2 = unl.comments.find((c) => c.id === 'c-r2');
+  const cLeg = unl.comments.find((c) => c.id === 'c-leg');
+  assert.ok(cR2.voice_note_signed_url.includes('r2.cloudflarestorage.com'));
+  assert.ok(cLeg.voice_note_signed_url.includes('review-voice-notes'));
+
+  delete process.env.R2_ACCOUNT_ID;
+  delete process.env.R2_ACCESS_KEY_ID;
+  delete process.env.R2_SECRET_ACCESS_KEY;
+  delete process.env.R2_BUCKET_NAME;
 });

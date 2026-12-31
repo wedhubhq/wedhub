@@ -58,6 +58,19 @@ export function renderVideoPlayerHtml(version) {
   }
 
   if (version.source_type === 'direct_upload') {
+    const hasSignedR2 = Boolean(version.playback_url && /^https?:\/\//i.test(String(version.playback_url)));
+    if (hasSignedR2) {
+      return `
+        <div class="review-player-shell" id="review-player-shell" data-provider="cloudflare_r2">
+          <div class="review-video-frame" id="review-video-frame">
+            <div class="review-video-stage" id="review-video-stage"></div>
+            <div class="review-video-clicklayer" id="review-video-clicklayer" aria-hidden="true"></div>
+            <div class="review-player-error" id="review-player-error" hidden></div>
+          </div>
+          <div class="review-controls-root" id="review-controls-root"></div>
+        </div>
+      `;
+    }
     return `
       <div class="review-video-frame">
         <div class="review-video-placeholder">
@@ -101,8 +114,20 @@ export function createPlayerController({
   onCapabilitiesChange = null,
   onOpenFileDetails = null
 } = {}) {
-  const parsed =
-    version?.source_type === 'stream_link'
+  const isDirectR2 = Boolean(
+    (version?.source_type === 'direct_upload' || version?.storage_provider === 'r2') &&
+      version?.playback_url &&
+      /^https?:\/\//i.test(String(version.playback_url))
+  );
+  const parsed = isDirectR2
+    ? {
+        ok: true,
+        provider: 'cloudflare_r2',
+        embedUrl: version.playback_url,
+        useHtml5Video: true,
+        supportsTimeSync: true
+      }
+    : version?.source_type === 'stream_link'
       ? parseStreamVideoUrl(version.source_url || '')
       : { ok: false, provider: '', supportsTimeSync: false };
 

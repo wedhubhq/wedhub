@@ -1,4 +1,5 @@
 import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
+import { R2_ACTIONS, handleR2Action } from './_r2Handler.js';
 import { ROLE_ACTIONS, handleRoleAction } from './_rolesHandler.js';
 
 const TWO_MINUTES_MS = 2 * 60 * 1000;
@@ -183,6 +184,9 @@ export async function POST(request) {
   const user = auth.user.raw;
 
   try {
+    if (R2_ACTIONS.has(action)) {
+      return await handleR2Action(action, body, auth, config, { restGet, restPatch, restInsert, adminHeaders });
+    }
     if (ROLE_ACTIONS.has(action)) {
       return await handleRoleAction(action, body, auth, config, { restGet, restPatch, restInsert, adminHeaders });
     }

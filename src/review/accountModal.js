@@ -3,13 +3,14 @@
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
 import {
   deleteReviewAccount,
+  fetchR2StorageUsage,
   fetchReviewAccountBilling,
   redeemReviewCouponCode,
   submitReviewFeedback,
   updateReviewAccountProfile
 } from './api.js';
 import { closeReviewModal, mountReviewModal, showToast } from './components.js';
-import { escapeHtml, preserveScroll } from './utils.js';
+import { escapeHtml, formatBytes, preserveScroll } from './utils.js';
 
 const PLAN_LABELS = {
   individual_free: 'Solo (Basic)',
@@ -122,7 +123,7 @@ export function openReviewAccountModal({
   let deleteError = '';
   let deletingAccount = false;
 
-  let billingState = { loading: false, loaded: false, error: '', customer: null, events: [] };
+  let billingState = { loading: false, loaded: false, error: '', customer: null, events: [], storage: null };
   let couponInput = '';
   let couponStatus = null; // { ok, text }
   let redeeming = false;
@@ -140,13 +141,17 @@ export function openReviewAccountModal({
     if (billingState.loading || (billingState.loaded && !force)) return;
     billingState = { ...billingState, loading: true, error: '' };
     preserveScroll(render);
-    const res = await fetchReviewAccountBilling();
+    const [res, storageRes] = await Promise.all([
+      fetchReviewAccountBilling(),
+      fetchR2StorageUsage().catch(() => null)
+    ]);
     billingState = {
       loading: false,
       loaded: true,
       error: res.ok ? '' : res.error || 'Could not load plan history.',
       customer: res.customer || null,
-      events: Array.isArray(res.events) ? res.events : []
+      events: Array.isArray(res.events) ? res.events : [],
+      storage: storageRes?.ok ? storageRes : billingState.storage
     };
     if (document.getElementById('rev-tab-billing')) {
       preserveScroll(render);
@@ -289,6 +294,22 @@ export function openReviewAccountModal({
               <div class="review-acc-meta-value">${effBetaCode ? escapeHtml(effBetaCode) : '—'}</div>
             </div>
           </div>
+          ${
+            billingState.storage?.limitBytes
+              ? (() => {
+                  const s = billingState.storage;
+                  const pct = Math.max(0, Math.min(100, (Number(s.usedBytes || 0) / Number(s.limitBytes)) * 100));
+                  const ret = s.retentionDays ? `${s.retentionDays}-day retention` : 'Indefinite';
+                  return `
+                    <div class="review-storage-meter" style="margin-top:14px;">
+                      <div class="review-storage-meter-label">Storage: ${escapeHtml(formatBytes(s.usedBytes))} / ${escapeHtml(formatBytes(s.limitBytes))} · ${escapeHtml(ret)}</div>
+                      <div class="review-storage-meter-track">
+                        <div class="review-storage-meter-fill ${pct >= 85 ? 'is-near-limit' : ''}" style="width:${pct.toFixed(1)}%;"></div>
+                      </div>
+                    </div>`;
+                })()
+              : ''
+          }
         </div>
 
         <form id="rev-coupon-form" class="review-acc-card">

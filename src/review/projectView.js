@@ -1,13 +1,17 @@
 import {
+  abortR2VideoUpload,
   addReviewVersionChecked,
+  completeR2VideoUpload,
   createReviewComment,
   deleteReviewComment,
   deleteReviewDeliverableChecked,
   fetchReviewActivityLog,
+  initR2VideoUpload,
   inviteProjectCollaborator,
   promoteVersionToCoupleDraft,
   recallVersionFromCouple,
   removeProjectCollaborator,
+  signR2VideoParts,
   toggleResolveComment,
   updateDeliverableSettingsChecked,
   updateReviewCommentBody,
@@ -20,6 +24,7 @@ import {
   computeNextDraftVersion,
   escapeHtml,
   extractGalleryPrefix,
+  formatBytes,
   formatClientDraftLabel,
   formatDraftVersionLabel,
   formatExpiryInfo,
@@ -570,104 +575,391 @@ export function destroyProjectPlayer() {
   }
 }
 
+function uploadPartWithXhr(url, chunk, onProgress, registerXhr) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    registerXhr?.(xhr);
+    xhr.open('PUT', url, true);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) onProgress?.(ev.loaded);
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const etag = xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '';
+        resolve({ etag: etag.trim() });
+      } else {
+        reject(new Error(`Part upload failed (HTTP ${xhr.status}).`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error while uploading video chunk.'));
+    xhr.onabort = () => reject(new Error('UPLOAD_ABORTED'));
+    xhr.send(chunk);
+  });
+}
+
 function openAddVersionModal({ project, versions, profile, onAdded, onCancelled }) {
   const latest = getLatestVersion(versions);
   const next = computeNextDraftVersion(versions);
   const inheritedVideoLabel = latest?.video_label || project.title || 'Film Cut';
 
-  mountReviewModal(`
-    <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Version</h2>
-    <p style="margin:0 0 12px;font-size:13px;color:#9a9a9a;">${escapeHtml(project.title)}</p>
-    <div class="review-next-cut-pill">Next cut: ${escapeHtml(next.label)}</div>
-    <div class="review-mode-tabs" role="tablist">
-      <button type="button" class="review-mode-tab is-active" role="tab" aria-selected="true">Stream Link</button>
-      <button type="button" class="review-mode-tab" role="tab" aria-selected="false" disabled title="Direct uploads are coming soon">
-        Direct Upload — Coming soon
-      </button>
-    </div>
-    <form id="rev-add-version-form">
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Video URL</label>
-        <input class="field-input" id="av-url" placeholder="https://www.dropbox.com/scl/fi/... or Drive / Vimeo / YouTube URL" required />
-        <div id="av-preview" style="font-size:11.5px;color:#767676;margin-top:6px;">Paste a Dropbox, Google Drive, Vimeo, YouTube, or direct MP4 URL.</div>
-      </div>
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Cut Notes (Optional)</label>
-        <textarea class="review-textarea" id="av-notes" placeholder="What changed in this cut..."></textarea>
-      </div>
-      <div id="av-error" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
-        <button type="button" class="review-btn" id="av-cancel">Cancel</button>
-        <button type="submit" class="review-btn review-btn--primary" id="av-submit">Add ${escapeHtml(next.label)}</button>
-      </div>
-    </form>
-  `);
+  let mode = 'upload'; // upload | link
+  let selectedFile = null;
+  let notesDraft = '';
+  let uploading = false;
+  let cancelled = false;
+  let activeXhr = null;
+  let activeUploadMeta = null; // { objectKey, uploadId, storageObjectId }
+  let errMsg = '';
+  let pct = 0;
+  let uploadedBytes = 0;
+  let totalBytes = 0;
+  let statusText = '';
 
-  document.getElementById('av-url')?.addEventListener('input', (e) => {
-    const preview = document.getElementById('av-preview');
-    if (!preview) return;
-    const val = String(e.target.value || '').trim();
-    if (!val) {
-      preview.style.color = '#767676';
-      preview.textContent = 'Paste a Dropbox, Google Drive, Vimeo, YouTube, or direct MP4 URL.';
-      return;
-    }
-    const p = parseStreamVideoUrl(val);
-    if (p.ok) {
-      preview.style.color = '#34d399';
-      preview.textContent = `Detected: ${formatProviderLabel(p.provider)}`;
-    } else {
-      preview.style.color = '#FAC741';
-      preview.textContent = p.error;
-    }
-  });
+  const inferVideoMime = (file) => {
+    const m = String(file?.type || '').split(';')[0].trim().toLowerCase();
+    if (m && ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'].includes(m)) return m;
+    const name = String(file?.name || '').toLowerCase();
+    if (name.endsWith('.mov')) return 'video/quicktime';
+    if (name.endsWith('.webm')) return 'video/webm';
+    if (name.endsWith('.m4v')) return 'video/x-m4v';
+    return 'video/mp4';
+  };
 
-  document.getElementById('av-cancel')?.addEventListener('click', () => {
-    closeReviewModal();
-    onCancelled?.();
-  });
-  document.getElementById('rev-add-version-form')?.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const errBox = document.getElementById('av-error');
-    const submitBtn = document.getElementById('av-submit');
-    const showErr = (msg) => {
-      if (errBox) {
-        errBox.textContent = msg;
-        errBox.style.display = 'block';
+  const updateProgressUi = () => {
+    const fill = document.getElementById('av-prog-fill');
+    const pctEl = document.getElementById('av-prog-pct');
+    const mbEl = document.getElementById('av-prog-mb');
+    const lblEl = document.getElementById('av-prog-label');
+    if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+    if (mbEl) mbEl.textContent = `${formatBytes(uploadedBytes)} / ${formatBytes(totalBytes)}`;
+    if (lblEl && statusText) lblEl.textContent = statusText;
+  };
+
+  const abortActiveUpload = async () => {
+    cancelled = true;
+    try {
+      activeXhr?.abort();
+    } catch {
+      // ignore
+    }
+    if (activeUploadMeta) {
+      const meta = activeUploadMeta;
+      activeUploadMeta = null;
+      await abortR2VideoUpload(meta).catch(() => null);
+    }
+    uploading = false;
+    activeXhr = null;
+  };
+
+  const renderModal = () => {
+    mountReviewModal(`
+      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:#f0f0f0;">Add Version</h2>
+      <p style="margin:0 0 12px;font-size:13px;color:#9a9a9a;">${escapeHtml(project.title)}</p>
+      <div class="review-next-cut-pill">Next cut: ${escapeHtml(next.label)}</div>
+      <div class="review-mode-tabs" role="tablist">
+        <button type="button" class="review-mode-tab ${mode === 'upload' ? 'is-active' : ''}" id="av-tab-upload" role="tab" aria-selected="${mode === 'upload' ? 'true' : 'false'}" ${uploading ? 'disabled' : ''}>Upload Video (Direct)</button>
+        <button type="button" class="review-mode-tab ${mode === 'link' ? 'is-active' : ''}" id="av-tab-link" role="tab" aria-selected="${mode === 'link' ? 'true' : 'false'}" ${uploading ? 'disabled' : ''}>External Link</button>
+      </div>
+      ${
+        mode === 'upload'
+          ? `
+        <form id="rev-upload-version-form">
+          <div class="review-dropzone" id="av-dropzone" role="button" tabindex="0">
+            <input type="file" id="av-file-input" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v" hidden />
+            ${
+              selectedFile
+                ? `<strong>${escapeHtml(selectedFile.name)}</strong><span>${escapeHtml(formatBytes(selectedFile.size))} · Click to choose a different file</span>`
+                : `<strong>Drop video file here or click to browse</strong><span>MP4, MOV, WebM, or M4V · Direct private upload to R2</span>`
+            }
+          </div>
+          ${
+            uploading
+              ? `
+            <div class="review-upload-progress">
+              <div class="review-upload-progress-head">
+                <span id="av-prog-label">${escapeHtml(statusText || 'Uploading...')}</span>
+                <span id="av-prog-pct">${Math.round(pct)}%</span>
+              </div>
+              <div class="review-upload-bar-track"><div class="review-upload-bar-fill" id="av-prog-fill" style="width:${Math.round(pct)}%;"></div></div>
+              <div style="font-size:11.5px;color:#8e8e94;margin-top:6px;font-variant-numeric:tabular-nums;" id="av-prog-mb">${escapeHtml(formatBytes(uploadedBytes))} / ${escapeHtml(formatBytes(totalBytes))}</div>
+            </div>`
+              : ''
+          }
+          <div class="field-group" style="margin-top:12px;">
+            <label class="field-label" style="color:#b5b5b5;">Cut Notes (Optional)</label>
+            <textarea class="review-textarea" id="av-notes" placeholder="What changed in this cut..." ${uploading ? 'disabled' : ''}>${escapeHtml(notesDraft)}</textarea>
+          </div>
+          ${errMsg ? `<div id="av-error" style="color:#f87171;font-size:12.5px;margin-bottom:10px;">${escapeHtml(errMsg)}</div>` : ''}
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            ${
+              uploading
+                ? `<button type="button" class="review-btn" id="av-cancel-upload">Cancel Upload</button>`
+                : `<button type="button" class="review-btn" id="av-cancel">Cancel</button>
+                   <button type="submit" class="review-btn review-btn--primary" id="av-upload-submit" ${selectedFile ? '' : 'disabled'}>Upload ${escapeHtml(next.label)}</button>`
+            }
+          </div>
+        </form>`
+          : `
+        <form id="rev-add-version-form">
+          <div class="field-group">
+            <label class="field-label" style="color:#b5b5b5;">Video URL</label>
+            <input class="field-input" id="av-url" placeholder="https://www.dropbox.com/scl/fi/... or Drive / Vimeo / YouTube URL" required />
+            <div id="av-preview" style="font-size:11.5px;color:#767676;margin-top:6px;">Paste a Dropbox, Google Drive, Vimeo, YouTube, or direct MP4 URL.</div>
+          </div>
+          <div class="field-group">
+            <label class="field-label" style="color:#b5b5b5;">Cut Notes (Optional)</label>
+            <textarea class="review-textarea" id="av-notes" placeholder="What changed in this cut...">${escapeHtml(notesDraft)}</textarea>
+          </div>
+          <div id="av-error" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="review-btn" id="av-cancel">Cancel</button>
+            <button type="submit" class="review-btn review-btn--primary" id="av-submit">Add ${escapeHtml(next.label)}</button>
+          </div>
+        </form>`
       }
-    };
+    `);
 
-    const rawUrl = String(document.getElementById('av-url')?.value || '').trim();
-    const notes = String(document.getElementById('av-notes')?.value || '').trim();
-    const parsed = parseStreamVideoUrl(rawUrl);
-    if (!parsed.ok) {
-      showErr(parsed.error);
-      return;
-    }
-
-    if (submitBtn) submitBtn.disabled = true;
-    const res = await addReviewVersionChecked({
-      projectId: project.id,
-      draft_number: next.draftNumber,
-      version_number: next.versionNumber,
-      version_label: next.label,
-      video_label: inheritedVideoLabel,
-      source_provider: parsed.provider,
-      source_url: parsed.canonicalUrl,
-      notes
+    document.getElementById('av-tab-upload')?.addEventListener('click', () => {
+      if (uploading || mode === 'upload') return;
+      notesDraft = String(document.getElementById('av-notes')?.value || '');
+      mode = 'upload';
+      errMsg = '';
+      renderModal();
     });
-    if (submitBtn) submitBtn.disabled = false;
+    document.getElementById('av-tab-link')?.addEventListener('click', () => {
+      if (uploading || mode === 'link') return;
+      notesDraft = String(document.getElementById('av-notes')?.value || '');
+      mode = 'link';
+      errMsg = '';
+      renderModal();
+    });
+    document.getElementById('av-notes')?.addEventListener('input', (e) => {
+      notesDraft = e.target.value;
+    });
+    document.getElementById('av-cancel')?.addEventListener('click', () => {
+      closeReviewModal();
+      onCancelled?.();
+    });
+    document.getElementById('av-cancel-upload')?.addEventListener('click', async () => {
+      await abortActiveUpload();
+      statusText = '';
+      pct = 0;
+      uploadedBytes = 0;
+      errMsg = 'Upload cancelled — storage quota released.';
+      renderModal();
+    });
 
-    if (!res?.ok || res.error) {
-      showErr(res?.error || 'Could not add version.');
+    if (mode === 'upload') {
+      const dropzone = document.getElementById('av-dropzone');
+      const fileInput = document.getElementById('av-file-input');
+      dropzone?.addEventListener('click', () => {
+        if (!uploading) fileInput?.click();
+      });
+      dropzone?.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('is-dragover');
+      });
+      dropzone?.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+      dropzone?.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('is-dragover');
+        if (uploading) return;
+        const f = e.dataTransfer?.files?.[0];
+        if (f) {
+          selectedFile = f;
+          errMsg = '';
+          renderModal();
+        }
+      });
+      fileInput?.addEventListener('change', (e) => {
+        const f = e.target?.files?.[0];
+        if (f) {
+          selectedFile = f;
+          errMsg = '';
+          renderModal();
+        }
+      });
+
+      document.getElementById('rev-upload-version-form')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!selectedFile || uploading) return;
+        const file = selectedFile;
+        const mimeType = inferVideoMime(file);
+        cancelled = false;
+        errMsg = '';
+        uploading = true;
+        pct = 0;
+        uploadedBytes = 0;
+        totalBytes = file.size;
+        statusText = 'Reserving storage...';
+        renderModal();
+
+        const initRes = await initR2VideoUpload({
+          projectId: project.id,
+          fileName: file.name,
+          mimeType,
+          sizeBytes: file.size
+        });
+        if (!initRes?.ok) {
+          uploading = false;
+          errMsg = initRes?.error || 'Could not start video upload.';
+          renderModal();
+          return;
+        }
+        activeUploadMeta = {
+          objectKey: initRes.objectKey,
+          uploadId: initRes.uploadId,
+          storageObjectId: initRes.storageObjectId
+        };
+
+        try {
+          const partSize = initRes.partSize;
+          const partCount = initRes.partCount;
+          const partUrlMap = new Map((initRes.partUrls || []).map((p) => [p.partNumber, p.url]));
+          const completedParts = [];
+          let committedBytes = 0;
+
+          for (let partNum = 1; partNum <= partCount; partNum += 1) {
+            if (cancelled) throw new Error('UPLOAD_ABORTED');
+            if (!partUrlMap.has(partNum)) {
+              const need = [];
+              for (let n = partNum; n <= Math.min(partCount, partNum + 99); n += 1) need.push(n);
+              const more = await signR2VideoParts({
+                objectKey: initRes.objectKey,
+                uploadId: initRes.uploadId,
+                partNumbers: need
+              });
+              if (!more?.ok) throw new Error(more?.error || 'Could not sign next upload batch.');
+              for (const p of more.partUrls || []) partUrlMap.set(p.partNumber, p.url);
+            }
+            const start = (partNum - 1) * partSize;
+            const end = Math.min(file.size, start + partSize);
+            const chunk = file.slice(start, end);
+            statusText = `Uploading part ${partNum} of ${partCount}...`;
+            updateProgressUi();
+            const { etag } = await uploadPartWithXhr(
+              partUrlMap.get(partNum),
+              chunk,
+              (loaded) => {
+                uploadedBytes = committedBytes + loaded;
+                pct = file.size > 0 ? (uploadedBytes / file.size) * 100 : 100;
+                updateProgressUi();
+              },
+              (xhr) => {
+                activeXhr = xhr;
+              }
+            );
+            committedBytes += chunk.size;
+            uploadedBytes = committedBytes;
+            pct = file.size > 0 ? (uploadedBytes / file.size) * 100 : 100;
+            updateProgressUi();
+            completedParts.push({ PartNumber: partNum, ETag: etag });
+          }
+
+          if (cancelled) throw new Error('UPLOAD_ABORTED');
+          statusText = 'Finalizing video...';
+          updateProgressUi();
+
+          const doneRes = await completeR2VideoUpload({
+            projectId: project.id,
+            objectKey: initRes.objectKey,
+            uploadId: initRes.uploadId,
+            storageObjectId: initRes.storageObjectId,
+            parts: completedParts,
+            sizeBytes: file.size,
+            draft_number: next.draftNumber,
+            version_number: next.versionNumber,
+            version_label: next.label,
+            video_label: inheritedVideoLabel,
+            notes: notesDraft.trim()
+          });
+          if (!doneRes?.ok || !doneRes.version) {
+            throw new Error(doneRes?.error || 'Could not finalize upload.');
+          }
+          activeUploadMeta = null;
+          activeXhr = null;
+          uploading = false;
+          closeReviewModal();
+          selectedVersionId = doneRes.version.id;
+          notesVersionId = doneRes.version.id;
+          showToast(`Uploaded ${next.label}.`, 'success');
+          onAdded?.(doneRes.version);
+        } catch (err) {
+          if (err?.message === 'UPLOAD_ABORTED' || cancelled) return;
+          await abortActiveUpload();
+          errMsg = err?.message || 'Upload failed.';
+          renderModal();
+        }
+      });
       return;
     }
-    closeReviewModal();
-    selectedVersionId = res.version.id;
-    notesVersionId = res.version.id;
-    showToast(`Added ${next.label}.`, 'success');
-    onAdded?.(res.version);
-  });
+
+    // External link flow (unchanged behavior)
+    document.getElementById('av-url')?.addEventListener('input', (e) => {
+      const preview = document.getElementById('av-preview');
+      if (!preview) return;
+      const val = String(e.target.value || '').trim();
+      if (!val) {
+        preview.style.color = '#767676';
+        preview.textContent = 'Paste a Dropbox, Google Drive, Vimeo, YouTube, or direct MP4 URL.';
+        return;
+      }
+      const p = parseStreamVideoUrl(val);
+      if (p.ok) {
+        preview.style.color = '#34d399';
+        preview.textContent = `Detected: ${formatProviderLabel(p.provider)}`;
+      } else {
+        preview.style.color = '#FAC741';
+        preview.textContent = p.error;
+      }
+    });
+
+    document.getElementById('rev-add-version-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = document.getElementById('av-error');
+      const submitBtn = document.getElementById('av-submit');
+      const showErr = (msg) => {
+        if (errBox) {
+          errBox.textContent = msg;
+          errBox.style.display = 'block';
+        }
+      };
+
+      const rawUrl = String(document.getElementById('av-url')?.value || '').trim();
+      const notes = String(document.getElementById('av-notes')?.value || '').trim();
+      const parsed = parseStreamVideoUrl(rawUrl);
+      if (!parsed.ok) {
+        showErr(parsed.error);
+        return;
+      }
+
+      if (submitBtn) submitBtn.disabled = true;
+      const res = await addReviewVersionChecked({
+        projectId: project.id,
+        draft_number: next.draftNumber,
+        version_number: next.versionNumber,
+        version_label: next.label,
+        video_label: inheritedVideoLabel,
+        source_provider: parsed.provider,
+        source_url: parsed.canonicalUrl,
+        notes
+      });
+      if (submitBtn) submitBtn.disabled = false;
+
+      if (!res?.ok || res.error) {
+        showErr(res?.error || 'Could not add version.');
+        return;
+      }
+      closeReviewModal();
+      selectedVersionId = res.version.id;
+      notesVersionId = res.version.id;
+      showToast(`Added ${next.label}.`, 'success');
+      onAdded?.(res.version);
+    });
+  };
+
+  renderModal();
 }
 
 function renderMiniAudioPlayerHtml(srcUrl, durationSec) {

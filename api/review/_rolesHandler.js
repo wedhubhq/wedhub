@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { jsonResponse } from '../_lib/curatorAuth.js';
+import { deleteR2ObjectsForProject } from './_r2Handler.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -1007,13 +1008,22 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     }
     const projectId = String(body?.projectId || '').trim();
     if (!UUID_RE.test(projectId)) return jsonResponse({ ok: false, error: 'Invalid projectId.' }, 400);
+    // Verify project belongs to workspace before deleting R2 objects
+    const pCheck = await restGet(
+      config,
+      `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id&limit=1`
+    );
+    const exists = Array.isArray(pCheck.data) && pCheck.data.length > 0;
+    const r2Cleanup = exists
+      ? await deleteR2ObjectsForProject(config, projectId, { restGet, restPatch }).catch(() => ({ deletedCount: 0 }))
+      : { deletedCount: 0 };
     const del = await restDelete(
       config,
       `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
       adminHeaders
     );
     if (!del.ok) return jsonResponse({ ok: false, error: 'Could not delete deliverable.' }, 502);
-    return jsonResponse({ ok: true, deletedId: projectId });
+    return jsonResponse({ ok: true, deletedId: projectId, r2DeletedCount: r2Cleanup.deletedCount });
   }
 
   if (action === 'log_activity') {

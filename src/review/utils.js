@@ -346,11 +346,19 @@ export function formatProviderLabel(provider = '') {
     google_drive: 'Google Drive',
     dropbox: 'Dropbox',
     direct_mp4: 'Direct Video',
-    cloudflare_r2: 'Cloudflare R2',
+    cloudflare_r2: 'WedHub Direct',
     cloudflare_stream: 'Cloudflare Stream',
     other: 'External Link'
   };
   return map[provider] || 'Stream Link';
+}
+
+export function formatBytes(bytes = 0) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n >= 1024 * 1024 * 1024) return `${(n / (1024 * 1024 * 1024)).toFixed(n >= 10 * 1024 * 1024 * 1024 ? 1 : 2)} GB`;
+  if (n >= 1024 * 1024) return `${Math.round(n / (1024 * 1024))} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${Math.round(n)} B`;
 }
 
 export function formatShareRoleLabel(shareRole = 'client_view') {

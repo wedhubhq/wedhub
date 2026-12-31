@@ -387,37 +387,79 @@ export async function fetchProjectDetail(projectId, { knownProject = null, isCol
 
   const collaborators = !isCollaborator && Array.isArray(collabListData?.collaborators) ? collabListData.collaborators : [];
 
+  let versions = Array.isArray(versionsData?.data) ? versionsData.data : [];
   let comments = Array.isArray(commentsData?.data) ? commentsData.data : [];
+
+  // Attach short-lived R2 signed playback URLs for direct-upload versions
+  const r2Versions = versions.filter((v) => v?.r2_object_key || (v?.storage_provider === 'r2' && v?.storage_key));
+  const signJobs = [];
+  if (r2Versions.length) {
+    signJobs.push(
+      Promise.all(
+        r2Versions.map(async (v) => {
+          const res = await getR2PlaybackUrl(v.id).catch(() => null);
+          if (res?.ok && res.url) v.playback_url = res.url;
+        })
+      )
+    );
+  }
+
+  // Attach short-lived R2 signed URLs for R2-backed voice notes
+  const r2VoiceKeys = [...new Set(comments.map((c) => String(c?.voice_r2_key || '').trim()).filter(Boolean))];
+  if (r2VoiceKeys.length) {
+    signJobs.push(
+      signR2VoiceUrls(r2VoiceKeys)
+        .then((res) => {
+          if (res?.ok && res.urls && typeof res.urls === 'object') {
+            comments = comments.map((c) => {
+              const k = String(c?.voice_r2_key || '').trim();
+              const signedUrl = k ? res.urls[k] || '' : '';
+              return signedUrl ? { ...c, voice_note_signed_url: signedUrl } : c;
+            });
+          }
+        })
+        .catch(() => {})
+    );
+  }
+
+  // Legacy Supabase Storage fallback for existing voice notes
   const voicePaths = [
     ...new Set(
       comments
+        .filter((c) => !c?.voice_r2_key)
         .map((c) => String(c?.voice_note_url || '').trim())
         .filter((p) => p && !p.startsWith('/') && !p.includes('..') && !/^https?:/i.test(p))
     )
   ];
   if (voicePaths.length && supabase.storage?.from) {
-    try {
-      const { data: signedList } = await supabase.storage.from('review-voice-notes').createSignedUrls(voicePaths, 3600);
-      if (Array.isArray(signedList)) {
-        const signedMap = new Map(
-          signedList.filter((item) => item?.path && item?.signedUrl).map((item) => [item.path, item.signedUrl])
-        );
-        comments = comments.map((c) => {
-          const p = String(c?.voice_note_url || '').trim();
-          const signedUrl = p ? signedMap.get(p) || '' : '';
-          return signedUrl ? { ...c, voice_note_signed_url: signedUrl } : c;
-        });
-      }
-    } catch {
-      // Gracefully keep comments readable even if signing fails
-    }
+    signJobs.push(
+      supabase.storage
+        .from('review-voice-notes')
+        .createSignedUrls(voicePaths, 3600)
+        .then(({ data: signedList }) => {
+          if (Array.isArray(signedList)) {
+            const signedMap = new Map(
+              signedList.filter((item) => item?.path && item?.signedUrl).map((item) => [item.path, item.signedUrl])
+            );
+            comments = comments.map((c) => {
+              if (c?.voice_note_signed_url) return c;
+              const p = String(c?.voice_note_url || '').trim();
+              const signedUrl = p ? signedMap.get(p) || '' : '';
+              return signedUrl ? { ...c, voice_note_signed_url: signedUrl } : c;
+            });
+          }
+        })
+        .catch(() => {})
+    );
   }
+
+  if (signJobs.length) await Promise.all(signJobs);
 
   return {
     project,
     isCollaborator,
     collaborators,
-    versions: Array.isArray(versionsData?.data) ? versionsData.data : [],
+    versions,
     comments
   };
 }
@@ -760,4 +802,42 @@ export function logReviewActivity({ projectId, versionId = '', eventType, metada
 
 export function fetchReviewActivityLog(projectId) {
   return postSessionTouchAction('list_activity', { projectId });
+}
+
+// ---- Cloudflare R2 Direct Uploads, Signed Streaming & Storage Quotas ----
+
+export function fetchR2StorageUsage() {
+  return postSessionTouchAction('r2_get_storage_usage');
+}
+
+export function initR2VideoUpload({ projectId, fileName, mimeType, sizeBytes }) {
+  return postSessionTouchAction('r2_init_video_upload', { projectId, fileName, mimeType, sizeBytes });
+}
+
+export function signR2VideoParts({ objectKey, uploadId, partNumbers }) {
+  return postSessionTouchAction('r2_sign_parts', { objectKey, uploadId, partNumbers });
+}
+
+export function completeR2VideoUpload(payload) {
+  return postSessionTouchAction('r2_complete_video_upload', payload);
+}
+
+export function abortR2VideoUpload({ objectKey, uploadId, storageObjectId = '' }) {
+  return postSessionTouchAction('r2_abort_video_upload', { objectKey, uploadId, storageObjectId });
+}
+
+export function getR2PlaybackUrl(versionId) {
+  return postSessionTouchAction('r2_get_playback_url', { versionId });
+}
+
+export function initR2VoiceUpload({ projectId = '', mimeType, sizeBytes }) {
+  return postSessionTouchAction('r2_init_voice_upload', { projectId, mimeType, sizeBytes });
+}
+
+export function completeR2VoiceUpload({ objectKey, storageObjectId = '', commentId = '' }) {
+  return postSessionTouchAction('r2_complete_voice_upload', { objectKey, storageObjectId, commentId });
+}
+
+export function signR2VoiceUrls(keys = []) {
+  return postSessionTouchAction('r2_sign_voice_urls', { keys });
 }

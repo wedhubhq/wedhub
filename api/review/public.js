@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
 import { checkRateLimit, jsonResponse } from '../_lib/curatorAuth.js';
+import {
+  PLAYBACK_URL_TTL_SECONDS,
+  attachR2PlaybackUrlsToVersions,
+  attachR2VoiceUrlsToComments,
+  initGuestR2VoiceUpload,
+  signR2GetUrl
+} from './_r2Handler.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -704,7 +711,15 @@ export async function POST(request) {
       });
     }
 
-    const ALLOWED_ACTIONS = new Set(['unlock', 'comment', 'edit_comment', 'delete_comment', 'approve']);
+    const ALLOWED_ACTIONS = new Set([
+      'unlock',
+      'comment',
+      'edit_comment',
+      'delete_comment',
+      'approve',
+      'r2_get_playback_url',
+      'r2_init_voice_upload'
+    ]);
     if (!ALLOWED_ACTIONS.has(action)) {
       return jsonResponse({ ok: false, error: 'Unsupported action.' }, 400);
     }
@@ -744,11 +759,11 @@ export async function POST(request) {
         restRpc(config, 'get_public_review_site_settings', {}),
         restGet(
           config,
-          `review_versions?project_id=eq.${encodeURIComponent(project.id)}${approvedFilter}&select=id,project_id,draft_number,version_number,version_label,video_label,default_fps,timeline_start_tc,source_type,source_provider,source_url,storage_key,thumbnail_url,duration_seconds,status,approved_at,approved_for_client_at,approved_by_name,notes,created_at&order=draft_number.desc,version_number.desc`
+          `review_versions?project_id=eq.${encodeURIComponent(project.id)}${approvedFilter}&select=id,project_id,draft_number,version_number,version_label,video_label,default_fps,timeline_start_tc,source_type,source_provider,source_url,storage_key,storage_provider,r2_object_key,file_size_bytes,expires_at,thumbnail_url,duration_seconds,status,approved_at,approved_for_client_at,approved_by_name,notes,created_at&order=draft_number.desc,version_number.desc`
         ),
         restGet(
           config,
-          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,end_time_seconds,author_user_id,author_name,author_role,author_type,guest_name,guest_email,guest_token,visibility,body,voice_note_url,voice_note_duration_sec,voice_note_transcript,transcript_en,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
+          `review_comments?project_id=eq.${encodeURIComponent(project.id)}${visFilter}&select=id,version_id,project_id,parent_id,short_code,timecode_seconds,end_time_seconds,author_user_id,author_name,author_role,author_type,guest_name,guest_email,guest_token,visibility,body,voice_note_url,voice_r2_key,voice_size_bytes,voice_note_duration_sec,voice_note_transcript,transcript_en,is_locked,resolved,resolved_at,created_at&order=timecode_seconds.asc.nullslast,created_at.asc`
         )
       ]);
       if (!verRes.ok || !cmtRes.ok) {
@@ -761,7 +776,8 @@ export async function POST(request) {
         settingsRes.ok && settingsRes.data && typeof settingsRes.data === 'object' ? settingsRes.data : null;
 
       const rawVersions = Array.isArray(verRes.data) ? verRes.data : [];
-      const versions = isTeamView ? rawVersions : filterApprovedVersionsForClient(rawVersions);
+      const filteredVersions = isTeamView ? rawVersions : filterApprovedVersionsForClient(rawVersions);
+      const versions = await attachR2PlaybackUrlsToVersions(filteredVersions);
       const approvedVersionIds = new Set(versions.map((v) => v.id));
 
       const rawComments = Array.isArray(cmtRes.data) ? cmtRes.data : [];
@@ -770,7 +786,8 @@ export async function POST(request) {
         : rawComments.filter((c) => c?.visibility !== 'team_only' && approvedVersionIds.has(c?.version_id));
       const expectedPrefix =
         project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
-      const signedComments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
+      const legacySignedComments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
+      const signedComments = await attachR2VoiceUrlsToComments(legacySignedComments);
       const comments = signedComments.map((c) => sanitizePublicComment(c, callerGuestToken));
 
       // Best-effort non-blocking couple_viewed log when caller signals a new session view
@@ -814,6 +831,40 @@ export async function POST(request) {
 
     const isTeamView = project.share_role === 'team_view';
 
+    if (action === 'r2_get_playback_url') {
+      const versionId = String(body?.versionId || '').trim();
+      if (!UUID_RE.test(versionId)) {
+        return jsonResponse({ ok: false, error: 'Valid versionId is required.' }, 400);
+      }
+      const verRes = await restGet(
+        config,
+        `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id,r2_object_key,storage_key,storage_provider,approved_for_client_at&limit=1`
+      );
+      const ver = Array.isArray(verRes.data) ? verRes.data[0] || null : null;
+      if (!ver || (!isTeamView && !ver.approved_for_client_at)) {
+        return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
+      }
+      const key = ver.r2_object_key || (ver.storage_provider === 'r2' ? ver.storage_key : '');
+      if (!key) {
+        return jsonResponse({ ok: false, error: 'No R2 object for this version.' }, 404);
+      }
+      const url = signR2GetUrl(key, PLAYBACK_URL_TTL_SECONDS);
+      if (!url) return jsonResponse({ ok: false, error: 'R2 storage is not configured.' }, 500);
+      return jsonResponse({ ok: true, url, expiresIn: PLAYBACK_URL_TTL_SECONDS });
+    }
+
+    if (action === 'r2_init_voice_upload') {
+      if (isFeedbackClosed(project, workspace)) {
+        return feedbackClosedResponse();
+      }
+      return await initGuestR2VoiceUpload({
+        config,
+        project,
+        body,
+        helpers: { restGet, restInsert }
+      });
+    }
+
     if (action === 'comment') {
       // Neutral HTTP 403 when feedback is closed/disabled or workspace plan is downgraded.
       if (isFeedbackClosed(project, workspace)) {
@@ -830,6 +881,8 @@ export async function POST(request) {
       let visibility = isTeamView && ALLOWED_VISIBILITIES.has(rawVis) ? rawVis : 'public';
       const commentBody = String(body?.body || '').trim().slice(0, 4000);
       const rawVoiceUrl = String(body?.voiceNoteUrl ?? body?.voice_note_url ?? '').trim();
+      const rawVoiceR2Key = String(body?.voiceR2Key ?? body?.voice_r2_key ?? '').trim();
+      const rawVoiceSizeBytes = Number(body?.voiceSizeBytes ?? body?.voice_size_bytes);
       const rawVoiceDur = body?.voiceNoteDurationSec ?? body?.voice_note_duration_sec;
       const voiceNoteTranscript = String(body?.voiceNoteTranscript ?? body?.voice_note_transcript ?? '')
         .trim()
@@ -840,8 +893,32 @@ export async function POST(request) {
 
       const expectedVoicePrefix =
         project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
+      const expectedR2VoicePrefix = project.workspace_id ? `workspaces/${project.workspace_id}/voice-notes/` : '';
       let voiceNoteUrl = '';
+      let voiceR2Key = '';
+      let voiceSizeBytes = null;
       let voiceNoteDurationSec = null;
+      if (rawVoiceR2Key) {
+        if (
+          !expectedR2VoicePrefix ||
+          rawVoiceR2Key.startsWith('/') ||
+          rawVoiceR2Key.includes('..') ||
+          /^https?:/i.test(rawVoiceR2Key) ||
+          !rawVoiceR2Key.startsWith(expectedR2VoicePrefix)
+        ) {
+          return jsonResponse({ ok: false, error: 'Invalid R2 voice note key.' }, 400);
+        }
+        voiceR2Key = rawVoiceR2Key;
+        if (Number.isFinite(rawVoiceSizeBytes) && rawVoiceSizeBytes > 0) {
+          voiceSizeBytes = Math.floor(rawVoiceSizeBytes);
+        }
+        if (rawVoiceDur !== null && rawVoiceDur !== undefined && rawVoiceDur !== '') {
+          const parsedDur = Number(rawVoiceDur);
+          if (Number.isFinite(parsedDur) && parsedDur > 0 && parsedDur <= 305) {
+            voiceNoteDurationSec = Number(parsedDur.toFixed(2));
+          }
+        }
+      }
       if (rawVoiceUrl) {
         if (
           !expectedVoicePrefix ||
@@ -894,7 +971,7 @@ export async function POST(request) {
       if (guestEmail && !EMAIL_RE.test(guestEmail)) {
         return jsonResponse({ ok: false, error: 'Please enter a valid email address or leave it blank.' }, 400);
       }
-      const effectiveBody = commentBody || (voiceNoteUrl ? voiceNoteTranscript || 'Voice note' : '');
+      const effectiveBody = commentBody || (voiceNoteUrl || voiceR2Key ? voiceNoteTranscript || 'Voice note' : '');
       if (!effectiveBody) {
         return jsonResponse({ ok: false, error: 'Comment text cannot be empty.' }, 400);
       }
@@ -953,6 +1030,12 @@ export async function POST(request) {
         insRow.voice_note_duration_sec = voiceNoteDurationSec;
         insRow.voice_note_transcript = voiceNoteTranscript;
       }
+      if (voiceR2Key) {
+        insRow.voice_r2_key = voiceR2Key;
+        insRow.voice_size_bytes = voiceSizeBytes;
+        insRow.voice_note_duration_sec = voiceNoteDurationSec;
+        insRow.voice_note_transcript = voiceNoteTranscript;
+      }
       if (transcriptEn) {
         insRow.transcript_en = transcriptEn;
       }
@@ -962,7 +1045,15 @@ export async function POST(request) {
         return jsonResponse({ ok: false, error: 'Could not save comment.' }, 500);
       }
       const savedComment = ins.data[0];
-      if (voiceNoteUrl && expectedVoicePrefix) {
+      if (voiceR2Key) {
+        const r2Signed = signR2GetUrl(voiceR2Key, PLAYBACK_URL_TTL_SECONDS);
+        if (r2Signed) savedComment.voice_note_signed_url = r2Signed;
+        await restPatch(
+          config,
+          `review_storage_objects?object_key=eq.${encodeURIComponent(voiceR2Key)}&workspace_id=eq.${encodeURIComponent(project.workspace_id)}`,
+          { status: 'ready', comment_id: savedComment.id }
+        ).catch(() => null);
+      } else if (voiceNoteUrl && expectedVoicePrefix) {
         const signed = await signVoiceNoteUrl(config, voiceNoteUrl, expectedVoicePrefix);
         if (signed) savedComment.voice_note_signed_url = signed;
       }
