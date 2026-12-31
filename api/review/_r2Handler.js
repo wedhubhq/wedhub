@@ -116,13 +116,19 @@ function deriveSigningKey(secretAccessKey, dateStamp, region = 'auto', service =
   return hmacSha256(kService, 'aws4_request');
 }
 
+function asciiCompare(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function buildCanonicalQuery(queryObj = {}) {
   const entries = [];
   for (const [k, v] of Object.entries(queryObj || {})) {
     if (v === undefined || v === null) continue;
     entries.push([rfc3986Encode(k), rfc3986Encode(String(v))]);
   }
-  entries.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
+  // AWS SigV4 requires strict ASCII code-point sorting (uppercase 'X' before lowercase 'p'/'u'),
+  // NOT localeCompare which sorts case-insensitively and breaks UploadPart signatures.
+  entries.sort((a, b) => (a[0] === b[0] ? asciiCompare(a[1], b[1]) : asciiCompare(a[0], b[0])));
   return entries.map(([k, v]) => `${k}=${v}`).join('&');
 }
 

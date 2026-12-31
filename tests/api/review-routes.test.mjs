@@ -2590,6 +2590,9 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
   assert.ok(initJson.partUrls[0].url.startsWith('https://acct123.r2.cloudflarestorage.com/wedhub-review-media/workspaces/'));
   assert.ok(initJson.partUrls[0].url.includes('X-Amz-SignedHeaders=host'));
   assert.ok(initJson.partUrls[0].url.includes('X-Amz-Algorithm=AWS4-HMAC-SHA256'));
+  // AWS SigV4 ASCII code-point order: uppercase X-Amz-* MUST precede lowercase partNumber & uploadId
+  assert.ok(initJson.partUrls[0].url.indexOf('X-Amz-Algorithm=') < initJson.partUrls[0].url.indexOf('partNumber='));
+  assert.ok(initJson.partUrls[0].url.indexOf('partNumber=') < initJson.partUrls[0].url.indexOf('uploadId='));
   assert.ok(initJson.expiresAt, 'Free uploads must have ~90-day expiresAt');
   const daysOut = (new Date(initJson.expiresAt).getTime() - Date.now()) / 86400_000;
   assert.ok(daysOut > 88 && daysOut < 92);
