@@ -7208,6 +7208,14 @@ body.review-body .landing-page .landing-footer-right {
   color: #0a0805 !important;
 }
 
+:root[data-theme='light'] body.review-body .review-profile-dropdown-header > div:first-child {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-profile-dropdown-header > div:last-child {
+  color: #6e6a63 !important;
+}
+
 :root[data-theme='light'] body.review-body .review-profile-dropdown-item {
   color: #1c1a16 !important;
 }
