@@ -5540,6 +5540,65 @@ body.review-body .landing-page .landing-footer-right {
 }
 .review-body .review-ss-shell {
   max-width: 1080px;
+  margin: 0;
+  width: 100%;
+}
+
+/* Compact 2-column inline Brand Assets (mirrors music.wedhubhq.com Site Settings) */
+.review-body .review-ss-brand-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+}
+
+.review-body .review-ss-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.review-body .review-ss-brand-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #2A2A2A;
+  background: #1C1C1C;
+  flex-shrink: 0;
+}
+
+.review-body .review-ss-brand-preview.is-light-bg {
+  background: #faf8f4;
+  border-color: #e8e2d7;
+}
+
+.review-body .review-ss-brand-preview.is-dark-bg {
+  background: #141414;
+  border-color: #262626;
+}
+
+.review-body .review-ss-brand-preview img {
+  height: 26px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.review-body .review-ss-brand-preview.is-favicon {
+  padding: 10px;
+}
+
+.review-body .review-ss-brand-preview.is-favicon img {
+  height: 24px;
+  width: 24px;
+}
+
+@media (max-width: 780px) {
+  .review-body .review-ss-brand-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .review-body .review-ss-header {
@@ -7694,6 +7753,242 @@ body.review-body .landing-page .landing-footer-right {
 :root[data-theme='light'] #review-modal-root .review-details-ver-row.is-current {
   background: rgba(250, 199, 65, 0.12) !important;
   border-color: #c9961a !important;
+}
+
+/* =========================================================================
+   Global Light Mode Gold-Text Contrast (#9a7218 from Music styles/main.css)
+   Bright #FAC741 stays strictly for solid button fills with #0a0805 ink.
+   ========================================================================= */
+:root[data-theme='light'] body.review-body :is(
+  .review-ss-tab.is-active,
+  .review-underline-tab.is-active,
+  .review-filter-link.is-active,
+  .review-audience-tab.is-active,
+  .segmented-tab.is-active,
+  .review-status-pill--changes_requested,
+  .review-btn--warn,
+  .review-counter-open,
+  .review-voice-btn:hover:not(:disabled),
+  .review-mic-icon-btn:hover:not(:disabled),
+  .review-ver-add:hover,
+  .review-tc-current,
+  .review-bar-timecode .review-tc-current,
+  .review-ruler-cur,
+  .review-note-tc,
+  .review-next-cut-pill,
+  .review-readonly-link,
+  .review-tc-chip--amber,
+  .review-drive-chip--public,
+  .review-vis-pill--team,
+  .review-share-pill.is-team,
+  .review-lock-pill,
+  .review-studio-portal-link,
+  .review-track-check,
+  .review-range-pill,
+  .review-range-set-btn:hover,
+  .review-notes-expand-btn:hover,
+  .review-notes-cross-banner,
+  .review-gallery-draft-pill,
+  .review-collab-pill,
+  .review-portal-active-pill,
+  .sidebar-feedback-link:hover,
+  .review-landing-theme-btn:hover,
+  .tagline-pill,
+  .review-btn-gold-outline,
+  .review-meta-status.is-changes,
+  .review-inline-pin:hover,
+  .review-couple-tag,
+  .review-translate-btn,
+  .review-ss-plan-text,
+  .review-couple-accordion-btn:hover .review-flat-couple-name,
+  .review-voice-tx-retry
+) {
+  color: #9a7218 !important;
+}
+
+:root[data-theme='light'] body.review-body .landing-page .tagline-pill {
+  color: #9a7218 !important;
+  border-color: rgba(154, 114, 24, 0.45) !important;
+  background: rgba(250, 199, 65, 0.14) !important;
+}
+
+:root[data-theme='light'] body.review-body :is(
+  .review-ss-tab.is-active,
+  .review-underline-tab.is-active,
+  .review-filter-link.is-active,
+  .review-audience-tab.is-active
+) {
+  border-bottom-color: #9a7218 !important;
+}
+
+:root[data-theme='light'] body.review-body .segmented-tab.is-active {
+  background: rgba(250, 199, 65, 0.18) !important;
+  box-shadow: inset 0 -2px 0 #9a7218 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-portal-active-pill {
+  background: rgba(250, 199, 65, 0.16) !important;
+  border-color: rgba(154, 114, 24, 0.35) !important;
+}
+
+:root[data-theme='light'] body.review-body .review-couple-tag {
+  background: rgba(250, 199, 65, 0.18) !important;
+  border-color: rgba(154, 114, 24, 0.32) !important;
+}
+
+:root[data-theme='light'] #review-modal-root :is(
+  .review-collab-role,
+  .review-share-warn-note,
+  .review-plan-badge.is-warn,
+  .review-plan-tier-state.is-active,
+  .review-billing-ref,
+  .review-prev-account-badge,
+  .review-ss-event-type,
+  .review-acc-tab.is-active,
+  .review-roles-item.is-active,
+  .review-roles-lock
+) {
+  color: #9a7218 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-acc-tab.is-active {
+  border-bottom-color: #9a7218 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-roles-item.is-active {
+  background: rgba(250, 199, 65, 0.16) !important;
+  border-color: rgba(154, 114, 24, 0.35) !important;
+}
+
+:root[data-theme='light'] body.review-body :is(.review-share-toggle input, .review-role-toggle-row input[type='checkbox']),
+:root[data-theme='light'] #review-modal-root :is(.review-toggle-inline input[type='checkbox'], .review-role-toggle-row input[type='checkbox']) {
+  accent-color: #9a7218 !important;
+}
+
+/* =========================================================================
+   Site Settings (/site-settings) Complete Light Mode Token Parity
+   ========================================================================= */
+:root[data-theme='light'] body.review-body :is(
+  .review-ss-title,
+  .review-ss-card-title,
+  .review-ss-section-title,
+  .review-ss-type-name,
+  .review-ss-count-strong,
+  .review-ss-cust-name-line,
+  .review-ss-cust-meta strong,
+  .review-ss-cust-milestones strong,
+  .review-ss-total-paid strong,
+  .review-ss-row-title
+) {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body :is(
+  .review-ss-section-desc,
+  .review-ss-label,
+  .review-ss-muted,
+  .review-ss-count,
+  .review-ss-cust-meta,
+  .review-ss-cust-milestones,
+  .review-ss-total-label,
+  .review-ss-redemption-line,
+  .review-ss-tab:not(.is-active),
+  .review-ss-text-btn:not(.is-danger),
+  .review-ss-empty
+) {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-tab:hover:not(.is-active),
+:root[data-theme='light'] body.review-body .review-ss-text-btn:hover:not(:disabled):not(.is-danger) {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-text-btn.is-danger {
+  color: #b91c1c !important;
+}
+
+:root[data-theme='light'] body.review-body :is(
+  .review-ss-header,
+  .review-ss-section,
+  .review-ss-type-row,
+  .review-ss-cust-milestones,
+  .review-ss-redemptions,
+  .review-ss-row
+) {
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] body.review-body :is(.review-ss-card, .review-ss-cust-card) {
+  background: #f3efe7 !important;
+  border-color: #e5ded2 !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-type-row {
+  background: #faf8f4 !important;
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-brand-preview.is-favicon {
+  background: #f3efe7 !important;
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-brand-preview.is-light-bg {
+  background: #faf8f4 !important;
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-brand-preview.is-dark-bg {
+  background: #141414 !important;
+  border-color: #262626 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-badge {
+  background: #ece6db !important;
+  border-color: #d4cab9 !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-badge.is-success {
+  background: rgba(16, 185, 129, 0.12) !important;
+  border-color: rgba(4, 120, 87, 0.28) !important;
+  color: #047857 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-badge.is-danger {
+  background: rgba(220, 38, 38, 0.1) !important;
+  border-color: rgba(220, 38, 38, 0.28) !important;
+  color: #b91c1c !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-btn-gold {
+  background: #FAC741 !important;
+  border-color: #e2b12c !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-btn-outline {
+  background: #faf8f4 !important;
+  border-color: #d4cab9 !important;
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-btn-outline:hover:not(:disabled):not(.is-disabled) {
+  background: #ece6db !important;
+  border-color: #c4b8a4 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-coupon-status.is-used,
+:root[data-theme='light'] body.review-body .review-ss-coupon-status.is-revoked {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-ss-error {
+  background: rgba(220, 38, 38, 0.08) !important;
+  border-color: rgba(220, 38, 38, 0.28) !important;
+  color: #991b1b !important;
 }
 
 /* Light theme for ALL Review modals (warm neutral paper — zero stark white or dark patches) */

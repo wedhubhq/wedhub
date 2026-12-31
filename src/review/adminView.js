@@ -151,28 +151,33 @@ function formatDateTime(raw = '') {
   });
 }
 
-function renderMediaCard({ kind, title, hint, currentUrl, defaultPreviewClass }) {
+function renderBrandAssetField({ kind, label, uploadText, hint, currentUrl, previewClass, isFavicon = false }) {
   const safeUrl = safeHttpUrl(currentUrl);
   const busy = ui.uploadingKind === kind;
   const isCustom = Boolean(safeUrl);
-  const previewSrc = safeUrl || '/assets/logo-black-trimmed.png';
+  const previewSrc = safeUrl || (isFavicon ? '/favicon.png?v=2' : '/assets/logo-black-trimmed.png');
   return `
-    <div class="review-ss-media-card">
-      <div class="review-ss-media-preview ${defaultPreviewClass}">
-        <img src="${escapeHtml(previewSrc)}" alt="${escapeHtml(title)}" class="${!isCustom && kind === 'logo_dark' ? 'brand-mark-img--auto-invert' : ''}" />
-      </div>
-      <div class="review-ss-media-meta">
-        <div class="review-ss-media-title">${escapeHtml(title)}</div>
-        <div class="review-ss-media-hint">${escapeHtml(hint)}</div>
-      </div>
-      <div class="review-ss-media-actions">
+    <div class="review-ss-field">
+      <label class="review-ss-label">${escapeHtml(label)}</label>
+      <div class="review-ss-brand-row">
+        <div class="review-ss-brand-preview ${previewClass}">
+          <img
+            src="${escapeHtml(previewSrc)}"
+            alt="${escapeHtml(label)}"
+            class="${!isCustom && kind === 'logo_dark' ? 'brand-mark-img--auto-invert' : ''}"
+          />
+        </div>
         <label class="review-ss-btn-outline ${busy ? 'is-disabled' : ''}">
           <input type="file" accept="image/png,image/jpeg,image/webp,image/x-icon" data-ss-upload="${escapeHtml(kind)}" hidden ${busy ? 'disabled' : ''} />
-          ${busy ? 'Uploading...' : `Upload ${escapeHtml(title)}`}
+          ${busy ? 'Uploading...' : escapeHtml(uploadText)}
         </label>
-        <button type="button" class="review-ss-text-btn" data-ss-reset-media="${escapeHtml(kind)}" ${!isCustom || busy ? 'disabled' : ''}>
-          Use Default
-        </button>
+        ${
+          isCustom
+            ? `<button type="button" class="review-ss-btn-outline" data-ss-reset-media="${escapeHtml(kind)}" ${busy ? 'disabled' : ''}>Use Default</button>`
+            : hint
+              ? `<span class="review-ss-muted">${escapeHtml(hint)}</span>`
+              : ''
+        }
       </div>
     </div>
   `;
@@ -201,29 +206,31 @@ function renderGeneralTab() {
   return `
     <div class="review-ss-card">
       <section class="review-ss-section">
-        <h2 class="review-ss-section-title">Brand Assets</h2>
-        <p class="review-ss-section-desc">Upload PNG, JPG, WebP, or ICO files (max 2 MB) to customize the Review landing page and browser icon.</p>
-        <div class="review-ss-media-grid">
-          ${renderMediaCard({
+        <div class="review-ss-brand-grid">
+          ${renderBrandAssetField({
             kind: 'logo_light',
-            title: 'Light Logo',
-            hint: 'Used when light theme is active.',
+            label: 'LIGHT MODE LOGO (MAX 2 MB · PNG, JPG, WEBP)',
+            uploadText: 'Upload Light Logo',
+            hint: '',
             currentUrl: ui.media.logoLightUrl,
-            defaultPreviewClass: 'is-light-bg'
+            previewClass: 'is-light-bg'
           })}
-          ${renderMediaCard({
+          ${renderBrandAssetField({
             kind: 'logo_dark',
-            title: 'Dark Logo',
-            hint: 'Used on the dark #141414 workspace.',
+            label: 'DARK MODE LOGO (OPTIONAL · MAX 2 MB)',
+            uploadText: 'Upload Dark Logo',
+            hint: 'Auto-inverted until a dark logo is uploaded',
             currentUrl: ui.media.logoDarkUrl,
-            defaultPreviewClass: 'is-dark-bg'
+            previewClass: 'is-dark-bg'
           })}
-          ${renderMediaCard({
+          ${renderBrandAssetField({
             kind: 'favicon',
-            title: 'Favicon',
-            hint: 'Shown in browser tabs & bookmarks.',
+            label: 'BROWSER TAB FAVICON (MAX 2 MB · PNG, ICO, WEBP)',
+            uploadText: 'Upload Favicon',
+            hint: '',
             currentUrl: ui.media.faviconUrl,
-            defaultPreviewClass: 'is-dark-bg is-favicon'
+            previewClass: 'is-favicon',
+            isFavicon: true
           })}
         </div>
       </section>
@@ -343,7 +350,7 @@ function openCustomerHistoryModal(customer) {
   mountReviewModal(
     `
     <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">History — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
-    <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">
+    <p style="margin:0 0 14px;font-size:12.5px;color:var(--ink-soft,#9a9a9a);">
       ${escapeHtml(customer?.email || '')}${customer?.firstRegisteredSite ? ` · Origin: ${customer.firstRegisteredSite === 'music' ? 'Music' : 'Review'}` : ''} · Total Paid: ${escapeHtml(formatInr(customer?.totalPaidInr || 0))}
     </p>
     ${
@@ -362,7 +369,7 @@ function openCustomerHistoryModal(customer) {
                   ${ev.note ? `<div class="review-ss-event-note">${escapeHtml(ev.note)}</div>` : ''}
                 </div>
                 <div class="review-ss-event-meta">
-                  ${Number(ev.amount_inr) ? `<strong style="color:#ededed;">${escapeHtml(formatInr(ev.amount_inr))}</strong>` : ''}
+                  ${Number(ev.amount_inr) ? `<strong style="color:var(--ink,#ededed);">${escapeHtml(formatInr(ev.amount_inr))}</strong>` : ''}
                   ${ev.plan_label ? `<span>${escapeHtml(ev.plan_label)}</span>` : ''}
                   <span>${escapeHtml(formatDateTime(ev.created_at))}</span>
                 </div>
@@ -390,7 +397,7 @@ function openAddCustomerEventModal(customer, onReloadAdmin) {
     mountReviewModal(
       `
       <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Event — ${escapeHtml(customer?.name || customer?.email || 'Customer')}</h2>
-      <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">Record a payment, plan change, beta grant, coupon, or note on this customer's Review ledger.</p>
+      <p style="margin:0 0 14px;font-size:12.5px;color:var(--ink-soft,#9a9a9a);">Record a payment, plan change, beta grant, coupon, or note on this customer's Review ledger.</p>
       ${errMsg ? `<div class="review-ss-error">${escapeHtml(errMsg)}</div>` : ''}
       <form id="ss-cust-event-form">
         <div class="review-ss-coupon-grid-2">
@@ -786,9 +793,9 @@ function renderCouponsTab() {
 export function renderAdminView({ session, adminState }) {
   if (!session) {
     return `
-      <main class="review-shell" style="max-width:520px;margin:60px auto;text-align:center;">
-        <h1 style="margin:0 0 8px;font-size:24px;font-weight:700;">Site Settings</h1>
-        <p style="margin:0 0 20px;font-size:13.5px;color:#9a9a9a;">Sign in with a WedHub Admin account to manage Review site settings.</p>
+      <main class="review-shell review-ss-shell">
+        <h1 class="review-ss-title" style="margin:0 0 8px;">Site Settings</h1>
+        <p style="margin:0 0 20px;font-size:13.5px;color:var(--ink-soft,#9a9a9a);">Sign in with a WedHub Admin account to manage Review site settings.</p>
         <button type="button" class="review-ss-btn-gold" id="ss-signin-btn">Sign in</button>
       </main>
     `;
@@ -796,7 +803,7 @@ export function renderAdminView({ session, adminState }) {
 
   if (adminState?.loading) {
     return `
-      <main class="review-shell">
+      <main class="review-shell review-ss-shell">
         <div class="review-ss-header">
           <h1 class="review-ss-title">Site Settings</h1>
         </div>
@@ -807,7 +814,10 @@ export function renderAdminView({ session, adminState }) {
 
   if (adminState?.error) {
     return `
-      <main class="review-shell" style="max-width:600px;margin:48px auto;">
+      <main class="review-shell review-ss-shell">
+        <div class="review-ss-header">
+          <h1 class="review-ss-title">Site Settings</h1>
+        </div>
         <div class="review-ss-error">${escapeHtml(adminState.error)}</div>
         <button type="button" class="review-ss-btn-outline" id="ss-back-projects">Back to Projects</button>
       </main>
