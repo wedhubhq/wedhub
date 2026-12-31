@@ -6822,6 +6822,56 @@ body.review-body .landing-page .landing-footer-right {
   background: #f87171;
 }
 
+.review-body .review-sidebar-storage {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid #2A2A2A;
+}
+
+.review-body .review-sidebar-storage-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #a8a8b0;
+  font-variant-numeric: tabular-nums;
+  margin-bottom: 5px;
+}
+
+.review-body .review-sidebar-storage-head span:first-child {
+  font-weight: 600;
+  color: #cfcfd6;
+}
+
+.review-body .review-sidebar-storage-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 9999px;
+  background: #26262a;
+  overflow: hidden;
+}
+
+.review-body .review-sidebar-storage-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: #7c7c84;
+}
+
+.review-body .review-sidebar-storage-fill.is-warn {
+  background: #FAC741;
+}
+
+.review-body .review-sidebar-storage-fill.is-full {
+  background: #f87171;
+}
+
+.review-body .review-sidebar-storage-sub {
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: #7c7c84;
+}
+
 @media (max-width: 720px) {
   #review-modal-root .review-roles-layout {
     grid-template-columns: 1fr;

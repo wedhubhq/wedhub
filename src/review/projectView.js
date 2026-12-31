@@ -1,22 +1,19 @@
 import {
-  abortR2VideoUpload,
   addReviewVersionChecked,
-  completeR2VideoUpload,
   createReviewComment,
   deleteReviewComment,
   deleteReviewDeliverableChecked,
   fetchReviewActivityLog,
-  initR2VideoUpload,
   inviteProjectCollaborator,
   promoteVersionToCoupleDraft,
   recallVersionFromCouple,
   removeProjectCollaborator,
-  signR2VideoParts,
   toggleResolveComment,
   updateDeliverableSettingsChecked,
   updateReviewCommentBody,
   uploadStudioVoiceNote
 } from './api.js';
+import { emitStorageChanged, uploadVideoDirectToR2 } from './r2Upload.js';
 import { closeReviewModal, mountReviewModal, showToast } from './components.js';
 import { openMarkerSyncModal } from './markerModal.js';
 import { createPlayerController, renderVideoPlayerHtml } from './player.js';
@@ -510,6 +507,7 @@ function openSettingsModal({ project, activeVersion, profile, capabilities = nul
         return;
       }
       closeReviewModal();
+      emitStorageChanged();
       showToast(`Deleted "${project.title}".`, 'success');
       onDeleted?.();
     });
@@ -575,28 +573,6 @@ export function destroyProjectPlayer() {
   }
 }
 
-function uploadPartWithXhr(url, chunk, onProgress, registerXhr) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    registerXhr?.(xhr);
-    xhr.open('PUT', url, true);
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable) onProgress?.(ev.loaded);
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        const etag = xhr.getResponseHeader('ETag') || xhr.getResponseHeader('etag') || '';
-        resolve({ etag: etag.trim() });
-      } else {
-        reject(new Error(`Part upload failed (HTTP ${xhr.status}).`));
-      }
-    };
-    xhr.onerror = () => reject(new Error('Network error while uploading video chunk.'));
-    xhr.onabort = () => reject(new Error('UPLOAD_ABORTED'));
-    xhr.send(chunk);
-  });
-}
-
 function openAddVersionModal({ project, versions, profile, onAdded, onCancelled }) {
   const latest = getLatestVersion(versions);
   const next = computeNextDraftVersion(versions);
@@ -606,24 +582,12 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
   let selectedFile = null;
   let notesDraft = '';
   let uploading = false;
-  let cancelled = false;
-  let activeXhr = null;
-  let activeUploadMeta = null; // { objectKey, uploadId, storageObjectId }
+  let uploadController = null;
   let errMsg = '';
   let pct = 0;
   let uploadedBytes = 0;
   let totalBytes = 0;
   let statusText = '';
-
-  const inferVideoMime = (file) => {
-    const m = String(file?.type || '').split(';')[0].trim().toLowerCase();
-    if (m && ['video/mp4', 'video/quicktime', 'video/webm', 'video/x-m4v'].includes(m)) return m;
-    const name = String(file?.name || '').toLowerCase();
-    if (name.endsWith('.mov')) return 'video/quicktime';
-    if (name.endsWith('.webm')) return 'video/webm';
-    if (name.endsWith('.m4v')) return 'video/x-m4v';
-    return 'video/mp4';
-  };
 
   const updateProgressUi = () => {
     const fill = document.getElementById('av-prog-fill');
@@ -634,22 +598,6 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
     if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
     if (mbEl) mbEl.textContent = `${formatBytes(uploadedBytes)} / ${formatBytes(totalBytes)}`;
     if (lblEl && statusText) lblEl.textContent = statusText;
-  };
-
-  const abortActiveUpload = async () => {
-    cancelled = true;
-    try {
-      activeXhr?.abort();
-    } catch {
-      // ignore
-    }
-    if (activeUploadMeta) {
-      const meta = activeUploadMeta;
-      activeUploadMeta = null;
-      await abortR2VideoUpload(meta).catch(() => null);
-    }
-    uploading = false;
-    activeXhr = null;
   };
 
   const renderModal = () => {
@@ -742,7 +690,9 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
       onCancelled?.();
     });
     document.getElementById('av-cancel-upload')?.addEventListener('click', async () => {
-      await abortActiveUpload();
+      await uploadController?.cancel();
+      uploadController = null;
+      uploading = false;
       statusText = '';
       pct = 0;
       uploadedBytes = 0;
@@ -784,113 +734,46 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
       document.getElementById('rev-upload-version-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         if (!selectedFile || uploading) return;
-        const file = selectedFile;
-        const mimeType = inferVideoMime(file);
-        cancelled = false;
         errMsg = '';
         uploading = true;
         pct = 0;
         uploadedBytes = 0;
-        totalBytes = file.size;
+        totalBytes = selectedFile.size;
         statusText = 'Reserving storage...';
         renderModal();
 
-        const initRes = await initR2VideoUpload({
+        const res = await uploadVideoDirectToR2({
           projectId: project.id,
-          fileName: file.name,
-          mimeType,
-          sizeBytes: file.size
+          file: selectedFile,
+          draftNumber: next.draftNumber,
+          versionNumber: next.versionNumber,
+          versionLabel: next.label,
+          videoLabel: inheritedVideoLabel,
+          notes: notesDraft.trim(),
+          onController: (ctrl) => {
+            uploadController = ctrl;
+          },
+          onProgress: (p) => {
+            pct = p.pct;
+            uploadedBytes = p.uploadedBytes;
+            totalBytes = p.totalBytes;
+            statusText = p.statusText;
+            updateProgressUi();
+          }
         });
-        if (!initRes?.ok) {
-          uploading = false;
-          errMsg = initRes?.error || 'Could not start video upload.';
+        uploadController = null;
+        uploading = false;
+        if (res?.aborted) return;
+        if (!res?.ok || !res.version) {
+          errMsg = res?.error || 'Upload failed.';
           renderModal();
           return;
         }
-        activeUploadMeta = {
-          objectKey: initRes.objectKey,
-          uploadId: initRes.uploadId,
-          storageObjectId: initRes.storageObjectId
-        };
-
-        try {
-          const partSize = initRes.partSize;
-          const partCount = initRes.partCount;
-          const partUrlMap = new Map((initRes.partUrls || []).map((p) => [p.partNumber, p.url]));
-          const completedParts = [];
-          let committedBytes = 0;
-
-          for (let partNum = 1; partNum <= partCount; partNum += 1) {
-            if (cancelled) throw new Error('UPLOAD_ABORTED');
-            if (!partUrlMap.has(partNum)) {
-              const need = [];
-              for (let n = partNum; n <= Math.min(partCount, partNum + 99); n += 1) need.push(n);
-              const more = await signR2VideoParts({
-                objectKey: initRes.objectKey,
-                uploadId: initRes.uploadId,
-                partNumbers: need
-              });
-              if (!more?.ok) throw new Error(more?.error || 'Could not sign next upload batch.');
-              for (const p of more.partUrls || []) partUrlMap.set(p.partNumber, p.url);
-            }
-            const start = (partNum - 1) * partSize;
-            const end = Math.min(file.size, start + partSize);
-            const chunk = file.slice(start, end);
-            statusText = `Uploading part ${partNum} of ${partCount}...`;
-            updateProgressUi();
-            const { etag } = await uploadPartWithXhr(
-              partUrlMap.get(partNum),
-              chunk,
-              (loaded) => {
-                uploadedBytes = committedBytes + loaded;
-                pct = file.size > 0 ? (uploadedBytes / file.size) * 100 : 100;
-                updateProgressUi();
-              },
-              (xhr) => {
-                activeXhr = xhr;
-              }
-            );
-            committedBytes += chunk.size;
-            uploadedBytes = committedBytes;
-            pct = file.size > 0 ? (uploadedBytes / file.size) * 100 : 100;
-            updateProgressUi();
-            completedParts.push({ PartNumber: partNum, ETag: etag });
-          }
-
-          if (cancelled) throw new Error('UPLOAD_ABORTED');
-          statusText = 'Finalizing video...';
-          updateProgressUi();
-
-          const doneRes = await completeR2VideoUpload({
-            projectId: project.id,
-            objectKey: initRes.objectKey,
-            uploadId: initRes.uploadId,
-            storageObjectId: initRes.storageObjectId,
-            parts: completedParts,
-            sizeBytes: file.size,
-            draft_number: next.draftNumber,
-            version_number: next.versionNumber,
-            version_label: next.label,
-            video_label: inheritedVideoLabel,
-            notes: notesDraft.trim()
-          });
-          if (!doneRes?.ok || !doneRes.version) {
-            throw new Error(doneRes?.error || 'Could not finalize upload.');
-          }
-          activeUploadMeta = null;
-          activeXhr = null;
-          uploading = false;
-          closeReviewModal();
-          selectedVersionId = doneRes.version.id;
-          notesVersionId = doneRes.version.id;
-          showToast(`Uploaded ${next.label}.`, 'success');
-          onAdded?.(doneRes.version);
-        } catch (err) {
-          if (err?.message === 'UPLOAD_ABORTED' || cancelled) return;
-          await abortActiveUpload();
-          errMsg = err?.message || 'Upload failed.';
-          renderModal();
-        }
+        closeReviewModal();
+        selectedVersionId = res.version.id;
+        notesVersionId = res.version.id;
+        showToast(`Uploaded ${next.label}.`, 'success');
+        onAdded?.(res.version);
       });
       return;
     }

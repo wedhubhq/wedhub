@@ -16,6 +16,7 @@ import {
   fetchPublicGalleryHeader,
   fetchPublicHeader,
   fetchPublicReviewSiteSettings,
+  fetchR2StorageUsage,
   fetchSessionAndProfile,
   fetchWorkspaceReviewBundle,
   touchReviewSession,
@@ -35,7 +36,7 @@ import {
   renderPublicView
 } from './publicView.js';
 import { bindStudioEvents, renderStudioView } from './studioView.js';
-import { escapeHtml, parseReviewPathname, preserveScroll, safeHttpUrl, sortVersionsByDraftDesc } from './utils.js';
+import { escapeHtml, formatBytes, parseReviewPathname, preserveScroll, safeHttpUrl, sortVersionsByDraftDesc } from './utils.js';
 
 let sidebarCollapsed = false;
 let mobileSidebarOpen = false;
@@ -225,8 +226,48 @@ const state = {
     deliverables: [],
     settings: null
   },
-  adminState: { loading: false, error: '', admin: null, settings: null, stats: null }
+  adminState: { loading: false, error: '', admin: null, settings: null, stats: null },
+  storageUsage: null
 };
+
+function renderSidebarStorageHtml() {
+  const usage = state.storageUsage;
+  if (!state.session || !usage || !Number(usage.limitBytes)) return '';
+  const used = Math.max(0, Number(usage.usedBytes) || 0);
+  const limit = Number(usage.limitBytes) || 1;
+  const pct = Math.max(0, Math.min(100, (used / limit) * 100));
+  const fillCls = pct >= 100 ? 'is-full' : pct >= 85 ? 'is-warn' : '';
+  const sub = usage.retentionDays ? `${usage.retentionDays}-day retention` : 'Indefinite';
+  return `
+    <div class="review-sidebar-storage" id="rev-sidebar-storage">
+      <div class="review-sidebar-storage-head">
+        <span>Storage</span>
+        <span>${escapeHtml(formatBytes(used))} / ${escapeHtml(formatBytes(limit))}</span>
+      </div>
+      <div class="review-sidebar-storage-track">
+        <div class="review-sidebar-storage-fill ${fillCls}" style="width:${pct.toFixed(1)}%;"></div>
+      </div>
+      <div class="review-sidebar-storage-sub">${escapeHtml(sub)}</div>
+    </div>
+  `;
+}
+
+function updateSidebarStorageInPlace() {
+  const slot = document.getElementById('rev-sidebar-storage-slot');
+  if (slot) slot.innerHTML = renderSidebarStorageHtml();
+}
+
+function refreshSidebarStorage() {
+  if (!state.session) return;
+  fetchR2StorageUsage()
+    .then((res) => {
+      if (res?.ok) {
+        state.storageUsage = res;
+        updateSidebarStorageInPlace();
+      }
+    })
+    .catch(() => {});
+}
 
 function parseRouteFromUrl() {
   return parseReviewPathname(window.location.pathname, window.location.search);
@@ -500,6 +541,7 @@ function renderSidebarNav() {
         <div id="rev-sidebar-counts" style="color:var(--ink-soft);line-height:1.45;font-size:12px;">
           ${formatSidebarCounts()}
         </div>
+        <div id="rev-sidebar-storage-slot">${renderSidebarStorageHtml()}</div>
         ${
           state.session && !isCollabOnly
             ? `<button type="button" class="review-sidebar-plan-btn" id="rev-sidebar-plan-btn" style="width:100%;margin-top:10px;">
@@ -577,6 +619,7 @@ async function performSignOut() {
   state.session = null;
   state.profile = null;
   state.capabilities = null;
+  state.storageUsage = null;
   state.detail = null;
   state.bundle = {
     projects: [],
@@ -893,6 +936,7 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
           return;
         }
         bundleFetchedAt = Date.now();
+        refreshSidebarStorage();
         showToast(`Deleted "${project.title}".`, 'success');
       },
       onNavigateStudio: () => navigate('/studio'),
@@ -1565,6 +1609,7 @@ async function boot() {
           state.session = authRes.session;
           state.profile = authRes.profile || null;
           maybeTouchReviewSession(state.session);
+          refreshSidebarStorage();
           fetchMyReviewCapabilities()
             .then((res) => {
               if (res?.ok) {
@@ -1595,6 +1640,7 @@ async function boot() {
   state.profile = authRes.profile || null;
   if (state.session) {
     maybeTouchReviewSession(state.session);
+    refreshSidebarStorage();
     fetchMyReviewCapabilities()
       .then((res) => {
         if (res?.ok) {
@@ -1620,6 +1666,10 @@ window.addEventListener('keydown', (e) => {
     profileMenuOpen = false;
     render();
   }
+});
+
+window.addEventListener('wedhub:storage-changed', () => {
+  refreshSidebarStorage();
 });
 
 window.addEventListener('popstate', () => {

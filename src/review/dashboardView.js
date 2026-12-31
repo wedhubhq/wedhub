@@ -1,9 +1,11 @@
 import { createReviewDeliverableChecked } from './api.js';
 import { closeReviewModal, mountReviewModal, renderStatusBadge, reviewIcons, showToast } from './components.js';
+import { uploadVideoDirectToR2 } from './r2Upload.js';
 import {
   buildDeliverableSlug,
   escapeHtml,
   extractGalleryPrefix,
+  formatBytes,
   formatDraftVersionLabel,
   formatExpiryInfo,
   formatProviderLabel,
@@ -183,10 +185,29 @@ export function openCreateReviewPortalModal({
     return cp?.names ? `${cp.names} — ${label}` : label;
   };
   let customTitleDraft = '';
+  let firstCutMode = 'upload'; // upload | link
+  let firstCutFile = null;
   let firstCutUrlDraft = '';
   let descDraft = '';
   let errorMsg = '';
   let submitting = false;
+  let uploadingFile = false;
+  let uploadController = null;
+  let uploadPct = 0;
+  let uploadDoneBytes = 0;
+  let uploadTotalBytes = 0;
+  let uploadStatusText = '';
+
+  const updateCreateUploadUi = () => {
+    const fill = document.getElementById('rcp-prog-fill');
+    const pctEl = document.getElementById('rcp-prog-pct');
+    const mbEl = document.getElementById('rcp-prog-mb');
+    const lblEl = document.getElementById('rcp-prog-label');
+    if (fill) fill.style.width = `${Math.max(0, Math.min(100, uploadPct))}%`;
+    if (pctEl) pctEl.textContent = `${Math.round(uploadPct)}%`;
+    if (mbEl) mbEl.textContent = `${formatBytes(uploadDoneBytes)} / ${formatBytes(uploadTotalBytes)}`;
+    if (lblEl && uploadStatusText) lblEl.textContent = uploadStatusText;
+  };
 
   // Cache auto-generated PINs per couple inside this modal session so changing Deliverable Type keeps it stable
   const generatedPinByCouple = new Map();
@@ -322,26 +343,61 @@ export function openCreateReviewPortalModal({
             : ''
         }
         <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">First Cut Video URL (Optional)</label>
-          <input
-            class="field-input"
-            id="rcp-first-url"
-            value="${escapeHtml(firstCutUrlDraft)}"
-            placeholder="https://www.dropbox.com/scl/fi/... or Vimeo / YouTube URL"
-          />
-          <div id="rcp-first-url-preview" style="font-size:11.5px;color:#767676;margin-top:5px;">
-            Optional: add v1 right now so the deliverable opens ready to review.
+          <label class="field-label" style="color:#b5b5b5;">First Cut (Optional)</label>
+          <div class="review-mode-tabs" role="tablist" style="margin-bottom:10px;">
+            <button type="button" class="review-mode-tab ${firstCutMode === 'upload' ? 'is-active' : ''}" id="rcp-tab-upload" role="tab" aria-selected="${firstCutMode === 'upload' ? 'true' : 'false'}" ${submitting ? 'disabled' : ''}>Upload Video (Direct)</button>
+            <button type="button" class="review-mode-tab ${firstCutMode === 'link' ? 'is-active' : ''}" id="rcp-tab-link" role="tab" aria-selected="${firstCutMode === 'link' ? 'true' : 'false'}" ${submitting ? 'disabled' : ''}>External Link</button>
           </div>
+          ${
+            firstCutMode === 'upload'
+              ? `
+            <div class="review-dropzone" id="rcp-dropzone" role="button" tabindex="0">
+              <input type="file" id="rcp-file-input" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v" hidden />
+              ${
+                firstCutFile
+                  ? `<strong>${escapeHtml(firstCutFile.name)}</strong><span>${escapeHtml(formatBytes(firstCutFile.size))} · Click to change or leave to upload as Draft-01v1</span>`
+                  : `<strong>Drop video file here or click to browse</strong><span>Optional · MP4, MOV, WebM, or M4V uploaded directly to private R2</span>`
+              }
+            </div>
+            ${
+              uploadingFile
+                ? `
+              <div class="review-upload-progress">
+                <div class="review-upload-progress-head">
+                  <span id="rcp-prog-label">${escapeHtml(uploadStatusText || 'Uploading...')}</span>
+                  <span id="rcp-prog-pct">${Math.round(uploadPct)}%</span>
+                </div>
+                <div class="review-upload-bar-track"><div class="review-upload-bar-fill" id="rcp-prog-fill" style="width:${Math.round(uploadPct)}%;"></div></div>
+                <div style="font-size:11.5px;color:#8e8e94;margin-top:6px;font-variant-numeric:tabular-nums;" id="rcp-prog-mb">${escapeHtml(formatBytes(uploadDoneBytes))} / ${escapeHtml(formatBytes(uploadTotalBytes))}</div>
+              </div>`
+                : ''
+            }`
+              : `
+            <input
+              class="field-input"
+              id="rcp-first-url"
+              value="${escapeHtml(firstCutUrlDraft)}"
+              placeholder="https://www.dropbox.com/scl/fi/... or Vimeo / YouTube URL"
+              ${submitting ? 'disabled' : ''}
+            />
+            <div id="rcp-first-url-preview" style="font-size:11.5px;color:#767676;margin-top:5px;">
+              Optional: add v1 right now so the deliverable opens ready to review.
+            </div>`
+          }
         </div>
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Notes (Optional)</label>
-          <textarea class="review-textarea" id="rcp-desc" placeholder="Cut context or music notes...">${escapeHtml(descDraft)}</textarea>
+          <textarea class="review-textarea" id="rcp-desc" placeholder="Cut context or music notes..." ${submitting ? 'disabled' : ''}>${escapeHtml(descDraft)}</textarea>
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
-          <button type="button" class="review-btn" id="rcp-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
-          <button type="submit" class="review-btn review-btn--primary" id="rcp-submit" ${submitting || !activeClient || !activeCouple ? 'disabled' : ''}>
-            ${submitting ? 'Creating...' : 'Create Review Portal'}
-          </button>
+          ${
+            uploadingFile
+              ? `<button type="button" class="review-btn" id="rcp-cancel-upload">Cancel Upload</button>`
+              : `<button type="button" class="review-btn" id="rcp-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
+                 <button type="submit" class="review-btn review-btn--primary" id="rcp-submit" ${submitting || !activeClient || !activeCouple ? 'disabled' : ''}>
+                   ${submitting ? 'Creating...' : 'Create Review Portal'}
+                 </button>`
+          }
         </div>
       </form>
       `,
@@ -378,6 +434,57 @@ export function openCreateReviewPortalModal({
     if (firstCutUrlDraft) updateFirstUrlPreview(firstCutUrlDraft);
 
     document.getElementById('rcp-cancel')?.addEventListener('click', closeReviewModal);
+    document.getElementById('rcp-cancel-upload')?.addEventListener('click', async () => {
+      await uploadController?.cancel();
+      uploadController = null;
+      uploadingFile = false;
+      submitting = false;
+      errorMsg = 'Upload cancelled — storage quota released. The empty portal was created.';
+      renderModal();
+    });
+    document.getElementById('rcp-tab-upload')?.addEventListener('click', () => {
+      if (submitting || firstCutMode === 'upload') return;
+      syncDrafts();
+      firstCutMode = 'upload';
+      errorMsg = '';
+      renderModal();
+    });
+    document.getElementById('rcp-tab-link')?.addEventListener('click', () => {
+      if (submitting || firstCutMode === 'link') return;
+      syncDrafts();
+      firstCutMode = 'link';
+      errorMsg = '';
+      renderModal();
+    });
+    const rcpDrop = document.getElementById('rcp-dropzone');
+    const rcpFile = document.getElementById('rcp-file-input');
+    rcpDrop?.addEventListener('click', () => {
+      if (!submitting) rcpFile?.click();
+    });
+    rcpDrop?.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      rcpDrop.classList.add('is-dragover');
+    });
+    rcpDrop?.addEventListener('dragleave', () => rcpDrop.classList.remove('is-dragover'));
+    rcpDrop?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      rcpDrop.classList.remove('is-dragover');
+      if (submitting) return;
+      const f = e.dataTransfer?.files?.[0];
+      if (f) {
+        firstCutFile = f;
+        errorMsg = '';
+        renderModal();
+      }
+    });
+    rcpFile?.addEventListener('change', (e) => {
+      const f = e.target?.files?.[0];
+      if (f) {
+        firstCutFile = f;
+        errorMsg = '';
+        renderModal();
+      }
+    });
 
     document.getElementById('rcp-title')?.addEventListener('input', (e) => {
       if (isCustomType(deliverablePreset)) customTitleDraft = e.target.value;
@@ -431,7 +538,7 @@ export function openCreateReviewPortalModal({
         return;
       }
 
-      const trimmedFirstUrl = firstCutUrlDraft.trim();
+      const trimmedFirstUrl = firstCutMode === 'link' ? firstCutUrlDraft.trim() : '';
       let parsedFirstCut = null;
       if (trimmedFirstUrl) {
         parsedFirstCut = parseStreamVideoUrl(trimmedFirstUrl);
@@ -441,6 +548,8 @@ export function openCreateReviewPortalModal({
           return;
         }
       }
+
+      const fileToUpload = firstCutMode === 'upload' ? firstCutFile : null;
 
       const resolvedPin = resolveCouplePin(cp.id);
       if (!resolvedPin) {
@@ -484,6 +593,53 @@ export function openCreateReviewPortalModal({
         submitting = false;
         errorMsg = res?.error || 'Could not create deliverable.';
         renderModal();
+        return;
+      }
+
+      if (fileToUpload && res.project?.id) {
+        uploadingFile = true;
+        uploadPct = 0;
+        uploadDoneBytes = 0;
+        uploadTotalBytes = fileToUpload.size;
+        uploadStatusText = 'Reserving storage...';
+        renderModal();
+
+        const upRes = await uploadVideoDirectToR2({
+          projectId: res.project.id,
+          file: fileToUpload,
+          draftNumber: 1,
+          versionNumber: 1,
+          versionLabel: 'Draft-01v1',
+          videoLabel: customModeSubmit ? title : deliverablePreset,
+          notes: '',
+          onController: (ctrl) => {
+            uploadController = ctrl;
+          },
+          onProgress: (p) => {
+            uploadPct = p.pct;
+            uploadDoneBytes = p.uploadedBytes;
+            uploadTotalBytes = p.totalBytes;
+            uploadStatusText = p.statusText;
+            updateCreateUploadUi();
+          }
+        });
+        uploadController = null;
+        uploadingFile = false;
+        submitting = false;
+
+        if (upRes?.aborted) {
+          onCreated?.(res.project);
+          return;
+        }
+        if (!upRes?.ok) {
+          closeReviewModal();
+          showToast(`Created "${title}", but upload failed: ${upRes?.error || 'Unknown error'}`, 'error');
+          onCreated?.(res.project);
+          return;
+        }
+        closeReviewModal();
+        showToast(`Created "${title}" with Draft-01v1 uploaded.`, 'success');
+        onCreated?.(res.project);
         return;
       }
 
