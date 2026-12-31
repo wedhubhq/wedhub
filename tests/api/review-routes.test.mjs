@@ -422,10 +422,12 @@ beforeEach(() => {
       const pMatch = u.match(/[?&]project_id=eq\.([^&]+)/);
       const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
       const keyMatch = u.match(/[?&]object_key=eq\.([^&]+)/);
+      const kindMatch = u.match(/[?&]asset_kind=eq\.([^&]+)/);
       if (wsMatch) rows = rows.filter((o) => o.workspace_id === decodeURIComponent(wsMatch[1]));
       if (pMatch) rows = rows.filter((o) => o.project_id === decodeURIComponent(pMatch[1]));
       if (idMatch) rows = rows.filter((o) => o.id === decodeURIComponent(idMatch[1]));
       if (keyMatch) rows = rows.filter((o) => o.object_key === decodeURIComponent(keyMatch[1]));
+      if (kindMatch) rows = rows.filter((o) => o.asset_kind === decodeURIComponent(kindMatch[1]));
       if (u.includes('status=in.(uploading,ready)')) {
         rows = rows.filter((o) => o.status === 'uploading' || o.status === 'ready');
       }
@@ -2766,6 +2768,56 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
   assert.equal(signBatch.status, 200);
   const sbJson = await signBatch.json();
   assert.ok(sbJson.urls[gvJson.objectKey].includes('X-Amz-Signature='));
+
+  // Voice notes excluded from visible storage quota:
+  // Workspace at 100% Free video quota (5 GB) blocks new video (413), allows studio & guest voice notes (200),
+  // tracks them as asset_kind='voice_note' with ~90-day expires_at, and keeps usedBytes at exactly 5 GB.
+  const FIVE_GB = 5 * 1024 * 1024 * 1024;
+  world.workspace = { plan: 'individual_free', plan_status: 'active' };
+  world.storageObjects = [
+    {
+      id: '55555555-5555-4555-8555-999999999999',
+      workspace_id: WS_ID,
+      project_id: PROJ_ID,
+      object_key: `workspaces/${WS_ID}/videos/full-quota.mp4`,
+      asset_kind: 'video',
+      size_bytes: FIVE_GB,
+      status: 'ready'
+    }
+  ];
+  const videoBlocked = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'r2_init_video_upload', projectId: PROJ_ID, mimeType: 'video/mp4', sizeBytes: 1024 * 1024 }
+    })
+  );
+  assert.equal(videoBlocked.status, 413);
+
+  const studioVoiceAtCap = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'r2_init_voice_upload', projectId: PROJ_ID, mimeType: 'audio/webm', sizeBytes: 256 * 1024 }
+    })
+  );
+  assert.equal(studioVoiceAtCap.status, 200);
+  const svCapJson = await studioVoiceAtCap.json();
+  assert.ok(svCapJson.expiresAt, 'Free voice note must retain ~90-day expiresAt');
+
+  const guestVoiceAtCap = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'r2_init_voice_upload', slug: 'asha-dev', pin: '4821', mimeType: 'audio/webm', sizeBytes: 128 * 1024 }
+    })
+  );
+  assert.equal(guestVoiceAtCap.status, 200);
+  const gvCapJson = await guestVoiceAtCap.json();
+  assert.ok(gvCapJson.expiresAt, 'Free guest voice note must retain ~90-day expiresAt');
+
+  const voiceRows = world.storageObjects.filter((o) => o.asset_kind === 'voice_note');
+  assert.equal(voiceRows.length, 2);
+  const usageAfterVoice = await (
+    await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'r2-own', body: { action: 'r2_get_storage_usage' } }))
+  ).json();
+  assert.equal(usageAfterVoice.usedBytes, FIVE_GB);
 
   delete process.env.R2_ACCOUNT_ID;
   delete process.env.R2_ACCESS_KEY_ID;

@@ -311,7 +311,7 @@ export async function resolveWorkspaceQuota(config, workspaceId, uid, profile, h
       : Promise.resolve({ ok: true, data: [] }),
     restGet(
       config,
-      `review_storage_objects?workspace_id=eq.${encodeURIComponent(workspaceId)}&status=in.(uploading,ready)&select=size_bytes&limit=5000`
+      `review_storage_objects?workspace_id=eq.${encodeURIComponent(workspaceId)}&asset_kind=eq.video&status=in.(uploading,ready)&select=size_bytes&limit=5000`
     )
   ]);
 
@@ -402,13 +402,6 @@ export async function initGuestR2VoiceUpload({ config, project, body, helpers, r
   }
 
   const quota = await resolveWorkspaceQuota(config, project.workspace_id, null, null, helpers);
-  if (quota.usedBytes + sizeBytes > quota.limitBytes) {
-    return jsonResponse(
-      { ok: false, error: 'Storage limit reached. Delete older cuts or upgrade to Pro for 100 GB.', quota },
-      413
-    );
-  }
-
   const objectKey = `workspaces/${project.workspace_id}/voice-notes/${crypto.randomUUID()}.${ext}`;
   const expiresAt = computeExpiresAtIso(quota.retentionDays);
 
@@ -801,13 +794,6 @@ export async function handleR2Action(action, body, auth, config, helpers) {
     }
 
     const quota = await resolveWorkspaceQuota(config, wsId, uid, caps.profile, helpers);
-    if (quota.usedBytes + sizeBytes > quota.limitBytes) {
-      return jsonResponse(
-        { ok: false, error: 'Storage limit reached. Delete older cuts or upgrade to Pro for 100 GB.', quota },
-        413
-      );
-    }
-
     const objectKey = `workspaces/${wsId}/voice-notes/${crypto.randomUUID()}.${ext}`;
     const expiresAt = computeExpiresAtIso(quota.retentionDays);
     const ins = await restInsert(config, 'review_storage_objects', {
