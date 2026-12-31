@@ -4,6 +4,7 @@ import {
   createReviewComment,
   deleteReviewComment,
   deleteReviewDeliverableChecked,
+  deleteReviewVersionChecked,
   fetchReviewActivityLog,
   getR2PlaybackUrl,
   inviteProjectCollaborator,
@@ -360,48 +361,160 @@ function openShareModal({ detail, profile, onCollaboratorsChanged }) {
   renderModal();
 }
 
-function openFileDetailsModal({ project, version, videoInfo }) {
-  const resolution =
-    videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '—';
-  const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '—';
-  const providerLabel = formatProviderLabel(version?.source_provider || videoInfo?.provider || '');
+function openFileDetailsModal({
+  project,
+  version,
+  versions = [],
+  videoInfo,
+  capabilities = null,
+  isCollaborator = false,
+  onVersionDeleted
+}) {
+  const canDelete = !isCollaborator && Boolean(capabilities?.permissions?.can_delete_content);
+  let confirmingVerId = '';
+  let deletingVerId = '';
+  let errMsg = '';
 
-  mountReviewModal(`
-    <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:var(--ink,#f0f0f0);">File details</h2>
-    <div class="review-details-grid">
-      <div class="review-details-col">
-        <div class="review-details-heading">File</div>
-        <div class="review-details-row">
-          <span class="review-details-key">Name</span>
-          <span class="review-details-val">${escapeHtml(formatDeliverableTitle(project.title))}</span>
+  const isR2Ver = (v) => v?.storage_provider === 'r2' || Boolean(v?.r2_object_key);
+  const formatVerSize = (v) => {
+    const bytes = Number(v?.file_size_bytes || 0);
+    if (bytes > 0) return formatBytes(bytes);
+    return isR2Ver(v) ? '—' : 'External link';
+  };
+  const formatStorageType = (v) => (isR2Ver(v) ? 'Direct Upload (R2)' : 'External Link');
+
+  const renderModal = () => {
+    const curVer = versions.find((x) => x.id === version?.id) || version || versions[0] || null;
+    const resolution =
+      videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '—';
+    const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '—';
+    const providerLabel = formatProviderLabel(curVer?.source_provider || videoInfo?.provider || '');
+    const fileName =
+      curVer?.original_filename ||
+      (curVer?.r2_object_key ? String(curVer.r2_object_key).split('/').pop() : '') ||
+      formatDeliverableTitle(project.title);
+    const orderedVersions = sortVersionsByDraftDesc(versions);
+
+    mountReviewModal(`
+      <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:var(--ink,#f0f0f0);">File details</h2>
+      ${errMsg ? `<div class="review-ss-error" style="margin-bottom:12px;">${escapeHtml(errMsg)}</div>` : ''}
+      <div class="review-details-grid">
+        <div class="review-details-col">
+          <div class="review-details-heading">File</div>
+          <div class="review-details-row">
+            <span class="review-details-key">Filename</span>
+            <span class="review-details-val">${escapeHtml(fileName)}</span>
+          </div>
+          <div class="review-details-row">
+            <span class="review-details-key">File size</span>
+            <span class="review-details-val">${escapeHtml(curVer ? formatVerSize(curVer) : '—')}</span>
+          </div>
+          <div class="review-details-row">
+            <span class="review-details-key">Storage</span>
+            <span class="review-details-val">${escapeHtml(curVer ? formatStorageType(curVer) : '—')}</span>
+          </div>
+          <div class="review-details-row">
+            <span class="review-details-key">Source</span>
+            <span class="review-details-val">${escapeHtml(providerLabel)}</span>
+          </div>
         </div>
-        <div class="review-details-row">
-          <span class="review-details-key">Source</span>
-          <span class="review-details-val">${escapeHtml(providerLabel)}</span>
+        <div class="review-details-col">
+          <div class="review-details-heading">Video</div>
+          <div class="review-details-row">
+            <span class="review-details-key">Version</span>
+            <span class="review-details-val">${escapeHtml(curVer ? formatDraftVersionLabel(curVer) : '—')}</span>
+          </div>
+          <div class="review-details-row">
+            <span class="review-details-key">Uploaded</span>
+            <span class="review-details-val">${escapeHtml(formatShortDate(curVer?.created_at))}</span>
+          </div>
+          <div class="review-details-row">
+            <span class="review-details-key">Duration</span>
+            <span class="review-details-val">${escapeHtml(durationLabel)}</span>
+          </div>
+          <div class="review-details-row">
+            <span class="review-details-key">Resolution</span>
+            <span class="review-details-val">${escapeHtml(resolution)}</span>
+          </div>
         </div>
       </div>
-      <div class="review-details-col">
-        <div class="review-details-heading">Video</div>
-        <div class="review-details-row">
-          <span class="review-details-key">Resolution</span>
-          <span class="review-details-val">${escapeHtml(resolution)}</span>
-        </div>
-        <div class="review-details-row">
-          <span class="review-details-key">Duration</span>
-          <span class="review-details-val">${escapeHtml(durationLabel)}</span>
-        </div>
-        <div class="review-details-row">
-          <span class="review-details-key">Version</span>
-          <span class="review-details-val">${escapeHtml(version ? formatDraftVersionLabel(version) : '—')}</span>
-        </div>
+      ${
+        orderedVersions.length
+          ? `
+        <div class="review-details-versions">
+          <div class="review-details-heading" style="margin-top:16px;">All Versions (${orderedVersions.length})</div>
+          <div class="review-details-ver-list">
+            ${orderedVersions
+              .map((v) => {
+                const isConfirm = confirmingVerId === v.id;
+                const isBusy = deletingVerId === v.id;
+                const removable = canDelete && orderedVersions.length > 1;
+                return `
+                  <div class="review-details-ver-row ${v.id === curVer?.id ? 'is-current' : ''}">
+                    <div class="review-details-ver-main">
+                      <span class="review-details-ver-label">${escapeHtml(formatDraftVersionLabel(v))}</span>
+                      <span class="review-details-ver-meta">${escapeHtml(formatShortDate(v.created_at))} · ${escapeHtml(formatVerSize(v))}</span>
+                    </div>
+                    ${
+                      removable
+                        ? isConfirm
+                          ? `<div class="review-details-ver-actions">
+                              <button type="button" class="review-text-action is-danger" data-confirm-del-ver="${escapeHtml(v.id)}" ${isBusy ? 'disabled' : ''}>${isBusy ? 'Deleting...' : 'Confirm'}</button>
+                              <button type="button" class="review-text-action" data-cancel-del-ver ${isBusy ? 'disabled' : ''}>Cancel</button>
+                            </div>`
+                          : `<button type="button" class="review-text-action is-danger" data-del-ver="${escapeHtml(v.id)}" ${deletingVerId ? 'disabled' : ''}>Delete</button>`
+                        : ''
+                    }
+                  </div>`;
+              })
+              .join('')}
+          </div>
+        </div>`
+          : ''
+      }
+      <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+        <button type="button" class="review-btn" id="rev-details-close-btn">Done</button>
       </div>
-    </div>
-    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
-      <button type="button" class="review-btn" id="rev-details-close-btn">Done</button>
-    </div>
-  `);
+    `);
 
-  document.getElementById('rev-details-close-btn')?.addEventListener('click', closeReviewModal);
+    document.getElementById('rev-details-close-btn')?.addEventListener('click', closeReviewModal);
+    document.querySelectorAll('[data-del-ver]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        confirmingVerId = btn.dataset.delVer || '';
+        errMsg = '';
+        renderModal();
+      });
+    });
+    document.querySelectorAll('[data-cancel-del-ver]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        confirmingVerId = '';
+        renderModal();
+      });
+    });
+    document.querySelectorAll('[data-confirm-del-ver]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const vid = btn.dataset.confirmDelVer || '';
+        if (!vid || deletingVerId) return;
+        deletingVerId = vid;
+        errMsg = '';
+        renderModal();
+        const res = await deleteReviewVersionChecked(project.id, vid);
+        deletingVerId = '';
+        if (!res?.ok) {
+          errMsg = res?.error || 'Could not delete version.';
+          confirmingVerId = '';
+          renderModal();
+          return;
+        }
+        emitStorageChanged();
+        closeReviewModal();
+        showToast('Version deleted and storage reclaimed.', 'success');
+        onVersionDeleted?.(vid, res.quota || null);
+      });
+    });
+  };
+
+  renderModal();
 }
 
 function openSettingsModal({ project, activeVersion, profile, capabilities = null, onSaved, onDeleted }) {
@@ -1036,6 +1149,7 @@ function formatActivityLine(ev) {
   const map = {
     deliverable_created: `${who} created ${meta.title || 'this deliverable'}`,
     version_uploaded: `${who} uploaded ${meta.versionLabel || 'a new cut'}`,
+    version_deleted: `${who} deleted ${meta.versionLabel || 'a cut'}`,
     submitted_for_qc: `${who} submitted ${meta.versionLabel || 'the cut'} for internal review`,
     promoted_to_couple_draft: `${who} approved ${meta.versionLabel || 'cut'} as ${meta.draftLabel || 'Draft'} for couple`,
     recalled_from_couple: `${who} recalled ${meta.draftLabel || meta.versionLabel || 'cut'} from couple${meta.reason ? ` — "${meta.reason}"` : ''}`,
@@ -1470,7 +1584,25 @@ export function bindProjectEvents({
         syncComposerModeUi();
       },
       onOpenFileDetails: (videoInfo) => {
-        openFileDetailsModal({ project, version: activeVersion, videoInfo });
+        openFileDetailsModal({
+          project,
+          version: activeVersion,
+          versions: detail.versions || [],
+          videoInfo,
+          capabilities,
+          isCollaborator,
+          onVersionDeleted: (deletedId) => {
+            detail.versions = (detail.versions || []).filter((v) => v.id !== deletedId);
+            detail.comments = (detail.comments || []).filter((c) => c.version_id !== deletedId);
+            if (selectedVersionId === deletedId) {
+              const fallbackVer = getLatestVersion(detail.versions) || detail.versions[0] || null;
+              selectedVersionId = fallbackVer?.id || '';
+              notesVersionId = selectedVersionId;
+            }
+            onDetailMutated?.(detail);
+            onSilentRefresh?.();
+          }
+        });
       }
     });
     fallbackManualMode = !activePlayer.capabilities?.timeSync;

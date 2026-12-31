@@ -158,7 +158,7 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
   assert.equal(edlDefault.content.split('\n')[3], '001  001      V     C        00:00:12:00 00:00:12:01 00:00:12:00 00:00:12:01');
   assert.equal(/\[#c\d+\]|#c\d+/i.test(edlDefault.content), false, 'EDL must not include #cN prefixes');
   const csvDefault = exportMarkersToCsv({ comments, fps: 24 });
-  assert.ok(csvDefault.content.includes('00:00:12:00,00:00:12:01,Blue,Asha,Trim intro shot'));
+  assert.ok(csvDefault.content.includes('00:00:12:00,00:00:12:01,Red,Asha,Trim intro shot'));
   assert.equal(/\[#c\d+\]|#c\d+/i.test(csvDefault.content), false, 'CSV must not include #cN prefixes');
 
   // Explicit 01:00:00:00 start TC still supported across EDL, FCPXML, CSV
@@ -169,8 +169,8 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
   assert.equal(edlLines[0], 'TITLE: Asha & Dev v1');
   assert.equal(edlLines[1], 'FCM: NON-DROP FRAME');
   assert.equal(edlLines[3], '001  001      V     C        01:00:12:00 01:00:12:01 01:00:12:00 01:00:12:01');
-  assert.equal(edlLines[4], ' |C:ResolveColorBlue |M:Trim intro shot |D:1');
-  assert.ok(edl.content.includes(' |C:ResolveColorBlue |M:Check color grade'));
+  assert.equal(edlLines[4], ' |C:ResolveColorRed |M:Trim intro shot |D:1');
+  assert.ok(edl.content.includes(' |C:ResolveColorRed |M:Check color grade'));
   assert.ok(edl.content.includes(' |C:ResolveColorGreen |M:Keep this song |D:1'));
   // Ensure 29.97 dropFrame option emits DROP FRAME
   const edlDf = exportMarkersToEdl({ title: 'DF', comments, fps: 29.97, dropFrame: true });
@@ -208,7 +208,7 @@ test('exporters (.edl, .fcpxml, .csv): strict Resolve CMX 3600 format, colors, +
   // Resolve Timeline Marker CSV header & RFC-4180 escaping (+1 frame Record Out)
   const csv = exportMarkersToCsv({ comments, fps: 24, timelineStartTc: '01:00:00:00', includeGeneral: true });
   assert.ok(csv.content.startsWith('Record In,Record Out,Color,Name,Notes\n'));
-  assert.ok(csv.content.includes('01:00:12:00,01:00:12:01,Blue,Asha,Trim intro shot'));
+  assert.ok(csv.content.includes('01:00:12:00,01:00:12:01,Red,Asha,Trim intro shot'));
   assert.ok(csv.content.includes('01:01:30:00,01:01:30:01,Green,Dev,Keep this song'));
   assert.ok(csv.content.includes('""yes"", please'));
 
@@ -385,8 +385,8 @@ test('REV-05: CSV export sanitizes formula injection while preserving plain numb
   const lines = csv.content.trim().split('\n');
   assert.equal(lines.length, 5);
   assert.equal(lines[0], 'Record In,Record Out,Color,Name,Notes');
-  assert.ok(lines[1].includes('01:00:12:00,01:00:12:01,Blue,Asha,\'+SUM(A1:A2)'), 'notes starting with + must be prefixed');
-  assert.ok(lines[2].includes('01:00:45:12,01:00:45:13,Blue,Dev,"\'@SUM(1,2)"'), 'notes starting with @ must be prefixed');
+  assert.ok(lines[1].includes('01:00:12:00,01:00:12:01,Red,Asha,\'+SUM(A1:A2)'), 'notes starting with + must be prefixed');
+  assert.ok(lines[2].includes('01:00:45:12,01:00:45:13,Red,Dev,"\'@SUM(1,2)"'), 'notes starting with @ must be prefixed');
   assert.ok(lines[3].includes("'=CMD|"), 'notes starting with = must be prefixed');
   assert.ok(lines[4].includes("'-1+1"), 'notes starting with - must be prefixed');
 });

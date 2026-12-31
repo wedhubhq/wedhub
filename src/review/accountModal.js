@@ -299,10 +299,10 @@ export function openReviewAccountModal({
               ? (() => {
                   const s = billingState.storage;
                   const pct = Math.max(0, Math.min(100, (Number(s.usedBytes || 0) / Number(s.limitBytes)) * 100));
-                  const ret = s.retentionDays ? `${s.retentionDays}-day retention` : 'Indefinite';
+                  const ret = s.retentionDays ? ` · ${s.retentionDays}-day retention` : '';
                   return `
                     <div class="review-storage-meter" style="margin-top:14px;">
-                      <div class="review-storage-meter-label">Storage: ${escapeHtml(formatBytes(s.usedBytes))} / ${escapeHtml(formatBytes(s.limitBytes))} · ${escapeHtml(ret)}</div>
+                      <div class="review-storage-meter-label">Storage: ${escapeHtml(formatBytes(s.usedBytes))} / ${escapeHtml(formatBytes(s.limitBytes))}${escapeHtml(ret)}</div>
                       <div class="review-storage-meter-track">
                         <div class="review-storage-meter-fill ${pct >= 85 ? 'is-near-limit' : ''}" style="width:${pct.toFixed(1)}%;"></div>
                       </div>

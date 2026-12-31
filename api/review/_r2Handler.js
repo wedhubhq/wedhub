@@ -366,6 +366,58 @@ export async function deleteR2ObjectsForProject(config, projectId, helpers, r2 =
   return { deletedCount: rows.length };
 }
 
+export async function deleteR2ObjectsForVersion(
+  config,
+  { versionId, objectKey = '', workspaceId = '' } = {},
+  helpers,
+  r2 = readR2Config()
+) {
+  const seenKeys = new Set();
+  const rows = [];
+  if (versionId && workspaceId) {
+    const resByVer = await helpers.restGet(
+      config,
+      `review_storage_objects?workspace_id=eq.${encodeURIComponent(workspaceId)}&version_id=eq.${encodeURIComponent(versionId)}&status=in.(uploading,ready)&select=id,object_key&limit=50`
+    );
+    if (Array.isArray(resByVer?.data)) {
+      for (const r of resByVer.data) {
+        if (r?.id) rows.push(r);
+        if (r?.object_key) seenKeys.add(r.object_key);
+      }
+    }
+  }
+  if (objectKey && workspaceId && !seenKeys.has(objectKey)) {
+    const resByKey = await helpers.restGet(
+      config,
+      `review_storage_objects?workspace_id=eq.${encodeURIComponent(workspaceId)}&object_key=eq.${encodeURIComponent(objectKey)}&status=in.(uploading,ready)&select=id,object_key&limit=10`
+    );
+    if (Array.isArray(resByKey?.data)) {
+      for (const r of resByKey.data) {
+        if (r?.id && !rows.some((x) => x.id === r.id)) rows.push(r);
+        if (r?.object_key) seenKeys.add(r.object_key);
+      }
+    }
+  }
+
+  let deletedCount = 0;
+  for (const row of rows) {
+    if (isR2Configured(r2) && row.object_key) {
+      await r2SignedRequest({ method: 'DELETE', objectKey: row.object_key, r2 }).catch(() => null);
+    }
+    await helpers.restPatch(config, `review_storage_objects?id=eq.${encodeURIComponent(row.id)}`, {
+      status: 'deleted'
+    });
+    deletedCount += 1;
+  }
+
+  if (objectKey && !seenKeys.has(objectKey) && isR2Configured(r2)) {
+    await r2SignedRequest({ method: 'DELETE', objectKey, r2 }).catch(() => null);
+    deletedCount += 1;
+  }
+
+  return { deletedCount };
+}
+
 export async function attachR2PlaybackUrlsToVersions(versions = [], r2 = readR2Config()) {
   const list = Array.isArray(versions) ? versions : [];
   if (!isR2Configured(r2)) return list;

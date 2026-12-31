@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { jsonResponse } from '../_lib/curatorAuth.js';
-import { PLAYBACK_URL_TTL_SECONDS, deleteR2ObjectsForProject, signR2GetUrl } from './_r2Handler.js';
+import {
+  PLAYBACK_URL_TTL_SECONDS,
+  deleteR2ObjectsForProject,
+  deleteR2ObjectsForVersion,
+  resolveWorkspaceQuota,
+  signR2GetUrl
+} from './_r2Handler.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -90,7 +96,8 @@ const ALLOWED_ACTIVITY_EVENTS = new Set([
   'feedback_closed',
   'feedback_reopened',
   'pin_changed',
-  'role_changed'
+  'role_changed',
+  'version_deleted'
 ]);
 
 const ALLOWED_VERSION_STATUSES = new Set(['pending', 'changes_requested', 'approved']);
@@ -111,6 +118,7 @@ export const ROLE_ACTIONS = new Set([
   'promote_to_couple_draft',
   'recall_from_couple',
   'delete_deliverable',
+  'delete_version',
   'log_activity',
   'list_activity'
 ]);
@@ -1024,6 +1032,62 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     );
     if (!del.ok) return jsonResponse({ ok: false, error: 'Could not delete deliverable.' }, 502);
     return jsonResponse({ ok: true, deletedId: projectId, r2DeletedCount: r2Cleanup.deletedCount });
+  }
+
+  if (action === 'delete_version') {
+    if (!caps.permissions.can_delete_content) {
+      return jsonResponse({ ok: false, error: 'You need Delete Deliverables / Cuts permission.' }, 403);
+    }
+    const projectId = String(body?.projectId || '').trim();
+    const versionId = String(body?.versionId || '').trim();
+    if (!UUID_RE.test(projectId) || !UUID_RE.test(versionId)) {
+      return jsonResponse({ ok: false, error: 'Invalid projectId or versionId.' }, 400);
+    }
+    const vRes = await restGet(
+      config,
+      `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=*&limit=1`
+    );
+    const ver = Array.isArray(vRes.data) ? vRes.data[0] || null : null;
+    if (!ver) return jsonResponse({ ok: false, error: 'Version not found.' }, 404);
+
+    const objKey = ver.r2_object_key || (ver.storage_provider === 'r2' ? ver.storage_key : '') || '';
+    const r2Cleanup = await deleteR2ObjectsForVersion(
+      config,
+      { versionId, objectKey: objKey, workspaceId: wsId },
+      { restGet, restPatch }
+    ).catch(() => ({ deletedCount: 0 }));
+
+    const del = await restDelete(
+      config,
+      `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+      adminHeaders
+    );
+    if (!del.ok) return jsonResponse({ ok: false, error: 'Could not delete version.' }, 502);
+
+    const versionLabel = ver.version_label || `v${ver.version_number || 1}`;
+    await appendActivityLog(
+      config,
+      { restInsert },
+      {
+        workspace_id: wsId,
+        project_id: projectId,
+        version_id: null,
+        event_type: 'version_deleted',
+        actor_type: 'studio_member',
+        actor_id: uid,
+        actor_name: caps.profile?.name || 'Studio Member',
+        actor_role: caps.role?.name || '',
+        metadata: { versionLabel, fileSizeBytes: Number(ver.file_size_bytes) || 0 }
+      }
+    ).catch(() => null);
+
+    const quota = await resolveWorkspaceQuota(config, wsId, uid, caps.profile, { restGet }).catch(() => null);
+    return jsonResponse({
+      ok: true,
+      deletedId: versionId,
+      r2DeletedCount: r2Cleanup.deletedCount,
+      quota
+    });
   }
 
   if (action === 'log_activity') {

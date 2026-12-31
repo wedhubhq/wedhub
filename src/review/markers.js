@@ -137,7 +137,7 @@ function pickNoteText(comment, language = 'original') {
 
 export function resolveMarkerColor(comment) {
   if (comment?.resolved) return 'Green';
-  return 'Blue';
+  return 'Red';
 }
 
 export function buildExportMarkerName(comment, { isGeneral = false } = {}) {

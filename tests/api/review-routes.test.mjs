@@ -420,11 +420,13 @@ beforeEach(() => {
       let rows = [...world.storageObjects];
       const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
       const pMatch = u.match(/[?&]project_id=eq\.([^&]+)/);
+      const vMatch = u.match(/[?&]version_id=eq\.([^&]+)/);
       const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
       const keyMatch = u.match(/[?&]object_key=eq\.([^&]+)/);
       const kindMatch = u.match(/[?&]asset_kind=eq\.([^&]+)/);
       if (wsMatch) rows = rows.filter((o) => o.workspace_id === decodeURIComponent(wsMatch[1]));
       if (pMatch) rows = rows.filter((o) => o.project_id === decodeURIComponent(pMatch[1]));
+      if (vMatch) rows = rows.filter((o) => o.version_id === decodeURIComponent(vMatch[1]));
       if (idMatch) rows = rows.filter((o) => o.id === decodeURIComponent(idMatch[1]));
       if (keyMatch) rows = rows.filter((o) => o.object_key === decodeURIComponent(keyMatch[1]));
       if (kindMatch) rows = rows.filter((o) => o.asset_kind === decodeURIComponent(kindMatch[1]));
@@ -506,6 +508,14 @@ beforeEach(() => {
         const p = JSON.parse(opts.body);
         world.lastVersionPatch = p;
         return json([{ id: VER_ID, project_id: PROJ_ID, version_label: 'v1', video_label: 'Highlight', ...p }]);
+      }
+      if ((opts.method || 'GET') === 'DELETE') {
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const delId = idMatch ? decodeURIComponent(idMatch[1]) : '';
+        if (Array.isArray(world.versions)) {
+          world.versions = world.versions.filter((v) => v.id !== delId);
+        }
+        return new Response(null, { status: 204 });
       }
       if (u.includes('project_id=in.')) {
         const list = world.galleryVersions || [];
@@ -2818,6 +2828,61 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
     await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'r2-own', body: { action: 'r2_get_storage_usage' } }))
   ).json();
   assert.equal(usageAfterVoice.usedBytes, FIVE_GB);
+
+  // delete_version: Editor rejected (403); Owner deletes R2 version -> calls R2 DELETE, logs version_deleted, reclaims quota
+  const OLD_VER_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-000000000099';
+  const OLD_OBJ_KEY = `workspaces/${WS_ID}/videos/old-cut.mp4`;
+  world.versions = [
+    {
+      id: OLD_VER_ID,
+      project_id: PROJ_ID,
+      workspace_id: WS_ID,
+      draft_number: 1,
+      version_number: 1,
+      version_label: 'Draft-01v1',
+      storage_provider: 'r2',
+      r2_object_key: OLD_OBJ_KEY,
+      file_size_bytes: 200 * 1024 * 1024
+    }
+  ];
+  world.storageObjects = [
+    {
+      id: '55555555-5555-4555-8555-888888888888',
+      workspace_id: WS_ID,
+      project_id: PROJ_ID,
+      version_id: OLD_VER_ID,
+      object_key: OLD_OBJ_KEY,
+      asset_kind: 'video',
+      size_bytes: 200 * 1024 * 1024,
+      status: 'ready'
+    }
+  ];
+  world.r2Calls = [];
+  world.activityLog = [];
+
+  const edDelVer = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-ed',
+      body: { action: 'delete_version', projectId: PROJ_ID, versionId: OLD_VER_ID }
+    })
+  );
+  assert.equal(edDelVer.status, 403);
+
+  const ownDelVer = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'delete_version', projectId: PROJ_ID, versionId: OLD_VER_ID }
+    })
+  );
+  assert.equal(ownDelVer.status, 200);
+  const delVerJson = await ownDelVer.json();
+  assert.equal(delVerJson.ok, true);
+  assert.equal(delVerJson.r2DeletedCount, 1);
+  assert.equal(delVerJson.quota.usedBytes, 0);
+  assert.ok(world.r2Calls.some((c) => c.method === 'DELETE' && c.url.includes(OLD_OBJ_KEY)));
+  assert.equal(world.storageObjects[0].status, 'deleted');
+  assert.ok(world.activityLog.some((e) => e.event_type === 'version_deleted'));
+  world.versions = undefined;
 
   delete process.env.R2_ACCOUNT_ID;
   delete process.env.R2_ACCESS_KEY_ID;

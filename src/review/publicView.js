@@ -13,6 +13,7 @@ import { createPlayerController, renderVideoPlayerHtml } from './player.js';
 import { uploadVoiceDirectToR2 } from './r2Upload.js';
 import {
   escapeHtml,
+  formatBytes,
   formatClientDraftLabel,
   formatDeliverableTitle,
   formatProviderLabel,
@@ -138,6 +139,10 @@ function openPubFileDetailsModal({ project, version, videoInfo }) {
     videoInfo?.width > 0 && videoInfo?.height > 0 ? `${videoInfo.width} × ${videoInfo.height}` : '—';
   const durationLabel = videoInfo?.duration > 0 ? formatTimecode(videoInfo.duration) : '—';
   const providerLabel = formatProviderLabel(version?.source_provider || videoInfo?.provider || '');
+  const isR2 = version?.storage_provider === 'r2' || Boolean(version?.r2_object_key);
+  const sizeLabel =
+    Number(version?.file_size_bytes) > 0 ? formatBytes(Number(version.file_size_bytes)) : isR2 ? '—' : 'External link';
+  const storageLabel = isR2 ? 'Direct Upload (R2)' : 'External Link';
 
   mountReviewModal(`
     <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:var(--ink,#f0f0f0);">File details</h2>
@@ -147,6 +152,14 @@ function openPubFileDetailsModal({ project, version, videoInfo }) {
         <div class="review-details-row">
           <span class="review-details-key">Name</span>
           <span class="review-details-val">${escapeHtml(project?.title || 'Film')}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">File size</span>
+          <span class="review-details-val">${escapeHtml(sizeLabel)}</span>
+        </div>
+        <div class="review-details-row">
+          <span class="review-details-key">Storage</span>
+          <span class="review-details-val">${escapeHtml(storageLabel)}</span>
         </div>
         <div class="review-details-row">
           <span class="review-details-key">Source</span>

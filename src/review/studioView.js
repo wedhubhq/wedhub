@@ -5,7 +5,6 @@ import {
   deleteStudioRole,
   deleteWorkspaceClient,
   deleteWorkspaceCouple,
-  fetchR2StorageUsage,
   fetchStudioTeamAndRoles,
   inviteStudioMember,
   saveStudioRole,
@@ -13,23 +12,7 @@ import {
   updateWorkspaceCouple
 } from './api.js';
 import { closeReviewModal, mountReviewModal, reviewIcons, showToast } from './components.js';
-import { escapeHtml, formatBytes, preserveScroll } from './utils.js';
-
-let studioStorageState = { workspaceId: '', loaded: false, loading: false, usage: null };
-
-function renderStorageMeterHtml(usage) {
-  if (!usage || !Number(usage.limitBytes)) return '';
-  const pct = Math.max(0, Math.min(100, (Number(usage.usedBytes || 0) / Number(usage.limitBytes)) * 100));
-  const retention = usage.retentionDays ? `${usage.retentionDays}-day retention` : 'Indefinite';
-  return `
-    <div class="review-storage-meter" title="Direct R2 storage usage">
-      <div class="review-storage-meter-label">${escapeHtml(formatBytes(usage.usedBytes))} / ${escapeHtml(formatBytes(usage.limitBytes))} · ${escapeHtml(retention)}</div>
-      <div class="review-storage-meter-track">
-        <div class="review-storage-meter-fill ${pct >= 85 ? 'is-near-limit' : ''}" style="width:${pct.toFixed(1)}%;"></div>
-      </div>
-    </div>
-  `;
-}
+import { escapeHtml, preserveScroll } from './utils.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const YEAR_OPTIONS = ['2025', '2026', '2027', '2028', '2029', '2030'];
@@ -777,7 +760,6 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-          ${studioStorageState.usage ? renderStorageMeterHtml(studioStorageState.usage) : ''}
           <button type="button" class="review-btn-subtle" id="rst-goto-portals">Review Portal →</button>
           ${activeStudioTab === 'clients' && canManage ? `<button type="button" class="review-cta-primary" id="rst-add-client-btn">+ Add Client</button>` : ''}
         </div>
@@ -831,27 +813,6 @@ export function bindStudioEvents({ profile, bundle, capabilities = null, onCapab
   const { clients = [], couples = [], projects = [] } = bundle;
   const clientById = new Map(clients.map((c) => [c.id, c]));
   const coupleById = new Map(couples.map((cp) => [cp.id, cp]));
-
-  const curWsId = profile?.workspace_id || '';
-  if (studioStorageState.workspaceId !== curWsId) {
-    studioStorageState = { workspaceId: curWsId, loaded: false, loading: false, usage: null };
-  }
-  if (curWsId && !studioStorageState.loaded && !studioStorageState.loading) {
-    studioStorageState.loading = true;
-    fetchR2StorageUsage()
-      .then((res) => {
-        studioStorageState.loading = false;
-        studioStorageState.loaded = true;
-        if (res?.ok) {
-          studioStorageState.usage = res;
-          onReload?.({ localOnly: true });
-        }
-      })
-      .catch(() => {
-        studioStorageState.loading = false;
-        studioStorageState.loaded = true;
-      });
-  }
 
   const loadTeam = async (force = false) => {
     if (teamState.loading || (teamState.loaded && !force)) return;

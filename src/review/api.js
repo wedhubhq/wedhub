@@ -908,6 +908,10 @@ export function deleteReviewDeliverableChecked(projectId) {
   return postSessionTouchAction('delete_deliverable', { projectId });
 }
 
+export function deleteReviewVersionChecked(projectId, versionId) {
+  return postSessionTouchAction('delete_version', { projectId, versionId });
+}
+
 export function logReviewActivity({ projectId, versionId = '', eventType, metadata = {} }) {
   return postSessionTouchAction('log_activity', { projectId, versionId, eventType, metadata });
 }
