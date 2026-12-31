@@ -96,8 +96,6 @@ function isWorkspacePlanDowngraded(workspace) {
 
 function isFeedbackClosed(project, workspace = null) {
   if (!project) return true;
-  if (project.comments_enabled === false) return true;
-  if (project.feedback_closed_at) return true;
   if (isWorkspacePlanDowngraded(workspace)) return true;
   return false;
 }

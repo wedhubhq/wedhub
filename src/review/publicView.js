@@ -659,7 +659,7 @@ export function renderPublicView({ state, gallerySlug = '' }) {
 
   const verComments = activeVersion ? comments.filter((c) => c.version_id === activeVersion.id) : [];
   const topCount = verComments.filter((c) => !c.parent_id).length;
-  const feedbackClosed = Boolean(project.feedbackClosed || project.commentsEnabled === false || state.feedbackClosed);
+  const feedbackClosed = Boolean(project.feedbackClosed || state.feedbackClosed);
   const showApproval = !feedbackClosed && settings?.visibility_toggles?.showGuestApprovalButton !== false;
   const displayTc = formatTimecode(getPubDisplaySec());
   const isTs = composerMode === 'timestamped';
@@ -882,7 +882,6 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
   const activeVersion = versions.find((v) => v.id === selectedVersionId) || versions[0] || null;
   const feedbackClosed = Boolean(
     state.data?.project?.feedbackClosed ||
-      state.data?.project?.commentsEnabled === false ||
       state.feedbackClosed
   );
   const verComments = activeVersion ? comments.filter((c) => c.version_id === activeVersion.id && !c.parent_id) : [];

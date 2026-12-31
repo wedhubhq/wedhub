@@ -519,6 +519,7 @@ beforeEach(() => {
         return json([{ id: VER_ID, project_id: PROJ_ID, version_label: 'v1', video_label: 'Highlight', ...p }]);
       }
       if ((opts.method || 'GET') === 'DELETE') {
+        if (world.failVersionDelete) return json({ message: 'trigger rejected delete' }, 409);
         const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
         const delId = idMatch ? decodeURIComponent(idMatch[1]) : '';
         if (Array.isArray(world.versions)) {
@@ -1488,13 +1489,18 @@ test('Pass 2: client_view filters to approved drafts only, blocks unapproved mut
     assert.equal(aRes.status, 403, `${label}: approve must be 403`);
   };
 
+  // Legacy comments_enabled=false and feedback_closed_at no longer lock deliverables;
+  // downgraded workspace still returns neutral HTTP 403.
   world.commentsEnabled = false;
-  await neutralCheck('comments_enabled=false');
+  world.feedbackClosedAt = '2026-12-20T00:00:00Z';
+  const legacyOpenRes = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: V_D2_APP, authorName: 'Asha', body: 'Still allowed' }
+    })
+  );
+  assert.equal(legacyOpenRes.status, 201, 'legacy comments_enabled/feedback_closed_at must not block comments');
 
   world.commentsEnabled = true;
-  world.feedbackClosedAt = '2026-12-20T00:00:00Z';
-  await neutralCheck('feedback_closed_at set');
-
   world.feedbackClosedAt = null;
   world.workspace = { plan: 'individual_free', plan_status: 'expired', last_plan_name: 'Studio Pro' };
   await neutralCheck('workspace downgraded');
@@ -2921,6 +2927,19 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
     })
   );
   assert.equal(idorDelVer.status, 404);
+
+  // If Postgres DELETE fails, R2 MUST NOT be touched (zero zombie versions possible)
+  world.failVersionDelete = true;
+  world.r2Calls = [];
+  const dbFailDel = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'r2-own',
+      body: { action: 'delete_version', projectId: PROJ_ID, versionId: OLD_VER_ID }
+    })
+  );
+  assert.equal(dbFailDel.status, 502);
+  assert.equal(world.r2Calls.filter((c) => c.method === 'DELETE').length, 0, 'R2 must not be deleted when Postgres delete fails');
+  world.failVersionDelete = false;
 
   const ownDelVer = await sessionTouchPost(
     req('POST', 'https://r.test/api/review/session-touch', {

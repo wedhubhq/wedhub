@@ -1073,18 +1073,28 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       .filter(Boolean);
 
     const objKey = ver.r2_object_key || (ver.storage_provider === 'r2' ? ver.storage_key : '') || '';
-    const r2Cleanup = await deleteR2ObjectsForVersion(
-      config,
-      { versionId, objectKey: objKey, extraObjectKeys: voiceKeys, workspaceId: wsId },
-      { restGet, restPatch }
-    ).catch(() => ({ deletedCount: 0 }));
 
+    // 1. Delete review_versions in Postgres FIRST so if the DB ever rejects the
+    //    delete, the R2 video stays intact and no zombie version can be created.
     const del = await restDelete(
       config,
       `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
       adminHeaders
     );
-    if (!del.ok) return jsonResponse({ ok: false, error: 'Could not delete version.' }, 502);
+    if (!del.ok) {
+      return jsonResponse(
+        { ok: false, error: del.data?.message || 'Could not delete version from database. Media was kept intact.' },
+        502
+      );
+    }
+
+    // 2. Clean up R2 video + comment voice-note objects after DB delete succeeds
+    //    (404 / already-missing R2 objects are treated as success).
+    const r2Cleanup = await deleteR2ObjectsForVersion(
+      config,
+      { versionId, objectKey: objKey, extraObjectKeys: voiceKeys, workspaceId: wsId },
+      { restGet, restPatch }
+    ).catch(() => ({ deletedCount: 0 }));
 
     const versionLabel = ver.version_label || `v${ver.version_number || 1}`;
     await appendActivityLog(

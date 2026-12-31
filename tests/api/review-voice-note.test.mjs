@@ -437,15 +437,12 @@ test('voice-note Pass 2: audio/x-m4a normalized for Gemini, octet-stream fallbac
   );
   assert.equal(collabOk.status, 200);
 
-  // Guest voice note blocked with neutral 403 when comments_enabled = false or workspace downgraded
+  // Legacy comments_enabled = false does NOT block guest voice notes; downgraded workspace returns neutral 403
   world.project.comments_enabled = false;
-  const closedGuest = await voicePost(
+  const legacyGuest = await voicePost(
     makeFormReq({ slug: 'asha-dev', pin: '4821', versionId: VER_ID, durationSec: '5', authorName: 'Asha' })
   );
-  assert.equal(closedGuest.status, 403);
-  const closedJson = await closedGuest.json();
-  assert.equal(closedJson.feedbackClosed, true);
-  assert.equal(/upgrade|billing|plan|downgrad/i.test(closedJson.error), false);
+  assert.equal(legacyGuest.status, 201);
 
   world.project.comments_enabled = true;
   world.workspace = { plan: 'individual_free', plan_status: 'expired', last_plan_name: 'Studio Pro' };
@@ -453,6 +450,9 @@ test('voice-note Pass 2: audio/x-m4a normalized for Gemini, octet-stream fallbac
     makeFormReq({ slug: 'asha-dev', pin: '4821', versionId: VER_ID, durationSec: '5', authorName: 'Asha' })
   );
   assert.equal(downGuest.status, 403);
+  const downJson = await downGuest.json();
+  assert.equal(downJson.feedbackClosed, true);
+  assert.equal(/upgrade|billing|plan|downgrad/i.test(downJson.error), false);
 
   // Guest mode=transcribe without authorName succeeds cleanly (200) and returns transcript + signedUrl
   world.workspace = { plan: 'studio_paid', plan_status: 'active' };

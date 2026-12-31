@@ -582,8 +582,6 @@ function openSettingsModal({
   const canApprove = Boolean(perms?.can_approve_for_couple);
   const canDelete = !isCollaborator && Boolean(perms?.can_delete_content);
   const currentStatus = activeVersion?.status || project.status || 'pending';
-  let commentsEnabled = project.comments_enabled !== false;
-  let feedbackClosed = Boolean(project.feedback_closed_at);
   let confirmingDelete = false;
   let busy = false;
   const verState = { confirmingVerId: '', deletingVerId: '', errMsg: '' };
@@ -614,19 +612,6 @@ function openSettingsModal({
               .join('')}
           </select>
         </div>
-        ${
-          canManageLinks
-            ? `
-          <label class="review-toggle-inline">
-            <span>Comments Enabled</span>
-            <input type="checkbox" id="rst-comments-enabled" ${commentsEnabled ? 'checked' : ''} />
-          </label>
-          <div class="review-toggle-inline">
-            <span>${feedbackClosed ? 'Feedback is closed' : 'Feedback is open'}</span>
-            <button type="button" class="review-btn review-btn--sm" id="rst-toggle-closed">${feedbackClosed ? 'Reopen Feedback' : 'Close Feedback'}</button>
-          </div>`
-            : ''
-        }
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
           <button type="button" class="review-btn" id="rst-cancel" ${busy || verState.deletingVerId ? 'disabled' : ''}>Cancel</button>
           ${canManageLinks ? `<button type="submit" class="review-btn review-btn--primary" id="rst-save" ${busy || verState.deletingVerId ? 'disabled' : ''}>${busy ? 'Saving...' : 'Save'}</button>` : ''}
@@ -663,13 +648,6 @@ function openSettingsModal({
     `);
 
     document.getElementById('rst-cancel')?.addEventListener('click', closeReviewModal);
-    document.getElementById('rst-comments-enabled')?.addEventListener('change', (e) => {
-      commentsEnabled = Boolean(e.target.checked);
-    });
-    document.getElementById('rst-toggle-closed')?.addEventListener('click', () => {
-      feedbackClosed = !feedbackClosed;
-      renderModal();
-    });
     document.getElementById('rst-del-trigger')?.addEventListener('click', () => {
       confirmingDelete = true;
       verState.errMsg = '';
@@ -703,34 +681,28 @@ function openSettingsModal({
       const nextTitle = String(document.getElementById('rst-proj-title')?.value || '').trim();
       const nextStatus = String(document.getElementById('rst-proj-status')?.value || currentStatus);
       if (!nextTitle) {
-        errMsg = 'Deliverable name cannot be empty.';
+        verState.errMsg = 'Deliverable name cannot be empty.';
         renderModal();
         return;
       }
       if (nextStatus === 'approved' && !canApprove) {
-        errMsg = 'Approval permission required.';
+        verState.errMsg = 'Approval permission required.';
         renderModal();
         return;
       }
 
-      const nextFeedbackClosedAt = feedbackClosed
-        ? project.feedback_closed_at || new Date().toISOString()
-        : null;
-
       busy = true;
-      errMsg = '';
+      verState.errMsg = '';
       renderModal();
       const res = await updateDeliverableSettingsChecked({
         projectId: project.id,
         versionId: activeVersion?.id || '',
         title: nextTitle,
-        status: nextStatus,
-        comments_enabled: commentsEnabled,
-        feedback_closed_at: nextFeedbackClosedAt
+        status: nextStatus
       });
       busy = false;
       if (!res?.ok) {
-        errMsg = res?.error || 'Could not save settings.';
+        verState.errMsg = res?.error || 'Could not save settings.';
         renderModal();
         return;
       }
@@ -738,9 +710,7 @@ function openSettingsModal({
       showToast('Settings saved.', 'success');
       onSaved?.({
         title: nextTitle,
-        status: nextStatus,
-        comments_enabled: commentsEnabled,
-        feedback_closed_at: nextFeedbackClosedAt
+        status: nextStatus
       });
     });
   };
