@@ -18,7 +18,7 @@ export const MAX_VIDEO_FILE_BYTES = 15 * GB;
 export const MAX_VOICE_FILE_BYTES = 25 * MB;
 export const MULTIPART_PART_SIZE_BYTES = 16 * MB;
 export const PLAYBACK_URL_TTL_SECONDS = 7200;
-export const UPLOAD_PART_URL_TTL_SECONDS = 3600;
+export const UPLOAD_PART_URL_TTL_SECONDS = 900;
 const MAX_SIGN_BATCH = 100;
 
 export const ALLOWED_VIDEO_MIMES = new Map([
@@ -134,7 +134,18 @@ function buildCanonicalQuery(queryObj = {}) {
 
 function sanitizeObjectKey(key = '') {
   const s = String(key || '').trim();
-  if (!s || s.startsWith('/') || s.includes('..') || /^https?:/i.test(s)) return '';
+  if (
+    !s ||
+    s.startsWith('/') ||
+    s.includes('..') ||
+    s.includes('\\') ||
+    s.includes('//') ||
+    /%2e|%2f|%5c/i.test(s) ||
+    /[\x00-\x1f\x7f]/.test(s) ||
+    /^https?:/i.test(s)
+  ) {
+    return '';
+  }
   return s;
 }
 
@@ -650,6 +661,13 @@ export async function handleR2Action(action, body, auth, config, helpers) {
     if (!objectKey || !objectKey.startsWith(`workspaces/${wsId}/`) || !uploadId || !partNumbers.length) {
       return jsonResponse({ ok: false, error: 'Valid objectKey, uploadId, and partNumbers are required.' }, 400);
     }
+    const upRes = await restGet(
+      config,
+      `review_storage_objects?object_key=eq.${encodeURIComponent(objectKey)}&workspace_id=eq.${encodeURIComponent(wsId)}&status=eq.uploading&select=id&limit=1`
+    );
+    if (!Array.isArray(upRes.data) || !upRes.data[0]) {
+      return jsonResponse({ ok: false, error: 'Active upload session not found.' }, 404);
+    }
     const partUrls = partNumbers
       .map((n) => Math.floor(Number(n)))
       .filter((n) => Number.isFinite(n) && n >= 1 && n <= 10000)
@@ -824,6 +842,22 @@ export async function handleR2Action(action, body, auth, config, helpers) {
       if (!ver) return jsonResponse({ ok: false, error: 'Version not found.' }, 404);
       key = ver.r2_object_key || (ver.storage_provider === 'r2' ? ver.storage_key : '');
     } else if (directKey && directKey.startsWith(`workspaces/${wsId}/`)) {
+      const [objRes, verRes] = await Promise.all([
+        restGet(
+          config,
+          `review_storage_objects?object_key=eq.${encodeURIComponent(directKey)}&workspace_id=eq.${encodeURIComponent(wsId)}&status=in.(uploading,ready)&select=id&limit=1`
+        ),
+        restGet(
+          config,
+          `review_versions?r2_object_key=eq.${encodeURIComponent(directKey)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id&limit=1`
+        )
+      ]);
+      const exists =
+        (Array.isArray(objRes.data) && objRes.data.length > 0) ||
+        (Array.isArray(verRes.data) && verRes.data.length > 0);
+      if (!exists) {
+        return jsonResponse({ ok: false, error: 'Object not found in your workspace.' }, 404);
+      }
       key = directKey;
     }
     if (!key) return jsonResponse({ ok: false, error: 'No R2 object for this version.' }, 404);
@@ -837,6 +871,15 @@ export async function handleR2Action(action, body, auth, config, helpers) {
     }
     const projectId = String(body?.projectId || '').trim() || null;
     if (projectId && !UUID_RE.test(projectId)) return jsonResponse({ ok: false, error: 'Invalid projectId.' }, 400);
+    if (projectId) {
+      const projRes = await restGet(
+        config,
+        `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id&limit=1`
+      );
+      if (!Array.isArray(projRes.data) || !projRes.data[0]) {
+        return jsonResponse({ ok: false, error: 'Deliverable not found in your workspace.' }, 404);
+      }
+    }
     const mimeType = normalizeBaseMime(body?.mimeType || body?.mime_type || 'audio/webm');
     const ext = ALLOWED_VOICE_MIMES.get(mimeType);
     if (!ext) return jsonResponse({ ok: false, error: 'Unsupported audio format.' }, 400);
@@ -909,11 +952,43 @@ export async function handleR2Action(action, body, auth, config, helpers) {
   }
 
   if (action === 'r2_sign_voice_urls') {
-    const keys = Array.isArray(body?.keys) ? body.keys.slice(0, 200) : [];
-    const urls = {};
-    for (const rawKey of keys) {
+    const rawKeys = Array.isArray(body?.keys) ? body.keys.slice(0, 200) : [];
+    const candidateKeys = [];
+    const seen = new Set();
+    for (const rawKey of rawKeys) {
       const k = sanitizeObjectKey(rawKey);
-      if (k && k.startsWith(`workspaces/${wsId}/`)) {
+      if (k && k.startsWith(`workspaces/${wsId}/voice-notes/`) && !seen.has(k)) {
+        seen.add(k);
+        candidateKeys.push(k);
+      }
+    }
+    const urls = {};
+    if (!candidateKeys.length) return jsonResponse({ ok: true, urls });
+
+    const inList = `(${candidateKeys.map((k) => `"${k.replace(/"/g, '')}"`).join(',')})`;
+    const [objRes, cmtRes] = await Promise.all([
+      restGet(
+        config,
+        `review_storage_objects?workspace_id=eq.${encodeURIComponent(wsId)}&asset_kind=eq.voice_note&status=in.(uploading,ready)&object_key=in.${encodeURIComponent(inList)}&select=object_key&limit=200`
+      ),
+      restGet(
+        config,
+        `review_comments?workspace_id=eq.${encodeURIComponent(wsId)}&voice_r2_key=in.${encodeURIComponent(inList)}&select=voice_r2_key&limit=200`
+      )
+    ]);
+    const allowed = new Set();
+    if (Array.isArray(objRes.data)) {
+      for (const r of objRes.data) {
+        if (r?.object_key) allowed.add(r.object_key);
+      }
+    }
+    if (Array.isArray(cmtRes.data)) {
+      for (const c of cmtRes.data) {
+        if (c?.voice_r2_key) allowed.add(c.voice_r2_key);
+      }
+    }
+    for (const k of candidateKeys) {
+      if (allowed.has(k)) {
         urls[k] = signR2GetUrl(k, PLAYBACK_URL_TTL_SECONDS, r2);
       }
     }

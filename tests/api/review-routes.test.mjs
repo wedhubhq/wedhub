@@ -430,8 +430,17 @@ beforeEach(() => {
       if (idMatch) rows = rows.filter((o) => o.id === decodeURIComponent(idMatch[1]));
       if (keyMatch) rows = rows.filter((o) => o.object_key === decodeURIComponent(keyMatch[1]));
       if (kindMatch) rows = rows.filter((o) => o.asset_kind === decodeURIComponent(kindMatch[1]));
+      if (u.includes('status=eq.uploading')) {
+        rows = rows.filter((o) => o.status === 'uploading');
+      }
       if (u.includes('status=in.(uploading,ready)')) {
         rows = rows.filter((o) => o.status === 'uploading' || o.status === 'ready');
+      }
+      const inMatch = u.match(/[?&]object_key=in\.([^&]+)/);
+      if (inMatch) {
+        const rawList = decodeURIComponent(inMatch[1]).replace(/^\(|\)$/g, '');
+        const allowed = new Set(rawList.split(',').map((s) => s.replace(/^"|"$/g, '')));
+        rows = rows.filter((o) => allowed.has(o.object_key));
       }
       return json(rows);
     }
@@ -570,6 +579,12 @@ beforeEach(() => {
       }
       if (u.includes('visibility=eq.public')) {
         return json(world.comments.filter((c) => c.visibility !== 'team_only'));
+      }
+      const vKeyInMatch = u.match(/[?&]voice_r2_key=in\.([^&]+)/);
+      if (vKeyInMatch) {
+        const rawList = decodeURIComponent(vKeyInMatch[1]).replace(/^\(|\)$/g, '');
+        const allowed = new Set(rawList.split(',').map((s) => s.replace(/^"|"$/g, '')));
+        return json(world.comments.filter((c) => c.voice_r2_key && allowed.has(c.voice_r2_key)));
       }
       return json(world.comments);
     }
@@ -2884,6 +2899,158 @@ test('058 R2 direct multipart uploads, SigV4 presigning, 5GB Free / 100GB Pro qu
   assert.ok(world.activityLog.some((e) => e.event_type === 'version_deleted'));
   world.versions = undefined;
 
+  delete process.env.R2_ACCOUNT_ID;
+  delete process.env.R2_ACCESS_KEY_ID;
+  delete process.env.R2_SECRET_ACCESS_KEY;
+  delete process.env.R2_BUCKET_NAME;
+});
+
+test('Security red-team: anti-IDOR R2 key verification, path traversal, 15m PUT TTL, unauth 401, recalled cut block, and non-admin 403', async () => {
+  process.env.R2_ACCOUNT_ID = 'acct123';
+  process.env.R2_ACCESS_KEY_ID = 'AKIA_TEST_KEY';
+  process.env.R2_SECRET_ACCESS_KEY = 'SECRET_TEST_KEY';
+  process.env.R2_BUCKET_NAME = 'wedhub-review-media';
+
+  const { UPLOAD_PART_URL_TTL_SECONDS, PLAYBACK_URL_TTL_SECONDS } = await import('../../api/review/_r2Handler.js');
+  const { POST: voiceNotePost } = await import('../../api/review/voice-note.js');
+  assert.ok(UPLOAD_PART_URL_TTL_SECONDS <= 900, 'PUT presigned TTL must be <= 15 min');
+  assert.ok(PLAYBACK_URL_TTL_SECONDS <= 7200, 'GET playback TTL must be <= 2 hours');
+
+  const OTHER_WS = '99999999-9999-4999-8999-999999999999';
+  const UID_OWN = '30000000-0000-4000-8000-000000000011';
+  world.wsOwnerId = UID_OWN;
+  world.wsName = 'Indie Studio';
+  world.workspace = { plan: 'studio_paid', plan_status: 'active' };
+  world.users['rt-own'] = { id: UID_OWN, email: 'own@rt.test' };
+  world.teamProfiles = [
+    { id: UID_OWN, name: 'Owner', email: 'own@rt.test', role: 'studio_admin', workspace_id: WS_ID, created_at: '2026-12-01T00:00:00Z' }
+  ];
+  world.storageObjects = [];
+  world.comments = [];
+  world.versions = [];
+
+  // 1. Cross-tenant IDOR & arbitrary key signing blocked on r2_get_playback_url
+  const idorOtherWs = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rt-own',
+      body: { action: 'r2_get_playback_url', objectKey: `workspaces/${OTHER_WS}/videos/secret.mp4` }
+    })
+  );
+  assert.equal(idorOtherWs.status, 404);
+
+  const idorUnverifiedKey = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rt-own',
+      body: { action: 'r2_get_playback_url', objectKey: `workspaces/${WS_ID}/videos/unverified.mp4` }
+    })
+  );
+  assert.equal(idorUnverifiedKey.status, 404);
+
+  // 2. Path traversal (.., %2e%2e, \) blocked
+  for (const badKey of [
+    `workspaces/${WS_ID}/../${OTHER_WS}/secret.mp4`,
+    `workspaces/${WS_ID}/%2e%2e/${OTHER_WS}/secret.mp4`,
+    `workspaces/${WS_ID}\\videos\\secret.mp4`
+  ]) {
+    const travRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'rt-own',
+        body: { action: 'r2_sign_parts', objectKey: badKey, uploadId: 'up1', partNumbers: [1] }
+      })
+    );
+    assert.equal(travRes.status, 400, `traversal key must be rejected: ${badKey}`);
+  }
+
+  // 3. r2_sign_parts rejects unverified / non-uploading object key
+  const fakeSignParts = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rt-own',
+      body: { action: 'r2_sign_parts', objectKey: `workspaces/${WS_ID}/projects/${PROJ_ID}/versions/fake.mp4`, uploadId: 'up1', partNumbers: [1] }
+    })
+  );
+  assert.equal(fakeSignParts.status, 404);
+
+  // 4. r2_sign_voice_urls rejects video keys and unverified voice keys
+  const batchVoice = await (
+    await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'rt-own',
+        body: {
+          action: 'r2_sign_voice_urls',
+          keys: [
+            `workspaces/${WS_ID}/videos/full-cut.mp4`,
+            `workspaces/${WS_ID}/voice-notes/unverified.webm`,
+            `workspaces/${OTHER_WS}/voice-notes/victim.webm`
+          ]
+        }
+      })
+    )
+  ).json();
+  assert.deepEqual(batchVoice.urls, {});
+
+  // 5. Unauthenticated caller blocked (401) on session-touch and voice-note
+  const unauthTouch = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', { body: { action: 'r2_get_storage_usage' } })
+  );
+  assert.equal(unauthTouch.status, 401);
+
+  const unauthVoiceNoCreds = await voiceNotePost(
+    new Request('https://r.test/api/review/voice-note', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'transcribe_only',
+        projectId: PROJ_ID,
+        versionId: VER_ID,
+        mimeType: 'audio/webm',
+        durationSec: 5,
+        voiceR2Key: `workspaces/${WS_ID}/voice-notes/x.webm`
+      })
+    })
+  );
+  assert.ok(unauthVoiceNoCreds.status === 400 || unauthVoiceNoCreds.status === 401);
+
+  const unauthVoiceBadTok = await voiceNotePost(
+    new Request('https://r.test/api/review/voice-note', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer invalid-tok' },
+      body: JSON.stringify({
+        mode: 'transcribe_only',
+        projectId: PROJ_ID,
+        versionId: VER_ID,
+        mimeType: 'audio/webm',
+        durationSec: 5,
+        voiceR2Key: `workspaces/${WS_ID}/voice-notes/x.webm`
+      })
+    })
+  );
+  assert.equal(unauthVoiceBadTok.status, 401);
+
+  // 6. Non-admin blocked (403) on /api/review/admin
+  const nonAdminRes = await adminGet(req('GET', 'https://r.test/api/review/admin', { token: 'rt-own' }));
+  assert.equal(nonAdminRes.status, 403);
+
+  // 7. Recalled / unapproved cut blocked on Couple Portal unlock (zero playback URL returned)
+  world.versions = [
+    {
+      id: VER_ID,
+      project_id: PROJ_ID,
+      draft_number: 1,
+      version_number: 1,
+      version_label: 'Draft-01v1',
+      storage_provider: 'r2',
+      r2_object_key: `workspaces/${WS_ID}/videos/internal-only.mp4`,
+      approved_for_client_at: null
+    }
+  ];
+  const recalledUnlock = await (
+    await publicPost(req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } }))
+  ).json();
+  assert.equal(recalledUnlock.recalled, true);
+  assert.equal(recalledUnlock.hasCoupleDraft, false);
+  assert.equal((recalledUnlock.versions || []).length, 0);
+
+  world.versions = undefined;
   delete process.env.R2_ACCOUNT_ID;
   delete process.env.R2_ACCESS_KEY_ID;
   delete process.env.R2_SECRET_ACCESS_KEY;
