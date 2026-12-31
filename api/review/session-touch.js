@@ -1,4 +1,5 @@
 import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
+import { ROLE_ACTIONS, handleRoleAction } from './_rolesHandler.js';
 
 const TWO_MINUTES_MS = 2 * 60 * 1000;
 const COUPON_CODE_RE = /^[A-Z0-9_-]{3,40}$/;
@@ -182,6 +183,9 @@ export async function POST(request) {
   const user = auth.user.raw;
 
   try {
+    if (ROLE_ACTIONS.has(action)) {
+      return await handleRoleAction(action, body, auth, config, { restGet, restPatch, restInsert, adminHeaders });
+    }
     if (action === 'update_profile') {
       const name = String(body?.name ?? '').trim().slice(0, 120);
       if (!name) return jsonResponse({ ok: false, error: 'Name is required.' }, 400);

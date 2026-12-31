@@ -8,8 +8,10 @@ import {
 } from './accountModal.js';
 import { bindAdminEvents, renderAdminView } from './adminView.js';
 import {
+  deleteReviewDeliverableChecked,
   deleteReviewProject,
   fetchAdminState,
+  fetchMyReviewCapabilities,
   fetchProjectDetail,
   fetchPublicGalleryHeader,
   fetchPublicHeader,
@@ -187,6 +189,7 @@ const state = {
   loading: true,
   session: null,
   profile: null,
+  capabilities: null,
   settings: null,
   bundle: {
     projects: [],
@@ -780,16 +783,17 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
   } else if (!isCollabOnly && state.route === 'admin') {
     bodyHtml = renderAdminView({ session: state.session, adminState: state.adminState });
   } else if (!isCollabOnly && state.route === 'studio') {
-    bodyHtml = renderStudioView({ profile: state.profile, bundle: state.bundle });
+    bodyHtml = renderStudioView({ profile: state.profile, bundle: state.bundle, capabilities: state.capabilities });
   } else if (!isCollabOnly && state.route === 'couple-portal') {
-    bodyHtml = renderDashboardView({ profile: state.profile, bundle: state.bundle, settings: state.settings });
+    bodyHtml = renderDashboardView({ profile: state.profile, bundle: state.bundle, settings: state.settings, capabilities: state.capabilities });
   } else if (state.route === 'project' && state.detail) {
     bodyHtml = renderProjectView({
       detail: state.detail,
+      capabilities: state.capabilities,
       backLabel: !isCollabOnly && returnRoute === 'couple-portal' ? 'Review Portal' : 'Projects'
     });
   } else {
-    bodyHtml = renderProjectsView({ profile: state.profile, bundle: state.bundle });
+    bodyHtml = renderProjectsView({ profile: state.profile, bundle: state.bundle, capabilities: state.capabilities });
   }
 
   root.innerHTML = `
@@ -829,6 +833,10 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
     bindStudioEvents({
       profile: state.profile,
       bundle: state.bundle,
+      capabilities: state.capabilities,
+      onCapabilitiesUpdated: (nextCaps) => {
+        if (nextCaps) state.capabilities = nextCaps;
+      },
       onNavigatePortals: () => navigate('/portals'),
       onOpenCoupleInPortal: ({ clientId, coupleNames }) => {
         focusCoupleInPortal({ clientId, coupleNames });
@@ -874,13 +882,13 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
         render();
         updateSidebarCountsInPlace();
 
-        const res = await deleteReviewProject(pid);
-        if (res?.error) {
+        const res = await deleteReviewDeliverableChecked(pid);
+        if (!res?.ok) {
           state.bundle = prevBundle;
           if (prevDetail) projectDetailCache.set(pid, prevDetail);
           render();
           updateSidebarCountsInPlace();
-          showToast(res.error || 'Could not delete deliverable.', 'error');
+          showToast(res?.error || 'Could not delete deliverable.', 'error');
           return;
         }
         bundleFetchedAt = Date.now();
@@ -896,6 +904,7 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
     bindProjectEvents({
       detail: state.detail,
       profile: state.profile,
+      capabilities: state.capabilities,
       onBack: () => navigate(returnRoute === 'couple-portal' ? '/portals' : '/projects'),
       onDetailMutated: (nextDetail, { syncBundle = false } = {}) => {
         state.detail = nextDetail;
@@ -1565,7 +1574,17 @@ async function boot() {
   if (siteSettings) state.settings = siteSettings;
   state.session = authRes.session || null;
   state.profile = authRes.profile || null;
-  if (state.session) maybeTouchReviewSession(state.session);
+  if (state.session) {
+    maybeTouchReviewSession(state.session);
+    fetchMyReviewCapabilities()
+      .then((res) => {
+        if (res?.ok) {
+          state.capabilities = res;
+          if (isDashboardRoute(state.route) || state.route === 'project') render();
+        }
+      })
+      .catch(() => {});
+  }
   routeCurrent();
 }
 

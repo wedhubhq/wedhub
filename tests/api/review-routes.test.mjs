@@ -105,6 +105,16 @@ beforeEach(() => {
       return world.users[tok] ? json(world.users[tok]) : json({ msg: 'bad' }, 401);
     }
     if (u.includes('/rest/v1/profiles?')) {
+      if (u.includes('workspace_id=eq.') && world.teamProfiles) {
+        return json(world.teamProfiles);
+      }
+      if (u.includes('select=id,name,email,role,workspace_id') && world.teamProfiles) {
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        if (idMatch) {
+          const targetId = decodeURIComponent(idMatch[1]);
+          return json(world.teamProfiles.filter((p) => p.id === targetId));
+        }
+      }
       if (u.includes('select=id,workspace_id')) {
         return json(world.adminProfiles || [{ id: 'u-cust-1', workspace_id: WS_ID }]);
       }
@@ -262,10 +272,111 @@ beforeEach(() => {
     if (u.includes('/rest/v1/rpc/verify_couple_gallery_pin')) {
       return json(world.galleryPinVerdict);
     }
+    if (u.includes('/rest/v1/rpc/seed_default_review_roles')) {
+      return json({ ok: true });
+    }
+    if (u.includes('/rest/v1/review_roles')) {
+      world.reviewRoles = world.reviewRoles || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        if (world.reviewRoles.some((r) => r.workspace_id === row.workspace_id && r.name.toLowerCase() === row.name.toLowerCase())) {
+          return json({ code: '23505', message: 'duplicate role name' }, 409);
+        }
+        const created = {
+          id: `99999999-9999-4999-8999-${String(world.reviewRoles.length + 1).padStart(12, '0')}`,
+          created_at: '2026-12-31T00:00:00Z',
+          updated_at: '2026-12-31T00:00:00Z',
+          ...row
+        };
+        world.reviewRoles.push(created);
+        return json([created], 201);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
+        const patch = JSON.parse(opts.body);
+        if (
+          patch.name &&
+          world.reviewRoles.some((r) => r.id !== id && r.name.toLowerCase() === String(patch.name).toLowerCase())
+        ) {
+          return json({ code: '23505', message: 'duplicate role name' }, 409);
+        }
+        world.reviewRoles = world.reviewRoles.map((r) => (r.id === id ? { ...r, ...patch } : r));
+        return json(world.reviewRoles.filter((r) => r.id === id));
+      }
+      if ((opts.method || 'GET') === 'DELETE') {
+        const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
+        const removed = world.reviewRoles.filter((r) => r.id === id);
+        world.reviewRoles = world.reviewRoles.filter((r) => r.id !== id);
+        return json(removed);
+      }
+      const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+      let rows = [...world.reviewRoles];
+      if (wsMatch) rows = rows.filter((r) => r.workspace_id === decodeURIComponent(wsMatch[1]));
+      return json(rows);
+    }
+    if (u.includes('/rest/v1/review_member_roles')) {
+      world.reviewMemberRoles = world.reviewMemberRoles || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = {
+          id: `88888888-8888-4888-8888-${String(world.reviewMemberRoles.length + 1).padStart(12, '0')}`,
+          created_at: '2026-12-31T00:00:00Z',
+          ...row
+        };
+        world.reviewMemberRoles.push(created);
+        return json([created], 201);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const id = decodeURIComponent(u.match(/[?&]id=eq\.([^&]+)/)[1]);
+        const patch = JSON.parse(opts.body);
+        world.reviewMemberRoles = world.reviewMemberRoles.map((m) => (m.id === id ? { ...m, ...patch } : m));
+        return json(world.reviewMemberRoles.filter((m) => m.id === id));
+      }
+      let rows = [...world.reviewMemberRoles];
+      const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+      const uMatch = u.match(/[?&]user_id=eq\.([^&]+)/);
+      const rMatch = u.match(/[?&]role_id=eq\.([^&]+)/);
+      if (wsMatch) rows = rows.filter((m) => m.workspace_id === decodeURIComponent(wsMatch[1]));
+      if (uMatch) rows = rows.filter((m) => m.user_id === decodeURIComponent(uMatch[1]));
+      if (rMatch) rows = rows.filter((m) => m.role_id === decodeURIComponent(rMatch[1]));
+      return json(rows);
+    }
+    if (u.includes('/rest/v1/review_activity_log')) {
+      world.activityLog = world.activityLog || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = {
+          id: `77777777-1111-4111-8111-${String(world.activityLog.length + 1).padStart(12, '0')}`,
+          created_at: new Date().toISOString(),
+          ...row
+        };
+        world.activityLog.unshift(created);
+        return json([created], 201);
+      }
+      let rows = [...world.activityLog];
+      const pMatch = u.match(/[?&]project_id=eq\.([^&]+)/);
+      const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+      if (pMatch) rows = rows.filter((e) => e.project_id === decodeURIComponent(pMatch[1]));
+      if (wsMatch) rows = rows.filter((e) => e.workspace_id === decodeURIComponent(wsMatch[1]));
+      return json(rows);
+    }
+    if (u.includes('/rest/v1/invites')) {
+      world.invites = world.invites || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = { id: `66666666-1111-4111-8111-${String(world.invites.length + 1).padStart(12, '0')}`, created_at: new Date().toISOString(), accepted_at: null, ...row };
+        world.invites.unshift(created);
+        return json([created], 201);
+      }
+      return json(world.invites);
+    }
     if (u.includes('/rest/v1/workspaces?')) {
       if ((opts.method || 'GET') === 'PATCH') {
         world.lastWorkspacePatch = JSON.parse(opts.body);
         return json([{ id: WS_ID, ...world.lastWorkspacePatch }]);
+      }
+      if (u.includes('select=id,name,owner_id')) {
+        return json([{ id: WS_ID, name: 'Aarav Studio', owner_id: world.wsOwnerId || 'u1' }]);
       }
       if (u.includes('select=id,name,plan')) {
         return json([{ id: WS_ID, name: 'Aarav Studio', plan: 'studio_paid', plan_status: 'active', owner_id: 'u-cust-1' }]);
@@ -273,6 +384,7 @@ beforeEach(() => {
       return json(world.workspace ? [world.workspace] : []);
     }
     if (u.includes('/rest/v1/review_projects?')) {
+      if ((opts.method || 'GET') === 'DELETE') return json([{ id: PROJ_ID }]);
       if ((opts.method || 'GET') === 'PATCH') return json([{ id: PROJ_ID, status: 'approved' }]);
       if (u.includes('slug=like.')) {
         return json(world.galleryProjects || []);
@@ -1940,4 +2052,231 @@ test('api/review/account: 401 guard, GET billing history, update_profile (strips
     (await accountPost(req('POST', 'https://r.test/api/review/account', { token: 'editor-tok', body: { action: 'redeem_coupon', code: 'PRO30' } }))).status,
     409
   );
+});
+
+test('056 Studio RBAC, custom roles, lockout guard, activity log, and Couple Portal regression', async () => {
+  const UID_OWNER = '10000000-0000-4000-8000-000000000001';
+  const UID_PM = '10000000-0000-4000-8000-000000000002';
+  const UID_ED = '10000000-0000-4000-8000-000000000003';
+  world.wsOwnerId = UID_OWNER;
+  world.users['admin-ok'] = { id: UID_OWNER, email: 'wedhubhq@gmail.com' };
+  world.users['pm-tok'] = { id: UID_PM, email: 'pm@test.local' };
+  world.users['editor-tok'] = { id: UID_ED, email: 'editor@test.local' };
+  world.roles[UID_OWNER] = 'wedhub_admin';
+  world.roles[UID_PM] = 'studio_editor';
+  world.roles[UID_ED] = 'studio_editor';
+  world.teamProfiles = [
+    { id: UID_OWNER, name: 'Owner User', email: 'wedhubhq@gmail.com', role: 'wedhub_admin', workspace_id: WS_ID, created_at: '2026-12-01T00:00:00Z' },
+    { id: UID_PM, name: 'Priya PM', email: 'pm@test.local', role: 'studio_editor', workspace_id: WS_ID, created_at: '2026-12-02T00:00:00Z' },
+    { id: UID_ED, name: 'Ravi Editor', email: 'editor@test.local', role: 'studio_editor', workspace_id: WS_ID, created_at: '2026-12-03T00:00:00Z' }
+  ];
+  world.reviewRoles = [];
+  world.reviewMemberRoles = [];
+  world.activityLog = [];
+  world.invites = [];
+
+  // Unauthenticated request returns 401
+  assert.equal(
+    (await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { body: { action: 'list_team_and_roles' } }))).status,
+    401
+  );
+
+  // Owner lists team & auto-seeds 4 presets
+  const listRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', { token: 'admin-ok', body: { action: 'list_team_and_roles' } })
+  );
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.roles.length, 4);
+  assert.equal(listJson.members.length, 3);
+  const pmRole = listJson.roles.find((r) => r.slug === 'project_manager');
+  const edRole = listJson.roles.find((r) => r.slug === 'editor');
+  const ownerRole = listJson.roles.find((r) => r.is_system_owner);
+  assert.ok(pmRole && edRole && ownerRole);
+
+  // Assign Priya to Project Manager, Ravi to Editor
+  const assignPm = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'admin-ok',
+      body: { action: 'assign_member_role', userId: UID_PM, roleId: pmRole.id }
+    })
+  );
+  assert.equal(assignPm.status, 200);
+  const assignEd = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'admin-ok',
+      body: { action: 'assign_member_role', userId: UID_ED, roleId: edRole.id }
+    })
+  );
+  assert.equal(assignEd.status, 200);
+
+  // Editor (no can_approve_for_couple / can_delete_content) gets 403 on promote & delete
+  assert.equal(
+    (
+      await sessionTouchPost(
+        req('POST', 'https://r.test/api/review/session-touch', {
+          token: 'editor-tok',
+          body: { action: 'promote_to_couple_draft', projectId: PROJ_ID, versionId: VER_ID }
+        })
+      )
+    ).status,
+    403
+  );
+  assert.equal(
+    (
+      await sessionTouchPost(
+        req('POST', 'https://r.test/api/review/session-touch', {
+          token: 'editor-tok',
+          body: { action: 'delete_deliverable', projectId: PROJ_ID }
+        })
+      )
+    ).status,
+    403
+  );
+
+  // Project Manager promotes cut to Couple Draft -> 200 + immutable activity event
+  const promoteRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'pm-tok',
+      body: { action: 'promote_to_couple_draft', projectId: PROJ_ID, versionId: VER_ID, openTeamNotesCount: 2 }
+    })
+  );
+  assert.equal(promoteRes.status, 200);
+  const promoteJson = await promoteRes.json();
+  assert.equal(promoteJson.version.approved_for_couple_by_name, 'Priya PM');
+  assert.equal(promoteJson.version.approved_for_couple_by_role, 'Project Manager');
+  assert.equal(promoteJson.event.event_type, 'promoted_to_couple_draft');
+  assert.equal(world.activityLog[0].event_type, 'promoted_to_couple_draft');
+
+  // Lockout guard: owner cannot be demoted away from Studio Owner
+  assert.equal(
+    (
+      await sessionTouchPost(
+        req('POST', 'https://r.test/api/review/session-touch', {
+          token: 'admin-ok',
+          body: { action: 'assign_member_role', userId: UID_OWNER, roleId: edRole.id }
+        })
+      )
+    ).status,
+    400
+  );
+
+  // Lockout guard: cannot edit a custom role to disable can_manage_team_roles if it leaves 0 managers
+  const mkCustom = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'admin-ok',
+      body: {
+        action: 'save_role',
+        name: 'Colorist Lead',
+        permissions: {
+          can_upload_cuts: true,
+          can_internal_notes: true,
+          can_approve_for_couple: false,
+          can_manage_links_pins: false,
+          can_manage_clients_deliverables: false,
+          can_delete_content: false,
+          can_manage_team_roles: true
+        }
+      }
+    })
+  );
+  assert.equal(mkCustom.status, 201);
+  const customRole = (await mkCustom.json()).roles.find((r) => r.name === 'Colorist Lead');
+  assert.ok(customRole);
+
+  // Assign Ravi to Colorist Lead; trying to delete assigned role returns 400
+  await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'admin-ok',
+      body: { action: 'assign_member_role', userId: UID_ED, roleId: customRole.id }
+    })
+  );
+  assert.equal(
+    (
+      await sessionTouchPost(
+        req('POST', 'https://r.test/api/review/session-touch', {
+          token: 'admin-ok',
+          body: { action: 'delete_role', roleId: customRole.id }
+        })
+      )
+    ).status,
+    400
+  );
+
+  // Also test lockout guard when owner_id is absent and customRole holder is the only manager
+  world.wsOwnerId = 'none';
+  world.teamProfiles[0].role = 'studio_editor';
+  world.reviewMemberRoles = world.reviewMemberRoles.filter((m) => m.user_id !== UID_OWNER);
+  const demoteLast = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'editor-tok',
+      body: { action: 'assign_member_role', userId: UID_ED, roleId: edRole.id }
+    })
+  );
+  assert.equal(demoteLast.status, 400);
+  const stripLast = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'editor-tok',
+      body: {
+        action: 'save_role',
+        roleId: customRole.id,
+        name: 'Colorist Lead',
+        permissions: { ...customRole.permissions, can_manage_team_roles: false }
+      }
+    })
+  );
+  assert.equal(stripLast.status, 400);
+
+  // Restore owner so we can reassign & delete custom role cleanly
+  world.wsOwnerId = UID_OWNER;
+  world.teamProfiles[0].role = 'wedhub_admin';
+  await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'admin-ok',
+      body: { action: 'assign_member_role', userId: UID_ED, roleId: edRole.id }
+    })
+  );
+  assert.equal(
+    (
+      await sessionTouchPost(
+        req('POST', 'https://r.test/api/review/session-touch', {
+          token: 'admin-ok',
+          body: { action: 'delete_role', roleId: customRole.id }
+        })
+      )
+    ).status,
+    200
+  );
+
+  // Couple Portal regression: unlock with logView=true appends couple_viewed, approve stamps couple_signed_off_* & logs couple_approved_cut
+  world.pinVerdict = { ok: true, project_id: PROJ_ID, pin_mode: 'custom', share_role: 'client_view' };
+  world.shareRole = 'client_view';
+  const unlockRes = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'unlock', slug: 'asha-dev', pin: '4821', logView: true }
+    })
+  );
+  assert.equal(unlockRes.status, 200);
+  assert.ok(world.activityLog.some((e) => e.event_type === 'couple_viewed'));
+
+  const approveRes = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'approve', slug: 'asha-dev', pin: '4821', versionId: VER_ID, status: 'approved', approverName: 'Asha' }
+    })
+  );
+  assert.equal(approveRes.status, 200);
+  const approveJson = await approveRes.json();
+  assert.equal(approveJson.version.couple_signed_off_by_name, 'Asha');
+  assert.ok(approveJson.version.couple_signed_off_at);
+  assert.ok(world.activityLog.some((e) => e.event_type === 'couple_approved_cut' && e.actor_name === 'Asha'));
+
+  // Studio can read chronological activity log
+  const actRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'admin-ok',
+      body: { action: 'list_activity', projectId: PROJ_ID }
+    })
+  );
+  assert.equal(actRes.status, 200);
+  assert.ok((await actRes.json()).events.length >= 3);
 });

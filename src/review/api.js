@@ -500,9 +500,10 @@ export function fetchPublicHeader(slug) {
   return postPublic({ action: 'header', slug });
 }
 
-export function unlockPublicProject(slug, pin, guestToken = '') {
+export function unlockPublicProject(slug, pin, guestToken = '', { logView = false } = {}) {
   const payload = { action: 'unlock', slug, pin };
   if (guestToken) payload.guestToken = guestToken;
+  if (logView) payload.logView = true;
   return postPublic(payload);
 }
 
@@ -685,4 +686,62 @@ export async function deleteReviewAccount(confirmPhrase = '') {
     return { ok: false, error: data?.error || error?.message || 'Could not delete account.' };
   }
   return { ok: true };
+}
+
+// ---- Studio RBAC Roles, Team, Approval Workflow & Immutable Activity Log ----
+
+async function postSessionTouchAction(action, payload = {}) {
+  const authHeaders = await getAuthHeaders();
+  if (!authHeaders.Authorization) return { ok: false, status: 401, error: 'Authentication required.' };
+  const res = await fetch('/api/review/session-touch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders },
+    body: JSON.stringify({ action, ...payload })
+  });
+  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+  return { status: res.status, ...data };
+}
+
+export function fetchMyReviewCapabilities() {
+  return postSessionTouchAction('get_my_capabilities');
+}
+
+export function fetchStudioTeamAndRoles() {
+  return postSessionTouchAction('list_team_and_roles');
+}
+
+export function assignStudioMemberRole({ userId, roleId }) {
+  return postSessionTouchAction('assign_member_role', { userId, roleId });
+}
+
+export function saveStudioRole({ roleId = '', name, permissions }) {
+  return postSessionTouchAction('save_role', { roleId, name, permissions });
+}
+
+export function deleteStudioRole(roleId) {
+  return postSessionTouchAction('delete_role', { roleId });
+}
+
+export function inviteStudioMember({ name, email }) {
+  return postSessionTouchAction('invite_team_member', { name, email });
+}
+
+export function submitVersionForQc({ projectId, versionId = '', versionLabel = '' }) {
+  return postSessionTouchAction('submit_for_qc', { projectId, versionId, versionLabel });
+}
+
+export function promoteVersionToCoupleDraft({ projectId, versionId, openTeamNotesCount = 0 }) {
+  return postSessionTouchAction('promote_to_couple_draft', { projectId, versionId, openTeamNotesCount });
+}
+
+export function deleteReviewDeliverableChecked(projectId) {
+  return postSessionTouchAction('delete_deliverable', { projectId });
+}
+
+export function logReviewActivity({ projectId, versionId = '', eventType, metadata = {} }) {
+  return postSessionTouchAction('log_activity', { projectId, versionId, eventType, metadata });
+}
+
+export function fetchReviewActivityLog(projectId) {
+  return postSessionTouchAction('list_activity', { projectId });
 }

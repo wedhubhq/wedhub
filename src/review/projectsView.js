@@ -30,7 +30,7 @@ function renderStatusText(status = '') {
   return `<span class="${cls}">${escapeHtml(label)}</span>`;
 }
 
-export function renderProjectsView({ profile, bundle }) {
+export function renderProjectsView({ profile, bundle, capabilities = null }) {
   const {
     projects = [],
     isCollaboratorOnly = false,
@@ -39,7 +39,8 @@ export function renderProjectsView({ profile, bundle }) {
     latestVersionByProject = new Map(),
     versionCountByProject = new Map()
   } = bundle;
-  const canCreate = !isCollaboratorOnly && profile?.role !== 'studio_editor';
+  const perms = capabilities?.permissions || null;
+  const canCreate = !isCollaboratorOnly && (perms ? Boolean(perms.can_manage_clients_deliverables) : profile?.role !== 'studio_editor');
 
   const clientMap = new Map(clients.map((c) => [c.id, c]));
   const coupleMap = new Map(couples.map((cp) => [cp.id, cp]));

@@ -109,7 +109,7 @@ function openDeleteDeliverableModal({ project, onConfirm }) {
   });
 }
 
-function renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate) {
+function renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate, canDelete = canCreate) {
   const dateLabel = [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ') || couple.wedding_date || '';
   const detectedPrefix = deliverables.map((p) => extractGalleryPrefix(p.slug)).find(Boolean) || '';
   const masterSlug = detectedPrefix || `${slugify(client.name) || 'client'}/${slugify(couple.names) || 'couple'}`;
@@ -136,7 +136,7 @@ function renderCouplePortalCard(client, couple, deliverables, latestVersionByPro
         </div>
       </div>
       <div class="review-flat-list">
-        ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete: canCreate })).join('')}
+        ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete })).join('')}
       </div>
     </div>
   `;
@@ -518,9 +518,11 @@ export function openCreateReviewPortalModal({
   renderModal();
 }
 
-export function renderDashboardView({ profile, bundle }) {
+export function renderDashboardView({ profile, bundle, capabilities = null }) {
   const { projects = [], clients = [], couples = [], latestVersionByProject = new Map() } = bundle;
-  const canCreate = profile?.role !== 'studio_editor';
+  const perms = capabilities?.permissions || null;
+  const canCreate = perms ? Boolean(perms.can_manage_clients_deliverables) : profile?.role !== 'studio_editor';
+  const canDelete = perms ? Boolean(perms.can_delete_content) : profile?.role !== 'studio_editor';
 
   const clientMap = new Map(clients.map((c) => [c.id, c]));
   const coupleMap = new Map(couples.map((cp) => [cp.id, cp]));
@@ -635,7 +637,7 @@ export function renderDashboardView({ profile, bundle }) {
               ? `<div class="review-flat-client-body">
                   ${cpEntries
                     .map(({ couple, deliverables }) =>
-                      renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate)
+                      renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate, canDelete)
                     )
                     .join('')}
                   ${
@@ -645,7 +647,7 @@ export function renderDashboardView({ profile, bundle }) {
                             <span class="review-flat-couple-name" style="color:#b5b5b5;font-size:13px;">Client Deliverables</span>
                           </div>
                           <div class="review-flat-list">
-                            ${legacyDeliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete: canCreate })).join('')}
+                            ${legacyDeliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete })).join('')}
                           </div>
                         </div>`
                       : ''

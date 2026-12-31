@@ -328,14 +328,15 @@ export function parseStreamVideoUrl(rawUrl = '') {
 
 export function formatStatusLabel(status = '') {
   const map = {
-    draft: 'Draft',
-    in_review: 'In Review',
-    pending: 'Pending',
+    draft: 'In Progress',
+    in_review: 'Internal Review',
+    with_couple: 'With Couple',
+    pending: 'In Progress',
     changes_requested: 'Changes Requested',
     approved: 'Approved',
     archived: 'Archived'
   };
-  return map[status] || status || 'Pending';
+  return map[status] || status || 'In Progress';
 }
 
 export function formatProviderLabel(provider = '') {

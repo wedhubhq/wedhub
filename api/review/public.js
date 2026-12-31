@@ -773,6 +773,25 @@ export async function POST(request) {
       const signedComments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
       const comments = signedComments.map((c) => sanitizePublicComment(c, callerGuestToken));
 
+      // Best-effort non-blocking couple_viewed log when caller signals a new session view
+      if (body?.logView === true && !isTeamView && versions[0]?.id && project.workspace_id) {
+        const draftLabel = `Draft ${String(Math.max(1, Number(versions[0].draft_number) || 1)).padStart(2, '0')}`;
+        fetch(`${config.supabaseUrl}/rest/v1/review_activity_log`, {
+          method: 'POST',
+          headers: adminHeaders(config.serviceKey, { 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+          body: JSON.stringify({
+            workspace_id: project.workspace_id,
+            project_id: project.id,
+            version_id: versions[0].id,
+            event_type: 'couple_viewed',
+            actor_type: 'couple_guest',
+            actor_name: coupleNames || 'Couple',
+            actor_role: 'Couple',
+            metadata: { draftLabel }
+          })
+        }).catch(() => {});
+      }
+
       return jsonResponse({
         ok: true,
         project: serializePublicProject(project, clientName, coupleNames, workspace),
@@ -1046,14 +1065,21 @@ export async function POST(request) {
       return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
     }
 
+    const nowIso = new Date().toISOString();
+    const verPatch = {
+      status,
+      approved_at: status === 'approved' ? nowIso : null,
+      approved_by_name: approverName
+    };
+    if (status === 'approved') {
+      verPatch.couple_signed_off_by_name = approverName;
+      verPatch.couple_signed_off_at = nowIso;
+    }
+
     const patchRes = await restPatch(
       config,
       `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}`,
-      {
-        status,
-        approved_at: status === 'approved' ? new Date().toISOString() : null,
-        approved_by_name: approverName
-      }
+      verPatch
     );
     if (!patchRes.ok || !Array.isArray(patchRes.data) || !patchRes.data[0]) {
       return jsonResponse({ ok: false, error: 'Could not update version status.' }, 500);
@@ -1064,6 +1090,23 @@ export async function POST(request) {
       `review_projects?id=eq.${encodeURIComponent(project.id)}`,
       { status }
     );
+
+    if (project.workspace_id) {
+      fetch(`${config.supabaseUrl}/rest/v1/review_activity_log`, {
+        method: 'POST',
+        headers: adminHeaders(config.serviceKey, { 'Content-Type': 'application/json', Prefer: 'return=minimal' }),
+        body: JSON.stringify({
+          workspace_id: project.workspace_id,
+          project_id: project.id,
+          version_id: versionId,
+          event_type: status === 'approved' ? 'couple_approved_cut' : 'couple_requested_changes',
+          actor_type: 'couple_guest',
+          actor_name: approverName,
+          actor_role: 'Couple',
+          metadata: { status }
+        })
+      }).catch(() => {});
+    }
 
     return jsonResponse({ ok: true, version: patchRes.data[0], projectStatus: status });
   } catch (err) {

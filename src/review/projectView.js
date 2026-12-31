@@ -4,7 +4,9 @@ import {
   createReviewComment,
   createReviewVersion,
   deleteReviewComment,
+  fetchReviewActivityLog,
   inviteProjectCollaborator,
+  promoteVersionToCoupleDraft,
   removeProjectCollaborator,
   toggleResolveComment,
   updateReviewCommentBody,
@@ -850,6 +852,66 @@ function renderNotesSectionsHtml(verComments, { isReadOnly = false } = {}) {
   return parts.join('');
 }
 
+function formatActivityLine(ev) {
+  const who = ev.actor_role ? `${ev.actor_name} (${ev.actor_role})` : ev.actor_name;
+  const meta = ev.metadata || {};
+  const map = {
+    version_uploaded: `${who} uploaded ${meta.versionLabel || 'a new cut'}`,
+    submitted_for_qc: `${who} submitted ${meta.versionLabel || 'the cut'} for internal review`,
+    promoted_to_couple_draft: `${who} approved ${meta.versionLabel || 'cut'} as ${meta.draftLabel || 'Draft'} for couple`,
+    couple_viewed: `${who} viewed ${meta.draftLabel || 'the cut'}`,
+    couple_requested_changes: `${who} requested changes`,
+    couple_approved_cut: `${who} approved the cut`,
+    feedback_closed: `${who} closed couple feedback`,
+    feedback_reopened: `${who} reopened couple feedback`,
+    pin_changed: `${who} updated the review PIN`,
+    role_changed: `${who} updated a team role`
+  };
+  return map[ev.event_type] || `${who} · ${ev.event_type}`;
+}
+
+async function openProjectActivityModal(project) {
+  mountReviewModal(
+    `
+    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:#f5f5f5;">Activity</h2>
+    <p style="margin:0 0 14px;font-size:12.5px;color:#9a9a9a;">Immutable timeline for ${escapeHtml(project.title)}.</p>
+    <div id="rev-act-body" class="review-ss-empty" style="padding:24px 8px;">Loading activity log...</div>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+      <button type="button" class="review-acc-btn-dark" id="rev-act-close">Close</button>
+    </div>
+    `,
+    { wide: true }
+  );
+  document.getElementById('rev-act-close')?.addEventListener('click', closeReviewModal);
+  const res = await fetchReviewActivityLog(project.id);
+  const body = document.getElementById('rev-act-body');
+  if (!body) return;
+  if (!res.ok) {
+    body.className = 'review-ss-error';
+    body.textContent = res.error || 'Could not load activity log.';
+    return;
+  }
+  const events = Array.isArray(res.events) ? res.events : [];
+  if (!events.length) {
+    body.textContent = 'No activity recorded for this deliverable yet.';
+    return;
+  }
+  body.className = 'review-activity-list';
+  body.innerHTML = events
+    .map((ev) => {
+      const dt = new Date(ev.created_at);
+      const stamp = Number.isNaN(dt.getTime())
+        ? ''
+        : dt.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+      return `
+        <div class="review-activity-row">
+          <span class="review-activity-time">${escapeHtml(stamp)}</span>
+          <span class="review-activity-text">${escapeHtml(formatActivityLine(ev))}</span>
+        </div>`;
+    })
+    .join('');
+}
+
 function renderVersionSelectOptions(versions = [], comments = [], activeVersionId = '', { allowAdd = true } = {}) {
   const ordered = sortVersionsByDraftDesc(versions);
   const opts = ordered.map((v) => {
@@ -857,7 +919,13 @@ function renderVersionSelectOptions(versions = [], comments = [], activeVersionI
     const n = countNotesByVersion(comments, v.id);
     const lbl = formatDraftVersionLabel(v);
     const approvedTag = v.approved_for_client_at ? ' ✓' : '';
-    const text = [`${lbl}${approvedTag}`, dt, `${n} ${n === 1 ? 'note' : 'notes'}`].filter(Boolean).join(' · ');
+    const approverName = v.approved_for_couple_by_name || v.approved_by_name || '';
+    const approvedMeta = v.approved_for_client_at && approverName
+      ? `Approved as ${formatClientDraftLabel(v)} by ${approverName}${dt ? ` · ${dt}` : ''}`
+      : '';
+    const text = approvedMeta
+      ? `${lbl}${approvedTag} · ${approvedMeta}`
+      : [`${lbl}${approvedTag}`, dt, `${n} ${n === 1 ? 'note' : 'notes'}`].filter(Boolean).join(' · ');
     return `<option value="${escapeHtml(v.id)}" ${v.id === activeVersionId ? 'selected' : ''}>${escapeHtml(text)}</option>`;
   });
   if (allowAdd) opts.push(`<option value="__add__">+ Add version...</option>`);
@@ -873,7 +941,7 @@ function renderNotesVersionOptions(versions = [], activeNotesVersionId = '') {
     .join('');
 }
 
-function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator = false }) {
+function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator = false, canUpload = true, canApprove = true }) {
   if (!versions.length) return '';
   const orderedAsc = sortVersionsByDraftAsc(versions);
   const nodesHtml = orderedAsc
@@ -893,7 +961,7 @@ function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator =
     })
     .join('');
 
-  const addBtn = isCollaborator
+  const addBtn = isCollaborator || !canUpload
     ? ''
     : `<span class="review-track-line" aria-hidden="true"></span><button type="button" class="review-track-add" id="rev-track-add-btn">+ version</button>`;
 
@@ -901,8 +969,10 @@ function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator =
   if (!isCollaborator && activeVersion) {
     if (activeVersion.approved_for_client_at) {
       rightAction = `<span class="review-approved-draft-badge">✓ Approved · ${escapeHtml(formatClientDraftLabel(activeVersion))}</span>`;
-    } else {
+    } else if (canApprove) {
       rightAction = `<button type="button" class="review-approve-draft-btn" id="rev-approve-draft-btn">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
+    } else {
+      rightAction = `<button type="button" class="review-approve-draft-btn is-disabled" id="rev-approve-draft-btn" disabled title="Approval permission required">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
     }
   }
 
@@ -917,8 +987,12 @@ function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator =
   `;
 }
 
-export function renderProjectView({ detail, backLabel = 'Projects' }) {
+export function renderProjectView({ detail, backLabel = 'Projects', capabilities = null }) {
   const { project, versions = [], comments = [], isCollaborator = false } = detail;
+  const perms = capabilities?.permissions || null;
+  const canUpload = !isCollaborator && (perms ? Boolean(perms.can_upload_cuts) : true);
+  const canApprove = !isCollaborator && (perms ? Boolean(perms.can_approve_for_couple) : true);
+  const canManageLinks = !isCollaborator && (perms ? Boolean(perms.can_manage_links_pins) : true);
   if (project.id !== lastProjectId) {
     lastProjectId = project.id;
     selectedVersionId = '';
@@ -989,13 +1063,14 @@ export function renderProjectView({ detail, backLabel = 'Projects' }) {
               }
             </select>
           </div>
+          ${!isCollaborator ? `<button type="button" class="review-btn review-btn--sm" id="rev-activity-btn">Activity</button>` : ''}
           ${activeVersion && !isCollaborator ? `<button type="button" class="review-btn review-btn--sm" id="rev-markers-btn">Export Notes</button>` : ''}
           ${!isCollaborator ? `<button type="button" class="review-btn review-btn--sm review-btn--primary" id="rev-share-btn">Share</button>` : ''}
-          ${!isCollaborator ? `<button type="button" class="review-gear-btn" id="rev-settings-btn" title="Deliverable settings" aria-label="Deliverable settings">${GEAR_SVG}</button>` : ''}
+          ${canManageLinks ? `<button type="button" class="review-gear-btn" id="rev-settings-btn" title="Deliverable settings" aria-label="Deliverable settings">${GEAR_SVG}</button>` : ''}
         </div>
       </div>
 
-      ${renderVersionTrackHtml({ versions, activeVersion, isCollaborator })}
+      ${renderVersionTrackHtml({ versions, activeVersion, isCollaborator, canUpload, canApprove })}
 
       <div class="review-theater review-theater--editorial" id="rev-theater-grid">
         <div class="review-player-col">
@@ -1167,6 +1242,7 @@ function bindMiniAudioPlayers(scopeEl) {
 export function bindProjectEvents({
   detail,
   profile,
+  capabilities = null,
   onBack,
   onDetailMutated,
   onSilentRefresh,
@@ -1803,46 +1879,85 @@ export function bindProjectEvents({
     });
   });
 
+  document.getElementById('rev-activity-btn')?.addEventListener('click', () => {
+    openProjectActivityModal(project);
+  });
+
   document.getElementById('rev-approve-draft-btn')?.addEventListener('click', () => {
     if (!activeVersion || isCollaborator) return;
-    const prevVersions = detail.versions.map((v) => ({ ...v }));
-    const prevStatus = detail.project.status;
-    const prevShareRole = detail.project.share_role;
-    const nowIso = new Date().toISOString();
-    const approverName = profile.name || profile.email || 'Studio';
+    if (capabilities?.permissions && !capabilities.permissions.can_approve_for_couple) {
+      showToast('Approval permission required.', 'error');
+      return;
+    }
 
-    // Optimistic Approve as Draft XX (< 50ms)
-    const optVer = {
-      ...activeVersion,
-      status: 'approved',
-      approved_at: nowIso,
-      approved_by_name: approverName,
-      approved_for_client_at: nowIso
-    };
-    detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? optVer : v));
-    detail.project.status = 'approved';
-    detail.project.share_role = 'client_view';
-    onDetailMutated?.(detail, { syncBundle: true });
-    showToast(`Approved as ${formatClientDraftLabel(optVer)}. Visible to couple.`, 'success');
-    onSwitchView?.();
+    const openTeamNotesCount = detail.comments.filter(
+      (c) => c.version_id === activeVersion.id && !c.parent_id && c.visibility === 'team_only' && !c.resolved
+    ).length;
 
-    approveVersionAsClientDraft({
-      versionId: activeVersion.id,
-      projectId: project.id,
-      approverName
-    }).then((res) => {
-      if (res.error) {
-        detail.versions = prevVersions;
-        detail.project.status = prevStatus;
-        detail.project.share_role = prevShareRole;
-        onDetailMutated?.(detail, { syncBundle: true });
-        onSwitchView?.();
-        showToast(res.error, 'error');
-        return;
-      }
-      detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+    const executePromote = () => {
+      const prevVersions = detail.versions.map((v) => ({ ...v }));
+      const prevStatus = detail.project.status;
+      const prevShareRole = detail.project.share_role;
+      const nowIso = new Date().toISOString();
+      const approverName = profile.name || profile.email || 'Studio';
+
+      const optVer = {
+        ...activeVersion,
+        status: 'approved',
+        approved_at: nowIso,
+        approved_by_name: approverName,
+        approved_for_client_at: nowIso,
+        approved_for_couple_by_name: approverName,
+        approved_for_couple_by_role: capabilities?.roleName || ''
+      };
+      detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? optVer : v));
+      detail.project.status = 'approved';
+      detail.project.share_role = 'client_view';
       onDetailMutated?.(detail, { syncBundle: true });
-    });
+      showToast(`Approved as ${formatClientDraftLabel(optVer)}. Visible to couple.`, 'success');
+      onSwitchView?.();
+
+      promoteVersionToCoupleDraft({
+        projectId: project.id,
+        versionId: activeVersion.id,
+        openTeamNotesCount
+      }).then((res) => {
+        if (!res.ok) {
+          detail.versions = prevVersions;
+          detail.project.status = prevStatus;
+          detail.project.share_role = prevShareRole;
+          onDetailMutated?.(detail, { syncBundle: true });
+          onSwitchView?.();
+          showToast(res.error || 'Could not approve cut for couple.', 'error');
+          return;
+        }
+        if (res.version) {
+          detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+          onDetailMutated?.(detail, { syncBundle: true });
+        }
+      });
+    };
+
+    if (openTeamNotesCount > 0) {
+      mountReviewModal(`
+        <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:#f5f5f5;">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}?</h2>
+        <p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:#a0a0a6;">
+          There ${openTeamNotesCount === 1 ? 'is' : 'are'} <strong>${openTeamNotesCount} open Team note${openTeamNotesCount === 1 ? '' : 's'}</strong> on this cut. Team notes stay hidden from the couple — push to couple anyway?
+        </p>
+        <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <button type="button" class="review-acc-btn-dark" id="rev-aprv-cancel">Cancel</button>
+          <button type="button" class="review-acc-btn-gold" id="rev-aprv-confirm">Push to Couple</button>
+        </div>
+      `);
+      document.getElementById('rev-aprv-cancel')?.addEventListener('click', closeReviewModal);
+      document.getElementById('rev-aprv-confirm')?.addEventListener('click', () => {
+        closeReviewModal();
+        executePromote();
+      });
+      return;
+    }
+
+    executePromote();
   });
 
   document.getElementById('rev-markers-btn')?.addEventListener('click', () => {

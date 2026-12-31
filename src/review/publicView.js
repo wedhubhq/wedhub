@@ -768,7 +768,13 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     document.getElementById('review-pin-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const pin = String(document.getElementById('review-pin-input')?.value || '').replace(/\D/g, '').slice(0, 4);
-      const res = await unlockPublicProject(slug, pin, getOrCreateGuestToken());
+      let shouldLogView = true;
+      try {
+        shouldLogView = sessionStorage.getItem(`wedhub_review_viewed:${slug}`) !== '1';
+      } catch {
+        shouldLogView = true;
+      }
+      const res = await unlockPublicProject(slug, pin, getOrCreateGuestToken(), { logView: shouldLogView });
       if (!res.ok) {
         onStateChange({
           ...state,
@@ -779,6 +785,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         return;
       }
       try {
+        if (shouldLogView) sessionStorage.setItem(`wedhub_review_viewed:${slug}`, '1');
         sessionStorage.setItem(`wedhub_review_pin_slug:${slug}`, pin);
         if (gallerySlug) {
           sessionStorage.setItem(`wedhub_review_pin:${gallerySlug}`, pin);

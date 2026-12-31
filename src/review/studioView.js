@@ -1,26 +1,342 @@
 import {
+  assignStudioMemberRole,
   createWorkspaceClient,
   createWorkspaceCouple,
+  deleteStudioRole,
   deleteWorkspaceClient,
   deleteWorkspaceCouple,
+  fetchStudioTeamAndRoles,
+  inviteStudioMember,
+  saveStudioRole,
   updateWorkspaceClient,
   updateWorkspaceCouple
 } from './api.js';
 import { closeReviewModal, mountReviewModal, reviewIcons, showToast } from './components.js';
-import { escapeHtml } from './utils.js';
+import { escapeHtml, preserveScroll } from './utils.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const YEAR_OPTIONS = ['2025', '2026', '2027', '2028', '2029', '2030'];
 
+const CAPABILITY_LABELS = [
+  { key: 'can_upload_cuts', label: 'Upload & Submit Cuts', desc: 'Add internal versions and submit cuts for internal review.' },
+  { key: 'can_internal_notes', label: 'Internal Notes & Markers', desc: 'Post, reply, and resolve internal team notes and markers.' },
+  { key: 'can_approve_for_couple', label: 'Approve for Couple', desc: 'Promote internal cuts to couple-facing drafts (Draft 01, 02).' },
+  { key: 'can_manage_links_pins', label: 'Manage Links & PINs', desc: 'Change share PINs, link modes, and close or reopen feedback.' },
+  { key: 'can_manage_clients_deliverables', label: 'Manage Clients & Deliverables', desc: 'Create or edit clients, couples, and new deliverables.' },
+  { key: 'can_delete_content', label: 'Delete Deliverables / Cuts', desc: 'Permanently delete deliverables, clients, or couples.' },
+  { key: 'can_manage_team_roles', label: 'Manage Team & Roles', desc: 'Invite members, assign roles, and edit custom permissions.' }
+];
+
+let activeStudioTab = 'clients'; // clients | team
 let studioSearchQuery = '';
 let studioFilterClientId = '';
 let studioFilterYear = '';
 let studioFilterMonth = '';
 const studioCollapsedClientIds = new Set();
 
-function canManageStudio(profile) {
+const teamState = {
+  workspaceId: '',
+  loaded: false,
+  loading: false,
+  error: '',
+  members: [],
+  roles: [],
+  invites: [],
+  inviting: false,
+  busyUserId: ''
+};
+
+function canManageStudio(profile, capabilities = null) {
+  if (capabilities?.permissions) return Boolean(capabilities.permissions.can_manage_clients_deliverables);
   const role = String(profile?.role || '');
   return role !== 'studio_editor';
+}
+
+function canManageTeam(profile, capabilities = null) {
+  if (capabilities?.permissions) return Boolean(capabilities.permissions.can_manage_team_roles);
+  return String(profile?.role || '') === 'studio_admin' || String(profile?.role || '') === 'wedhub_admin';
+}
+
+function formatJoinedDate(raw = '') {
+  if (!raw) return '—';
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function openManageRolesModal({ onUpdated }) {
+  let selectedRoleId = teamState.roles[0]?.id || '';
+  let creatingNew = false;
+  let draftName = '';
+  let draftPerms = {};
+  let busy = false;
+  let errMsg = '';
+
+  const loadRoleIntoDraft = (role) => {
+    creatingNew = false;
+    selectedRoleId = role?.id || '';
+    draftName = role?.name || '';
+    draftPerms = {};
+    for (const c of CAPABILITY_LABELS) draftPerms[c.key] = Boolean(role?.permissions?.[c.key]);
+    errMsg = '';
+  };
+
+  if (teamState.roles[0]) loadRoleIntoDraft(teamState.roles[0]);
+
+  const renderModal = () => {
+    const activeRole = !creatingNew ? teamState.roles.find((r) => r.id === selectedRoleId) || null : null;
+    const isLocked = Boolean(activeRole?.is_system_owner);
+    const assignedCount = Number(activeRole?.memberCount) || 0;
+
+    mountReviewModal(
+      `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:14px;padding-right:32px;flex-wrap:wrap;">
+        <div>
+          <h2 style="margin:0;font-size:20px;font-weight:700;color:#f5f5f5;">Manage Roles</h2>
+          <p style="margin:4px 0 0;font-size:12.5px;color:#9a9a9a;">Customize capability switches for your Studio team.</p>
+        </div>
+        <button type="button" class="review-ss-btn-outline" id="rmr-new-role-btn" ${busy ? 'disabled' : ''}>+ Create Custom Role</button>
+      </div>
+
+      ${errMsg ? `<div class="review-ss-error" style="margin-bottom:12px;">${escapeHtml(errMsg)}</div>` : ''}
+
+      <div class="review-roles-layout">
+        <div class="review-roles-sidebar">
+          ${teamState.roles
+            .map(
+              (r) => `
+            <button type="button" class="review-roles-item ${!creatingNew && r.id === selectedRoleId ? 'is-active' : ''}" data-rmr-role-id="${escapeHtml(r.id)}">
+              <span>${escapeHtml(r.name)}</span>
+              ${
+                r.is_system_owner
+                  ? `<span class="review-roles-lock">Locked</span>`
+                  : `<span class="review-roles-count">${Number(r.memberCount) || 0}</span>`
+              }
+            </button>`
+            )
+            .join('')}
+        </div>
+
+        <form class="review-roles-editor" id="rmr-form">
+          <div class="review-ss-field" style="margin-bottom:12px;">
+            <label class="review-ss-label" for="rmr-name">ROLE NAME</label>
+            <input class="review-input" id="rmr-name" type="text" maxlength="80" value="${escapeHtml(draftName)}" placeholder="e.g. Team Lead" ${isLocked ? 'disabled' : 'required'} />
+          </div>
+
+          <div class="review-roles-toggles">
+            ${CAPABILITY_LABELS.map(
+              (c) => `
+              <label class="review-role-toggle-row ${isLocked ? 'is-disabled' : ''}">
+                <div style="min-width:0;">
+                  <div class="review-role-toggle-label">${escapeHtml(c.label)}</div>
+                  <div class="review-role-toggle-desc">${escapeHtml(c.desc)}</div>
+                </div>
+                <input type="checkbox" data-rmr-perm="${escapeHtml(c.key)}" ${draftPerms[c.key] ? 'checked' : ''} ${isLocked ? 'disabled' : ''} />
+              </label>`
+            ).join('')}
+          </div>
+
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:14px;flex-wrap:wrap;">
+            ${
+              !creatingNew && activeRole && !isLocked
+                ? `<button type="button" class="review-acc-btn-dark is-danger" id="rmr-delete-btn" ${busy || assignedCount > 0 ? 'disabled' : ''} title="${assignedCount > 0 ? 'Reassign all members before deleting this role' : 'Delete role'}">Delete Role</button>`
+                : `<span></span>`
+            }
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="review-acc-btn-dark" id="rmr-close-btn" ${busy ? 'disabled' : ''}>Close</button>
+              ${
+                !isLocked
+                  ? `<button type="submit" class="review-acc-btn-gold" id="rmr-save-btn" ${busy ? 'disabled' : ''}>${busy ? 'Saving...' : creatingNew ? 'Create Role' : 'Save Role'}</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        </form>
+      </div>
+      `,
+      { wide: true }
+    );
+
+    document.getElementById('rmr-close-btn')?.addEventListener('click', closeReviewModal);
+    document.getElementById('rmr-new-role-btn')?.addEventListener('click', () => {
+      creatingNew = true;
+      selectedRoleId = '';
+      draftName = '';
+      draftPerms = {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: false,
+        can_manage_links_pins: false,
+        can_manage_clients_deliverables: false,
+        can_delete_content: false,
+        can_manage_team_roles: false
+      };
+      errMsg = '';
+      renderModal();
+      document.getElementById('rmr-name')?.focus();
+    });
+
+    document.querySelectorAll('[data-rmr-role-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const r = teamState.roles.find((item) => item.id === btn.dataset.rmrRoleId);
+        if (r) {
+          loadRoleIntoDraft(r);
+          renderModal();
+        }
+      });
+    });
+
+    document.querySelectorAll('[data-rmr-perm]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        draftPerms[cb.dataset.rmrPerm] = Boolean(e.target.checked);
+      });
+    });
+
+    document.getElementById('rmr-delete-btn')?.addEventListener('click', async () => {
+      if (!activeRole || busy) return;
+      busy = true;
+      errMsg = '';
+      renderModal();
+      const res = await deleteStudioRole(activeRole.id);
+      busy = false;
+      if (!res.ok) {
+        errMsg = res.error || 'Could not delete role.';
+        renderModal();
+        return;
+      }
+      teamState.roles = res.roles || [];
+      teamState.members = res.members || [];
+      if (teamState.roles[0]) loadRoleIntoDraft(teamState.roles[0]);
+      showToast('Role deleted.', 'success');
+      onUpdated?.(res.myCapabilities);
+      renderModal();
+    });
+
+    document.getElementById('rmr-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (isLocked || busy) return;
+      const cleanName = String(document.getElementById('rmr-name')?.value || draftName).trim();
+      if (!cleanName) {
+        errMsg = 'Role name is required.';
+        renderModal();
+        return;
+      }
+      draftName = cleanName;
+      busy = true;
+      errMsg = '';
+      renderModal();
+      const res = await saveStudioRole({
+        roleId: creatingNew ? '' : selectedRoleId,
+        name: cleanName,
+        permissions: draftPerms
+      });
+      busy = false;
+      if (!res.ok) {
+        errMsg = res.error || 'Could not save role.';
+        renderModal();
+        return;
+      }
+      teamState.roles = res.roles || [];
+      teamState.members = res.members || [];
+      const saved = teamState.roles.find((r) => r.name.toLowerCase() === cleanName.toLowerCase()) || teamState.roles[0];
+      if (saved) loadRoleIntoDraft(saved);
+      showToast(creatingNew ? 'Custom role created.' : 'Role saved.', 'success');
+      onUpdated?.(res.myCapabilities);
+      renderModal();
+    });
+  };
+
+  renderModal();
+}
+
+function renderTeamTabHtml({ canManageTeamFlag }) {
+  if (teamState.loading && !teamState.loaded) {
+    return `<div class="review-ss-empty">Loading team members and roles...</div>`;
+  }
+  return `
+    ${teamState.error ? `<div class="review-ss-error">${escapeHtml(teamState.error)}</div>` : ''}
+    <div class="review-ss-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
+        <div style="font-weight:700;font-size:14px;color:#f2f2f2;">Studio Members (${teamState.members.length})</div>
+        ${
+          canManageTeamFlag
+            ? `<button type="button" class="review-ss-btn-outline" id="rst-manage-roles-btn">Manage Roles</button>`
+            : ''
+        }
+      </div>
+
+      ${
+        teamState.members.length === 0
+          ? `<div style="font-size:13px;color:#9a9a9a;padding:8px 0;">No studio members found yet.</div>`
+          : `<div class="review-ss-list">
+              ${teamState.members
+                .map((m) => {
+                  const disableSelect = !canManageTeamFlag || m.isWorkspaceOwner || teamState.busyUserId === m.userId;
+                  return `
+                    <div class="review-ss-row">
+                      <div class="review-ss-row-main">
+                        <div class="review-ss-row-title-line">
+                          <span class="review-ss-row-title">${escapeHtml(m.name)}</span>
+                          ${m.isWorkspaceOwner ? `<span class="review-roles-lock">Owner</span>` : ''}
+                        </div>
+                        <div class="review-ss-row-meta">${escapeHtml(m.email)}${m.joinedAt ? ` · Joined ${escapeHtml(formatJoinedDate(m.joinedAt))}` : ''}</div>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:10px;">
+                        <select
+                          class="review-select"
+                          style="width:auto;min-width:190px;"
+                          data-rst-member-role="${escapeHtml(m.userId)}"
+                          ${disableSelect ? 'disabled' : ''}
+                          aria-label="Role for ${escapeHtml(m.name)}"
+                        >
+                          ${teamState.roles
+                            .map((r) => `<option value="${escapeHtml(r.id)}" ${r.id === m.roleId ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)
+                            .join('')}
+                        </select>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+            </div>`
+      }
+
+      ${
+        teamState.invites.length > 0
+          ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid #2A2A2A;">
+              <div class="review-ss-label" style="margin-bottom:8px;">PENDING INVITES (${teamState.invites.length})</div>
+              <div class="review-ss-list">
+                ${teamState.invites
+                  .map(
+                    (inv) => `
+                  <div class="review-ss-row">
+                    <div class="review-ss-row-main">
+                      <div class="review-ss-row-title">${escapeHtml(inv.invited_name || inv.invited_email)}</div>
+                      <div class="review-ss-row-meta">${escapeHtml(inv.invited_email)} · Default role: Editor · Pending</div>
+                    </div>
+                  </div>`
+                  )
+                  .join('')}
+              </div>
+            </div>`
+          : ''
+      }
+
+      ${
+        canManageTeamFlag
+          ? `<div style="margin-top:16px;padding-top:14px;border-top:1px solid #2A2A2A;">
+              <div style="font-weight:700;font-size:13.5px;color:#f0f0f0;margin-bottom:4px;">Invite Team Member</div>
+              <div style="font-size:12px;color:#9a9a9a;margin-bottom:10px;">New invites default to the <strong>Editor</strong> role. You can reassign roles anytime.</div>
+              <form id="rst-invite-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                <input class="review-input" id="rst-inv-name" type="text" placeholder="Member name" style="flex:1;min-width:140px;" required />
+                <input class="review-input" id="rst-inv-email" type="email" placeholder="editor@studio.com" style="flex:1.5;min-width:180px;" required />
+                <button type="submit" class="review-ss-btn-outline" id="rst-inv-submit" ${teamState.inviting ? 'disabled' : ''}>${teamState.inviting ? 'Inviting...' : '+ Send Invite'}</button>
+              </form>
+            </div>`
+          : `<div style="margin-top:14px;font-size:12px;color:#7c7c84;">Only members with Manage Team &amp; Roles permission can invite members or edit roles.</div>`
+      }
+    </div>
+  `;
 }
 
 function openAddClientModal({ profile, onSaved }) {
@@ -287,9 +603,19 @@ function openDeleteCoupleModal({ couple, onDeleted }) {
   });
 }
 
-export function renderStudioView({ profile, bundle }) {
+export function renderStudioView({ profile, bundle, capabilities = null }) {
   const { clients = [], couples = [], projects = [] } = bundle;
-  const canManage = canManageStudio(profile);
+  const canManage = canManageStudio(profile, capabilities);
+  const canManageTeamFlag = canManageTeam(profile, capabilities);
+  if (teamState.workspaceId !== (profile?.workspace_id || '')) {
+    teamState.workspaceId = profile?.workspace_id || '';
+    teamState.loaded = false;
+    teamState.loading = false;
+    teamState.error = '';
+    teamState.members = [];
+    teamState.roles = [];
+    teamState.invites = [];
+  }
 
   const couplesByClient = new Map();
   for (const cp of couples) {
@@ -417,18 +743,32 @@ export function renderStudioView({ profile, bundle }) {
   return `
     <div>
       <div class="section-header" style="margin-bottom:18px;flex-wrap:wrap;gap:12px;">
-        <div>
-          <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Studio</h2>
-          <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
-            ${clients.length} Client${clients.length === 1 ? '' : 's'} · ${couples.length} Couple${couples.length === 1 ? '' : 's'}
+        <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;">
+          <div>
+            <h2 class="section-title" style="font-size:20px;color:#f0f0f0;">Studio</h2>
+            <div style="font-size:12.5px;color:#9a9a9a;margin-top:2px;font-variant-numeric:tabular-nums;">
+              ${
+                activeStudioTab === 'team'
+                  ? `${teamState.members.length} Member${teamState.members.length === 1 ? '' : 's'} · ${teamState.roles.length || 4} Roles`
+                  : `${clients.length} Client${clients.length === 1 ? '' : 's'} · ${couples.length} Couple${couples.length === 1 ? '' : 's'}`
+              }
+            </div>
+          </div>
+          <div class="review-ss-tabs" role="tablist" aria-label="Studio sections">
+            <button type="button" role="tab" aria-selected="${activeStudioTab === 'clients' ? 'true' : 'false'}" class="review-ss-tab ${activeStudioTab === 'clients' ? 'is-active' : ''}" data-rst-tab="clients">Clients &amp; Couples</button>
+            <button type="button" role="tab" aria-selected="${activeStudioTab === 'team' ? 'true' : 'false'}" class="review-ss-tab ${activeStudioTab === 'team' ? 'is-active' : ''}" data-rst-tab="team">Team${teamState.loaded ? ` (${teamState.members.length})` : ''}</button>
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <button type="button" class="review-btn-subtle" id="rst-goto-portals">Review Portal →</button>
-          ${canManage ? `<button type="button" class="review-cta-primary" id="rst-add-client-btn">+ Add Client</button>` : ''}
+          ${activeStudioTab === 'clients' && canManage ? `<button type="button" class="review-cta-primary" id="rst-add-client-btn">+ Add Client</button>` : ''}
         </div>
       </div>
 
+      ${
+        activeStudioTab === 'team'
+          ? renderTeamTabHtml({ canManageTeamFlag })
+          : `
       ${
         clients.length > 0
           ? `
@@ -463,14 +803,104 @@ export function renderStudioView({ profile, bundle }) {
       }
 
       ${clientCardsHtml}
+      `
+      }
     </div>
   `;
 }
 
-export function bindStudioEvents({ profile, bundle, onNavigatePortals, onOpenCoupleInPortal, onReload }) {
+export function bindStudioEvents({ profile, bundle, capabilities = null, onCapabilitiesUpdated, onNavigatePortals, onOpenCoupleInPortal, onReload }) {
   const { clients = [], couples = [], projects = [] } = bundle;
   const clientById = new Map(clients.map((c) => [c.id, c]));
   const coupleById = new Map(couples.map((cp) => [cp.id, cp]));
+
+  const loadTeam = async (force = false) => {
+    if (teamState.loading || (teamState.loaded && !force)) return;
+    teamState.loading = true;
+    teamState.error = '';
+    onReload({ localOnly: true });
+    const res = await fetchStudioTeamAndRoles();
+    teamState.loading = false;
+    teamState.loaded = true;
+    if (!res.ok) {
+      teamState.error = res.error || 'Could not load team & roles.';
+    } else {
+      teamState.members = Array.isArray(res.members) ? res.members : [];
+      teamState.roles = Array.isArray(res.roles) ? res.roles : [];
+      teamState.invites = Array.isArray(res.invites) ? res.invites : [];
+      if (res.myCapabilities) onCapabilitiesUpdated?.(res.myCapabilities);
+    }
+    onReload({ localOnly: true });
+  };
+
+  document.querySelectorAll('[data-rst-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.rstTab;
+      if (!next || next === activeStudioTab) return;
+      activeStudioTab = next;
+      onReload({ localOnly: true });
+      if (next === 'team') loadTeam(false);
+    });
+  });
+
+  if (activeStudioTab === 'team' && !teamState.loaded && !teamState.loading && !teamState.error) {
+    loadTeam(false);
+  }
+
+  document.getElementById('rst-manage-roles-btn')?.addEventListener('click', () => {
+    openManageRolesModal({
+      onUpdated: (nextCaps) => {
+        if (nextCaps) onCapabilitiesUpdated?.(nextCaps);
+        onReload({ localOnly: true });
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-rst-member-role]').forEach((sel) => {
+    sel.addEventListener('change', async (e) => {
+      const userId = sel.dataset.rstMemberRole;
+      const roleId = e.target.value;
+      if (!userId || !roleId) return;
+      teamState.busyUserId = userId;
+      preserveScroll(() => onReload({ localOnly: true }));
+      const res = await assignStudioMemberRole({ userId, roleId });
+      teamState.busyUserId = '';
+      if (!res.ok) {
+        showToast(res.error || 'Could not update role.', 'error');
+        onReload({ localOnly: true });
+        return;
+      }
+      teamState.members = res.members || teamState.members;
+      teamState.roles = res.roles || teamState.roles;
+      if (res.myCapabilities) onCapabilitiesUpdated?.(res.myCapabilities);
+      showToast('Member role updated.', 'success');
+      onReload({ localOnly: true });
+    });
+  });
+
+  document.getElementById('rst-invite-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = String(document.getElementById('rst-inv-name')?.value || '').trim();
+    const email = String(document.getElementById('rst-inv-email')?.value || '').trim();
+    if (!name || !email) return;
+    teamState.inviting = true;
+    onReload({ localOnly: true });
+    const res = await inviteStudioMember({ name, email });
+    teamState.inviting = false;
+    if (!res.ok) {
+      showToast(res.error || 'Could not invite member.', 'error');
+      onReload({ localOnly: true });
+      return;
+    }
+    teamState.invites = res.invites || teamState.invites;
+    try {
+      if (res.inviteUrl) await navigator.clipboard.writeText(res.inviteUrl);
+      showToast('Invite created & link copied.', 'success');
+    } catch {
+      showToast('Invite created.', 'success');
+    }
+    onReload({ localOnly: true });
+  });
 
   document.getElementById('rst-goto-portals')?.addEventListener('click', () => onNavigatePortals?.());
   document.querySelectorAll('.rst-open-couple-portal-btn').forEach((btn) => {

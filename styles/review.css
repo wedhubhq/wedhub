@@ -6554,3 +6554,158 @@ body.review-body .landing-page .landing-footer-right {
     grid-template-columns: 1fr;
   }
 }
+
+/* Studio Roles Modal & Activity Log (strictly scoped under .review-body / #review-modal-root) */
+#review-modal-root .review-roles-layout {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+}
+
+#review-modal-root .review-roles-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-right: 1px solid #2A2A2A;
+  padding-right: 12px;
+}
+
+#review-modal-root .review-roles-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #b5b5b5;
+  cursor: pointer;
+}
+
+#review-modal-root .review-roles-item:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: #f0f0f0;
+}
+
+#review-modal-root .review-roles-item.is-active {
+  background: rgba(250, 199, 65, 0.1);
+  border-color: rgba(250, 199, 65, 0.35);
+  color: #FAC741;
+}
+
+.review-body .review-roles-lock,
+#review-modal-root .review-roles-lock {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #FAC741;
+  background: rgba(250, 199, 65, 0.12);
+  border: 1px solid rgba(250, 199, 65, 0.3);
+  border-radius: 5px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
+#review-modal-root .review-roles-count {
+  font-size: 11px;
+  color: #7c7c84;
+  font-variant-numeric: tabular-nums;
+}
+
+#review-modal-root .review-roles-toggles {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid #2A2A2A;
+}
+
+#review-modal-root .review-role-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 4px;
+  border-bottom: 1px solid #2A2A2A;
+  cursor: pointer;
+}
+
+#review-modal-root .review-role-toggle-row.is-disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+#review-modal-root .review-role-toggle-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f0f0f0;
+}
+
+#review-modal-root .review-role-toggle-desc {
+  font-size: 11.5px;
+  color: #8f8f96;
+  margin-top: 2px;
+}
+
+#review-modal-root .review-role-toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #FAC741;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+#review-modal-root .review-activity-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 55vh;
+  overflow-y: auto;
+  border-top: 1px solid #2A2A2A;
+}
+
+#review-modal-root .review-activity-row {
+  display: flex;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid #2A2A2A;
+  font-size: 12.5px;
+  align-items: baseline;
+}
+
+#review-modal-root .review-activity-time {
+  font-size: 11.5px;
+  color: #7c7c84;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  min-width: 112px;
+}
+
+#review-modal-root .review-activity-text {
+  color: #e3e3e3;
+  flex: 1;
+}
+
+.review-body .review-approve-draft-btn.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 720px) {
+  #review-modal-root .review-roles-layout {
+    grid-template-columns: 1fr;
+  }
+  #review-modal-root .review-roles-sidebar {
+    border-right: none;
+    border-bottom: 1px solid #2A2A2A;
+    padding-right: 0;
+    padding-bottom: 10px;
+  }
+  #review-modal-root .review-activity-row {
+    flex-direction: column;
+    gap: 3px;
+  }
+}
