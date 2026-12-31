@@ -286,6 +286,11 @@ export async function updateReviewProjectSettings(projectId, patch = {}) {
   return { project: data };
 }
 
+export async function deleteReviewProject(projectId) {
+  const { error } = await supabase.from('review_projects').delete().eq('id', projectId);
+  return error ? { error: error.message } : { ok: true };
+}
+
 export async function approveVersionAsClientDraft({ versionId, projectId, approverName = '' }) {
   const now = new Date().toISOString();
   const { data: version, error } = await supabase

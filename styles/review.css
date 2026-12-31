@@ -2787,6 +2787,11 @@ body.review-body {
   text-overflow: clip;
 }
 
+.review-body .search-pill-wrap .search-pill-input {
+  padding-left: 38px;
+  padding-right: 32px;
+}
+
 .review-body .search-pill-input:focus {
   background-color: #1b1b1d;
   border-color: #4a4a4e;
@@ -5332,13 +5337,13 @@ body.review-body .landing-page .landing-footer-right {
 
 /* Global Dark Input Base Rules (strictly scoped under .review-body) */
 .review-body .review-input,
-.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input),
-.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input),
-.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input),
-.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input),
-.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input),
-.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input),
-.review-body textarea:not(.review-search-input):not(.review-pin-input),
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input),
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input),
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input),
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input),
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input),
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input),
+.review-body textarea:not(.review-search-input):not(.review-pin-input):not(.search-pill-input),
 .review-body select:not([multiple]) {
   box-sizing: border-box;
   width: 100%;
@@ -5358,39 +5363,54 @@ body.review-body .landing-page .landing-footer-right {
 }
 
 .review-body .review-input::placeholder,
-.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input)::placeholder,
-.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input)::placeholder,
-.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input)::placeholder,
-.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input)::placeholder,
-.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input)::placeholder,
-.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input)::placeholder,
-.review-body textarea:not(.review-search-input):not(.review-pin-input)::placeholder {
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input)::placeholder,
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input)::placeholder,
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input)::placeholder,
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input)::placeholder,
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input)::placeholder,
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input)::placeholder,
+.review-body textarea:not(.review-search-input):not(.review-pin-input):not(.search-pill-input)::placeholder {
   color: rgba(255, 255, 255, 0.42);
 }
 
 .review-body .review-input:hover,
-.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):hover,
-.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):hover,
-.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):hover,
-.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):hover,
-.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):hover,
-.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):hover,
-.review-body textarea:not(.review-search-input):not(.review-pin-input):hover,
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):hover,
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):hover,
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):hover,
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):hover,
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):hover,
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):hover,
+.review-body textarea:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):hover,
 .review-body select:not([multiple]):hover {
   border-color: rgba(255, 255, 255, 0.16);
 }
 
 .review-body .review-input:focus,
-.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):focus,
-.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):focus,
-.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):focus,
-.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):focus,
-.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):focus,
-.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):focus,
-.review-body textarea:not(.review-search-input):not(.review-pin-input):focus,
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):focus,
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):focus,
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):focus,
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):focus,
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):focus,
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):focus,
+.review-body textarea:not(.review-search-input):not(.review-pin-input):not(.search-pill-input):focus,
 .review-body select:not([multiple]):focus {
   border-color: rgba(255, 255, 255, 0.28);
   background-color: #1b1b1c;
+}
+
+.review-body .review-btn--danger-solid,
+#review-modal-root .review-btn--danger-solid {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.review-body .review-btn--danger-solid:hover:not(:disabled),
+#review-modal-root .review-btn--danger-solid:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
 }
 
 .review-body textarea:not(.review-search-input):not(.review-pin-input) {

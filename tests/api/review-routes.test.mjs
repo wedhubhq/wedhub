@@ -1644,3 +1644,20 @@ test('preserveScroll: Node-safe fallback, mocked DOM scroll restoration, and adm
   assert.ok(adminSrc.includes('renderDeliverableTypesRowsHtml'));
   assert.ok(adminSrc.includes('preventScroll: true'));
 });
+
+test('portals delete deliverable contract & search icon overlap CSS fix', () => {
+  const dashSrc = fs.readFileSync(path.resolve('src/review/dashboardView.js'), 'utf8');
+  assert.ok(dashSrc.includes('data-delete-project'));
+  assert.ok(dashSrc.includes('Delete Deliverable'));
+  assert.ok(dashSrc.includes('This will permanently delete this deliverable'));
+  assert.equal(dashSrc.includes('window.confirm'), false);
+  assert.equal(/\bconfirm\(/.test(dashSrc), false);
+
+  const apiSrc = fs.readFileSync(path.resolve('src/review/api.js'), 'utf8');
+  assert.ok(apiSrc.includes('export async function deleteReviewProject'));
+
+  const cssSrc = fs.readFileSync(path.resolve('styles/review.css'), 'utf8');
+  assert.ok(cssSrc.includes(':not(.search-pill-input)'));
+  assert.ok(cssSrc.includes('padding-left: 38px;'));
+  assert.ok(cssSrc.includes('.review-btn--danger-solid'));
+});

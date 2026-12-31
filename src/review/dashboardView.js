@@ -45,7 +45,7 @@ function renderInlineStatus(status = '') {
   return `<span class="${cls}">${escapeHtml(label)}</span>`;
 }
 
-function renderDeliverableRow(project, latestVer) {
+function renderDeliverableRow(project, latestVer, { canDelete = false } = {}) {
   const shareUrl = `${window.location.origin}/${String(project.slug || '').replace(/^\/+|\/+$/g, '')}`;
   const shareRole = project.share_role === 'team_view' ? 'team_view' : 'client_view';
   const shareRoleLabel = formatShareRoleLabel(shareRole);
@@ -84,9 +84,29 @@ function renderDeliverableRow(project, latestVer) {
       <div class="review-flat-row-actions">
         <button type="button" class="review-btn-subtle" data-copy-share="${escapeHtml(shareUrl)}">${reviewIcons.copy} <span>Copy Link</span></button>
         <button type="button" class="review-btn-gold-outline" data-open-project="${escapeHtml(project.id)}">Open Cut</button>
+        ${canDelete ? `<button type="button" class="review-studio-link is-danger" data-delete-project="${escapeHtml(project.id)}">Delete</button>` : ''}
       </div>
     </div>
   `;
+}
+
+function openDeleteDeliverableModal({ project, onConfirm }) {
+  const safeTitle = escapeHtml(project?.title || 'this deliverable');
+  mountReviewModal(`
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:#f0f0f0;">Delete &ldquo;${safeTitle}&rdquo;?</h2>
+    <p style="margin:0 0 18px;font-size:13px;line-height:1.55;color:#a0a0a6;">
+      This will permanently delete this deliverable, all uploaded versions/drafts, timecoded notes, and voice notes. Any shared review link for this film will stop working immediately. This action cannot be undone.
+    </p>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" class="review-btn" id="rcp-del-cancel">Cancel</button>
+      <button type="button" class="review-btn review-btn--danger-solid" id="rcp-del-confirm">Delete Deliverable</button>
+    </div>
+  `);
+  document.getElementById('rcp-del-cancel')?.addEventListener('click', closeReviewModal);
+  document.getElementById('rcp-del-confirm')?.addEventListener('click', () => {
+    closeReviewModal();
+    onConfirm?.();
+  });
 }
 
 function renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate) {
@@ -116,7 +136,7 @@ function renderCouplePortalCard(client, couple, deliverables, latestVersionByPro
         </div>
       </div>
       <div class="review-flat-list">
-        ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id))).join('')}
+        ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete: canCreate })).join('')}
       </div>
     </div>
   `;
@@ -625,7 +645,7 @@ export function renderDashboardView({ profile, bundle }) {
                             <span class="review-flat-couple-name" style="color:#b5b5b5;font-size:13px;">Client Deliverables</span>
                           </div>
                           <div class="review-flat-list">
-                            ${legacyDeliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id))).join('')}
+                            ${legacyDeliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete: canCreate })).join('')}
                           </div>
                         </div>`
                       : ''
@@ -758,7 +778,7 @@ export function renderDashboardView({ profile, bundle }) {
   `;
 }
 
-export function bindDashboardEvents({ profile, bundle, settings = null, onOpenProject, onNavigateStudio, onReload }) {
+export function bindDashboardEvents({ profile, bundle, settings = null, onOpenProject, onDeleteProject, onNavigateStudio, onReload }) {
   ['rcp-goto-studio-btn', 'rcp-empty-goto-studio'].forEach((id) => {
     document.getElementById(id)?.addEventListener('click', () => onNavigateStudio?.());
   });
@@ -838,6 +858,19 @@ export function bindDashboardEvents({ profile, bundle, settings = null, onOpenPr
 
   document.querySelectorAll('[data-open-project]').forEach((btn) => {
     btn.addEventListener('click', () => onOpenProject(btn.dataset.openProject));
+  });
+
+  document.querySelectorAll('[data-delete-project]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pid = btn.dataset.deleteProject;
+      if (!pid) return;
+      const project = (bundle.projects || []).find((p) => p.id === pid);
+      if (!project) return;
+      openDeleteDeliverableModal({
+        project,
+        onConfirm: () => onDeleteProject?.(project)
+      });
+    });
   });
 
   document.querySelectorAll('[data-copy-share]').forEach((btn) => {

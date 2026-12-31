@@ -8,6 +8,7 @@ import {
 } from './accountModal.js';
 import { bindAdminEvents, renderAdminView } from './adminView.js';
 import {
+  deleteReviewProject,
   fetchAdminState,
   fetchProjectDetail,
   fetchPublicGalleryHeader,
@@ -18,7 +19,7 @@ import {
   unlockPublicGallery,
   unlockPublicProject
 } from './api.js';
-import { openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from './components.js';
+import { closeReviewModal, openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from './components.js';
 import { bindDashboardEvents, focusCoupleInPortal, renderDashboardView } from './dashboardView.js';
 import { bindProjectEvents, destroyProjectPlayer, renderProjectView } from './projectView.js';
 import { bindProjectsEvents, renderProjectsView } from './projectsView.js';
@@ -785,6 +786,44 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
       onOpenProject: (id) => {
         returnRoute = 'couple-portal';
         navigate(`/project/${encodeURIComponent(id)}`);
+      },
+      onDeleteProject: async (project) => {
+        if (!project?.id) return;
+        const pid = project.id;
+        closeReviewModal();
+        const prevBundle = state.bundle;
+        const prevDetail = projectDetailCache.get(pid);
+
+        const nextLatest = new Map(prevBundle.latestVersionByProject || []);
+        const nextCounts = new Map(prevBundle.versionCountByProject || []);
+        const nextApproved = new Map(prevBundle.approvedDraftByProject || []);
+        nextLatest.delete(pid);
+        nextCounts.delete(pid);
+        nextApproved.delete(pid);
+
+        state.bundle = {
+          ...prevBundle,
+          projects: (prevBundle.projects || []).filter((p) => p.id !== pid),
+          latestVersionByProject: nextLatest,
+          versionCountByProject: nextCounts,
+          approvedDraftByProject: nextApproved
+        };
+        projectDetailCache.delete(pid);
+        if (state.detail?.project?.id === pid) state.detail = null;
+        render();
+        updateSidebarCountsInPlace();
+
+        const res = await deleteReviewProject(pid);
+        if (res?.error) {
+          state.bundle = prevBundle;
+          if (prevDetail) projectDetailCache.set(pid, prevDetail);
+          render();
+          updateSidebarCountsInPlace();
+          showToast(res.error || 'Could not delete deliverable.', 'error');
+          return;
+        }
+        bundleFetchedAt = Date.now();
+        showToast(`Deleted "${project.title}".`, 'success');
       },
       onNavigateStudio: () => navigate('/studio'),
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
