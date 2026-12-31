@@ -16,6 +16,7 @@ import {
   formatTimecode,
   formatTimecodeRange,
   parseTimecodeInput,
+  preserveScroll,
   safeHttpUrl
 } from './utils.js';
 import { createVoiceRecorder, formatCountdown } from './voiceRecorder.js';
@@ -1353,9 +1354,11 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     const verC = activeVersion ? (state.data?.comments || []).filter((c) => c.version_id === activeVersion.id) : [];
     const topC = verC.filter((c) => !c.parent_id);
     if (listEl) {
-      stopPubMiniAudio();
-      listEl.innerHTML = renderPubNotesSections(verC, { canReply: !feedbackClosed });
-      bindPubNotesInteractions(listEl);
+      preserveScroll(() => {
+        stopPubMiniAudio();
+        listEl.innerHTML = renderPubNotesSections(verC, { canReply: !feedbackClosed });
+        bindPubNotesInteractions(listEl);
+      });
     }
     const titleEl = document.querySelector('#pub-notes-list')?.previousElementSibling?.querySelector('.review-notes-title');
     if (titleEl) titleEl.textContent = `Notes (${topC.length})`;

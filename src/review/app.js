@@ -31,7 +31,7 @@ import {
   renderPublicView
 } from './publicView.js';
 import { bindStudioEvents, renderStudioView } from './studioView.js';
-import { escapeHtml, parseReviewPathname, safeHttpUrl, sortVersionsByDraftDesc } from './utils.js';
+import { escapeHtml, parseReviewPathname, preserveScroll, safeHttpUrl, sortVersionsByDraftDesc } from './utils.js';
 
 let sidebarCollapsed = false;
 let mobileSidebarOpen = false;
@@ -630,10 +630,11 @@ function bindShellEvents() {
   document.getElementById('rev-signout-btn')?.addEventListener('click', performSignOut);
 }
 
-function render({ focusId = '', caret = null } = {}) {
-  applySiteMeta();
-  const root = document.getElementById('review-app');
-  if (!root) return;
+function render({ focusId = '', caret = null, resetScroll = false } = {}) {
+  const runRender = () => {
+    applySiteMeta();
+    const root = document.getElementById('review-app');
+    if (!root) return;
 
   const isPublicOrGallery = state.route === 'public' || state.route === 'gallery';
   const isSignedOutLanding = !state.loading && !state.session && !isPublicOrGallery && state.route !== 'admin';
@@ -859,12 +860,15 @@ function render({ focusId = '', caret = null } = {}) {
   if (focusId) {
     const el = document.getElementById(focusId);
     if (el) {
-      el.focus();
+      el.focus({ preventScroll: true });
       if (typeof caret === 'number' && typeof el.setSelectionRange === 'function') {
         el.setSelectionRange(caret, caret);
       }
     }
   }
+  };
+  if (resetScroll) return runRender();
+  return preserveScroll(runRender);
 }
 
 function isDashboardRoute(route) {
@@ -1355,10 +1359,15 @@ async function loadAdmin({ force = false } = {}) {
 }
 
 function navigate(path) {
+  const prevFull = window.location.pathname + window.location.search;
+  const isNewRoute = prevFull !== path;
   destroyProjectPlayer();
   destroyPublicPlayer();
-  if (window.location.pathname !== path || window.location.search) {
+  if (isNewRoute) {
     window.history.pushState({}, '', path);
+    if (typeof window.scrollTo === 'function') window.scrollTo(0, 0);
+    const slot = document.getElementById('rev-page-slot');
+    if (slot) slot.scrollTop = 0;
   }
   const parsed = parseRouteFromUrl();
   state.route = parsed.route;

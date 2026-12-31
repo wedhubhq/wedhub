@@ -14,6 +14,7 @@ import {
   DEFAULT_DELIVERABLE_TYPES,
   escapeHtml,
   getDeliverableTypesFromSettings,
+  preserveScroll,
   safeHttpUrl
 } from './utils.js';
 
@@ -175,8 +176,26 @@ function renderMediaCard({ kind, title, hint, currentUrl, defaultPreviewClass })
   `;
 }
 
-function renderGeneralTab() {
+function renderDeliverableTypesRowsHtml() {
   const types = ui.deliverableTypes;
+  return types
+    .map((label, idx) => {
+      const isCustom = label.toLowerCase() === 'custom';
+      return `
+        <div class="review-ss-type-row">
+          <span class="review-ss-type-name">${escapeHtml(label)}${isCustom ? ' <span class="review-ss-muted">(locked)</span>' : ''}</span>
+          <div class="review-ss-type-actions">
+            <button type="button" class="review-ss-text-btn" data-ss-type-up="${idx}" ${idx === 0 ? 'disabled' : ''}>Up</button>
+            <button type="button" class="review-ss-text-btn" data-ss-type-down="${idx}" ${idx >= types.length - 1 ? 'disabled' : ''}>Down</button>
+            ${isCustom ? '' : `<button type="button" class="review-ss-text-btn is-danger" data-ss-type-del="${idx}">Remove</button>`}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderGeneralTab() {
   return `
     <div class="review-ss-card">
       <section class="review-ss-section">
@@ -254,22 +273,8 @@ function renderGeneralTab() {
       <section class="review-ss-section">
         <h2 class="review-ss-section-title">Deliverable Types</h2>
         <p class="review-ss-section-desc">Options shown when creating a new deliverable. “Custom” always remains available.</p>
-        <div class="review-ss-types-list">
-          ${types
-            .map((label, idx) => {
-              const isCustom = label.toLowerCase() === 'custom';
-              return `
-                <div class="review-ss-type-row">
-                  <span class="review-ss-type-name">${escapeHtml(label)}${isCustom ? ' <span class="review-ss-muted">(locked)</span>' : ''}</span>
-                  <div class="review-ss-type-actions">
-                    <button type="button" class="review-ss-text-btn" data-ss-type-up="${idx}" ${idx === 0 ? 'disabled' : ''}>Up</button>
-                    <button type="button" class="review-ss-text-btn" data-ss-type-down="${idx}" ${idx >= types.length - 1 ? 'disabled' : ''}>Down</button>
-                    ${isCustom ? '' : `<button type="button" class="review-ss-text-btn is-danger" data-ss-type-del="${idx}">Remove</button>`}
-                  </div>
-                </div>
-              `;
-            })
-            .join('')}
+        <div class="review-ss-types-list" id="ss-types-list">
+          ${renderDeliverableTypesRowsHtml()}
         </div>
         <div class="review-ss-type-add">
           <input class="review-input" id="ss-new-type" type="text" maxlength="48" placeholder="Add deliverable type (e.g. Pre-Wedding Film)" value="${escapeHtml(ui.newDeliverableType)}" />
@@ -733,9 +738,61 @@ export function bindAdminEvents({ onBack, onReloadAdmin, onSettingsUpdated }) {
     });
   });
 
-  document.getElementById('ss-add-type-btn')?.addEventListener('click', () => {
-    syncGeneralInputsFromDom();
-    const label = String(ui.newDeliverableType || '').trim().slice(0, 48);
+  function bindDeliverableTypesListEvents() {
+    const listEl = document.getElementById('ss-types-list');
+    if (!listEl) return;
+
+    listEl.querySelectorAll('[data-ss-type-up]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.ssTypeUp);
+        if (idx > 0 && idx < ui.deliverableTypes.length) {
+          [ui.deliverableTypes[idx - 1], ui.deliverableTypes[idx]] = [ui.deliverableTypes[idx], ui.deliverableTypes[idx - 1]];
+          updateDeliverableTypesInPlace();
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-ss-type-down]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.ssTypeDown);
+        if (idx >= 0 && idx < ui.deliverableTypes.length - 1) {
+          [ui.deliverableTypes[idx], ui.deliverableTypes[idx + 1]] = [ui.deliverableTypes[idx + 1], ui.deliverableTypes[idx]];
+          updateDeliverableTypesInPlace();
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-ss-type-del]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.ssTypeDel);
+        if (idx >= 0 && idx < ui.deliverableTypes.length && ui.deliverableTypes[idx].toLowerCase() !== 'custom') {
+          ui.deliverableTypes.splice(idx, 1);
+          updateDeliverableTypesInPlace();
+        }
+      });
+    });
+  }
+
+  function updateDeliverableTypesInPlace({ focusInput = false } = {}) {
+    preserveScroll(() => {
+      const listEl = document.getElementById('ss-types-list');
+      if (listEl) {
+        listEl.innerHTML = renderDeliverableTypesRowsHtml();
+        bindDeliverableTypesListEvents();
+      }
+      if (focusInput) {
+        const inputEl = document.getElementById('ss-new-type');
+        if (inputEl) {
+          inputEl.value = '';
+          inputEl.focus({ preventScroll: true });
+        }
+      }
+    });
+  }
+
+  function handleAddDeliverableType() {
+    const inputEl = document.getElementById('ss-new-type');
+    const label = String(inputEl?.value ?? ui.newDeliverableType ?? '').trim().slice(0, 48);
     if (!label) return;
     if (ui.deliverableTypes.some((t) => t.toLowerCase() === label.toLowerCase())) {
       showToast('That deliverable type already exists.', 'error');
@@ -749,41 +806,17 @@ export function bindAdminEvents({ onBack, onReloadAdmin, onSettingsUpdated }) {
     if (customIdx >= 0) ui.deliverableTypes.splice(customIdx, 0, label);
     else ui.deliverableTypes.push(label);
     ui.newDeliverableType = '';
-    onReloadAdmin({ renderOnly: true });
-  });
+    updateDeliverableTypesInPlace({ focusInput: true });
+  }
 
-  document.querySelectorAll('[data-ss-type-up]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      syncGeneralInputsFromDom();
-      const idx = Number(btn.dataset.ssTypeUp);
-      if (idx > 0 && idx < ui.deliverableTypes.length) {
-        [ui.deliverableTypes[idx - 1], ui.deliverableTypes[idx]] = [ui.deliverableTypes[idx], ui.deliverableTypes[idx - 1]];
-        onReloadAdmin({ renderOnly: true });
-      }
-    });
+  document.getElementById('ss-add-type-btn')?.addEventListener('click', handleAddDeliverableType);
+  document.getElementById('ss-new-type')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddDeliverableType();
+    }
   });
-
-  document.querySelectorAll('[data-ss-type-down]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      syncGeneralInputsFromDom();
-      const idx = Number(btn.dataset.ssTypeDown);
-      if (idx >= 0 && idx < ui.deliverableTypes.length - 1) {
-        [ui.deliverableTypes[idx], ui.deliverableTypes[idx + 1]] = [ui.deliverableTypes[idx + 1], ui.deliverableTypes[idx]];
-        onReloadAdmin({ renderOnly: true });
-      }
-    });
-  });
-
-  document.querySelectorAll('[data-ss-type-del]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      syncGeneralInputsFromDom();
-      const idx = Number(btn.dataset.ssTypeDel);
-      if (idx >= 0 && idx < ui.deliverableTypes.length && ui.deliverableTypes[idx].toLowerCase() !== 'custom') {
-        ui.deliverableTypes.splice(idx, 1);
-        onReloadAdmin({ renderOnly: true });
-      }
-    });
-  });
+  bindDeliverableTypesListEvents();
 
   document.getElementById('ss-save-btn')?.addEventListener('click', async () => {
     syncGeneralInputsFromDom();
@@ -836,7 +869,7 @@ export function bindAdminEvents({ onBack, onReloadAdmin, onSettingsUpdated }) {
     onReloadAdmin({ renderOnly: true });
     const next = document.getElementById('ss-cust-search');
     if (next) {
-      next.focus();
+      next.focus({ preventScroll: true });
       if (typeof caret === 'number') next.setSelectionRange(caret, caret);
     }
   });

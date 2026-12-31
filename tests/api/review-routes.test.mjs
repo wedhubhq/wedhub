@@ -34,6 +34,7 @@ const {
   parseReviewPathname,
   parseStreamVideoUrl,
   parseTimecodeInput,
+  preserveScroll,
   safeHttpUrl,
   sortVersionsByDraftDesc
 } = await import('../../src/review/utils.js');
@@ -1583,4 +1584,63 @@ test('054 Site Settings API: customers, feedback, coupons CRUD, logo_light/logo_
   assert.equal(savedFlags.logoDarkUrl, 'https://cdn.example.com/dark.png');
   assert.deepEqual(savedFlags.landingFeatureChips, ['Links', 'Timecodes']);
   assert.equal(savedFlags.defaultDraftExpiryDays, 45);
+});
+
+test('preserveScroll: Node-safe fallback, mocked DOM scroll restoration, and adminView in-place types', () => {
+  // Node-safe when window/document are absent
+  assert.equal(preserveScroll(() => 42), 42);
+
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevRaf = globalThis.requestAnimationFrame;
+
+  const nodes = {
+    '#rev-page-slot': { scrollTop: 320, scrollLeft: 12 },
+    '#rev-notes-list': { scrollTop: 185, scrollLeft: 0 }
+  };
+  let scrollToCalls = [];
+  const rafQueue = [];
+
+  globalThis.window = {
+    scrollX: 4,
+    scrollY: 540,
+    scrollTo: (x, y) => scrollToCalls.push([x, y])
+  };
+  globalThis.document = {
+    querySelector: (sel) => nodes[sel] || null
+  };
+  globalThis.requestAnimationFrame = (cb) => {
+    rafQueue.push(cb);
+    return rafQueue.length;
+  };
+
+  try {
+    const out = preserveScroll(() => {
+      nodes['#rev-page-slot'].scrollTop = 0;
+      nodes['#rev-notes-list'].scrollTop = 0;
+      globalThis.window.scrollY = 0;
+      return 'ok';
+    });
+    assert.equal(out, 'ok');
+    assert.equal(nodes['#rev-page-slot'].scrollTop, 320);
+    assert.equal(nodes['#rev-page-slot'].scrollLeft, 12);
+    assert.equal(nodes['#rev-notes-list'].scrollTop, 185);
+    assert.deepEqual(scrollToCalls[0], [4, 540]);
+
+    // Simulate layout reset before rAF
+    nodes['#rev-page-slot'].scrollTop = 0;
+    rafQueue.forEach((cb) => cb());
+    assert.equal(nodes['#rev-page-slot'].scrollTop, 320);
+    assert.equal(scrollToCalls.length, 2);
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.document = prevDocument;
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+
+  const adminSrc = fs.readFileSync(path.resolve('src/review/adminView.js'), 'utf8');
+  assert.ok(adminSrc.includes('function updateDeliverableTypesInPlace'));
+  assert.ok(adminSrc.includes('id="ss-types-list"'));
+  assert.ok(adminSrc.includes('renderDeliverableTypesRowsHtml'));
+  assert.ok(adminSrc.includes('preventScroll: true'));
 });

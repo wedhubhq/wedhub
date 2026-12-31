@@ -27,6 +27,7 @@ import {
   formatTimecodeRange,
   parseStreamVideoUrl,
   parseTimecodeInput,
+  preserveScroll,
   safeHttpUrl,
   sortVersionsByDraftAsc,
   sortVersionsByDraftDesc
@@ -1588,11 +1589,13 @@ export function bindProjectEvents({
     }
 
     if (listEl) {
-      stopMiniAudio();
-      listEl.innerHTML = renderNotesSectionsHtml(verComments, {
-        isReadOnly: isCross || isReadOnlyVersion
+      preserveScroll(() => {
+        stopMiniAudio();
+        listEl.innerHTML = renderNotesSectionsHtml(verComments, {
+          isReadOnly: isCross || isReadOnlyVersion
+        });
+        bindNotesListActions();
       });
-      bindNotesListActions();
     }
     refreshTopbarCountsAndVersions();
     activePlayer?.updateComments(activePlayerComments);

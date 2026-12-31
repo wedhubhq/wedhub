@@ -522,3 +522,42 @@ export function parseReviewPathname(pathname = '/', search = '') {
 
   return { route: 'projects' };
 }
+
+const DEFAULT_SCROLL_SELECTORS = ['#rev-page-slot', '.main-content', '.review-main', '#rev-notes-list', '#pub-notes-list'];
+
+export function preserveScroll(fn, extraSelectors = []) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return fn();
+  }
+  const winX = Number(window.scrollX) || 0;
+  const winY = Number(window.scrollY) || 0;
+  const selectors = [...new Set([...DEFAULT_SCROLL_SELECTORS, ...(Array.isArray(extraSelectors) ? extraSelectors : [])])];
+  const saved = [];
+  for (const selector of selectors) {
+    const el = document.querySelector(selector);
+    if (el) {
+      saved.push({ selector, top: Number(el.scrollTop) || 0, left: Number(el.scrollLeft) || 0 });
+    }
+  }
+
+  const result = fn();
+
+  const restore = () => {
+    for (const entry of saved) {
+      const el = document.querySelector(entry.selector);
+      if (el) {
+        el.scrollTop = entry.top;
+        el.scrollLeft = entry.left;
+      }
+    }
+    if (typeof window.scrollTo === 'function') {
+      window.scrollTo(winX, winY);
+    }
+  };
+
+  restore();
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(restore);
+  }
+  return result;
+}
