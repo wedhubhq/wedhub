@@ -13,8 +13,8 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'fake-service';
 
 const { POST: publicPost, GET: publicGet } = await import('../../api/review/public.js');
 const { POST: adminPost, GET: adminGet } = await import('../../api/review/admin.js');
-const { POST: sessionTouchPost } = await import('../../api/review/session-touch.js');
-const { GET: accountGet, POST: accountPost } = await import('../../api/review/account.js');
+const { GET: accountGet, POST: sessionTouchPost } = await import('../../api/review/session-touch.js');
+const accountPost = sessionTouchPost;
 const { default: middleware } = await import('../../middleware.js');
 const { resetMemoryRateLimitsForTesting } = await import('../../api/_lib/curatorAuth.js');
 const {
@@ -1870,7 +1870,7 @@ test('api/review/account: 401 guard, GET billing history, update_profile (strips
   world.lastWorkspacePatch = null;
 
   // GET returns customer + events
-  const getRes = await accountGet(req('GET', 'https://r.test/api/review/account', { token: 'editor-tok' }));
+  const getRes = await accountGet(req('GET', 'https://r.test/api/review/session-touch', { token: 'editor-tok' }));
   assert.equal(getRes.status, 200);
   const getJson = await getRes.json();
   assert.equal(getJson.customer.id, CUST_ID);

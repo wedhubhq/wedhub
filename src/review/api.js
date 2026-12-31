@@ -647,7 +647,7 @@ export async function touchReviewSession() {
 export async function fetchReviewAccountBilling() {
   const authHeaders = await getAuthHeaders();
   if (!authHeaders.Authorization) return { ok: false, status: 401, error: 'Authentication required.' };
-  const res = await fetch('/api/review/account', { headers: authHeaders });
+  const res = await fetch('/api/review/session-touch', { headers: authHeaders });
   const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
   return { status: res.status, ...data };
 }
@@ -655,7 +655,7 @@ export async function fetchReviewAccountBilling() {
 export async function updateReviewAccountProfile(payload) {
   const authHeaders = await getAuthHeaders();
   if (!authHeaders.Authorization) return { ok: false, status: 401, error: 'Authentication required.' };
-  const res = await fetch('/api/review/account', {
+  const res = await fetch('/api/review/session-touch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders },
     body: JSON.stringify({ action: 'update_profile', ...payload })
@@ -667,7 +667,7 @@ export async function updateReviewAccountProfile(payload) {
 export async function redeemReviewCouponCode(code) {
   const authHeaders = await getAuthHeaders();
   if (!authHeaders.Authorization) return { ok: false, status: 401, error: 'Authentication required.' };
-  const res = await fetch('/api/review/account', {
+  const res = await fetch('/api/review/session-touch', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...authHeaders },
     body: JSON.stringify({ action: 'redeem_coupon', code })
