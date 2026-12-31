@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
 import { checkRateLimit, jsonResponse } from '../_lib/curatorAuth.js';
+import {
+  PLAYBACK_URL_TTL_SECONDS,
+  isR2Configured,
+  r2SignedRequest,
+  resolveWorkspaceQuota,
+  signR2GetUrl
+} from './_r2Handler.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -8,7 +15,8 @@ const ALLOWED_VISIBILITIES = new Set(['public', 'team_only']);
 const VOICE_BUCKET = 'review-voice-notes';
 const VOICE_SIGN_TTL_SECONDS = 3600;
 const MAX_VOICE_BYTES = 5 * 1024 * 1024;
-const GEMINI_TIMEOUT_MS = 25000;
+const GEMINI_TIMEOUT_MS = 9000;
+const GEMINI_TOTAL_DEADLINE_MS = 16000;
 const FEEDBACK_CLOSED_MSG = 'Feedback is closed for this film. You can continue watching it here.';
 
 const ALLOWED_AUDIO_MIMES = new Map([
@@ -323,15 +331,20 @@ async function transcribeWithGemini(config, buffer, mimeType, context) {
   const prompt = buildTranscriptionPrompt(context);
   const b64 = buffer.toString('base64');
   const geminiMime = toGeminiAudioMime(mimeType);
-  const models = ['gemini-2.5-flash', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-2.0-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+  const deadlineMs = Date.now() + GEMINI_TOTAL_DEADLINE_MS;
   let lastError = '';
   let lastCode = 'api_error';
 
   for (let i = 0; i < uniqueKeys.length; i++) {
     const key = uniqueKeys[i];
     for (const model of models) {
+      const remaining = deadlineMs - Date.now();
+      if (remaining < 1000) {
+        return { status: 'failed', code: 'timeout', transcript: '', transcriptEn: '', error: 'Transcription timed out' };
+      }
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), GEMINI_TIMEOUT_MS);
+      const timer = setTimeout(() => controller.abort(), Math.min(GEMINI_TIMEOUT_MS, remaining));
       try {
         const generationConfig =
           model === 'gemini-2.5-flash'
@@ -657,14 +670,58 @@ export async function POST(request) {
       if (parentRow.visibility === 'team_only') visibility = 'team_only';
     }
 
-    // Upload audio to private review-voice-notes bucket
-    const objectPath = `${project.workspace_id}/${project.id}/${payload.versionId}/${crypto.randomUUID()}.${ext}`;
-    const uploaded = await uploadAndSignVoiceNote(config, objectPath, payload.buffer, mimeType);
-    if (!uploaded.ok) {
-      return jsonResponse({ ok: false, code: uploaded.code || 'storage_upload_failed', error: uploaded.error }, 500);
+    // Upload audio to private R2 when configured (zero Supabase Storage usage),
+    // falling back to Supabase Storage review-voice-notes bucket otherwise.
+    let objectPath = '';
+    let voiceR2Key = '';
+    let voiceSizeBytes = null;
+    let signedUrl = '';
+
+    if (isR2Configured()) {
+      const quota = await resolveWorkspaceQuota(config, project.workspace_id, author.author_user_id, null, { restGet });
+      if (quota.usedBytes + payload.buffer.length > quota.limitBytes) {
+        return jsonResponse(
+          { ok: false, code: 'quota_exceeded', error: 'Storage limit reached. Delete older cuts or upgrade to Pro for 100 GB.' },
+          413
+        );
+      }
+      voiceR2Key = `workspaces/${project.workspace_id}/voice-notes/${crypto.randomUUID()}.${ext}`;
+      voiceSizeBytes = payload.buffer.length;
+      const r2Put = await r2SignedRequest({
+        method: 'PUT',
+        objectKey: voiceR2Key,
+        body: payload.buffer,
+        contentType: mimeType
+      });
+      if (!r2Put.ok) {
+        console.warn(`[review/voice-note] R2 PUT failed: HTTP ${r2Put.status} ${String(r2Put.text || '').slice(0, 140)}`);
+        return jsonResponse({ ok: false, code: 'r2_upload_failed', error: 'Could not store voice note audio.' }, 502);
+      }
+      const expiresAt = quota.retentionDays
+        ? new Date(Date.now() + quota.retentionDays * 86400_000).toISOString()
+        : null;
+      await restInsert(config, 'review_storage_objects', {
+        workspace_id: project.workspace_id,
+        project_id: project.id,
+        object_key: voiceR2Key,
+        asset_kind: 'voice_note',
+        mime_type: mimeType,
+        size_bytes: voiceSizeBytes,
+        status: 'ready',
+        expires_at: expiresAt,
+        uploaded_by: author.author_user_id || null
+      }).catch(() => null);
+      signedUrl = signR2GetUrl(voiceR2Key, PLAYBACK_URL_TTL_SECONDS);
+    } else {
+      objectPath = `${project.workspace_id}/${project.id}/${payload.versionId}/${crypto.randomUUID()}.${ext}`;
+      const uploaded = await uploadAndSignVoiceNote(config, objectPath, payload.buffer, mimeType);
+      if (!uploaded.ok) {
+        return jsonResponse({ ok: false, code: uploaded.code || 'storage_upload_failed', error: uploaded.error }, 500);
+      }
+      signedUrl = uploaded.signedUrl || '';
     }
 
-    // Optional couple name context for Gemini 2.5 Flash Hinglish/Marathi transcription
+    // Optional couple name context for Gemini Hinglish/Marathi transcription
     let coupleNames = '';
     if (project.couple_id) {
       const cplRes = await restGet(
@@ -686,8 +743,9 @@ export async function POST(request) {
           ok: true,
           mode: 'transcribe',
           objectPath,
+          ...(voiceR2Key ? { voiceR2Key, voiceSizeBytes } : {}),
           durationSec: clampedDuration,
-          signedUrl: uploaded.signedUrl || '',
+          signedUrl,
           transcript: tx.transcript,
           transcriptEn: tx.transcriptEn || '',
           transcriptionStatus: tx.status,
@@ -703,7 +761,7 @@ export async function POST(request) {
       ? (payload.caption ? `${payload.caption}\n${tx.transcript}` : tx.transcript).slice(0, 4000)
       : payload.caption;
 
-    const ins = await restInsert(config, 'review_comments', {
+    const insRow = {
       version_id: payload.versionId,
       project_id: project.id,
       workspace_id: project.workspace_id,
@@ -712,11 +770,18 @@ export async function POST(request) {
       ...author,
       visibility,
       body: combinedBody,
-      voice_note_url: objectPath,
       voice_note_duration_sec: clampedDuration,
       voice_note_transcript: tx.transcript,
       transcript_en: tx.transcriptEn || null
-    });
+    };
+    if (voiceR2Key) {
+      insRow.voice_r2_key = voiceR2Key;
+      insRow.voice_size_bytes = voiceSizeBytes;
+    } else {
+      insRow.voice_note_url = objectPath;
+    }
+
+    const ins = await restInsert(config, 'review_comments', insRow);
 
     if (!ins.ok || !Array.isArray(ins.data) || !ins.data[0]) {
       console.warn(`[review/voice-note] comment insert failed: HTTP ${ins.status}`);
@@ -732,7 +797,7 @@ export async function POST(request) {
         ...(tx.error ? { transcriptionError: tx.error } : {}),
         comment: {
           ...saved,
-          ...(uploaded.signedUrl ? { voice_note_signed_url: uploaded.signedUrl } : {})
+          ...(signedUrl ? { voice_note_signed_url: signedUrl } : {})
         }
       },
       201

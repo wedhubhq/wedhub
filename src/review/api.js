@@ -575,24 +575,43 @@ export function unlockPublicGallery(gallerySlug, pin) {
 
 // ---- Voice Note Upload & Transcription API (/api/review/voice-note) ----
 
+async function postVoiceNoteForm(formData, headers = {}, timeoutMs = 20000) {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch('/api/review/voice-note', {
+      method: 'POST',
+      headers,
+      body: formData,
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
+    return { status: res.status, ...data };
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      return {
+        status: 504,
+        ok: false,
+        error: 'Voice note upload timed out. Please try again.'
+      };
+    }
+    return {
+      status: 0,
+      ok: false,
+      error: err?.message || 'Network error while uploading voice note.'
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export async function uploadStudioVoiceNote(formData) {
   const authHeaders = await getAuthHeaders();
-  const res = await fetch('/api/review/voice-note', {
-    method: 'POST',
-    headers: authHeaders,
-    body: formData
-  });
-  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
-  return { status: res.status, ...data };
+  return postVoiceNoteForm(formData, authHeaders);
 }
 
 export async function uploadPublicVoiceNote(formData) {
-  const res = await fetch('/api/review/voice-note', {
-    method: 'POST',
-    body: formData
-  });
-  const data = await res.json().catch(() => ({ ok: false, error: 'Invalid server response.' }));
-  return { status: res.status, ...data };
+  return postVoiceNoteForm(formData);
 }
 
 // ---- Two-Way NLE Marker Sync API (/api/review/markers) ----

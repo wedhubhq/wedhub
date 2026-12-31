@@ -17,6 +17,27 @@ const ALLOWED_VISIBILITIES = new Set(['public', 'team_only']);
 const VOICE_BUCKET = 'review-voice-notes';
 const VOICE_SIGN_TTL_SECONDS = 3600;
 const FEEDBACK_CLOSED_MSG = 'Feedback is closed for this film. You can continue watching it here.';
+const RECALLED_CUT_MSG = 'This cut is currently being updated by your studio. Please check back shortly.';
+
+function recalledCutResponse() {
+  return jsonResponse(
+    {
+      ok: false,
+      recalled: true,
+      hasCoupleDraft: false,
+      error: RECALLED_CUT_MSG
+    },
+    403
+  );
+}
+
+async function hasAnyApprovedVersion(config, projectId) {
+  const res = await restGet(
+    config,
+    `review_versions?project_id=eq.${encodeURIComponent(projectId)}&approved_for_client_at=not.is.null&select=id&limit=1`
+  );
+  return Array.isArray(res.data) && res.data.length > 0;
+}
 
 function normalizeSlug(raw = '') {
   return String(raw || '').trim().replace(/^\/+|\/+$/g, '');
@@ -777,6 +798,17 @@ export async function POST(request) {
 
       const rawVersions = Array.isArray(verRes.data) ? verRes.data : [];
       const filteredVersions = isTeamView ? rawVersions : filterApprovedVersionsForClient(rawVersions);
+      if (!isTeamView && filteredVersions.length === 0) {
+        return jsonResponse({
+          ok: true,
+          hasCoupleDraft: false,
+          recalled: true,
+          project: serializePublicProject(project, clientName, coupleNames, workspace),
+          versions: [],
+          comments: [],
+          settings
+        });
+      }
       const versions = await attachR2PlaybackUrlsToVersions(filteredVersions);
       const approvedVersionIds = new Set(versions.map((v) => v.id));
 
@@ -811,6 +843,8 @@ export async function POST(request) {
 
       return jsonResponse({
         ok: true,
+        hasCoupleDraft: true,
+        recalled: false,
         project: serializePublicProject(project, clientName, coupleNames, workspace),
         versions,
         comments,
@@ -832,6 +866,9 @@ export async function POST(request) {
     const isTeamView = project.share_role === 'team_view';
 
     if (action === 'r2_get_playback_url') {
+      if (!isTeamView && !(await hasAnyApprovedVersion(config, project.id))) {
+        return recalledCutResponse();
+      }
       const versionId = String(body?.versionId || '').trim();
       if (!UUID_RE.test(versionId)) {
         return jsonResponse({ ok: false, error: 'Valid versionId is required.' }, 400);
@@ -854,6 +891,9 @@ export async function POST(request) {
     }
 
     if (action === 'r2_init_voice_upload') {
+      if (!isTeamView && !(await hasAnyApprovedVersion(config, project.id))) {
+        return recalledCutResponse();
+      }
       if (isFeedbackClosed(project, workspace)) {
         return feedbackClosedResponse();
       }
@@ -866,6 +906,9 @@ export async function POST(request) {
     }
 
     if (action === 'comment') {
+      if (!isTeamView && !(await hasAnyApprovedVersion(config, project.id))) {
+        return recalledCutResponse();
+      }
       // Neutral HTTP 403 when feedback is closed/disabled or workspace plan is downgraded.
       if (isFeedbackClosed(project, workspace)) {
         return feedbackClosedResponse();
@@ -1118,6 +1161,9 @@ export async function POST(request) {
     }
 
     // action === 'approve'
+    if (!isTeamView && !(await hasAnyApprovedVersion(config, project.id))) {
+      return recalledCutResponse();
+    }
     if (isFeedbackClosed(project, workspace)) {
       return feedbackClosedResponse();
     }

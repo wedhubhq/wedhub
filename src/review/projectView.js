@@ -4,6 +4,7 @@ import {
   deleteReviewComment,
   deleteReviewDeliverableChecked,
   fetchReviewActivityLog,
+  getR2PlaybackUrl,
   inviteProjectCollaborator,
   promoteVersionToCoupleDraft,
   recallVersionFromCouple,
@@ -1081,87 +1082,37 @@ async function openProjectActivityModal(project) {
     .join('');
 }
 
-function renderVersionSelectOptions(versions = [], comments = [], activeVersionId = '', { allowAdd = true } = {}) {
+const fetchingR2VersionIds = new Set();
+
+function renderVersionSelectOptions(versions = [], activeVersionId = '') {
   const ordered = sortVersionsByDraftDesc(versions);
-  const opts = ordered.map((v) => {
-    const dt = formatShortDate(v.created_at);
-    const n = countNotesByVersion(comments, v.id);
-    const lbl = formatDraftVersionLabel(v);
-    const approvedTag = v.approved_for_client_at ? ' ✓' : '';
-    const approverName = v.approved_for_couple_by_name || v.approved_by_name || '';
-    const approvedMeta = v.approved_for_client_at && approverName
-      ? `Approved as ${formatClientDraftLabel(v)} by ${approverName}${dt ? ` · ${dt}` : ''}`
-      : '';
-    const text = approvedMeta
-      ? `${lbl}${approvedTag} · ${approvedMeta}`
-      : [`${lbl}${approvedTag}`, dt, `${n} ${n === 1 ? 'note' : 'notes'}`].filter(Boolean).join(' · ');
-    return `<option value="${escapeHtml(v.id)}" ${v.id === activeVersionId ? 'selected' : ''}>${escapeHtml(text)}</option>`;
-  });
-  if (allowAdd) opts.push(`<option value="__add__">+ Add version...</option>`);
-  return opts.join('');
-}
-
-function renderNotesVersionOptions(versions = [], activeNotesVersionId = '') {
-  return sortVersionsByDraftDesc(versions)
+  return ordered
     .map((v) => {
+      const dt = formatShortDate(v.created_at);
       const lbl = formatDraftVersionLabel(v);
-      return `<option value="${escapeHtml(v.id)}" ${v.id === activeNotesVersionId ? 'selected' : ''}>${escapeHtml(lbl)} notes</option>`;
+      const approvedTag = v.approved_for_client_at ? ' ✓' : '';
+      const text = [`${lbl}${approvedTag}`, dt].filter(Boolean).join(' · ');
+      return `<option value="${escapeHtml(v.id)}" ${v.id === activeVersionId ? 'selected' : ''}>${escapeHtml(text)}</option>`;
     })
     .join('');
 }
 
-function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator = false, canUpload = true, canApprove = true }) {
-  if (!versions.length) return '';
-  const orderedAsc = sortVersionsByDraftAsc(versions);
-  const nodesHtml = orderedAsc
-    .map((v, idx) => {
-      const isActive = activeVersion && v.id === activeVersion.id;
-      const isApproved = Boolean(v.approved_for_client_at);
-      const lbl = formatDraftVersionLabel(v);
-      const connector = idx > 0 ? `<span class="review-track-line" aria-hidden="true"></span>` : '';
-      return `
-        ${connector}
-        <button type="button" class="review-track-node ${isActive ? 'is-active' : ''} ${isApproved ? 'is-approved' : ''}" data-track-ver="${escapeHtml(v.id)}" title="${escapeHtml(isApproved ? `${lbl} · Approved for couple` : lbl)}">
-          <span class="review-track-dot" aria-hidden="true"></span>
-          <span>${escapeHtml(lbl)}</span>
-          ${isApproved ? `<span class="review-track-check" aria-label="Approved">✓</span>` : ''}
-        </button>
-      `;
-    })
-    .join('');
-
-  const addBtn = isCollaborator || !canUpload
-    ? ''
-    : `<span class="review-track-line" aria-hidden="true"></span><button type="button" class="review-track-add" id="rev-track-add-btn">+ version</button>`;
-
-  let rightAction = '';
-  if (!isCollaborator && activeVersion) {
-    if (activeVersion.approved_for_client_at) {
-      rightAction = `
-        <div class="review-version-track-actions">
-          <span class="review-approved-draft-badge">✓ Approved · ${escapeHtml(formatClientDraftLabel(activeVersion))}</span>
-          ${
-            canApprove
-              ? `<button type="button" class="review-recall-draft-btn" id="rev-recall-draft-btn">Recall from Couple</button>`
-              : ''
-          }
-        </div>`;
-    } else if (canApprove) {
-      rightAction = `<button type="button" class="review-approve-draft-btn" id="rev-approve-draft-btn">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
-    } else {
-      rightAction = `<button type="button" class="review-approve-draft-btn is-disabled" id="rev-approve-draft-btn" disabled title="Approval permission required">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
-    }
+function renderTopbarApprovalActions({ activeVersion, isCollaborator = false, canApprove = true }) {
+  if (isCollaborator || !activeVersion) return '';
+  if (activeVersion.approved_for_client_at) {
+    return `
+      <span class="review-approved-draft-badge">✓ Approved · ${escapeHtml(formatClientDraftLabel(activeVersion))}</span>
+      ${
+        canApprove
+          ? `<button type="button" class="review-recall-draft-btn" id="rev-recall-draft-btn">Recall from Couple</button>`
+          : ''
+      }
+    `;
   }
-
-  return `
-    <div class="review-version-track-bar">
-      <div class="review-version-track" role="navigation" aria-label="Version timeline">
-        ${nodesHtml}
-        ${addBtn}
-      </div>
-      ${rightAction}
-    </div>
-  `;
+  if (canApprove) {
+    return `<button type="button" class="review-approve-draft-btn" id="rev-approve-draft-btn">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
+  }
+  return `<button type="button" class="review-approve-draft-btn is-disabled" id="rev-approve-draft-btn" disabled title="Approval permission required">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
 }
 
 export function renderProjectView({ detail, backLabel = 'Projects', capabilities = null }) {
@@ -1201,22 +1152,18 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
     lastBoundVersionId = activeVersion.id;
   }
 
-  const activeNotesVersion = versions.find((v) => v.id === notesVersionId) || activeVersion;
-  if (activeNotesVersion) notesVersionId = activeNotesVersion.id;
+  const activeNotesVersion = activeVersion;
+  if (activeVersion) notesVersionId = activeVersion.id;
 
   const isReadOnlyVersion = Boolean(activeVersion && latestVersion && activeVersion.id !== latestVersion.id);
-  const isCrossVersionNotes = Boolean(
-    activeVersion && activeNotesVersion && activeNotesVersion.id !== activeVersion.id
-  );
   const isDrive = activeVersion?.source_provider === 'google_drive';
   const showDriveNotice = Boolean(isDrive && driveNoticeDismissedForVersionId !== activeVersion?.id);
-  const verComments = activeNotesVersion ? comments.filter((c) => c.version_id === activeNotesVersion.id) : [];
+  const verComments = activeVersion ? comments.filter((c) => c.version_id === activeVersion.id) : [];
   const counts = getOpenResolvedCounts(verComments);
   const displayTc = formatTimecode(getDisplayedComposerSec());
   const isTimestampMode = composerMode === 'timestamped';
   const activeLabel = activeVersion ? formatDraftVersionLabel(activeVersion) : '';
   const latestLabel = latestVersion ? formatDraftVersionLabel(latestVersion) : '';
-  const notesVerLabel = activeNotesVersion ? formatDraftVersionLabel(activeNotesVersion) : '';
 
   return `
     <main class="review-shell review-shell--theater">
@@ -1233,24 +1180,24 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
         <div class="review-theater-header-right">
           <div class="review-topbar-group">
             <span class="review-topbar-kicker">Version</span>
-            <select class="review-select review-version-dropdown" id="rev-version-select" aria-label="Select version" ${isInitialCutLoading ? 'disabled' : ''}>
+            <select class="review-select review-version-dropdown" id="rev-version-select" aria-label="Select version" ${isInitialCutLoading || !versions.length ? 'disabled' : ''}>
               ${
                 versions.length
-                  ? renderVersionSelectOptions(versions, comments, activeVersion?.id, { allowAdd: canUpload })
+                  ? renderVersionSelectOptions(versions, activeVersion?.id)
                   : isInitialCutLoading
                     ? `<option value="">Loading cuts...</option>`
-                    : `<option value="">No cuts yet</option>${canUpload ? `<option value="__add__">+ Add version...</option>` : ''}`
+                    : `<option value="">No cuts yet</option>`
               }
             </select>
+            ${!isCollaborator && canUpload ? `<button type="button" class="review-btn review-btn--sm" id="rev-add-ver-topbar-btn">+ Add Version</button>` : ''}
           </div>
+          ${renderTopbarApprovalActions({ activeVersion, isCollaborator, canApprove })}
           ${!isCollaborator ? `<button type="button" class="review-btn review-btn--sm" id="rev-activity-btn">Activity</button>` : ''}
           ${activeVersion && !isCollaborator ? `<button type="button" class="review-btn review-btn--sm" id="rev-markers-btn">Export Notes</button>` : ''}
           ${!isCollaborator ? `<button type="button" class="review-btn review-btn--sm review-btn--primary" id="rev-share-btn">Share</button>` : ''}
           ${canManageLinks ? `<button type="button" class="review-gear-btn" id="rev-settings-btn" title="Deliverable settings" aria-label="Deliverable settings">${GEAR_SVG}</button>` : ''}
         </div>
       </div>
-
-      ${renderVersionTrackHtml({ versions, activeVersion, isCollaborator, canUpload, canApprove })}
 
       <div class="review-theater review-theater--editorial" id="rev-theater-grid">
         <div class="review-player-col">
@@ -1311,13 +1258,6 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
           <div class="review-notes-head">
             <div class="review-notes-head-controls">
               <span class="review-notes-title" id="rev-notes-count">Notes</span>
-              ${
-                versions.length > 1
-                  ? `<select class="review-notes-ver-select" id="rev-notes-ver-select" aria-label="Choose version notes to view">
-                      ${renderNotesVersionOptions(versions, activeNotesVersion?.id)}
-                    </select>`
-                  : ''
-              }
             </div>
             <div class="review-filter-links">
               <button type="button" class="review-filter-link ${commentFilter === 'all' ? 'is-active' : ''}" data-cmt-filter="all">All (${counts.total})</button>
@@ -1332,15 +1272,11 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
             <button type="button" class="review-audience-tab ${audienceFilter === 'team' ? 'is-active' : ''}" data-audience-filter="team">Team</button>
           </div>
 
-          <div id="rev-notes-cross-banner" class="review-notes-cross-banner" ${isCrossVersionNotes ? '' : 'hidden'}>
-            Viewing ${escapeHtml(notesVerLabel)} notes while watching ${escapeHtml(activeLabel)}.
-          </div>
-
           <div class="review-notes-scroll" id="rev-notes-list">
             ${
               isInitialCutLoading
                 ? `<div class="review-skeleton-sidebar" aria-label="Loading notes"><div class="review-skeleton review-skeleton-card"></div><div class="review-skeleton review-skeleton-card"></div></div>`
-                : renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion && !isCrossVersionNotes ? true : isCrossVersionNotes })
+                : renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion })
             }
           </div>
         </aside>
@@ -1473,6 +1409,29 @@ export function bindProjectEvents({
 
   destroyProjectPlayer();
   if (activeVersion) {
+    const needsR2Sign = Boolean(
+      (activeVersion.r2_object_key || (activeVersion.storage_provider === 'r2' && activeVersion.storage_key)) &&
+        !activeVersion.playback_url
+    );
+    if (needsR2Sign && !fetchingR2VersionIds.has(activeVersion.id)) {
+      const targetId = activeVersion.id;
+      fetchingR2VersionIds.add(targetId);
+      getR2PlaybackUrl(targetId)
+        .then((res) => {
+          fetchingR2VersionIds.delete(targetId);
+          if (res?.ok && res.url && detail.project.id === lastProjectId) {
+            detail.versions = detail.versions.map((v) =>
+              v.id === targetId ? { ...v, playback_url: res.url } : v
+            );
+            onDetailMutated?.(detail);
+            if (selectedVersionId === targetId) preserveScroll(() => onSwitchView?.());
+          }
+        })
+        .catch(() => {
+          fetchingR2VersionIds.delete(targetId);
+        });
+    }
+
     activePlayer = createPlayerController({
       version: activeVersion,
       comments: initialPinComments,
@@ -1507,9 +1466,7 @@ export function bindProjectEvents({
     if (resTab) resTab.textContent = `Resolved (${counts.resolved})`;
     const verSel = document.getElementById('rev-version-select');
     if (verSel && detail.versions.length) {
-      verSel.innerHTML = renderVersionSelectOptions(detail.versions, detail.comments, activeVersion?.id, {
-        allowAdd: !isCollaborator && Boolean(capabilities?.permissions?.can_upload_cuts)
-      });
+      verSel.innerHTML = renderVersionSelectOptions(detail.versions, activeVersion?.id);
     }
   };
 
@@ -1840,26 +1797,14 @@ export function bindProjectEvents({
 
   function refreshNotesPanelOnly() {
     const listEl = document.getElementById('rev-notes-list');
-    const notesVer = detail.versions.find((v) => v.id === notesVersionId) || activeVersion;
-    const isCross = Boolean(activeVersion && notesVer && notesVer.id !== activeVersion.id);
-    const verComments = notesVer ? detail.comments.filter((c) => c.version_id === notesVer.id) : [];
-    const activePlayerComments = activeVersion
-      ? detail.comments.filter((c) => c.version_id === activeVersion.id && !c.parent_id)
-      : [];
-
-    const bannerEl = document.getElementById('rev-notes-cross-banner');
-    if (bannerEl) {
-      bannerEl.hidden = !isCross;
-      if (isCross && notesVer && activeVersion) {
-        bannerEl.textContent = `Viewing ${formatDraftVersionLabel(notesVer)} notes while watching ${formatDraftVersionLabel(activeVersion)}.`;
-      }
-    }
+    const verComments = activeVersion ? detail.comments.filter((c) => c.version_id === activeVersion.id) : [];
+    const activePlayerComments = verComments.filter((c) => !c.parent_id);
 
     if (listEl) {
       preserveScroll(() => {
         stopMiniAudio();
         listEl.innerHTML = renderNotesSectionsHtml(verComments, {
-          isReadOnly: isCross || isReadOnlyVersion
+          isReadOnly: isReadOnlyVersion
         });
         bindNotesListActions();
       });
@@ -1869,16 +1814,6 @@ export function bindProjectEvents({
   }
 
   bindNotesListActions();
-
-  document.getElementById('rev-notes-ver-select')?.addEventListener('change', (e) => {
-    const nextId = e.target.value;
-    if (!nextId) return;
-    notesVersionId = nextId;
-    replyingToId = '';
-    editingCommentId = '';
-    confirmingDeleteId = '';
-    refreshNotesPanelOnly();
-  });
 
   if (activeVersion && !isReadOnlyVersion) {
     const maxVoiceSec = Math.max(10, Math.min(300, Number(project.max_voice_note_seconds) || 60));
@@ -1971,6 +1906,8 @@ export function bindProjectEvents({
           pendingPromise: uploadPromise,
           transcribing: true,
           objectPath: '',
+          voiceR2Key: '',
+          voiceSizeBytes: null,
           durationSec: recording.durationSec,
           signedUrl: '',
           transcript: '',
@@ -1995,6 +1932,8 @@ export function bindProjectEvents({
           }
           voiceObj.transcribing = false;
           voiceObj.objectPath = res.objectPath || '';
+          voiceObj.voiceR2Key = res.voiceR2Key || '';
+          voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
           voiceObj.durationSec = res.durationSec || recording.durationSec;
           voiceObj.signedUrl = res.signedUrl || '';
           voiceObj.transcript = res.transcript || '';
@@ -2075,29 +2014,52 @@ export function bindProjectEvents({
     openProjectActivityModal(project);
   });
 
-  document.getElementById('rev-approve-draft-btn')?.addEventListener('click', () => {
+  document.getElementById('rev-approve-draft-btn')?.addEventListener('click', (e) => {
     if (!activeVersion || isCollaborator) return;
     if (!capabilities?.permissions?.can_approve_for_couple) {
       showToast('Approval permission required.', 'error');
       return;
     }
 
+    const triggerBtn = e.currentTarget;
+    const origTriggerHtml = triggerBtn ? triggerBtn.innerHTML : '';
     const openTeamNotesCount = detail.comments.filter(
       (c) => c.version_id === activeVersion.id && !c.parent_id && c.visibility === 'team_only' && !c.resolved
     ).length;
 
-    const executePromote = async () => {
+    const executePromote = async (modalBtn = null) => {
+      if (triggerBtn) {
+        triggerBtn.disabled = true;
+        triggerBtn.innerHTML = `<span class="review-btn-spinner" aria-hidden="true"></span><span>Approving...</span>`;
+      }
+      if (modalBtn) {
+        modalBtn.disabled = true;
+        modalBtn.innerHTML = `<span class="review-btn-spinner" aria-hidden="true"></span><span>Approving...</span>`;
+      }
       const res = await promoteVersionToCoupleDraft({
         projectId: project.id,
         versionId: activeVersion.id,
         openTeamNotesCount
       });
       if (!res?.ok) {
+        if (triggerBtn) {
+          triggerBtn.disabled = false;
+          triggerBtn.innerHTML = origTriggerHtml;
+        }
+        if (modalBtn) {
+          modalBtn.disabled = false;
+          modalBtn.textContent = 'Push to Couple';
+        }
         showToast(res?.error || 'Could not approve cut for couple.', 'error');
         return;
       }
+      closeReviewModal();
       if (res.version) {
-        detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+        detail.versions = detail.versions.map((v) =>
+          v.id === activeVersion.id
+            ? { ...v, ...res.version, playback_url: res.version.playback_url || v.playback_url || '' }
+            : v
+        );
       }
       detail.project.status = 'approved';
       detail.project.share_role = 'client_view';
@@ -2118,9 +2080,8 @@ export function bindProjectEvents({
         </div>
       `);
       document.getElementById('rev-aprv-cancel')?.addEventListener('click', closeReviewModal);
-      document.getElementById('rev-aprv-confirm')?.addEventListener('click', () => {
-        closeReviewModal();
-        executePromote();
+      document.getElementById('rev-aprv-confirm')?.addEventListener('click', (ev) => {
+        executePromote(ev.currentTarget);
       });
       return;
     }
@@ -2156,7 +2117,7 @@ export function bindProjectEvents({
       const errEl = document.getElementById('rev-recall-err');
       const reason = String(document.getElementById('rev-recall-reason')?.value || '').trim();
       btn.disabled = true;
-      btn.textContent = 'Recalling...';
+      btn.innerHTML = `<span class="review-btn-spinner" aria-hidden="true"></span><span>Recalling...</span>`;
       const res = await recallVersionFromCouple({
         projectId: project.id,
         versionId: activeVersion.id,
@@ -2173,10 +2134,14 @@ export function bindProjectEvents({
       }
       closeReviewModal();
       if (res.version) {
-        detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+        detail.versions = detail.versions.map((v) =>
+          v.id === activeVersion.id
+            ? { ...v, ...res.version, playback_url: res.version.playback_url || v.playback_url || '' }
+            : v
+        );
       }
       detail.project.status = res.projectStatus || 'in_review';
-      detail.project.share_role = res.shareRole || 'team_view';
+      detail.project.share_role = res.shareRole || 'client_view';
       onDetailMutated?.(detail, { syncBundle: true });
       showToast(`Recalled ${draftLabel} back to Internal Review.`, 'success');
       preserveScroll(() => onSwitchView?.());
@@ -2220,7 +2185,7 @@ export function bindProjectEvents({
     });
 
   document.getElementById('rev-empty-add-version')?.addEventListener('click', openAddVer);
-  document.getElementById('rev-track-add-btn')?.addEventListener('click', openAddVer);
+  document.getElementById('rev-add-ver-topbar-btn')?.addEventListener('click', openAddVer);
 
   const switchToVersion = (nextId) => {
     if (!nextId || nextId === selectedVersionId) return;
@@ -2234,18 +2199,8 @@ export function bindProjectEvents({
     onSwitchView?.();
   };
 
-  document.querySelectorAll('[data-track-ver]').forEach((btn) => {
-    btn.addEventListener('click', () => switchToVersion(btn.dataset.trackVer));
-  });
-
   document.getElementById('rev-version-select')?.addEventListener('change', (e) => {
-    const val = e.target.value;
-    if (val === '__add__') {
-      e.target.value = activeVersion?.id || '';
-      openAddVer();
-      return;
-    }
-    switchToVersion(val);
+    switchToVersion(e.target.value);
   });
 
   document.getElementById('rev-jump-latest-version')?.addEventListener('click', () => {
@@ -2301,7 +2256,7 @@ export function bindProjectEvents({
 
     const voiceObj = attachedVoice;
     const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
-    if (voiceObj && !isVoicePending && !voiceObj.objectPath) {
+    if (voiceObj && !isVoicePending && !voiceObj.objectPath && !voiceObj.voiceR2Key) {
       showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
       return;
     }
@@ -2341,7 +2296,8 @@ export function bindProjectEvents({
       created_at: new Date().toISOString(),
       ...(voiceObj
         ? {
-            voice_note_url: voiceObj.objectPath || 'pending',
+            ...(voiceObj.objectPath ? { voice_note_url: voiceObj.objectPath } : {}),
+            ...(voiceObj.voiceR2Key ? { voice_r2_key: voiceObj.voiceR2Key } : {}),
             voice_note_duration_sec: voiceObj.durationSec,
             voice_note_transcript: voiceObj.transcript || '',
             ...(voiceObj.transcriptEn ? { transcript_en: voiceObj.transcriptEn } : {})
@@ -2359,8 +2315,6 @@ export function bindProjectEvents({
     resetComposerAttachments();
     renderAttachedAudioChip();
     notesVersionId = activeVersion.id;
-    const notesSel = document.getElementById('rev-notes-ver-select');
-    if (notesSel) notesSel.value = activeVersion.id;
     syncComposerModeUi();
     onDetailMutated?.(detail);
     refreshNotesPanelOnly();
@@ -2381,6 +2335,8 @@ export function bindProjectEvents({
         }
         resolvedVoice = {
           objectPath: upRes.objectPath || '',
+          voiceR2Key: upRes.voiceR2Key || '',
+          voiceSizeBytes: Number.isFinite(Number(upRes.voiceSizeBytes)) ? Number(upRes.voiceSizeBytes) : null,
           durationSec: upRes.durationSec || voiceObj.durationSec,
           signedUrl: upRes.signedUrl || '',
           transcript: upRes.transcript || '',
@@ -2401,8 +2357,12 @@ export function bindProjectEvents({
         visibility: 'team_only',
         body: finalBody
       };
-      if (resolvedVoice?.objectPath) {
-        payload.voice_note_url = resolvedVoice.objectPath;
+      if (resolvedVoice?.objectPath || resolvedVoice?.voiceR2Key) {
+        if (resolvedVoice.objectPath) payload.voice_note_url = resolvedVoice.objectPath;
+        if (resolvedVoice.voiceR2Key) {
+          payload.voice_r2_key = resolvedVoice.voiceR2Key;
+          if (resolvedVoice.voiceSizeBytes) payload.voice_size_bytes = resolvedVoice.voiceSizeBytes;
+        }
         payload.voice_note_duration_sec = resolvedVoice.durationSec;
         payload.voice_note_transcript = resolvedVoice.transcript || '';
         if (resolvedVoice.transcriptEn) payload.transcript_en = resolvedVoice.transcriptEn;

@@ -430,10 +430,6 @@ export async function initGuestR2VoiceUpload({ config, project, body, helpers, r
   const uploadUrl = presignR2Url({
     method: 'PUT',
     objectKey,
-    signedHeaders: {
-      'content-type': mimeType,
-      'content-length': String(sizeBytes)
-    },
     expiresIn: 600,
     r2
   });
@@ -832,10 +828,6 @@ export async function handleR2Action(action, body, auth, config, helpers) {
     const uploadUrl = presignR2Url({
       method: 'PUT',
       objectKey,
-      signedHeaders: {
-        'content-type': mimeType,
-        'content-length': String(sizeBytes)
-      },
       expiresIn: 600,
       r2
     });

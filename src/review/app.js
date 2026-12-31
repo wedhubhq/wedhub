@@ -230,6 +230,13 @@ const state = {
   storageUsage: null
 };
 
+function isCurrentWorkspacePro() {
+  if (state.storageUsage?.tier === 'pro') return true;
+  if (state.storageUsage?.tier === 'free') return false;
+  const plan = String(state.profile?.workspace?.plan || state.profile?.plan || '').toLowerCase();
+  return ['studio_paid', 'studio_pro', 'studio_trial', 'individual_paid', 'freelancer_pro'].includes(plan);
+}
+
 function renderSidebarStorageHtml() {
   const usage = state.storageUsage;
   if (!state.session || !usage || !Number(usage.limitBytes)) return '';
@@ -237,7 +244,7 @@ function renderSidebarStorageHtml() {
   const limit = Number(usage.limitBytes) || 1;
   const pct = Math.max(0, Math.min(100, (used / limit) * 100));
   const fillCls = pct >= 100 ? 'is-full' : pct >= 85 ? 'is-warn' : '';
-  const sub = usage.retentionDays ? `${usage.retentionDays}-day retention` : 'Indefinite';
+  const sub = usage.retentionDays ? `${usage.retentionDays}-day retention` : '';
   return `
     <div class="review-sidebar-storage" id="rev-sidebar-storage">
       <div class="review-sidebar-storage-head">
@@ -247,7 +254,7 @@ function renderSidebarStorageHtml() {
       <div class="review-sidebar-storage-track">
         <div class="review-sidebar-storage-fill ${fillCls}" style="width:${pct.toFixed(1)}%;"></div>
       </div>
-      <div class="review-sidebar-storage-sub">${escapeHtml(sub)}</div>
+      ${sub ? `<div class="review-sidebar-storage-sub">${escapeHtml(sub)}</div>` : ''}
     </div>
   `;
 }
@@ -821,6 +828,7 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
 
   // Authenticated workspace uses Music's exact .app-shell + .sidebar layout
   const isCollabOnly = Boolean(state.bundle?.isCollaboratorOnly);
+  const isPro = isCurrentWorkspacePro();
   let bodyHtml = '';
   if (state.loading) {
     bodyHtml = state.route === 'project' ? renderTheaterSkeleton() : renderWorkspaceSkeleton();
@@ -829,7 +837,7 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
   } else if (!isCollabOnly && state.route === 'studio') {
     bodyHtml = renderStudioView({ profile: state.profile, bundle: state.bundle, capabilities: state.capabilities });
   } else if (!isCollabOnly && state.route === 'couple-portal') {
-    bodyHtml = renderDashboardView({ profile: state.profile, bundle: state.bundle, settings: state.settings, capabilities: state.capabilities });
+    bodyHtml = renderDashboardView({ profile: state.profile, bundle: state.bundle, settings: state.settings, capabilities: state.capabilities, isPro });
   } else if (state.route === 'project' && state.detail) {
     bodyHtml = renderProjectView({
       detail: state.detail,
@@ -837,7 +845,7 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
       backLabel: !isCollabOnly && returnRoute === 'couple-portal' ? 'Review Portal' : 'Projects'
     });
   } else {
-    bodyHtml = renderProjectsView({ profile: state.profile, bundle: state.bundle, capabilities: state.capabilities });
+    bodyHtml = renderProjectsView({ profile: state.profile, bundle: state.bundle, capabilities: state.capabilities, isPro });
   }
 
   root.innerHTML = `

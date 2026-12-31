@@ -612,6 +612,25 @@ export function renderPublicView({ state, gallerySlug = '' }) {
   }
 
   const { project, versions = [], comments = [] } = data;
+  const isRecalled = Boolean(
+    state.recalled || data?.recalled === true || data?.hasCoupleDraft === false || versions.length === 0
+  );
+  if (isRecalled) {
+    return `
+      <main class="review-shell review-shell--narrow">
+        <div class="review-recalled-card" role="status" aria-live="polite">
+          <h1 class="review-recalled-title">Cut being updated</h1>
+          <p class="review-recalled-desc">This cut is currently being updated by your studio. Please check back shortly.</p>
+          ${
+            gallerySlug
+              ? `<button type="button" class="review-btn" id="pub-recalled-back-gallery">← All Films</button>`
+              : ''
+          }
+        </div>
+      </main>
+    `;
+  }
+
   const activeVersion = versions.find((v) => v.id === selectedVersionId) || versions[0] || null;
   if (activeVersion) {
     if (pubLastVersionId && pubLastVersionId !== activeVersion.id) {
@@ -713,14 +732,14 @@ export function renderPublicView({ state, gallerySlug = '' }) {
               <div id="pub-name-container">
                 ${
                   guestName && !pubEditingName
-                    ? `<div class="review-name-bar">
+                    ? `<div class="review-name-pill">
                         <span>Commenting as <strong>${escapeHtml(guestName)}</strong></span>
-                        <span>·</span>
-                        <button type="button" class="review-text-action" id="pub-change-name-btn">Change</button>
+                        <span class="review-name-pill-dot" aria-hidden="true">·</span>
+                        <button type="button" class="review-text-action" id="pub-change-name-btn">Edit</button>
                       </div>`
-                    : `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+                    : `<div class="review-name-edit-row">
                         <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="flex:1;max-width:260px;padding:7px 10px;font-size:12.5px;" required />
-                        ${guestName ? `<button type="button" class="review-btn review-btn--sm" id="pub-save-name-btn">Save</button>` : ''}
+                        <button type="button" class="review-btn review-btn--sm" id="pub-save-name-btn">Save</button>
                       </div>`
                 }
               </div>
@@ -793,17 +812,34 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       } catch {
         // ignore
       }
+      const isRecalledRes = Boolean(res.recalled || res.hasCoupleDraft === false || (Array.isArray(res.versions) && res.versions.length === 0));
       onStateChange({
         ...state,
         pin,
         unlocked: true,
+        recalled: isRecalledRes,
         error: '',
         locked: false,
         feedbackClosed: false,
-        data: { project: res.project, versions: res.versions || [], comments: res.comments || [] },
+        data: {
+          project: res.project,
+          hasCoupleDraft: !isRecalledRes,
+          recalled: isRecalledRes,
+          versions: isRecalledRes ? [] : res.versions || [],
+          comments: isRecalledRes ? [] : res.comments || []
+        },
         settings: res.settings || state.settings
       });
     });
+    return;
+  }
+
+  document.getElementById('pub-recalled-back-gallery')?.addEventListener('click', () => {
+    pubConfirmation = null;
+    if (gallerySlug) onNavigate?.(`/${gallerySlug}`);
+  });
+
+  if (state.recalled || state.data?.recalled === true || state.data?.hasCoupleDraft === false || (state.data?.versions || []).length === 0) {
     return;
   }
 
@@ -881,6 +917,22 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
   bindPubMiniAudioPlayers(document.getElementById('pub-notes-list'));
 
   const handleClosed403 = (res) => {
+    if (res?.recalled) {
+      destroyPublicPlayer();
+      onStateChange({
+        ...state,
+        recalled: true,
+        data: {
+          ...state.data,
+          recalled: true,
+          hasCoupleDraft: false,
+          versions: [],
+          comments: []
+        }
+      });
+      showToast(res?.error || 'This cut is currently being updated by your studio. Please check back shortly.', 'info');
+      return;
+    }
     onStateChange({
       ...state,
       feedbackClosed: true,
@@ -950,17 +1002,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     const bindPubNameControls = () => {
       const wrap = document.getElementById('pub-name-container');
       if (!wrap) return;
-      wrap.querySelector('#pub-change-name-btn')?.addEventListener('click', () => {
-        pubEditingName = true;
-        wrap.innerHTML = `
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-            <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="flex:1;max-width:260px;padding:7px 10px;font-size:12.5px;" required />
-            <button type="button" class="review-btn review-btn--sm" id="pub-save-name-btn">Save</button>
-          </div>`;
-        bindPubNameControls();
-        wrap.querySelector('#pub-author-name')?.focus();
-      });
-      wrap.querySelector('#pub-save-name-btn')?.addEventListener('click', () => {
+      const commitName = () => {
         const val = String(wrap.querySelector('#pub-author-name')?.value || '').trim();
         if (!val) {
           wrap.querySelector('#pub-author-name')?.focus();
@@ -970,12 +1012,29 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         saveStoredGuestName(val);
         pubEditingName = false;
         wrap.innerHTML = `
-          <div class="review-name-bar">
+          <div class="review-name-pill">
             <span>Commenting as <strong>${escapeHtml(guestName)}</strong></span>
-            <span>·</span>
-            <button type="button" class="review-text-action" id="pub-change-name-btn">Change</button>
+            <span class="review-name-pill-dot" aria-hidden="true">·</span>
+            <button type="button" class="review-text-action" id="pub-change-name-btn">Edit</button>
           </div>`;
         bindPubNameControls();
+      };
+      wrap.querySelector('#pub-change-name-btn')?.addEventListener('click', () => {
+        pubEditingName = true;
+        wrap.innerHTML = `
+          <div class="review-name-edit-row">
+            <input class="field-input" id="pub-author-name" placeholder="Your name" value="${escapeHtml(guestName)}" style="flex:1;max-width:260px;padding:7px 10px;font-size:12.5px;" required />
+            <button type="button" class="review-btn review-btn--sm" id="pub-save-name-btn">Save</button>
+          </div>`;
+        bindPubNameControls();
+        wrap.querySelector('#pub-author-name')?.focus();
+      });
+      wrap.querySelector('#pub-save-name-btn')?.addEventListener('click', commitName);
+      wrap.querySelector('#pub-author-name')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitName();
+        }
       });
       wrap.querySelector('#pub-author-name')?.addEventListener('input', (e) => {
         const val = String(e.target.value || '').trim();
@@ -1085,6 +1144,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           pendingPromise: uploadPromise,
           transcribing: true,
           objectPath: '',
+          voiceR2Key: '',
+          voiceSizeBytes: null,
           durationSec: recording.durationSec,
           signedUrl: '',
           transcript: '',
@@ -1114,6 +1175,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           }
           voiceObj.transcribing = false;
           voiceObj.objectPath = res.objectPath || '';
+          voiceObj.voiceR2Key = res.voiceR2Key || '';
+          voiceObj.voiceSizeBytes = Number.isFinite(Number(res.voiceSizeBytes)) ? Number(res.voiceSizeBytes) : null;
           voiceObj.durationSec = res.durationSec || recording.durationSec;
           voiceObj.signedUrl = res.signedUrl || '';
           voiceObj.transcript = res.transcript || '';
@@ -1391,10 +1454,10 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       const wrap = document.getElementById('pub-name-container');
       if (wrap) {
         wrap.innerHTML = `
-          <div class="review-name-bar">
+          <div class="review-name-pill">
             <span>Commenting as <strong>${escapeHtml(guestName)}</strong></span>
-            <span>·</span>
-            <button type="button" class="review-text-action" id="pub-change-name-btn">Change</button>
+            <span class="review-name-pill-dot" aria-hidden="true">·</span>
+            <button type="button" class="review-text-action" id="pub-change-name-btn">Edit</button>
           </div>`;
         wrap.querySelector('#pub-change-name-btn')?.addEventListener('click', () => {
           pubEditingName = true;
@@ -1427,7 +1490,7 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
 
     const voiceObj = pubAttachedVoice;
     const isVoicePending = Boolean(voiceObj?.transcribing && voiceObj?.pendingPromise);
-    if (voiceObj && !isVoicePending && !voiceObj.objectPath) {
+    if (voiceObj && !isVoicePending && !voiceObj.objectPath && !voiceObj.voiceR2Key) {
       showToast(voiceObj.error || 'Voice note upload failed. Remove it and record again.', 'error');
       return;
     }
@@ -1457,7 +1520,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
       created_at: new Date().toISOString(),
       ...(voiceObj
         ? {
-            voice_note_url: voiceObj.objectPath || 'pending',
+            ...(voiceObj.objectPath ? { voice_note_url: voiceObj.objectPath } : {}),
+            ...(voiceObj.voiceR2Key ? { voice_r2_key: voiceObj.voiceR2Key } : {}),
             voice_note_duration_sec: voiceObj.durationSec,
             voice_note_transcript: voiceObj.transcript || '',
             ...(voiceObj.transcriptEn ? { transcript_en: voiceObj.transcriptEn } : {})
@@ -1491,6 +1555,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         }
         resolvedVoice = {
           objectPath: upRes.objectPath || '',
+          voiceR2Key: upRes.voiceR2Key || '',
+          voiceSizeBytes: Number.isFinite(Number(upRes.voiceSizeBytes)) ? Number(upRes.voiceSizeBytes) : null,
           durationSec: upRes.durationSec || voiceObj.durationSec,
           signedUrl: upRes.signedUrl || '',
           transcript: upRes.transcript || '',
@@ -1510,8 +1576,12 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
         timecodeSeconds: tcSec,
         body: finalBody
       };
-      if (resolvedVoice?.objectPath) {
-        payload.voiceNoteUrl = resolvedVoice.objectPath;
+      if (resolvedVoice?.objectPath || resolvedVoice?.voiceR2Key) {
+        if (resolvedVoice.objectPath) payload.voiceNoteUrl = resolvedVoice.objectPath;
+        if (resolvedVoice.voiceR2Key) {
+          payload.voiceR2Key = resolvedVoice.voiceR2Key;
+          if (resolvedVoice.voiceSizeBytes) payload.voiceSizeBytes = resolvedVoice.voiceSizeBytes;
+        }
         payload.voiceNoteDurationSec = resolvedVoice.durationSec;
         payload.voiceNoteTranscript = resolvedVoice.transcript || '';
         if (resolvedVoice.transcriptEn) payload.transcriptEn = resolvedVoice.transcriptEn;

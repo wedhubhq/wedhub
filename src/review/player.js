@@ -74,9 +74,9 @@ export function renderVideoPlayerHtml(version) {
     return `
       <div class="review-video-frame">
         <div class="review-video-placeholder">
-          <strong style="color:#e3e3e3;">Direct Upload Playback</strong>
-          <span>Cloudflare R2 / Stream signed playback arrives in a future step.</span>
-          <span style="font-size:11.5px;color:#767676;">Key: ${escapeHtml(version.storage_key || 'pending')}</span>
+          <span class="review-btn-spinner" aria-hidden="true"></span>
+          <strong style="color:#e3e3e3;margin-top:8px;">Preparing secure video playback...</strong>
+          <span style="font-size:12px;color:#8a8a92;">Your cut will begin playing momentarily.</span>
         </div>
       </div>
     `;

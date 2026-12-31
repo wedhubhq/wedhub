@@ -30,7 +30,7 @@ function renderStatusText(status = '') {
   return `<span class="${cls}">${escapeHtml(label)}</span>`;
 }
 
-export function renderProjectsView({ profile, bundle, capabilities = null }) {
+export function renderProjectsView({ profile, bundle, capabilities = null, isPro = false }) {
   const {
     projects = [],
     isCollaboratorOnly = false,
@@ -92,7 +92,7 @@ export function renderProjectsView({ profile, bundle, capabilities = null }) {
             if (versionCount > 1) metaParts.push(`${versionCount} versions`);
             metaParts.push(renderStatusText(p.status));
             metaParts.push(escapeHtml(formatShareRoleLabel(shareRole)));
-            if (expiry.label) {
+            if (!isPro && expiry.label) {
               metaParts.push(
                 expiry.isExpired
                   ? `<span class="review-meta-expired">${escapeHtml(expiry.label)}</span>`

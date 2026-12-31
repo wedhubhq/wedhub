@@ -26,6 +26,7 @@ let clientFilter = '';
 let yearFilter = '';
 let monthFilter = '';
 const collapsedClientIds = new Set();
+const expandedCoupleIds = new Set();
 
 export function focusCoupleInPortal({ clientId = '', coupleNames = '' } = {}) {
   clientFilter = clientId || '';
@@ -47,7 +48,7 @@ function renderInlineStatus(status = '') {
   return `<span class="${cls}">${escapeHtml(label)}</span>`;
 }
 
-function renderDeliverableRow(project, latestVer, { canDelete = false } = {}) {
+function renderDeliverableRow(project, latestVer, { canDelete = false, isPro = false } = {}) {
   const shareUrl = `${window.location.origin}/${String(project.slug || '').replace(/^\/+|\/+$/g, '')}`;
   const shareRole = project.share_role === 'team_view' ? 'team_view' : 'client_view';
   const shareRoleLabel = formatShareRoleLabel(shareRole);
@@ -69,7 +70,7 @@ function renderDeliverableRow(project, latestVer, { canDelete = false } = {}) {
     escapeHtml(shareRoleLabel),
     pinHtml
   ];
-  if (expiry.label) {
+  if (!isPro && expiry.label) {
     metaParts.push(
       expiry.isExpired
         ? `<span class="review-meta-expired">${escapeHtml(expiry.label)}</span>`
@@ -111,35 +112,45 @@ function openDeleteDeliverableModal({ project, onConfirm }) {
   });
 }
 
-function renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate, canDelete = canCreate) {
+function renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate, canDelete = canCreate, { forceExpand = false, isPro = false } = {}) {
   const dateLabel = [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ') || couple.wedding_date || '';
   const detectedPrefix = deliverables.map((p) => extractGalleryPrefix(p.slug)).find(Boolean) || '';
   const masterSlug = detectedPrefix || `${slugify(client.name) || 'client'}/${slugify(couple.names) || 'couple'}`;
   const masterUrl = `${window.location.origin}/${masterSlug}`;
+  const isExpanded = forceExpand || expandedCoupleIds.has(couple.id);
 
   const subMeta = [];
   if (dateLabel) subMeta.push(escapeHtml(dateLabel));
   subMeta.push(`${deliverables.length} deliverable${deliverables.length === 1 ? '' : 's'}`);
 
   return `
-    <div class="review-flat-couple-group" data-couple-portal-card="${escapeHtml(couple.id)}">
+    <div class="review-flat-couple-group ${isExpanded ? 'is-expanded' : ''}" data-couple-portal-card="${escapeHtml(couple.id)}">
       <div class="review-flat-couple-head">
-        <div class="review-flat-couple-title-wrap">
+        <button type="button" class="review-couple-accordion-btn" data-toggle-couple-id="${escapeHtml(couple.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+          <span class="review-couple-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
           <span class="review-flat-couple-name">${escapeHtml(couple.names)}</span>
-          <span class="review-flat-couple-meta">${subMeta.join(' · ')}</span>
-        </div>
-        <div class="review-couple-header-actions">
-          <button type="button" class="review-btn-subtle" data-copy-share="${escapeHtml(masterUrl)}" title="Copy Master Couple Gallery link">${reviewIcons.copy} <span>Copy Master Link</span></button>
-          ${
-            canCreate
-              ? `<button type="button" class="review-btn-subtle rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">+ New Deliverable</button>`
-              : ''
-          }
-        </div>
+          <span class="review-flat-couple-meta">· ${subMeta.join(' · ')}</span>
+        </button>
+        ${
+          isExpanded
+            ? `<div class="review-couple-header-actions">
+                <button type="button" class="review-btn-subtle" data-copy-share="${escapeHtml(masterUrl)}" title="Copy Master Couple Gallery link">${reviewIcons.copy} <span>Copy Master Link</span></button>
+                ${
+                  canCreate
+                    ? `<button type="button" class="review-btn-subtle rcp-row-create-btn" data-client-id="${escapeHtml(client.id)}" data-couple-id="${escapeHtml(couple.id)}">+ New Deliverable</button>`
+                    : ''
+                }
+              </div>`
+            : ''
+        }
       </div>
-      <div class="review-flat-list">
-        ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete })).join('')}
-      </div>
+      ${
+        isExpanded
+          ? `<div class="review-flat-list review-couple-accordion-body">
+              ${deliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete, isPro })).join('')}
+            </div>`
+          : ''
+      }
     </div>
   `;
 }
@@ -662,7 +673,7 @@ export function openCreateReviewPortalModal({
   renderModal();
 }
 
-export function renderDashboardView({ profile, bundle, capabilities = null }) {
+export function renderDashboardView({ profile, bundle, capabilities = null, isPro = false }) {
   const { projects = [], clients = [], couples = [], latestVersionByProject = new Map() } = bundle;
   const perms = capabilities?.permissions || null;
   const canCreate = perms ? Boolean(perms.can_manage_clients_deliverables) : profile?.role !== 'studio_editor';
@@ -781,7 +792,10 @@ export function renderDashboardView({ profile, bundle, capabilities = null }) {
               ? `<div class="review-flat-client-body">
                   ${cpEntries
                     .map(({ couple, deliverables }) =>
-                      renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate, canDelete)
+                      renderCouplePortalCard(client, couple, deliverables, latestVersionByProject, canCreate, canDelete, {
+                        forceExpand: hasFilter,
+                        isPro
+                      })
                     )
                     .join('')}
                   ${
@@ -791,7 +805,7 @@ export function renderDashboardView({ profile, bundle, capabilities = null }) {
                             <span class="review-flat-couple-name" style="color:#b5b5b5;font-size:13px;">Client Deliverables</span>
                           </div>
                           <div class="review-flat-list">
-                            ${legacyDeliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete })).join('')}
+                            ${legacyDeliverables.map((p) => renderDeliverableRow(p, latestVersionByProject.get(p.id), { canDelete, isPro })).join('')}
                           </div>
                         </div>`
                       : ''
@@ -959,6 +973,17 @@ export function bindDashboardEvents({ profile, bundle, settings = null, onOpenPr
     });
   });
 
+  document.querySelectorAll('[data-toggle-couple-id]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cpId = btn.dataset.toggleCoupleId;
+      if (!cpId) return;
+      if (expandedCoupleIds.has(cpId)) expandedCoupleIds.delete(cpId);
+      else expandedCoupleIds.add(cpId);
+      onReload({ localOnly: true });
+    });
+  });
+
   document.querySelectorAll('[data-toggle-client-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const cid = btn.dataset.toggleClientId;
@@ -1007,7 +1032,8 @@ export function bindDashboardEvents({ profile, bundle, settings = null, onOpenPr
   });
 
   document.querySelectorAll('[data-delete-project]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       const pid = btn.dataset.deleteProject;
       if (!pid) return;
       const project = (bundle.projects || []).find((p) => p.id === pid);

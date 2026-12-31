@@ -860,7 +860,12 @@ test('src/review/player.js & adapters: safe Node imports, shell markup, pin dots
   assert.equal(gd.capabilities.timeSync, true);
 
   assert.ok(renderVideoPlayerHtml(null).includes('No video version yet'));
-  assert.ok(renderVideoPlayerHtml({ source_type: 'direct_upload', storage_key: '<script>x</script>' }).includes('&lt;script&gt;x&lt;/script&gt;'));
+  const pendingR2Html = renderVideoPlayerHtml({ source_type: 'direct_upload', storage_key: '<script>x</script>' });
+  assert.ok(pendingR2Html.includes('Preparing secure video playback...'));
+  assert.ok(!pendingR2Html.includes('<script>'));
+  assert.ok(!pendingR2Html.includes('arrives in a future step'));
+  const signedR2Html = renderVideoPlayerHtml({ source_type: 'direct_upload', playback_url: 'https://acct.r2.cloudflarestorage.com/b/k?X-Amz-Signature=abc' });
+  assert.ok(signedR2Html.includes('data-provider="cloudflare_r2"'));
   const dbxHtml = renderVideoPlayerHtml({ source_type: 'stream_link', source_url: 'https://www.dropbox.com/scl/fi/a/b.mp4?dl=0' });
   assert.ok(dbxHtml.includes('id="review-player-shell"'));
   assert.ok(dbxHtml.includes('data-provider="dropbox"'));
@@ -2501,10 +2506,56 @@ test('057 RBAC lockdown, explicit Editor beats wedhub_admin, lifecycle logging, 
   assert.equal(rec.status, 200);
   const recJson = await rec.json();
   assert.equal(recJson.projectStatus, 'in_review');
+  assert.equal(recJson.shareRole, 'client_view');
   assert.equal(recJson.event.event_type, 'recalled_from_couple');
   assert.equal(recJson.event.metadata.reason, 'Audio sync fix');
   assert.equal(world.lastVersionPatch.approved_for_client_at, null);
   assert.equal(world.lastVersionPatch.status, 'pending');
+
+  // Couple Portal lockdown after recall: ZERO internal versions or video URLs leaked
+  const prevShareRole = world.shareRole;
+  const prevVersions = world.versions;
+  world.shareRole = 'client_view';
+  world.versions = [
+    {
+      id: VER_ID,
+      project_id: PROJ_ID,
+      draft_number: 1,
+      version_number: 1,
+      version_label: 'Draft-01v1',
+      video_label: 'Highlight',
+      default_fps: 23.976,
+      timeline_start_tc: '01:00:00:00',
+      source_type: 'direct_upload',
+      storage_provider: 'r2',
+      r2_object_key: 'workspaces/ws/videos/secret.mp4',
+      approved_for_client_at: null
+    }
+  ];
+  const recalledUnlock = await publicPost(
+    req('POST', 'https://r.test/api/review/public', { body: { action: 'unlock', slug: 'asha-dev', pin: '4821' } })
+  );
+  assert.equal(recalledUnlock.status, 200);
+  const recalledUnlockJson = await recalledUnlock.json();
+  assert.equal(recalledUnlockJson.ok, true);
+  assert.equal(recalledUnlockJson.hasCoupleDraft, false);
+  assert.equal(recalledUnlockJson.recalled, true);
+  assert.deepEqual(recalledUnlockJson.versions, []);
+  assert.deepEqual(recalledUnlockJson.comments, []);
+
+  for (const blockedAction of [
+    { action: 'r2_get_playback_url', slug: 'asha-dev', pin: '4821', versionId: VER_ID },
+    { action: 'comment', slug: 'asha-dev', pin: '4821', versionId: VER_ID, authorName: 'Asha', body: 'Trying' },
+    { action: 'approve', slug: 'asha-dev', pin: '4821', versionId: VER_ID, status: 'approved', approverName: 'Asha' }
+  ]) {
+    const blockedRes = await publicPost(req('POST', 'https://r.test/api/review/public', { body: blockedAction }));
+    assert.equal(blockedRes.status, 403, `Expected 403 for ${blockedAction.action} on recalled cut`);
+    const blockedJson = await blockedRes.json();
+    assert.equal(blockedJson.recalled, true);
+    assert.equal(blockedJson.hasCoupleDraft, false);
+  }
+  world.shareRole = prevShareRole;
+  world.versions = prevVersions;
 
   // list_activity includes all logged events
   const actList = await (

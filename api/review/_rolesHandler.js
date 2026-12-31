@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { jsonResponse } from '../_lib/curatorAuth.js';
-import { deleteR2ObjectsForProject } from './_r2Handler.js';
+import { PLAYBACK_URL_TTL_SECONDS, deleteR2ObjectsForProject, signR2GetUrl } from './_r2Handler.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -929,7 +929,10 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
         openTeamNotesCount: Number(body?.openTeamNotesCount) || 0
       }
     });
-    return jsonResponse({ ok: true, version: patchRes.data[0], event });
+    const updatedVer = patchRes.data[0];
+    const r2Key = updatedVer.r2_object_key || (updatedVer.storage_provider === 'r2' ? updatedVer.storage_key : '');
+    const playbackUrl = r2Key ? signR2GetUrl(r2Key, PLAYBACK_URL_TTL_SECONDS) : '';
+    return jsonResponse({ ok: true, version: playbackUrl ? { ...updatedVer, playback_url: playbackUrl } : updatedVer, event });
   }
 
   if (action === 'recall_from_couple') {
@@ -963,16 +966,10 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       return jsonResponse({ ok: false, error: 'Could not recall cut from couple.' }, 502);
     }
 
-    const remRes = await restGet(
-      config,
-      `review_versions?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&approved_for_client_at=not.is.null&select=id&limit=1`
-    );
-    const hasRemainingApproved = Array.isArray(remRes.data) && remRes.data.some((r) => r.id !== versionId);
-    const shareRole = hasRemainingApproved ? 'client_view' : 'team_view';
-
+    // Keep share_role = 'client_view' so Couple Portal NEVER falls back to exposing internal cuts.
     await restPatch(config, `review_projects?id=eq.${encodeURIComponent(projectId)}`, {
       status: 'in_review',
-      share_role: shareRole
+      share_role: 'client_view'
     });
 
     const draftLabel = `Draft ${String(Math.max(1, Number(ver.draft_number) || 1)).padStart(2, '0')}`;
@@ -993,11 +990,14 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       }
     });
 
+    const updatedRecalled = patchRes.data[0];
+    const recalledKey = updatedRecalled.r2_object_key || (updatedRecalled.storage_provider === 'r2' ? updatedRecalled.storage_key : '');
+    const recalledPlaybackUrl = recalledKey ? signR2GetUrl(recalledKey, PLAYBACK_URL_TTL_SECONDS) : '';
     return jsonResponse({
       ok: true,
-      version: patchRes.data[0],
+      version: recalledPlaybackUrl ? { ...updatedRecalled, playback_url: recalledPlaybackUrl } : updatedRecalled,
       projectStatus: 'in_review',
-      shareRole,
+      shareRole: 'client_view',
       event
     });
   }
