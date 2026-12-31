@@ -178,108 +178,110 @@ function renderMediaCard({ kind, title, hint, currentUrl, defaultPreviewClass })
 function renderGeneralTab() {
   const types = ui.deliverableTypes;
   return `
-    <section class="review-ss-section">
-      <h2 class="review-ss-section-title">Brand Assets</h2>
-      <p class="review-ss-section-desc">Upload PNG, JPG, WebP, or ICO files (max 2 MB) to customize the Review landing page and browser icon.</p>
-      <div class="review-ss-media-grid">
-        ${renderMediaCard({
-          kind: 'logo_light',
-          title: 'Light Logo',
-          hint: 'Used when light theme is active.',
-          currentUrl: ui.media.logoLightUrl,
-          defaultPreviewClass: 'is-light-bg'
-        })}
-        ${renderMediaCard({
-          kind: 'logo_dark',
-          title: 'Dark Logo',
-          hint: 'Used on the dark #141414 workspace.',
-          currentUrl: ui.media.logoDarkUrl,
-          defaultPreviewClass: 'is-dark-bg'
-        })}
-        ${renderMediaCard({
-          kind: 'favicon',
-          title: 'Favicon',
-          hint: 'Shown in browser tabs & bookmarks.',
-          currentUrl: ui.media.faviconUrl,
-          defaultPreviewClass: 'is-dark-bg is-favicon'
-        })}
-      </div>
-    </section>
+    <div class="review-ss-card">
+      <section class="review-ss-section">
+        <h2 class="review-ss-section-title">Brand Assets</h2>
+        <p class="review-ss-section-desc">Upload PNG, JPG, WebP, or ICO files (max 2 MB) to customize the Review landing page and browser icon.</p>
+        <div class="review-ss-media-grid">
+          ${renderMediaCard({
+            kind: 'logo_light',
+            title: 'Light Logo',
+            hint: 'Used when light theme is active.',
+            currentUrl: ui.media.logoLightUrl,
+            defaultPreviewClass: 'is-light-bg'
+          })}
+          ${renderMediaCard({
+            kind: 'logo_dark',
+            title: 'Dark Logo',
+            hint: 'Used on the dark #141414 workspace.',
+            currentUrl: ui.media.logoDarkUrl,
+            defaultPreviewClass: 'is-dark-bg'
+          })}
+          ${renderMediaCard({
+            kind: 'favicon',
+            title: 'Favicon',
+            hint: 'Shown in browser tabs & bookmarks.',
+            currentUrl: ui.media.faviconUrl,
+            defaultPreviewClass: 'is-dark-bg is-favicon'
+          })}
+        </div>
+      </section>
 
-    <section class="review-ss-section">
-      <h2 class="review-ss-section-title">Landing Page Copy</h2>
-      <div class="review-ss-form-grid">
-        <div class="review-ss-field review-ss-field--full">
-          <label class="review-ss-label" for="ss-tagline">Landing Tagline Pill</label>
-          <input class="review-input" id="ss-tagline" type="text" maxlength="160" value="${escapeHtml(ui.general.tagline)}" />
+      <section class="review-ss-section">
+        <h2 class="review-ss-section-title">Landing Page Copy</h2>
+        <div class="review-ss-form-grid">
+          <div class="review-ss-field review-ss-field--full">
+            <label class="review-ss-label" for="ss-tagline">LANDING TAGLINE PILL</label>
+            <input class="review-input" id="ss-tagline" type="text" maxlength="160" value="${escapeHtml(ui.general.tagline)}" />
+          </div>
+          <div class="review-ss-field review-ss-field--full">
+            <label class="review-ss-label" for="ss-brief">LANDING PRODUCT BRIEF</label>
+            <textarea class="review-textarea review-textarea--wide" id="ss-brief" rows="3" maxlength="360">${escapeHtml(ui.general.heroSubheading)}</textarea>
+          </div>
+          <div class="review-ss-field review-ss-field--full">
+            <label class="review-ss-label" for="ss-chips">LANDING FEATURE CHIPS (COMMA-SEPARATED)</label>
+            <input class="review-input" id="ss-chips" type="text" value="${escapeHtml(ui.general.featureChipsText)}" placeholder="Stream Links & Uploads, Timecoded Comments, ..." />
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-footer-left">FOOTER LEFT</label>
+            <input class="review-input" id="ss-footer-left" type="text" maxlength="80" value="${escapeHtml(ui.general.footerLeft)}" />
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-footer-rt">FOOTER RIGHT TOP</label>
+            <input class="review-input" id="ss-footer-rt" type="text" maxlength="60" value="${escapeHtml(ui.general.footerRightTop)}" />
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-footer-rb">FOOTER RIGHT BOTTOM</label>
+            <input class="review-input" id="ss-footer-rb" type="text" maxlength="60" value="${escapeHtml(ui.general.footerRightBottom)}" />
+          </div>
         </div>
-        <div class="review-ss-field review-ss-field--full">
-          <label class="review-ss-label" for="ss-brief">Landing Product Brief</label>
-          <textarea class="review-textarea review-textarea--wide" id="ss-brief" rows="3" maxlength="360">${escapeHtml(ui.general.heroSubheading)}</textarea>
-        </div>
-        <div class="review-ss-field review-ss-field--full">
-          <label class="review-ss-label" for="ss-chips">Landing Feature Chips (comma-separated)</label>
-          <input class="review-input" id="ss-chips" type="text" value="${escapeHtml(ui.general.featureChipsText)}" placeholder="Stream Links & Uploads, Timecoded Comments, ..." />
-        </div>
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-footer-left">Footer Left</label>
-          <input class="review-input" id="ss-footer-left" type="text" maxlength="80" value="${escapeHtml(ui.general.footerLeft)}" />
-        </div>
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-footer-rt">Footer Right Top</label>
-          <input class="review-input" id="ss-footer-rt" type="text" maxlength="60" value="${escapeHtml(ui.general.footerRightTop)}" />
-        </div>
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-footer-rb">Footer Right Bottom</label>
-          <input class="review-input" id="ss-footer-rb" type="text" maxlength="60" value="${escapeHtml(ui.general.footerRightBottom)}" />
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="review-ss-section">
-      <h2 class="review-ss-section-title">Review Operations</h2>
-      <div class="review-ss-form-grid">
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-expiry-days">Default Draft Expiry (Days)</label>
-          <input class="review-input" id="ss-expiry-days" type="number" min="1" max="365" value="${escapeHtml(String(ui.general.defaultDraftExpiryDays))}" />
+      <section class="review-ss-section">
+        <h2 class="review-ss-section-title">Review Operations</h2>
+        <div class="review-ss-form-grid">
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-expiry-days">DEFAULT DRAFT EXPIRY (DAYS)</label>
+            <input class="review-input" id="ss-expiry-days" type="number" min="1" max="365" value="${escapeHtml(String(ui.general.defaultDraftExpiryDays))}" />
+          </div>
+          <div class="review-ss-field review-ss-field--wide">
+            <label class="review-ss-label" for="ss-allowlist">ADMIN ALLOWLIST EMAILS (COMMA-SEPARATED)</label>
+            <input class="review-input" id="ss-allowlist" type="text" value="${escapeHtml(ui.general.allowlistText)}" placeholder="admin@studio.com, owner@wedhubhq.com" />
+          </div>
         </div>
-        <div class="review-ss-field review-ss-field--wide">
-          <label class="review-ss-label" for="ss-allowlist">Admin Allowlist Emails (comma-separated)</label>
-          <input class="review-input" id="ss-allowlist" type="text" value="${escapeHtml(ui.general.allowlistText)}" placeholder="admin@studio.com, owner@wedhubhq.com" />
-        </div>
-      </div>
-    </section>
+      </section>
 
-    <section class="review-ss-section">
-      <h2 class="review-ss-section-title">Deliverable Types</h2>
-      <p class="review-ss-section-desc">Options shown when creating a new deliverable. “Custom” always remains available.</p>
-      <div class="review-ss-types-list">
-        ${types
-          .map((label, idx) => {
-            const isCustom = label.toLowerCase() === 'custom';
-            return `
-              <div class="review-ss-type-row">
-                <span class="review-ss-type-name">${escapeHtml(label)}${isCustom ? ' <span class="review-ss-muted">(locked)</span>' : ''}</span>
-                <div class="review-ss-type-actions">
-                  <button type="button" class="review-ss-text-btn" data-ss-type-up="${idx}" ${idx === 0 ? 'disabled' : ''}>Up</button>
-                  <button type="button" class="review-ss-text-btn" data-ss-type-down="${idx}" ${idx >= types.length - 1 ? 'disabled' : ''}>Down</button>
-                  ${isCustom ? '' : `<button type="button" class="review-ss-text-btn is-danger" data-ss-type-del="${idx}">Remove</button>`}
+      <section class="review-ss-section">
+        <h2 class="review-ss-section-title">Deliverable Types</h2>
+        <p class="review-ss-section-desc">Options shown when creating a new deliverable. “Custom” always remains available.</p>
+        <div class="review-ss-types-list">
+          ${types
+            .map((label, idx) => {
+              const isCustom = label.toLowerCase() === 'custom';
+              return `
+                <div class="review-ss-type-row">
+                  <span class="review-ss-type-name">${escapeHtml(label)}${isCustom ? ' <span class="review-ss-muted">(locked)</span>' : ''}</span>
+                  <div class="review-ss-type-actions">
+                    <button type="button" class="review-ss-text-btn" data-ss-type-up="${idx}" ${idx === 0 ? 'disabled' : ''}>Up</button>
+                    <button type="button" class="review-ss-text-btn" data-ss-type-down="${idx}" ${idx >= types.length - 1 ? 'disabled' : ''}>Down</button>
+                    ${isCustom ? '' : `<button type="button" class="review-ss-text-btn is-danger" data-ss-type-del="${idx}">Remove</button>`}
+                  </div>
                 </div>
-              </div>
-            `;
-          })
-          .join('')}
-      </div>
-      <div class="review-ss-type-add">
-        <input class="review-input" id="ss-new-type" type="text" maxlength="48" placeholder="Add deliverable type (e.g. Pre-Wedding Film)" value="${escapeHtml(ui.newDeliverableType)}" />
-        <button type="button" class="review-ss-btn-outline" id="ss-add-type-btn">Add Type</button>
-      </div>
-    </section>
+              `;
+            })
+            .join('')}
+        </div>
+        <div class="review-ss-type-add">
+          <input class="review-input" id="ss-new-type" type="text" maxlength="48" placeholder="Add deliverable type (e.g. Pre-Wedding Film)" value="${escapeHtml(ui.newDeliverableType)}" />
+          <button type="button" class="review-ss-btn-outline" id="ss-add-type-btn">+ Add Type</button>
+        </div>
+      </section>
 
-    <div class="review-ss-save-bar">
-      <button type="button" class="review-ss-btn-gold" id="ss-save-btn" ${ui.savingSettings ? 'disabled' : ''}>
-        ${ui.savingSettings ? 'Saving...' : 'Save Site Settings'}
-      </button>
+      <div class="review-ss-save-bar">
+        <button type="button" class="review-ss-btn-gold" id="ss-save-btn" ${ui.savingSettings ? 'disabled' : ''}>
+          ${ui.savingSettings ? 'Saving...' : 'Save Site Settings'}
+        </button>
+      </div>
     </div>
   `;
 }
@@ -418,114 +420,115 @@ function getCouponStatusLabel(coupon) {
 function renderCouponsTab() {
   const { loading, error, items, creating, busyId, form } = ui.coupons;
   return `
-    <section class="review-ss-section review-ss-coupon-create">
-      <h2 class="review-ss-section-title">Create Coupon</h2>
-      <form id="ss-coupon-form" class="review-ss-coupon-grid">
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-cpn-code">Coupon Code</label>
-          <input class="review-input" id="ss-cpn-code" type="text" maxlength="40" placeholder="REVIEWLAUNCH" value="${escapeHtml(form.code)}" required />
-        </div>
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-cpn-plan">Plan</label>
-          <select class="review-select" id="ss-cpn-plan">
-            <option value="freelancer_pro" ${form.planKey === 'freelancer_pro' ? 'selected' : ''}>Freelancer Pro</option>
-            <option value="studio_pro" ${form.planKey === 'studio_pro' ? 'selected' : ''}>Studio Pro</option>
-          </select>
-        </div>
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-cpn-max">Max Redemptions</label>
-          <input class="review-input" id="ss-cpn-max" type="number" min="1" max="10000" value="${escapeHtml(form.maxRedemptions)}" required />
-        </div>
-        <div class="review-ss-field">
-          <label class="review-ss-label" for="ss-cpn-days">Access Duration</label>
-          <select class="review-select" id="ss-cpn-days">
-            ${[2, 7, 14, 30, 90]
-              .map((d) => `<option value="${d}" ${String(form.durationDays) === String(d) ? 'selected' : ''}>${d} Days</option>`)
-              .join('')}
-          </select>
-        </div>
-        <div class="review-ss-field review-ss-field--wide">
-          <label class="review-ss-label" for="ss-cpn-note">Note (optional)</label>
-          <input class="review-input" id="ss-cpn-note" type="text" maxlength="240" placeholder="e.g. Early filmmaker beta cohort" value="${escapeHtml(form.note)}" />
-        </div>
-        <div class="review-ss-field review-ss-field--action">
-          <button type="submit" class="review-ss-btn-gold" id="ss-cpn-create-btn" ${creating ? 'disabled' : ''}>
-            ${creating ? 'Creating...' : 'Create Coupon'}
-          </button>
-        </div>
-      </form>
-    </section>
-
     <div class="review-ss-toolbar review-ss-toolbar--spread">
-      <span class="review-ss-count-strong">Created Coupons (${items.length})</span>
+      <span class="review-ss-count-strong">Coupons</span>
       <button type="button" class="review-ss-btn-outline" id="ss-cpn-refresh" ${loading ? 'disabled' : ''}>
         ${loading ? 'Refreshing...' : 'Refresh'}
       </button>
     </div>
 
-    ${error ? `<div class="review-ss-error">${escapeHtml(error)}</div>` : ''}
-    ${
-      loading && !items.length
-        ? `<div class="review-ss-empty">Loading coupons...</div>`
-        : !items.length
-          ? `<div class="review-ss-empty">No Review coupons created yet.</div>`
-          : `
-      <div class="review-ss-list">
-        ${items
-          .map((c) => {
-            const statusLabel = getCouponStatusLabel(c);
-            const isRevoked = c.status === 'revoked';
-            const planLabel = c.plan_key === 'studio_pro' ? 'Studio Pro' : 'Freelancer Pro';
-            const redemptions = Array.isArray(c.redemptions) ? c.redemptions : [];
-            const meta = [
-              planLabel,
-              `${Number(c.duration_days) || 30} Days`,
-              `${Number(c.redeemed_count) || 0} / ${Number(c.max_redemptions) || 1} redeemed`,
-              c.note || ''
-            ]
-              .filter(Boolean)
-              .join(' · ');
-            return `
-              <div class="review-ss-row review-ss-row--stack">
-                <div class="review-ss-row-top">
-                  <div class="review-ss-row-main">
-                    <div class="review-ss-row-title-line">
-                      <span class="review-ss-coupon-code">${escapeHtml(c.code)}</span>
-                      <span class="review-ss-dot">·</span>
-                      <span class="review-ss-coupon-status is-${statusLabel.toLowerCase()}">${escapeHtml(statusLabel)}</span>
+    <div class="review-ss-card review-ss-card--spaced">
+      ${error ? `<div class="review-ss-error">${escapeHtml(error)}</div>` : ''}
+      <form id="ss-coupon-form">
+        <div class="review-ss-coupon-grid-2">
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-cpn-code">COUPON CODE</label>
+            <input class="review-input" id="ss-cpn-code" type="text" maxlength="40" placeholder="E.G. PRO30" style="text-transform:uppercase;" value="${escapeHtml(form.code)}" required />
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-cpn-plan">PLAN</label>
+            <select class="review-select" id="ss-cpn-plan">
+              <option value="freelancer_pro" ${form.planKey === 'freelancer_pro' ? 'selected' : ''}>Freelancer Pro</option>
+              <option value="studio_pro" ${form.planKey === 'studio_pro' ? 'selected' : ''}>Studio Pro</option>
+            </select>
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-cpn-max">MAX REDEMPTIONS</label>
+            <input class="review-input" id="ss-cpn-max" type="number" min="1" max="10000" value="${escapeHtml(form.maxRedemptions)}" required />
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="ss-cpn-days">ACCESS DURATION (AFTER REDEMPTION)</label>
+            <select class="review-select" id="ss-cpn-days">
+              ${[2, 7, 14, 30, 90]
+                .map((d) => `<option value="${d}" ${String(form.durationDays) === String(d) ? 'selected' : ''}>${d} Days</option>`)
+                .join('')}
+            </select>
+          </div>
+        </div>
+        <div class="review-ss-coupon-note-row">
+          <input class="review-input" id="ss-cpn-note" type="text" maxlength="240" placeholder="Note (optional)" value="${escapeHtml(form.note)}" />
+          <button type="submit" class="review-ss-btn-outline" id="ss-cpn-create-btn" ${creating ? 'disabled' : ''}>
+            ${creating ? 'Creating...' : 'Create Coupon'}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div class="review-ss-card">
+      <div class="review-ss-card-title">Created Coupons (${items.length})</div>
+      ${
+        loading && !items.length
+          ? `<div class="review-ss-empty">Loading coupons...</div>`
+          : !items.length
+            ? `<div class="review-ss-empty">No Review coupons created yet.</div>`
+            : `
+        <div class="review-ss-list">
+          ${items
+            .map((c) => {
+              const statusLabel = getCouponStatusLabel(c);
+              const isRevoked = c.status === 'revoked';
+              const planLabel = c.plan_key === 'studio_pro' ? 'Studio Pro' : 'Freelancer Pro';
+              const redemptions = Array.isArray(c.redemptions) ? c.redemptions : [];
+              const meta = [
+                planLabel,
+                `${Number(c.duration_days) || 30} Days`,
+                `${Number(c.redeemed_count) || 0} / ${Number(c.max_redemptions) || 1} redeemed`,
+                c.note || ''
+              ]
+                .filter(Boolean)
+                .join(' · ');
+              return `
+                <div class="review-ss-row review-ss-row--stack">
+                  <div class="review-ss-row-top">
+                    <div class="review-ss-row-main">
+                      <div class="review-ss-row-title-line">
+                        <span class="review-ss-coupon-code">${escapeHtml(c.code)}</span>
+                        <span class="review-ss-dot">·</span>
+                        <span class="review-ss-coupon-status is-${statusLabel.toLowerCase()}">${escapeHtml(statusLabel)}</span>
+                      </div>
+                      <div class="review-ss-row-meta">${escapeHtml(meta)}</div>
                     </div>
-                    <div class="review-ss-row-meta">${escapeHtml(meta)}</div>
+                    <div class="review-ss-coupon-actions">
+                      <button type="button" class="review-ss-text-btn" data-ss-cpn-copy="${escapeHtml(c.code)}">Copy Code</button>
+                      ${
+                        isRevoked
+                          ? ''
+                          : `<button type="button" class="review-ss-text-btn" data-ss-cpn-revoke="${escapeHtml(c.id)}" ${busyId === c.id ? 'disabled' : ''}>Revoke</button>`
+                      }
+                      <button type="button" class="review-ss-text-btn is-danger" data-ss-cpn-remove="${escapeHtml(c.id)}" ${busyId === c.id ? 'disabled' : ''}>Remove</button>
+                    </div>
                   </div>
-                  <div class="review-ss-coupon-actions">
-                    <button type="button" class="review-ss-text-btn" data-ss-cpn-copy="${escapeHtml(c.code)}">Copy Code</button>
-                    ${
-                      isRevoked
-                        ? ''
-                        : `<button type="button" class="review-ss-text-btn" data-ss-cpn-revoke="${escapeHtml(c.id)}" ${busyId === c.id ? 'disabled' : ''}>Revoke</button>`
-                    }
-                    <button type="button" class="review-ss-text-btn is-danger" data-ss-cpn-remove="${escapeHtml(c.id)}" ${busyId === c.id ? 'disabled' : ''}>Remove</button>
-                  </div>
+                  ${
+                    redemptions.length
+                      ? `
+                    <div class="review-ss-redemptions">
+                      ${redemptions
+                        .map((r) => {
+                          const who = r.user_name || r.user_email || 'Unknown';
+                          const exp = r.expires_at ? ` · expires ${formatShortDate(r.expires_at)}` : '';
+                          return `<div class="review-ss-redemption-line">${escapeHtml(who)}${r.user_email && r.user_name ? ` (${escapeHtml(r.user_email)})` : ''} · redeemed ${escapeHtml(formatShortDate(r.redeemed_at))}${escapeHtml(exp)}</div>`;
+                        })
+                        .join('')}
+                    </div>`
+                      : ''
+                  }
                 </div>
-                ${
-                  redemptions.length
-                    ? `
-                  <div class="review-ss-redemptions">
-                    ${redemptions
-                      .map((r) => {
-                        const who = r.user_name || r.user_email || 'Unknown';
-                        const exp = r.expires_at ? ` · expires ${formatShortDate(r.expires_at)}` : '';
-                        return `<div class="review-ss-redemption-line">${escapeHtml(who)}${r.user_email && r.user_name ? ` (${escapeHtml(r.user_email)})` : ''} · redeemed ${escapeHtml(formatShortDate(r.redeemed_at))}${escapeHtml(exp)}</div>`;
-                      })
-                      .join('')}
-                  </div>`
-                    : ''
-                }
-              </div>
-            `;
-          })
-          .join('')}
-      </div>`
-    }
+              `;
+            })
+            .join('')}
+        </div>`
+      }
+    </div>
   `;
 }
 

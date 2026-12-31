@@ -4110,8 +4110,7 @@ body.review-body {
 /* Site-wide primary CTAs in WedHub Gold (#FAC741) with #141414 dark text */
 .review-body .btn-pill-dark,
 .review-body .review-btn--primary,
-#review-modal-root .review-btn--primary,
-#review-modal-root .btn-pill-dark {
+#review-modal-root .review-btn--primary {
   background: #FAC741 !important;
   border-color: #FAC741 !important;
   color: #141414 !important;
@@ -4120,11 +4119,49 @@ body.review-body {
 
 .review-body .btn-pill-dark:hover:not(:disabled),
 .review-body .review-btn--primary:hover:not(:disabled),
-#review-modal-root .review-btn--primary:hover:not(:disabled),
-#review-modal-root .btn-pill-dark:hover:not(:disabled) {
+#review-modal-root .review-btn--primary:hover:not(:disabled) {
   background: #f5bc29 !important;
   border-color: #f5bc29 !important;
   color: #141414 !important;
+}
+
+/* Sign-In Modal buttons — exact match to music.wedhubhq.com (styles/main.css) */
+#review-modal-root .btn-pill-dark,
+#review-modal-root .btn-pill-outline {
+  border-radius: 7px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.01em !important;
+  text-transform: none !important;
+  font-size: 12.5px !important;
+  padding: 9px 16px !important;
+  box-shadow: none !important;
+}
+
+#review-modal-root .btn-pill-dark {
+  background: #1c1c1c !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #e3e3e3 !important;
+}
+
+#review-modal-root .btn-pill-dark:hover:not(:disabled) {
+  background: #252527 !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  color: #ffffff !important;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+#review-modal-root .btn-pill-outline {
+  background: #1c1c1c !important;
+  border: 1px solid #262626 !important;
+  color: #e3e3e3 !important;
+}
+
+#review-modal-root .btn-pill-outline:hover:not(:disabled) {
+  background: #252527 !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  color: #ffffff !important;
+  transform: none !important;
 }
 
 /* Keep signed-out landing CTA dark-bordered (calm editorial entry) */
@@ -5052,12 +5089,22 @@ body.review-body .landing-page .landing-brief {
 body.review-body .landing-page .btn-pill-dark {
   background: #FAC741 !important;
   border: 1px solid #FAC741 !important;
-  border-radius: 9999px !important;
-  padding: 10px 24px !important;
-  color: #141414 !important;
+  border-radius: 7px !important;
+  padding: 9px 16px !important;
+  color: #0A0805 !important;
   font-size: 12.5px !important;
   font-weight: 700 !important;
-  letter-spacing: 0.04em !important;
+  letter-spacing: 0.01em !important;
+  text-transform: none !important;
+  box-shadow: none !important;
+}
+
+body.review-body .landing-page .btn-pill-dark:hover:not(:disabled) {
+  background: #f5bc29 !important;
+  border-color: #f5bc29 !important;
+  color: #0A0805 !important;
+  transform: none !important;
+  box-shadow: none !important;
 }
 
 body.review-body .landing-page .landing-features-strip {
@@ -5283,7 +5330,122 @@ body.review-body .landing-page .landing-footer-right {
   text-decoration: underline;
 }
 
+/* Global Dark Input Base Rules (strictly scoped under .review-body) */
+.review-body .review-input,
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input),
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input),
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input),
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input),
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input),
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input),
+.review-body textarea:not(.review-search-input):not(.review-pin-input),
+.review-body select:not([multiple]) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid #2A2A2A;
+  background-color: #161616;
+  color: #e3e3e3;
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.4;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.review-body .review-input::placeholder,
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input)::placeholder,
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input)::placeholder,
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input)::placeholder,
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input)::placeholder,
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input)::placeholder,
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input)::placeholder,
+.review-body textarea:not(.review-search-input):not(.review-pin-input)::placeholder {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.review-body .review-input:hover,
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):hover,
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):hover,
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):hover,
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):hover,
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):hover,
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):hover,
+.review-body textarea:not(.review-search-input):not(.review-pin-input):hover,
+.review-body select:not([multiple]):hover {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.review-body .review-input:focus,
+.review-body input[type="text"]:not(.review-search-input):not(.review-pin-input):focus,
+.review-body input[type="number"]:not(.review-search-input):not(.review-pin-input):focus,
+.review-body input[type="email"]:not(.review-search-input):not(.review-pin-input):focus,
+.review-body input[type="password"]:not(.review-search-input):not(.review-pin-input):focus,
+.review-body input[type="url"]:not(.review-search-input):not(.review-pin-input):focus,
+.review-body input[type="search"]:not(.review-search-input):not(.review-pin-input):focus,
+.review-body textarea:not(.review-search-input):not(.review-pin-input):focus,
+.review-body select:not([multiple]):focus {
+  border-color: rgba(255, 255, 255, 0.28);
+  background-color: #1b1b1c;
+}
+
+.review-body textarea:not(.review-search-input):not(.review-pin-input) {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.review-body select:not([multiple]) option {
+  background-color: #1b1b1b;
+  color: #e3e3e3;
+}
+
 /* Site Settings (4-tab calm Music-matched UI) */
+.review-body .review-ss-card {
+  background: #1C1C1C;
+  border: 1px solid #2A2A2A;
+  border-radius: 9px;
+  padding: 20px;
+}
+
+.review-body .review-ss-card--spaced {
+  margin-bottom: 16px;
+}
+
+.review-body .review-ss-card-title {
+  font-weight: 700;
+  font-size: 14px;
+  color: #f2f2f2;
+  margin: 0 0 12px;
+}
+
+.review-body .review-ss-coupon-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.review-body .review-ss-coupon-note-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.review-body .review-ss-coupon-note-row .review-input {
+  flex: 1;
+  min-width: 180px;
+  width: auto;
+}
+
+.review-body .review-ss-toolbar .review-select {
+  width: auto;
+  min-width: 138px;
+}
 .review-body .review-ss-shell {
   max-width: 1080px;
 }
@@ -5447,9 +5609,11 @@ body.review-body .landing-page .landing-footer-right {
 
 .review-body .review-ss-label {
   font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
   color: #a0a0a6;
+  opacity: 0.85;
 }
 
 .review-body .review-ss-types-list {
@@ -5478,8 +5642,14 @@ body.review-body .landing-page .landing-footer-right {
 
 .review-body .review-ss-type-add {
   display: flex;
+  align-items: center;
   gap: 10px;
-  max-width: 480px;
+  width: 100%;
+}
+
+.review-body .review-ss-type-add .review-input {
+  flex: 1;
+  min-width: 0;
 }
 
 .review-body .review-ss-muted {
@@ -5769,7 +5939,8 @@ body.review-body .landing-page .landing-footer-right {
 @media (max-width: 900px) {
   .review-body .review-ss-media-grid,
   .review-body .review-ss-form-grid,
-  .review-body .review-ss-coupon-grid {
+  .review-body .review-ss-coupon-grid,
+  .review-body .review-ss-coupon-grid-2 {
     grid-template-columns: 1fr;
   }
   .review-body .review-ss-field--wide {
