@@ -1,4 +1,4 @@
-import { createReviewProject, createReviewVersion } from './api.js';
+import { createReviewDeliverableChecked } from './api.js';
 import { closeReviewModal, mountReviewModal, renderStatusBadge, reviewIcons, showToast } from './components.js';
 import {
   buildDeliverableSlug,
@@ -461,45 +461,33 @@ export function openCreateReviewPortalModal({
       submitting = true;
       errorMsg = '';
       renderModal();
-      const res = await createReviewProject({
-        workspace_id: profile.workspace_id,
+      const res = await createReviewDeliverableChecked({
         client_id: cli.id,
         couple_id: cp.id,
-        owner_id: profile.id,
         title,
         slug,
         description: descDraft.trim(),
-        status: 'in_review',
         pin_mode: resolvedPin.pin_mode,
-        share_role: 'team_view',
         couple_portal_id: resolvedPin.couple_portal_id,
-        pin: resolvedPin.pin
+        pin: resolvedPin.pin,
+        ...(parsedFirstCut?.ok
+          ? {
+              firstCut: {
+                source_provider: parsedFirstCut.provider,
+                source_url: parsedFirstCut.canonicalUrl,
+                video_label: customModeSubmit ? title : deliverablePreset
+              }
+            }
+          : {})
       });
-      if (res.error) {
+      if (!res?.ok || res.error) {
         submitting = false;
-        errorMsg = res.error;
+        errorMsg = res?.error || 'Could not create deliverable.';
         renderModal();
         return;
       }
 
-      let firstVersionError = '';
-      if (parsedFirstCut?.ok && res.project?.id) {
-        const verRes = await createReviewVersion({
-          project_id: res.project.id,
-          workspace_id: profile.workspace_id,
-          uploaded_by: profile.id,
-          version_number: 1,
-          version_label: 'v1',
-          video_label: customModeSubmit ? title : deliverablePreset,
-          source_type: 'stream_link',
-          source_provider: parsedFirstCut.provider,
-          source_url: parsedFirstCut.canonicalUrl,
-          storage_key: '',
-          status: 'pending',
-          notes: ''
-        });
-        if (verRes.error) firstVersionError = verRes.error;
-      }
+      const firstVersionError = res.firstVersionError || '';
 
       submitting = false;
       closeReviewModal();

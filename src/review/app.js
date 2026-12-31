@@ -576,6 +576,7 @@ async function performSignOut() {
   await supabase.auth.signOut();
   state.session = null;
   state.profile = null;
+  state.capabilities = null;
   state.detail = null;
   state.bundle = {
     projects: [],
@@ -1054,6 +1055,16 @@ async function loadDashboard({ force = false } = {}) {
 
 async function loadProject(projectId, { force = false } = {}) {
   if (!projectId) return;
+  if (state.session && !state.capabilities) {
+    fetchMyReviewCapabilities()
+      .then((res) => {
+        if (res?.ok) {
+          state.capabilities = res;
+          if (state.route === 'project' && state.projectId === projectId && !isUserActivelyEditing()) render();
+        }
+      })
+      .catch(() => {});
+  }
   // Ensure bottom-left sidebar counts populate quietly even when opening /project/:id directly
   if (state.session && bundleFetchedAt === 0 && !bundleInFlight) {
     fetchBundleOnce().catch(() => {});
@@ -1554,6 +1565,14 @@ async function boot() {
           state.session = authRes.session;
           state.profile = authRes.profile || null;
           maybeTouchReviewSession(state.session);
+          fetchMyReviewCapabilities()
+            .then((res) => {
+              if (res?.ok) {
+                state.capabilities = res;
+                if (isDashboardRoute(state.route) || state.route === 'project') render();
+              }
+            })
+            .catch(() => {});
           routeCurrent();
           return;
         }

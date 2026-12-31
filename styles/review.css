@@ -3681,6 +3681,13 @@ body.review-body {
   border-color: #66666e;
 }
 
+.review-body .review-version-track-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .review-body .review-approved-draft-badge {
   display: inline-flex;
   align-items: center;
@@ -3693,6 +3700,27 @@ body.review-body {
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
+}
+
+.review-body .review-recall-draft-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 11px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid #323236;
+  color: #b5b5bc;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.review-body .review-recall-draft-btn:hover {
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(239, 68, 68, 0.08);
 }
 
 /* Range controls inside composer mode row */

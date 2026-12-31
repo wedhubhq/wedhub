@@ -726,12 +726,28 @@ export function inviteStudioMember({ name, email }) {
   return postSessionTouchAction('invite_team_member', { name, email });
 }
 
+export function createReviewDeliverableChecked(payload) {
+  return postSessionTouchAction('create_deliverable', payload);
+}
+
+export function addReviewVersionChecked(payload) {
+  return postSessionTouchAction('add_version', payload);
+}
+
+export function updateDeliverableSettingsChecked(payload) {
+  return postSessionTouchAction('update_deliverable_settings', payload);
+}
+
 export function submitVersionForQc({ projectId, versionId = '', versionLabel = '' }) {
   return postSessionTouchAction('submit_for_qc', { projectId, versionId, versionLabel });
 }
 
 export function promoteVersionToCoupleDraft({ projectId, versionId, openTeamNotesCount = 0 }) {
   return postSessionTouchAction('promote_to_couple_draft', { projectId, versionId, openTeamNotesCount });
+}
+
+export function recallVersionFromCouple({ projectId, versionId, reason = '' }) {
+  return postSessionTouchAction('recall_from_couple', { projectId, versionId, reason });
 }
 
 export function deleteReviewDeliverableChecked(projectId) {

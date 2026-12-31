@@ -1,17 +1,16 @@
-import { supabase } from '../services/supabaseClient.js';
 import {
-  approveVersionAsClientDraft,
+  addReviewVersionChecked,
   createReviewComment,
-  createReviewVersion,
   deleteReviewComment,
+  deleteReviewDeliverableChecked,
   fetchReviewActivityLog,
   inviteProjectCollaborator,
   promoteVersionToCoupleDraft,
+  recallVersionFromCouple,
   removeProjectCollaborator,
   toggleResolveComment,
+  updateDeliverableSettingsChecked,
   updateReviewCommentBody,
-  updateReviewProjectSettings,
-  updateReviewVersionStatus,
   uploadStudioVoiceNote
 } from './api.js';
 import { closeReviewModal, mountReviewModal, showToast } from './components.js';
@@ -399,14 +398,23 @@ function openFileDetailsModal({ project, version, videoInfo }) {
   document.getElementById('rev-details-close-btn')?.addEventListener('click', closeReviewModal);
 }
 
-function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted }) {
-  const canManage = profile?.role !== 'studio_editor';
+function openSettingsModal({ project, activeVersion, profile, capabilities = null, onSaved, onDeleted }) {
+  const perms = capabilities?.permissions || null;
+  const canManageLinks = Boolean(perms?.can_manage_links_pins);
+  const canApprove = Boolean(perms?.can_approve_for_couple);
+  const canDelete = Boolean(perms?.can_delete_content);
   const currentStatus = activeVersion?.status || project.status || 'pending';
   let commentsEnabled = project.comments_enabled !== false;
   let feedbackClosed = Boolean(project.feedback_closed_at);
   let confirmingDelete = false;
   let busy = false;
   let errMsg = '';
+
+  const statusOptions = [
+    { value: 'pending', label: 'Pending' },
+    { value: 'changes_requested', label: 'Changes Requested' },
+    ...(canApprove || currentStatus === 'approved' ? [{ value: 'approved', label: 'Approved' }] : [])
+  ];
 
   const renderModal = () => {
     mountReviewModal(`
@@ -415,18 +423,21 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
       <form id="rev-settings-form">
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Name</label>
-          <input class="field-input" id="rst-proj-title" value="${escapeHtml(project.title)}" maxlength="180" ${canManage ? 'required' : 'disabled'} />
+          <input class="field-input" id="rst-proj-title" value="${escapeHtml(project.title)}" maxlength="180" ${canManageLinks ? 'required' : 'disabled'} />
         </div>
         <div class="field-group">
           <label class="field-label" style="color:#b5b5b5;">Status</label>
-          <select class="field-select" id="rst-proj-status">
-            <option value="pending" ${currentStatus === 'pending' ? 'selected' : ''}>Pending</option>
-            <option value="changes_requested" ${currentStatus === 'changes_requested' ? 'selected' : ''}>Changes Requested</option>
-            <option value="approved" ${currentStatus === 'approved' ? 'selected' : ''}>Approved</option>
+          <select class="field-select" id="rst-proj-status" ${canManageLinks ? '' : 'disabled'}>
+            ${statusOptions
+              .map(
+                (opt) =>
+                  `<option value="${opt.value}" ${currentStatus === opt.value ? 'selected' : ''} ${opt.value === 'approved' && !canApprove ? 'disabled' : ''}>${opt.label}</option>`
+              )
+              .join('')}
           </select>
         </div>
         ${
-          canManage
+          canManageLinks
             ? `
           <label class="review-toggle-inline">
             <span>Comments Enabled</span>
@@ -440,11 +451,11 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
         }
         <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
           <button type="button" class="review-btn" id="rst-cancel" ${busy ? 'disabled' : ''}>Cancel</button>
-          <button type="submit" class="review-btn review-btn--primary" id="rst-save" ${busy ? 'disabled' : ''}>${busy ? 'Saving...' : 'Save'}</button>
+          ${canManageLinks ? `<button type="submit" class="review-btn review-btn--primary" id="rst-save" ${busy ? 'disabled' : ''}>${busy ? 'Saving...' : 'Save'}</button>` : ''}
         </div>
       </form>
       ${
-        canManage
+        canDelete
           ? `
         <div class="review-danger-zone">
           <div class="review-danger-label">Danger zone</div>
@@ -486,10 +497,10 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
       busy = true;
       errMsg = '';
       renderModal();
-      const { error } = await supabase.from('review_projects').delete().eq('id', project.id);
+      const res = await deleteReviewDeliverableChecked(project.id);
       busy = false;
-      if (error) {
-        errMsg = error.message || 'Could not delete deliverable.';
+      if (!res?.ok) {
+        errMsg = res?.error || 'Could not delete deliverable.';
         renderModal();
         return;
       }
@@ -498,30 +509,43 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
       onDeleted?.();
     });
 
-    document.getElementById('rev-settings-form')?.addEventListener('submit', (e) => {
+    document.getElementById('rev-settings-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const nextTitle = canManage
-        ? String(document.getElementById('rst-proj-title')?.value || '').trim()
-        : project.title;
+      if (!canManageLinks) return;
+      const nextTitle = String(document.getElementById('rst-proj-title')?.value || '').trim();
       const nextStatus = String(document.getElementById('rst-proj-status')?.value || currentStatus);
-      if (canManage && !nextTitle) {
+      if (!nextTitle) {
         errMsg = 'Deliverable name cannot be empty.';
         renderModal();
         return;
       }
+      if (nextStatus === 'approved' && !canApprove) {
+        errMsg = 'Approval permission required.';
+        renderModal();
+        return;
+      }
 
-      const prevSnapshot = {
-        title: project.title,
-        status: project.status,
-        comments_enabled: project.comments_enabled,
-        feedback_closed_at: project.feedback_closed_at
-      };
-      const prevVerStatus = activeVersion?.status;
       const nextFeedbackClosedAt = feedbackClosed
         ? project.feedback_closed_at || new Date().toISOString()
         : null;
 
-      // Optimistic close + apply (< 50ms)
+      busy = true;
+      errMsg = '';
+      renderModal();
+      const res = await updateDeliverableSettingsChecked({
+        projectId: project.id,
+        versionId: activeVersion?.id || '',
+        title: nextTitle,
+        status: nextStatus,
+        comments_enabled: commentsEnabled,
+        feedback_closed_at: nextFeedbackClosedAt
+      });
+      busy = false;
+      if (!res?.ok) {
+        errMsg = res?.error || 'Could not save settings.';
+        renderModal();
+        return;
+      }
       closeReviewModal();
       showToast('Settings saved.', 'success');
       onSaved?.({
@@ -530,33 +554,6 @@ function openSettingsModal({ project, activeVersion, profile, onSaved, onDeleted
         comments_enabled: commentsEnabled,
         feedback_closed_at: nextFeedbackClosedAt
       });
-
-      const ops = [];
-      if (canManage) {
-        ops.push(
-          updateReviewProjectSettings(project.id, {
-            title: nextTitle,
-            status: nextStatus,
-            comments_enabled: commentsEnabled,
-            feedback_closed_at: nextFeedbackClosedAt
-          })
-        );
-      }
-      if (nextStatus !== currentStatus && activeVersion) {
-        ops.push(
-          updateReviewVersionStatus(activeVersion.id, project.id, nextStatus, profile.name || profile.email)
-        );
-      }
-
-      if (ops.length) {
-        Promise.all(ops).then((results) => {
-          const failed = results.find((r) => r?.error);
-          if (failed) {
-            onSaved?.({ ...prevSnapshot, status: prevVerStatus || prevSnapshot.status });
-            showToast(failed.error || 'Could not save settings.', 'error');
-          }
-        });
-      }
     });
   };
 
@@ -649,25 +646,20 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
     }
 
     if (submitBtn) submitBtn.disabled = true;
-    const res = await createReviewVersion({
-      project_id: project.id,
-      workspace_id: project.workspace_id,
-      uploaded_by: profile.id,
+    const res = await addReviewVersionChecked({
+      projectId: project.id,
       draft_number: next.draftNumber,
       version_number: next.versionNumber,
       version_label: next.label,
       video_label: inheritedVideoLabel,
-      source_type: 'stream_link',
       source_provider: parsed.provider,
       source_url: parsed.canonicalUrl,
-      storage_key: '',
-      status: 'pending',
       notes
     });
     if (submitBtn) submitBtn.disabled = false;
 
-    if (res.error) {
-      showErr(res.error);
+    if (!res?.ok || res.error) {
+      showErr(res?.error || 'Could not add version.');
       return;
     }
     closeReviewModal();
@@ -856,9 +848,11 @@ function formatActivityLine(ev) {
   const who = ev.actor_role ? `${ev.actor_name} (${ev.actor_role})` : ev.actor_name;
   const meta = ev.metadata || {};
   const map = {
+    deliverable_created: `${who} created ${meta.title || 'this deliverable'}`,
     version_uploaded: `${who} uploaded ${meta.versionLabel || 'a new cut'}`,
     submitted_for_qc: `${who} submitted ${meta.versionLabel || 'the cut'} for internal review`,
     promoted_to_couple_draft: `${who} approved ${meta.versionLabel || 'cut'} as ${meta.draftLabel || 'Draft'} for couple`,
+    recalled_from_couple: `${who} recalled ${meta.draftLabel || meta.versionLabel || 'cut'} from couple${meta.reason ? ` — "${meta.reason}"` : ''}`,
     couple_viewed: `${who} viewed ${meta.draftLabel || 'the cut'}`,
     couple_requested_changes: `${who} requested changes`,
     couple_approved_cut: `${who} approved the cut`,
@@ -968,7 +962,15 @@ function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator =
   let rightAction = '';
   if (!isCollaborator && activeVersion) {
     if (activeVersion.approved_for_client_at) {
-      rightAction = `<span class="review-approved-draft-badge">✓ Approved · ${escapeHtml(formatClientDraftLabel(activeVersion))}</span>`;
+      rightAction = `
+        <div class="review-version-track-actions">
+          <span class="review-approved-draft-badge">✓ Approved · ${escapeHtml(formatClientDraftLabel(activeVersion))}</span>
+          ${
+            canApprove
+              ? `<button type="button" class="review-recall-draft-btn" id="rev-recall-draft-btn">Recall from Couple</button>`
+              : ''
+          }
+        </div>`;
     } else if (canApprove) {
       rightAction = `<button type="button" class="review-approve-draft-btn" id="rev-approve-draft-btn">Approve as ${escapeHtml(formatClientDraftLabel(activeVersion))}</button>`;
     } else {
@@ -990,9 +992,9 @@ function renderVersionTrackHtml({ versions = [], activeVersion, isCollaborator =
 export function renderProjectView({ detail, backLabel = 'Projects', capabilities = null }) {
   const { project, versions = [], comments = [], isCollaborator = false } = detail;
   const perms = capabilities?.permissions || null;
-  const canUpload = !isCollaborator && (perms ? Boolean(perms.can_upload_cuts) : true);
-  const canApprove = !isCollaborator && (perms ? Boolean(perms.can_approve_for_couple) : true);
-  const canManageLinks = !isCollaborator && (perms ? Boolean(perms.can_manage_links_pins) : true);
+  const canUpload = !isCollaborator && Boolean(perms?.can_upload_cuts);
+  const canApprove = !isCollaborator && Boolean(perms?.can_approve_for_couple);
+  const canManageLinks = !isCollaborator && Boolean(perms?.can_manage_links_pins);
   if (project.id !== lastProjectId) {
     lastProjectId = project.id;
     selectedVersionId = '';
@@ -1058,8 +1060,8 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
             <select class="review-select review-version-dropdown" id="rev-version-select" aria-label="Select version">
               ${
                 versions.length
-                  ? renderVersionSelectOptions(versions, comments, activeVersion?.id, { allowAdd: !isCollaborator })
-                  : `<option value="">No cuts yet</option>${isCollaborator ? '' : `<option value="__add__">+ Add version...</option>`}`
+                  ? renderVersionSelectOptions(versions, comments, activeVersion?.id, { allowAdd: canUpload })
+                  : `<option value="">No cuts yet</option>${canUpload ? `<option value="__add__">+ Add version...</option>` : ''}`
               }
             </select>
           </div>
@@ -1116,7 +1118,7 @@ export function renderProjectView({ detail, backLabel = 'Projects', capabilities
               : `
               <div class="review-readonly-bar">
                 <span>No video versions added yet.</span>
-                ${!isCollaborator ? `<button type="button" class="review-readonly-link" id="rev-empty-add-version">+ Add Draft-01v1 →</button>` : ''}
+                ${canUpload ? `<button type="button" class="review-readonly-link" id="rev-empty-add-version">+ Add Draft-01v1 →</button>` : ''}
               </div>`
           }
         </div>
@@ -1317,7 +1319,7 @@ export function bindProjectEvents({
     const verSel = document.getElementById('rev-version-select');
     if (verSel && detail.versions.length) {
       verSel.innerHTML = renderVersionSelectOptions(detail.versions, detail.comments, activeVersion?.id, {
-        allowAdd: !isCollaborator
+        allowAdd: !isCollaborator && Boolean(capabilities?.permissions?.can_upload_cuts)
       });
     }
   };
@@ -1863,6 +1865,7 @@ export function bindProjectEvents({
       project,
       activeVersion,
       profile,
+      capabilities,
       onSaved: (patch) => {
         detail.project = { ...detail.project, ...patch };
         if (activeVersion && patch.status) activeVersion.status = patch.status;
@@ -1885,7 +1888,7 @@ export function bindProjectEvents({
 
   document.getElementById('rev-approve-draft-btn')?.addEventListener('click', () => {
     if (!activeVersion || isCollaborator) return;
-    if (capabilities?.permissions && !capabilities.permissions.can_approve_for_couple) {
+    if (!capabilities?.permissions?.can_approve_for_couple) {
       showToast('Approval permission required.', 'error');
       return;
     }
@@ -1894,48 +1897,24 @@ export function bindProjectEvents({
       (c) => c.version_id === activeVersion.id && !c.parent_id && c.visibility === 'team_only' && !c.resolved
     ).length;
 
-    const executePromote = () => {
-      const prevVersions = detail.versions.map((v) => ({ ...v }));
-      const prevStatus = detail.project.status;
-      const prevShareRole = detail.project.share_role;
-      const nowIso = new Date().toISOString();
-      const approverName = profile.name || profile.email || 'Studio';
-
-      const optVer = {
-        ...activeVersion,
-        status: 'approved',
-        approved_at: nowIso,
-        approved_by_name: approverName,
-        approved_for_client_at: nowIso,
-        approved_for_couple_by_name: approverName,
-        approved_for_couple_by_role: capabilities?.roleName || ''
-      };
-      detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? optVer : v));
-      detail.project.status = 'approved';
-      detail.project.share_role = 'client_view';
-      onDetailMutated?.(detail, { syncBundle: true });
-      showToast(`Approved as ${formatClientDraftLabel(optVer)}. Visible to couple.`, 'success');
-      onSwitchView?.();
-
-      promoteVersionToCoupleDraft({
+    const executePromote = async () => {
+      const res = await promoteVersionToCoupleDraft({
         projectId: project.id,
         versionId: activeVersion.id,
         openTeamNotesCount
-      }).then((res) => {
-        if (!res.ok) {
-          detail.versions = prevVersions;
-          detail.project.status = prevStatus;
-          detail.project.share_role = prevShareRole;
-          onDetailMutated?.(detail, { syncBundle: true });
-          onSwitchView?.();
-          showToast(res.error || 'Could not approve cut for couple.', 'error');
-          return;
-        }
-        if (res.version) {
-          detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
-          onDetailMutated?.(detail, { syncBundle: true });
-        }
       });
+      if (!res?.ok) {
+        showToast(res?.error || 'Could not approve cut for couple.', 'error');
+        return;
+      }
+      if (res.version) {
+        detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+      }
+      detail.project.status = 'approved';
+      detail.project.share_role = 'client_view';
+      onDetailMutated?.(detail, { syncBundle: true });
+      showToast(`Approved as ${formatClientDraftLabel(res.version || activeVersion)}. Visible to couple.`, 'success');
+      preserveScroll(() => onSwitchView?.());
     };
 
     if (openTeamNotesCount > 0) {
@@ -1958,6 +1937,61 @@ export function bindProjectEvents({
     }
 
     executePromote();
+  });
+
+  document.getElementById('rev-recall-draft-btn')?.addEventListener('click', () => {
+    if (!activeVersion || isCollaborator || !activeVersion.approved_for_client_at) return;
+    if (!capabilities?.permissions?.can_approve_for_couple) {
+      showToast('Approval permission required.', 'error');
+      return;
+    }
+    const draftLabel = formatClientDraftLabel(activeVersion);
+    mountReviewModal(`
+      <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:#f5f5f5;">Recall "${escapeHtml(draftLabel)}" from Couple Portal?</h2>
+      <p style="margin:0 0 14px;font-size:13px;line-height:1.55;color:#a0a0a6;">
+        This immediately removes this cut from the couple's review link and moves the deliverable back to Internal Review. Any existing notes are preserved.
+      </p>
+      <div class="field-group">
+        <label class="field-label" style="color:#b5b5b5;">Reason (optional, e.g. Wrong export / audio sync fix)</label>
+        <input class="field-input" id="rev-recall-reason" maxlength="300" placeholder="Optional note for the Activity log" />
+      </div>
+      <div id="rev-recall-err" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+        <button type="button" class="review-acc-btn-dark" id="rev-recall-cancel">Cancel</button>
+        <button type="button" class="review-btn review-btn--sm review-btn--danger-solid" id="rev-recall-confirm">Recall to Internal Review</button>
+      </div>
+    `);
+    document.getElementById('rev-recall-cancel')?.addEventListener('click', closeReviewModal);
+    document.getElementById('rev-recall-confirm')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      const errEl = document.getElementById('rev-recall-err');
+      const reason = String(document.getElementById('rev-recall-reason')?.value || '').trim();
+      btn.disabled = true;
+      btn.textContent = 'Recalling...';
+      const res = await recallVersionFromCouple({
+        projectId: project.id,
+        versionId: activeVersion.id,
+        reason
+      });
+      if (!res?.ok) {
+        btn.disabled = false;
+        btn.textContent = 'Recall to Internal Review';
+        if (errEl) {
+          errEl.textContent = res?.error || 'Could not recall cut from couple.';
+          errEl.style.display = 'block';
+        }
+        return;
+      }
+      closeReviewModal();
+      if (res.version) {
+        detail.versions = detail.versions.map((v) => (v.id === activeVersion.id ? res.version : v));
+      }
+      detail.project.status = res.projectStatus || 'in_review';
+      detail.project.share_role = res.shareRole || 'team_view';
+      onDetailMutated?.(detail, { syncBundle: true });
+      showToast(`Recalled ${draftLabel} back to Internal Review.`, 'success');
+      preserveScroll(() => onSwitchView?.());
+    });
   });
 
   document.getElementById('rev-markers-btn')?.addEventListener('click', () => {

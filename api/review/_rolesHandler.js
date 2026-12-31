@@ -78,9 +78,11 @@ export const DEFAULT_ROLE_PRESETS = [
 ];
 
 const ALLOWED_ACTIVITY_EVENTS = new Set([
+  'deliverable_created',
   'version_uploaded',
   'submitted_for_qc',
   'promoted_to_couple_draft',
+  'recalled_from_couple',
   'couple_viewed',
   'couple_requested_changes',
   'couple_approved_cut',
@@ -90,6 +92,10 @@ const ALLOWED_ACTIVITY_EVENTS = new Set([
   'role_changed'
 ]);
 
+const ALLOWED_VERSION_STATUSES = new Set(['pending', 'changes_requested', 'approved']);
+const ALLOWED_PROJECT_STATUSES = new Set(['pending', 'in_review', 'changes_requested', 'approved', 'archived']);
+const PIN_4_RE = /^\d{4}$/;
+
 export const ROLE_ACTIONS = new Set([
   'get_my_capabilities',
   'list_team_and_roles',
@@ -97,8 +103,12 @@ export const ROLE_ACTIONS = new Set([
   'save_role',
   'delete_role',
   'invite_team_member',
+  'create_deliverable',
+  'add_version',
+  'update_deliverable_settings',
   'submit_for_qc',
   'promote_to_couple_draft',
+  'recall_from_couple',
   'delete_deliverable',
   'log_activity',
   'list_activity'
@@ -212,8 +222,17 @@ export async function resolveMemberCapabilities(config, uid, helpers) {
   const isOwner = Boolean(ws?.owner_id && ws.owner_id === uid);
   const assign = Array.isArray(assignRes.data) ? assignRes.data[0] || null : null;
 
-  let role = assign?.role_id ? roles.find((r) => r.id === assign.role_id) || null : null;
-  if (!role && (isOwner || prof.role === 'wedhub_admin')) {
+  // Explicit assignment in review_member_roles always applies for non-owners,
+  // even if profiles.role is 'wedhub_admin'. Only fall back when unassigned.
+  let role = null;
+  if (isOwner) {
+    role =
+      (assign?.role_id ? roles.find((r) => r.id === assign.role_id) || null : null) ||
+      roles.find((r) => r.is_system_owner) ||
+      DEFAULT_ROLE_PRESETS[0];
+  } else if (assign?.role_id) {
+    role = roles.find((r) => r.id === assign.role_id) || null;
+  } else if (prof.role === 'wedhub_admin') {
     role = roles.find((r) => r.is_system_owner) || DEFAULT_ROLE_PRESETS[0];
   }
   if (!role) {
@@ -539,6 +558,294 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     }, 201);
   }
 
+  if (action === 'create_deliverable') {
+    if (!caps.permissions.can_manage_clients_deliverables) {
+      return jsonResponse({ ok: false, error: 'You need Manage Clients & Deliverables permission.' }, 403);
+    }
+    const clientId = String(body?.client_id || body?.clientId || '').trim();
+    const coupleId = String(body?.couple_id || body?.coupleId || '').trim() || null;
+    const couplePortalId = String(body?.couple_portal_id || body?.couplePortalId || '').trim() || null;
+    const title = String(body?.title || '').trim().slice(0, 180);
+    const slug = String(body?.slug || '').trim().replace(/^\/+|\/+$/g, '').slice(0, 200);
+    const description = String(body?.description || '').trim().slice(0, 4000);
+    const rawPinMode = String(body?.pin_mode || body?.pinMode || 'custom').trim();
+    const pinMode = ['none', 'custom', 'couple_portal'].includes(rawPinMode) ? rawPinMode : 'custom';
+    const rawPin = String(body?.pin || '').trim();
+
+    if (!UUID_RE.test(clientId)) return jsonResponse({ ok: false, error: 'Valid client_id is required.' }, 400);
+    if (coupleId && !UUID_RE.test(coupleId)) return jsonResponse({ ok: false, error: 'Invalid couple_id.' }, 400);
+    if (couplePortalId && !UUID_RE.test(couplePortalId)) {
+      return jsonResponse({ ok: false, error: 'Invalid couple_portal_id.' }, 400);
+    }
+    if (!title || !slug) return jsonResponse({ ok: false, error: 'Title and slug are required.' }, 400);
+
+    const projectPayload = {
+      workspace_id: wsId,
+      owner_id: uid,
+      client_id: clientId,
+      couple_id: coupleId,
+      couple_portal_id: couplePortalId,
+      title,
+      slug,
+      description,
+      status: 'in_review',
+      pin_mode: pinMode,
+      share_role: 'team_view'
+    };
+    if (pinMode === 'custom' && rawPin) {
+      if (!PIN_4_RE.test(rawPin)) {
+        return jsonResponse({ ok: false, error: 'PIN must be exactly 4 digits.' }, 400);
+      }
+      projectPayload.pin = rawPin;
+    }
+
+    const pIns = await restInsert(config, 'review_projects', projectPayload);
+    if (!pIns.ok || !Array.isArray(pIns.data) || !pIns.data[0]) {
+      return jsonResponse(
+        { ok: false, error: pIns.data?.message || 'Could not create deliverable.' },
+        pIns.status === 409 || pIns.data?.code === '23505' ? 409 : 502
+      );
+    }
+    const createdProject = pIns.data[0];
+
+    await appendActivityLog(config, helpers, {
+      workspace_id: wsId,
+      project_id: createdProject.id,
+      version_id: null,
+      event_type: 'deliverable_created',
+      actor_type: 'studio_member',
+      actor_id: uid,
+      actor_name: actorName,
+      actor_role: caps.roleName,
+      metadata: { title: createdProject.title || title }
+    });
+
+    let createdVersion = null;
+    let firstVersionError = '';
+    const firstCut = body?.firstCut && typeof body.firstCut === 'object' ? body.firstCut : null;
+    if (firstCut?.source_url && firstCut?.source_provider) {
+      const sourceUrl = String(firstCut.source_url).trim();
+      if (!/^https?:\/\//i.test(sourceUrl)) {
+        firstVersionError = 'First cut URL must be http/https.';
+      } else {
+        const videoLabel = String(firstCut.video_label || title).trim().slice(0, 120) || title;
+        const vIns = await restInsert(config, 'review_versions', {
+          project_id: createdProject.id,
+          workspace_id: wsId,
+          uploaded_by: uid,
+          draft_number: 1,
+          version_number: 1,
+          version_label: 'Draft-01v1',
+          video_label: videoLabel,
+          source_type: 'stream_link',
+          source_provider: String(firstCut.source_provider).trim().slice(0, 40),
+          source_url: sourceUrl,
+          storage_key: '',
+          status: 'pending',
+          notes: ''
+        });
+        if (vIns.ok && Array.isArray(vIns.data) && vIns.data[0]) {
+          createdVersion = vIns.data[0];
+          await appendActivityLog(config, helpers, {
+            workspace_id: wsId,
+            project_id: createdProject.id,
+            version_id: createdVersion.id,
+            event_type: 'version_uploaded',
+            actor_type: 'studio_member',
+            actor_id: uid,
+            actor_name: actorName,
+            actor_role: caps.roleName,
+            metadata: {
+              versionLabel: createdVersion.version_label || 'Draft-01v1',
+              videoLabel,
+              provider: createdVersion.source_provider
+            }
+          });
+        } else {
+          firstVersionError = vIns.data?.message || 'Could not add first cut version.';
+        }
+      }
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        project: createdProject,
+        version: createdVersion,
+        ...(firstVersionError ? { firstVersionError } : {})
+      },
+      201
+    );
+  }
+
+  if (action === 'add_version') {
+    if (!caps.permissions.can_upload_cuts) {
+      return jsonResponse({ ok: false, error: 'You need Upload & Submit Cuts permission.' }, 403);
+    }
+    const projectId = String(body?.projectId || body?.project_id || '').trim();
+    if (!UUID_RE.test(projectId)) return jsonResponse({ ok: false, error: 'Invalid projectId.' }, 400);
+    const sourceProvider = String(body?.source_provider || body?.sourceProvider || '').trim().slice(0, 40);
+    const sourceUrl = String(body?.source_url || body?.sourceUrl || '').trim();
+    if (!sourceProvider || !/^https?:\/\//i.test(sourceUrl)) {
+      return jsonResponse({ ok: false, error: 'Valid stream provider and http/https URL are required.' }, 400);
+    }
+
+    const pRes = await restGet(
+      config,
+      `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,title&limit=1`
+    );
+    const proj = Array.isArray(pRes.data) ? pRes.data[0] || null : null;
+    if (!proj) return jsonResponse({ ok: false, error: 'Deliverable not found in your workspace.' }, 404);
+
+    const draftNumber = Math.max(1, Number(body?.draft_number ?? body?.draftNumber) || 1);
+    const versionNumber = Math.max(1, Number(body?.version_number ?? body?.versionNumber) || 1);
+    const defaultLabel = `Draft-${String(draftNumber).padStart(2, '0')}v${versionNumber}`;
+    const versionLabel = String(body?.version_label || body?.versionLabel || defaultLabel).trim().slice(0, 60) || defaultLabel;
+    const videoLabel = String(body?.video_label || body?.videoLabel || proj.title || 'Film Cut').trim().slice(0, 120);
+    const notes = String(body?.notes || '').trim().slice(0, 4000);
+
+    const vIns = await restInsert(config, 'review_versions', {
+      project_id: projectId,
+      workspace_id: wsId,
+      uploaded_by: uid,
+      draft_number: draftNumber,
+      version_number: versionNumber,
+      version_label: versionLabel,
+      video_label: videoLabel,
+      source_type: 'stream_link',
+      source_provider: sourceProvider,
+      source_url: sourceUrl,
+      storage_key: '',
+      status: 'pending',
+      notes
+    });
+    if (!vIns.ok || !Array.isArray(vIns.data) || !vIns.data[0]) {
+      return jsonResponse({ ok: false, error: vIns.data?.message || 'Could not add version.' }, 502);
+    }
+    const version = vIns.data[0];
+
+    const event = await appendActivityLog(config, helpers, {
+      workspace_id: wsId,
+      project_id: projectId,
+      version_id: version.id,
+      event_type: 'version_uploaded',
+      actor_type: 'studio_member',
+      actor_id: uid,
+      actor_name: actorName,
+      actor_role: caps.roleName,
+      metadata: { versionLabel, videoLabel, provider: sourceProvider }
+    });
+    return jsonResponse({ ok: true, version, event }, 201);
+  }
+
+  if (action === 'update_deliverable_settings') {
+    if (!caps.permissions.can_manage_links_pins) {
+      return jsonResponse({ ok: false, error: 'You need Manage Links & PINs permission.' }, 403);
+    }
+    const projectId = String(body?.projectId || body?.project_id || '').trim();
+    if (!UUID_RE.test(projectId)) return jsonResponse({ ok: false, error: 'Invalid projectId.' }, 400);
+
+    const pRes = await restGet(
+      config,
+      `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,title,status,pin,comments_enabled,feedback_closed_at&limit=1`
+    );
+    const existing = Array.isArray(pRes.data) ? pRes.data[0] || null : null;
+    if (!existing) return jsonResponse({ ok: false, error: 'Deliverable not found in your workspace.' }, 404);
+
+    const requestedStatus = body?.status !== undefined ? String(body.status || '').trim() : undefined;
+    if (requestedStatus === 'approved' && !caps.permissions.can_approve_for_couple) {
+      return jsonResponse({ ok: false, error: 'Approval permission required.' }, 403);
+    }
+    if (requestedStatus !== undefined && !ALLOWED_PROJECT_STATUSES.has(requestedStatus)) {
+      return jsonResponse({ ok: false, error: 'Invalid status value.' }, 400);
+    }
+
+    const patch = {};
+    if (body?.title !== undefined) {
+      const nextTitle = String(body.title || '').trim().slice(0, 180);
+      if (!nextTitle) return jsonResponse({ ok: false, error: 'Deliverable name cannot be empty.' }, 400);
+      patch.title = nextTitle;
+    }
+    if (requestedStatus !== undefined) patch.status = requestedStatus;
+    if (body?.comments_enabled !== undefined) patch.comments_enabled = Boolean(body.comments_enabled);
+    if (body?.feedback_closed_at !== undefined) {
+      patch.feedback_closed_at = body.feedback_closed_at ? String(body.feedback_closed_at) : null;
+    }
+
+    let pinChanged = false;
+    if (body?.pin !== undefined) {
+      const nextPin = String(body.pin || '').trim();
+      if (nextPin && !PIN_4_RE.test(nextPin)) {
+        return jsonResponse({ ok: false, error: 'PIN must be exactly 4 digits.' }, 400);
+      }
+      if (nextPin && nextPin !== String(existing.pin || '').trim()) {
+        patch.pin = nextPin;
+        pinChanged = true;
+      }
+    }
+
+    let updatedProject = existing;
+    if (Object.keys(patch).length > 0) {
+      const upProj = await restPatch(config, `review_projects?id=eq.${encodeURIComponent(projectId)}`, patch);
+      if (!upProj.ok || !Array.isArray(upProj.data) || !upProj.data[0]) {
+        return jsonResponse({ ok: false, error: 'Could not save deliverable settings.' }, 502);
+      }
+      updatedProject = upProj.data[0];
+    }
+
+    let updatedVersion = null;
+    const versionId = String(body?.versionId || body?.version_id || '').trim();
+    if (versionId && requestedStatus !== undefined && ALLOWED_VERSION_STATUSES.has(requestedStatus)) {
+      if (!UUID_RE.test(versionId)) return jsonResponse({ ok: false, error: 'Invalid versionId.' }, 400);
+      const verPatch = {
+        status: requestedStatus,
+        approved_at: requestedStatus === 'approved' ? new Date().toISOString() : null,
+        approved_by_name: requestedStatus === 'approved' ? actorName : ''
+      };
+      const upVer = await restPatch(
+        config,
+        `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+        verPatch
+      );
+      if (upVer.ok && Array.isArray(upVer.data) && upVer.data[0]) {
+        updatedVersion = upVer.data[0];
+      }
+    }
+
+    if (body?.feedback_closed_at !== undefined) {
+      const wasClosed = Boolean(existing.feedback_closed_at);
+      const nowClosed = Boolean(patch.feedback_closed_at);
+      if (wasClosed !== nowClosed) {
+        await appendActivityLog(config, helpers, {
+          workspace_id: wsId,
+          project_id: projectId,
+          version_id: versionId && UUID_RE.test(versionId) ? versionId : null,
+          event_type: nowClosed ? 'feedback_closed' : 'feedback_reopened',
+          actor_type: 'studio_member',
+          actor_id: uid,
+          actor_name: actorName,
+          actor_role: caps.roleName,
+          metadata: {}
+        });
+      }
+    }
+    if (pinChanged) {
+      await appendActivityLog(config, helpers, {
+        workspace_id: wsId,
+        project_id: projectId,
+        version_id: null,
+        event_type: 'pin_changed',
+        actor_type: 'studio_member',
+        actor_id: uid,
+        actor_name: actorName,
+        actor_role: caps.roleName,
+        metadata: {}
+      });
+    }
+
+    return jsonResponse({ ok: true, project: updatedProject, version: updatedVersion });
+  }
+
   if (action === 'submit_for_qc') {
     if (!caps.permissions.can_upload_cuts) {
       return jsonResponse({ ok: false, error: 'You need Upload & Submit Cuts permission.' }, 403);
@@ -624,6 +931,76 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     return jsonResponse({ ok: true, version: patchRes.data[0], event });
   }
 
+  if (action === 'recall_from_couple') {
+    if (!caps.permissions.can_approve_for_couple) {
+      return jsonResponse({ ok: false, error: 'Approval permission required to recall a cut from the couple.' }, 403);
+    }
+    const projectId = String(body?.projectId || '').trim();
+    const versionId = String(body?.versionId || '').trim();
+    const reason = String(body?.reason || '').trim().slice(0, 300);
+    if (!UUID_RE.test(projectId) || !UUID_RE.test(versionId)) {
+      return jsonResponse({ ok: false, error: 'Valid projectId and versionId are required.' }, 400);
+    }
+    const vRes = await restGet(
+      config,
+      `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=*&limit=1`
+    );
+    const ver = Array.isArray(vRes.data) ? vRes.data[0] || null : null;
+    if (!ver) return jsonResponse({ ok: false, error: 'Version not found in your workspace.' }, 404);
+
+    const patchRes = await restPatch(config, `review_versions?id=eq.${encodeURIComponent(versionId)}`, {
+      status: 'pending',
+      approved_at: null,
+      approved_by_name: '',
+      approved_for_client_at: null,
+      approved_for_couple_by: null,
+      approved_for_couple_by_name: null,
+      approved_for_couple_by_role: null,
+      approved_for_couple_at: null
+    });
+    if (!patchRes.ok || !Array.isArray(patchRes.data) || !patchRes.data[0]) {
+      return jsonResponse({ ok: false, error: 'Could not recall cut from couple.' }, 502);
+    }
+
+    const remRes = await restGet(
+      config,
+      `review_versions?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&approved_for_client_at=not.is.null&select=id&limit=1`
+    );
+    const hasRemainingApproved = Array.isArray(remRes.data) && remRes.data.some((r) => r.id !== versionId);
+    const shareRole = hasRemainingApproved ? 'client_view' : 'team_view';
+
+    await restPatch(config, `review_projects?id=eq.${encodeURIComponent(projectId)}`, {
+      status: 'in_review',
+      share_role: shareRole
+    });
+
+    const draftLabel = `Draft ${String(Math.max(1, Number(ver.draft_number) || 1)).padStart(2, '0')}`;
+    const verLabel = `Draft-${String(Math.max(1, Number(ver.draft_number) || 1)).padStart(2, '0')}v${Math.max(1, Number(ver.version_number) || 1)}`;
+    const event = await appendActivityLog(config, helpers, {
+      workspace_id: wsId,
+      project_id: projectId,
+      version_id: versionId,
+      event_type: 'recalled_from_couple',
+      actor_type: 'studio_member',
+      actor_id: uid,
+      actor_name: actorName,
+      actor_role: caps.roleName,
+      metadata: {
+        draftLabel,
+        versionLabel: verLabel,
+        ...(reason ? { reason } : {})
+      }
+    });
+
+    return jsonResponse({
+      ok: true,
+      version: patchRes.data[0],
+      projectStatus: 'in_review',
+      shareRole,
+      event
+    });
+  }
+
   if (action === 'delete_deliverable') {
     if (!caps.permissions.can_delete_content) {
       return jsonResponse({ ok: false, error: 'You need Delete Deliverables / Cuts permission.' }, 403);
@@ -669,12 +1046,82 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
   if (action === 'list_activity') {
     const projectId = String(body?.projectId || '').trim();
     if (!UUID_RE.test(projectId)) return jsonResponse({ ok: false, error: 'Invalid projectId.' }, 400);
-    const res = await restGet(
-      config,
-      `review_activity_log?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,version_id,event_type,actor_type,actor_name,actor_role,metadata,created_at&order=created_at.desc&limit=200`
+    const [actRes, projRes, verRes] = await Promise.all([
+      restGet(
+        config,
+        `review_activity_log?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,version_id,event_type,actor_type,actor_name,actor_role,metadata,created_at&order=created_at.desc&limit=200`
+      ),
+      restGet(
+        config,
+        `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,title,created_at&limit=1`
+      ),
+      restGet(
+        config,
+        `review_versions?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,draft_number,version_number,version_label,created_at,approved_for_client_at,approved_for_couple_by_name,approved_for_couple_by_role,approved_by_name&order=created_at.desc&limit=100`
+      )
+    ]);
+    if (!actRes.ok) return jsonResponse({ ok: false, error: 'Could not load activity log.' }, 502);
+
+    const events = Array.isArray(actRes.data) ? [...actRes.data] : [];
+    const hasEventType = new Set(events.map((e) => e.event_type));
+    const hasVersionUpload = new Set(
+      events.filter((e) => e.event_type === 'version_uploaded' && e.version_id).map((e) => e.version_id)
     );
-    if (!res.ok) return jsonResponse({ ok: false, error: 'Could not load activity log.' }, 502);
-    return jsonResponse({ ok: true, events: Array.isArray(res.data) ? res.data : [] });
+    const hasVersionPromote = new Set(
+      events.filter((e) => e.event_type === 'promoted_to_couple_draft' && e.version_id).map((e) => e.version_id)
+    );
+
+    const proj = Array.isArray(projRes.data) ? projRes.data[0] || null : null;
+    if (proj?.created_at && !hasEventType.has('deliverable_created')) {
+      events.push({
+        id: `syn-del-${proj.id}`,
+        version_id: null,
+        event_type: 'deliverable_created',
+        actor_type: 'system',
+        actor_name: 'Studio',
+        actor_role: null,
+        metadata: { title: proj.title || '' },
+        created_at: proj.created_at,
+        synthetic: true
+      });
+    }
+
+    const vers = Array.isArray(verRes.data) ? verRes.data : [];
+    for (const v of vers) {
+      const dNum = Math.max(1, Number(v.draft_number) || 1);
+      const vNum = Math.max(1, Number(v.version_number) || 1);
+      const verLabel = v.version_label || `Draft-${String(dNum).padStart(2, '0')}v${vNum}`;
+      const draftLabel = `Draft ${String(dNum).padStart(2, '0')}`;
+      if (v.created_at && !hasVersionUpload.has(v.id)) {
+        events.push({
+          id: `syn-up-${v.id}`,
+          version_id: v.id,
+          event_type: 'version_uploaded',
+          actor_type: 'system',
+          actor_name: 'Studio',
+          actor_role: null,
+          metadata: { versionLabel: verLabel },
+          created_at: v.created_at,
+          synthetic: true
+        });
+      }
+      if (v.approved_for_client_at && !hasVersionPromote.has(v.id)) {
+        events.push({
+          id: `syn-ap-${v.id}`,
+          version_id: v.id,
+          event_type: 'promoted_to_couple_draft',
+          actor_type: 'studio_member',
+          actor_name: v.approved_for_couple_by_name || v.approved_by_name || 'Studio',
+          actor_role: v.approved_for_couple_by_role || null,
+          metadata: { versionLabel: verLabel, draftLabel },
+          created_at: v.approved_for_client_at,
+          synthetic: true
+        });
+      }
+    }
+
+    events.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+    return jsonResponse({ ok: true, events });
   }
 
   return jsonResponse({ ok: false, error: 'Unsupported role action.' }, 400);

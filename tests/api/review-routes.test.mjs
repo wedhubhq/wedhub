@@ -383,9 +383,24 @@ beforeEach(() => {
       }
       return json(world.workspace ? [world.workspace] : []);
     }
-    if (u.includes('/rest/v1/review_projects?')) {
+    if (u.includes('/rest/v1/review_projects')) {
       if ((opts.method || 'GET') === 'DELETE') return json([{ id: PROJ_ID }]);
-      if ((opts.method || 'GET') === 'PATCH') return json([{ id: PROJ_ID, status: 'approved' }]);
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = {
+          id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          ...row
+        };
+        world.lastCreatedProject = created;
+        return json([created], 201);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const patch = JSON.parse(opts.body);
+        world.lastProjectPatch = patch;
+        return json([{ id: PROJ_ID, status: patch.status || 'approved', ...patch }]);
+      }
       if (u.includes('slug=like.')) {
         return json(world.galleryProjects || []);
       }
@@ -413,9 +428,20 @@ beforeEach(() => {
     }
     if (u.includes('/rest/v1/clients?')) return json([{ name: 'Studio Client' }]);
     if (u.includes('/rest/v1/couples?')) return json([{ names: 'Asha & Dev' }]);
-    if (u.includes('/rest/v1/review_versions?')) {
+    if (u.includes('/rest/v1/review_versions')) {
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = {
+          id: `bbbbbbbb-bbbb-4bbb-8bbb-${String((world.createdVersions || []).length + 2).padStart(12, '0')}`,
+          created_at: new Date().toISOString(),
+          ...row
+        };
+        world.createdVersions = [...(world.createdVersions || []), created];
+        return json([created], 201);
+      }
       if ((opts.method || 'GET') === 'PATCH') {
         const p = JSON.parse(opts.body);
+        world.lastVersionPatch = p;
         return json([{ id: VER_ID, project_id: PROJ_ID, version_label: 'v1', video_label: 'Highlight', ...p }]);
       }
       if (u.includes('project_id=in.')) {
@@ -2279,4 +2305,166 @@ test('056 Studio RBAC, custom roles, lockout guard, activity log, and Couple Por
   );
   assert.equal(actRes.status, 200);
   assert.ok((await actRes.json()).events.length >= 3);
+});
+
+test('057 RBAC lockdown, explicit Editor beats wedhub_admin, lifecycle logging, recall_from_couple, and fallback synthesis', async () => {
+  const UID_OWNER = '20000000-0000-4000-8000-000000000001';
+  const UID_ED_ADMIN = '20000000-0000-4000-8000-000000000002';
+  const UID_PM = '20000000-0000-4000-8000-000000000003';
+  const CLI_ID = '30000000-0000-4000-8000-000000000001';
+  world.wsOwnerId = UID_OWNER;
+  world.users['own-tok'] = { id: UID_OWNER, email: 'owner@test.local' };
+  world.users['ed-admin-tok'] = { id: UID_ED_ADMIN, email: 'edadmin@test.local' };
+  world.users['pm57-tok'] = { id: UID_PM, email: 'pm57@test.local' };
+  world.teamProfiles = [
+    { id: UID_OWNER, name: 'Studio Owner', email: 'owner@test.local', role: 'studio_admin', workspace_id: WS_ID, created_at: '2026-12-01T00:00:00Z' },
+    // Non-owner whose profiles.role is wedhub_admin, but explicitly assigned Editor in review_member_roles
+    { id: UID_ED_ADMIN, name: 'Demoted Admin', email: 'edadmin@test.local', role: 'wedhub_admin', workspace_id: WS_ID, created_at: '2026-12-02T00:00:00Z' },
+    { id: UID_PM, name: 'Priya PM', email: 'pm57@test.local', role: 'studio_editor', workspace_id: WS_ID, created_at: '2026-12-03T00:00:00Z' }
+  ];
+  world.reviewRoles = [];
+  world.reviewMemberRoles = [];
+  world.activityLog = [];
+  world.createdVersions = [];
+
+  // Seed roles
+  const seeded = await (
+    await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'own-tok', body: { action: 'list_team_and_roles' } }))
+  ).json();
+  const edRole = seeded.roles.find((r) => r.slug === 'editor');
+  const pmRole = seeded.roles.find((r) => r.slug === 'project_manager');
+
+  await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'own-tok', body: { action: 'assign_member_role', userId: UID_ED_ADMIN, roleId: edRole.id } }));
+  await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'own-tok', body: { action: 'assign_member_role', userId: UID_PM, roleId: pmRole.id } }));
+
+  // Explicit Editor assignment wins even over profiles.role = wedhub_admin
+  const edCaps = await (
+    await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'ed-admin-tok', body: { action: 'get_my_capabilities' } }))
+  ).json();
+  assert.equal(edCaps.roleName, 'Editor');
+  assert.equal(edCaps.permissions.can_approve_for_couple, false);
+
+  // Editor gets 403 on create_deliverable, promote, recall, update_deliverable_settings, delete_deliverable
+  for (const body of [
+    { action: 'create_deliverable', client_id: CLI_ID, title: 'Nope', slug: 'c/p/2026/nope' },
+    { action: 'promote_to_couple_draft', projectId: PROJ_ID, versionId: VER_ID },
+    { action: 'recall_from_couple', projectId: PROJ_ID, versionId: VER_ID },
+    { action: 'update_deliverable_settings', projectId: PROJ_ID, status: 'approved' },
+    { action: 'delete_deliverable', projectId: PROJ_ID }
+  ]) {
+    const res = await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'ed-admin-tok', body }));
+    assert.equal(res.status, 403, `Expected 403 for Editor on ${body.action}`);
+  }
+
+  // Custom role with can_manage_links_pins=true but can_approve_for_couple=false still gets 403 on status='approved'
+  const linksOnly = await (
+    await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'own-tok',
+        body: {
+          action: 'save_role',
+          name: 'Links Manager',
+          permissions: {
+            can_upload_cuts: false,
+            can_internal_notes: true,
+            can_approve_for_couple: false,
+            can_manage_links_pins: true,
+            can_manage_clients_deliverables: false,
+            can_delete_content: false,
+            can_manage_team_roles: false
+          }
+        }
+      })
+    )
+  ).json();
+  const lmRole = linksOnly.roles.find((r) => r.name === 'Links Manager');
+  await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'own-tok', body: { action: 'assign_member_role', userId: UID_ED_ADMIN, roleId: lmRole.id } }));
+  const lmApprove = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'ed-admin-tok',
+      body: { action: 'update_deliverable_settings', projectId: PROJ_ID, versionId: VER_ID, status: 'approved' }
+    })
+  );
+  assert.equal(lmApprove.status, 403);
+
+  // PM creates deliverable with firstCut, adds version, approves, recalls with reason
+  const mkDel = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'pm57-tok',
+      body: {
+        action: 'create_deliverable',
+        client_id: CLI_ID,
+        title: 'Asha & Dev — Highlight',
+        slug: 'cli/asha-dev/2026/highlight',
+        pin_mode: 'custom',
+        pin: '4821',
+        firstCut: { source_provider: 'vimeo', source_url: 'https://vimeo.com/987654', video_label: 'Highlight' }
+      }
+    })
+  );
+  assert.equal(mkDel.status, 201);
+  const mkJson = await mkDel.json();
+  assert.equal(mkJson.project.title, 'Asha & Dev — Highlight');
+  assert.equal(mkJson.version.version_label, 'Draft-01v1');
+
+  const addVer = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'pm57-tok',
+      body: {
+        action: 'add_version',
+        projectId: PROJ_ID,
+        draft_number: 1,
+        version_number: 2,
+        version_label: 'Draft-01v2',
+        source_provider: 'vimeo',
+        source_url: 'https://vimeo.com/111222'
+      }
+    })
+  );
+  assert.equal(addVer.status, 201);
+  assert.equal((await addVer.json()).event.event_type, 'version_uploaded');
+
+  const prom = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'pm57-tok',
+      body: { action: 'promote_to_couple_draft', projectId: PROJ_ID, versionId: VER_ID }
+    })
+  );
+  assert.equal(prom.status, 200);
+
+  const rec = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'pm57-tok',
+      body: { action: 'recall_from_couple', projectId: PROJ_ID, versionId: VER_ID, reason: 'Audio sync fix' }
+    })
+  );
+  assert.equal(rec.status, 200);
+  const recJson = await rec.json();
+  assert.equal(recJson.projectStatus, 'in_review');
+  assert.equal(recJson.event.event_type, 'recalled_from_couple');
+  assert.equal(recJson.event.metadata.reason, 'Audio sync fix');
+  assert.equal(world.lastVersionPatch.approved_for_client_at, null);
+  assert.equal(world.lastVersionPatch.status, 'pending');
+
+  // list_activity includes all logged events
+  const actList = await (
+    await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'own-tok', body: { action: 'list_activity', projectId: PROJ_ID } }))
+  ).json();
+  const types = new Set(actList.events.map((e) => e.event_type));
+  assert.ok(types.has('version_uploaded'));
+  assert.ok(types.has('promoted_to_couple_draft'));
+  assert.ok(types.has('recalled_from_couple'));
+
+  // Fallback synthesis for pre-056 deliverables with empty review_activity_log
+  world.activityLog = [];
+  const synList = await (
+    await sessionTouchPost(req('POST', 'https://r.test/api/review/session-touch', { token: 'own-tok', body: { action: 'list_activity', projectId: PROJ_ID } }))
+  ).json();
+  assert.ok(synList.events.length >= 1);
+  assert.ok(synList.events.every((e) => e.synthetic === true));
+  assert.ok(synList.events.some((e) => e.event_type === 'promoted_to_couple_draft'));
+
+  // Couple Portal regression check
+  const hdr = await publicGet(req('GET', 'https://r.test/api/review/public?slug=asha-dev'));
+  assert.equal(hdr.status, 200);
 });
