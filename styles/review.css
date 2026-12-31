@@ -7618,6 +7618,18 @@ body.review-body .landing-page .landing-footer-right {
   color: #9a7218 !important;
 }
 
+:root[data-theme='light'] #review-modal-root .review-pin-readonly-note,
+:root[data-theme='light'] #review-modal-root .review-collab-row {
+  background: #faf8f4 !important;
+  border-color: #e5ded2 !important;
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-pin-readonly-note strong,
+:root[data-theme='light'] #review-modal-root .review-collab-email {
+  color: #0a0805 !important;
+}
+
 /* Activity modal readability */
 :root[data-theme='light'] #review-modal-root .review-activity-text {
   color: #1c1a16 !important;
