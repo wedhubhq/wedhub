@@ -1,5 +1,28 @@
 import { getAuthHeaders, supabase } from '../services/supabaseClient.js';
 
+const R2_URL_CACHE_TTL_MS = 90 * 60 * 1000;
+const r2SignedUrlCache = new Map();
+
+function getCachedR2Url(key) {
+  if (!key) return '';
+  const entry = r2SignedUrlCache.get(key);
+  if (!entry) return '';
+  if (Date.now() - entry.savedAt >= R2_URL_CACHE_TTL_MS) {
+    r2SignedUrlCache.delete(key);
+    return '';
+  }
+  return entry.url || '';
+}
+
+function setCachedR2Url(key, url) {
+  if (!key || !url) return;
+  r2SignedUrlCache.set(key, { url, savedAt: Date.now() });
+}
+
+export function clearR2SignedUrlCache() {
+  r2SignedUrlCache.clear();
+}
+
 const MONTH_MAP = {
   jan: 'Jan', january: 'Jan',
   feb: 'Feb', february: 'Feb',
@@ -390,36 +413,66 @@ export async function fetchProjectDetail(projectId, { knownProject = null, isCol
   let versions = Array.isArray(versionsData?.data) ? versionsData.data : [];
   let comments = Array.isArray(commentsData?.data) ? commentsData.data : [];
 
-  // Attach short-lived R2 signed playback URLs for direct-upload versions
+  // Attach short-lived R2 signed playback URLs for direct-upload versions (90m in-memory cache)
   const r2Versions = versions.filter((v) => v?.r2_object_key || (v?.storage_provider === 'r2' && v?.storage_key));
   const signJobs = [];
   if (r2Versions.length) {
-    signJobs.push(
-      Promise.all(
-        r2Versions.map(async (v) => {
-          const res = await getR2PlaybackUrl(v.id).catch(() => null);
-          if (res?.ok && res.url) v.playback_url = res.url;
-        })
-      )
-    );
+    const missingVersions = [];
+    for (const v of r2Versions) {
+      const cachedUrl = getCachedR2Url(`ver:${v.id}`);
+      if (cachedUrl) v.playback_url = cachedUrl;
+      else missingVersions.push(v);
+    }
+    if (missingVersions.length) {
+      signJobs.push(
+        Promise.all(
+          missingVersions.map(async (v) => {
+            const res = await getR2PlaybackUrl(v.id).catch(() => null);
+            if (res?.ok && res.url) {
+              v.playback_url = res.url;
+              setCachedR2Url(`ver:${v.id}`, res.url);
+            }
+          })
+        )
+      );
+    }
   }
 
-  // Attach short-lived R2 signed URLs for R2-backed voice notes
+  // Attach short-lived R2 signed URLs for R2-backed voice notes (90m in-memory cache)
   const r2VoiceKeys = [...new Set(comments.map((c) => String(c?.voice_r2_key || '').trim()).filter(Boolean))];
   if (r2VoiceKeys.length) {
-    signJobs.push(
-      signR2VoiceUrls(r2VoiceKeys)
-        .then((res) => {
-          if (res?.ok && res.urls && typeof res.urls === 'object') {
-            comments = comments.map((c) => {
-              const k = String(c?.voice_r2_key || '').trim();
-              const signedUrl = k ? res.urls[k] || '' : '';
-              return signedUrl ? { ...c, voice_note_signed_url: signedUrl } : c;
-            });
-          }
-        })
-        .catch(() => {})
-    );
+    const uncachedVoiceKeys = [];
+    const cachedVoiceMap = new Map();
+    for (const k of r2VoiceKeys) {
+      const cachedUrl = getCachedR2Url(`voice:${k}`);
+      if (cachedUrl) cachedVoiceMap.set(k, cachedUrl);
+      else uncachedVoiceKeys.push(k);
+    }
+    if (cachedVoiceMap.size) {
+      comments = comments.map((c) => {
+        const k = String(c?.voice_r2_key || '').trim();
+        const signedUrl = k ? cachedVoiceMap.get(k) || '' : '';
+        return signedUrl ? { ...c, voice_note_signed_url: signedUrl } : c;
+      });
+    }
+    if (uncachedVoiceKeys.length) {
+      signJobs.push(
+        signR2VoiceUrls(uncachedVoiceKeys)
+          .then((res) => {
+            if (res?.ok && res.urls && typeof res.urls === 'object') {
+              for (const [k, u] of Object.entries(res.urls)) {
+                if (u) setCachedR2Url(`voice:${k}`, u);
+              }
+              comments = comments.map((c) => {
+                const k = String(c?.voice_r2_key || '').trim();
+                const signedUrl = k ? res.urls[k] || getCachedR2Url(`voice:${k}`) || '' : '';
+                return signedUrl ? { ...c, voice_note_signed_url: signedUrl } : c;
+              });
+            }
+          })
+          .catch(() => {})
+      );
+    }
   }
 
   // Legacy Supabase Storage fallback for existing voice notes

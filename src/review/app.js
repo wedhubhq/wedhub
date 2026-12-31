@@ -8,6 +8,7 @@ import {
 } from './accountModal.js';
 import { bindAdminEvents, renderAdminView } from './adminView.js';
 import {
+  clearR2SignedUrlCache,
   deleteReviewDeliverableChecked,
   deleteReviewProject,
   fetchAdminState,
@@ -49,6 +50,8 @@ let bundleFetchedAt = 0;
 let bundleInFlight = null;
 let adminFetchedAt = 0;
 let adminInFlight = null;
+let capabilitiesFetchedAt = 0;
+let storageFetchedAt = 0;
 const projectDetailCache = new Map();
 const galleryPayloadCache = new Map();
 const publicPayloadCache = new Map();
@@ -146,7 +149,10 @@ function resetWorkspaceCaches() {
   bundleInFlight = null;
   adminFetchedAt = 0;
   adminInFlight = null;
+  capabilitiesFetchedAt = 0;
+  storageFetchedAt = 0;
   projectDetailCache.clear();
+  clearR2SignedUrlCache();
 }
 
 function isUserActivelyEditing() {
@@ -264,16 +270,94 @@ function updateSidebarStorageInPlace() {
   if (slot) slot.innerHTML = renderSidebarStorageHtml();
 }
 
-function refreshSidebarStorage() {
+function refreshSidebarStorage({ force = false } = {}) {
   if (!state.session) return;
+  if (!force && storageFetchedAt > 0 && Date.now() - storageFetchedAt < CACHE_STALE_MS) return;
   fetchR2StorageUsage()
     .then((res) => {
       if (res?.ok) {
+        storageFetchedAt = Date.now();
+        const prevSig = `${state.storageUsage?.usedBytes}:${state.storageUsage?.limitBytes}:${state.storageUsage?.tier}`;
+        const nextSig = `${res.usedBytes}:${res.limitBytes}:${res.tier}`;
         state.storageUsage = res;
-        updateSidebarStorageInPlace();
+        if (prevSig !== nextSig) updateSidebarStorageInPlace();
       }
     })
     .catch(() => {});
+}
+
+function syncWorkspaceTopbarOnly() {
+  const header = document.querySelector('#review-persistent-shell > header.topbar');
+  if (!header) {
+    render();
+    return;
+  }
+  header.innerHTML = renderWorkspaceTopbar();
+  bindTopbarEventsOnly();
+}
+
+function bindTopbarEventsOnly() {
+  document.getElementById('rev-home-logo')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    mobileSidebarOpen = false;
+    profileMenuOpen = false;
+    navigate('/');
+  });
+  document.getElementById('rev-toggle-sidebar-btn')?.addEventListener('click', () => {
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      mobileSidebarOpen = !mobileSidebarOpen;
+    } else {
+      sidebarCollapsed = !sidebarCollapsed;
+    }
+    syncSidebarClasses();
+  });
+  document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
+    openReviewSignInModal({ onSuccess: () => boot() });
+  });
+  document.getElementById('rev-avatar-menu-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    profileMenuOpen = !profileMenuOpen;
+    syncWorkspaceTopbarOnly();
+  });
+  document.getElementById('rev-dd-account')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    syncWorkspaceTopbarOnly();
+    openReviewAccountModal({
+      profile: state.profile,
+      session: state.session,
+      initialTab: 'account',
+      onProfileRefresh: refreshProfileFromDb,
+      onSignedOut: performSignOut
+    });
+  });
+  document.getElementById('rev-dd-billing')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    syncWorkspaceTopbarOnly();
+    openReviewAccountModal({
+      profile: state.profile,
+      session: state.session,
+      initialTab: 'billing',
+      onProfileRefresh: refreshProfileFromDb,
+      onSignedOut: performSignOut
+    });
+  });
+  document.getElementById('rev-dd-theme-toggle')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem('wedhub_review_theme', next);
+    } catch {
+      // ignore storage errors
+    }
+    syncWorkspaceTopbarOnly();
+  });
+  document.getElementById('rev-dd-issue')?.addEventListener('click', () => {
+    profileMenuOpen = false;
+    syncWorkspaceTopbarOnly();
+    openReviewReportIssueModal({ session: state.session, profile: state.profile });
+  });
+  document.getElementById('rev-signout-btn')?.addEventListener('click', performSignOut);
 }
 
 function parseRouteFromUrl() {
@@ -694,11 +778,11 @@ function bindShellEvents() {
   document.getElementById('rev-avatar-menu-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
     profileMenuOpen = !profileMenuOpen;
-    render();
+    syncWorkspaceTopbarOnly();
   });
   document.getElementById('rev-dd-account')?.addEventListener('click', () => {
     profileMenuOpen = false;
-    render();
+    syncWorkspaceTopbarOnly();
     openReviewAccountModal({
       profile: state.profile,
       session: state.session,
@@ -709,7 +793,7 @@ function bindShellEvents() {
   });
   document.getElementById('rev-dd-billing')?.addEventListener('click', () => {
     profileMenuOpen = false;
-    render();
+    syncWorkspaceTopbarOnly();
     openReviewAccountModal({
       profile: state.profile,
       session: state.session,
@@ -727,7 +811,7 @@ function bindShellEvents() {
     } catch {
       // ignore storage errors
     }
-    render();
+    syncWorkspaceTopbarOnly();
   });
   document.getElementById('rev-sidebar-plan-btn')?.addEventListener('click', () => {
     mobileSidebarOpen = false;
@@ -741,7 +825,7 @@ function bindShellEvents() {
   });
   document.getElementById('rev-dd-issue')?.addEventListener('click', () => {
     profileMenuOpen = false;
-    render();
+    syncWorkspaceTopbarOnly();
     openReviewReportIssueModal({ session: state.session, profile: state.profile });
   });
   document.getElementById('rev-sidebar-feedback-btn')?.addEventListener('click', () => {
@@ -1112,12 +1196,17 @@ async function loadDashboard({ force = false } = {}) {
 
 async function loadProject(projectId, { force = false } = {}) {
   if (!projectId) return;
-  if (state.session && !state.capabilities) {
+  if (state.session && (!state.capabilities || Date.now() - capabilitiesFetchedAt >= CACHE_STALE_MS)) {
+    const prevCapsSig = JSON.stringify(state.capabilities?.permissions || null);
     fetchMyReviewCapabilities()
       .then((res) => {
         if (res?.ok) {
+          capabilitiesFetchedAt = Date.now();
+          const nextCapsSig = JSON.stringify(res.permissions || null);
           state.capabilities = res;
-          if (state.route === 'project' && state.projectId === projectId && !isUserActivelyEditing()) render();
+          if (prevCapsSig !== nextCapsSig && state.route === 'project' && state.projectId === projectId && !isUserActivelyEditing()) {
+            render();
+          }
         }
       })
       .catch(() => {});
@@ -1657,8 +1746,11 @@ async function boot() {
     fetchMyReviewCapabilities()
       .then((res) => {
         if (res?.ok) {
+          capabilitiesFetchedAt = Date.now();
+          const prevSig = JSON.stringify(state.capabilities?.permissions || null);
+          const nextSig = JSON.stringify(res.permissions || null);
           state.capabilities = res;
-          if (isDashboardRoute(state.route) || state.route === 'project') render();
+          if (prevSig !== nextSig && (isDashboardRoute(state.route) || state.route === 'project')) render();
         }
       })
       .catch(() => {});
@@ -1670,19 +1762,19 @@ window.addEventListener('click', (e) => {
   if (!profileMenuOpen) return;
   if (!e.target?.closest?.('#rev-profile-dropdown') && !e.target?.closest?.('#rev-avatar-menu-btn')) {
     profileMenuOpen = false;
-    render();
+    syncWorkspaceTopbarOnly();
   }
 });
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && profileMenuOpen) {
     profileMenuOpen = false;
-    render();
+    syncWorkspaceTopbarOnly();
   }
 });
 
 window.addEventListener('wedhub:storage-changed', () => {
-  refreshSidebarStorage();
+  refreshSidebarStorage({ force: true });
 });
 
 window.addEventListener('popstate', () => {

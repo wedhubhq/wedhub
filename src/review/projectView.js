@@ -1960,6 +1960,12 @@ export function bindProjectEvents({
           retryTranscribe: null
         };
 
+        const cleanMime = String(recording.mimeType || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+        const cleanBlob =
+          recording?.blob && String(recording.blob.type || '').includes(';')
+            ? new Blob([recording.blob], { type: cleanMime })
+            : recording.blob;
+
         const runBestEffortTranscribe = () => {
           voiceObj.transcribing = true;
           voiceObj.transcriptFailed = false;
@@ -1967,8 +1973,8 @@ export function bindProjectEvents({
 
           const txFd = new FormData();
           txFd.append('mode', 'transcribe_only');
-          txFd.append('audio', recording.blob, 'voice-note.audio');
-          txFd.append('mimeType', recording.mimeType);
+          txFd.append('audio', cleanBlob, 'voice-note.audio');
+          txFd.append('mimeType', cleanMime);
           txFd.append('projectId', project.id);
           txFd.append('versionId', activeVersion.id);
           txFd.append('durationSec', String(recording.durationSec));
@@ -2014,17 +2020,19 @@ export function bindProjectEvents({
           const uploadPromise = (async () => {
             try {
               const directRes = await uploadVoiceDirectToR2({
-                blob: recording.blob,
-                mimeType: recording.mimeType,
+                blob: cleanBlob,
+                mimeType: cleanMime,
                 projectId: project.id
               });
               if (directRes?.ok) return directRes;
-              if (directRes?.fallbackToServer) {
-                console.warn('[review/voice] falling back to server-side upload_only');
+              const isHardBlock =
+                directRes?.status === 413 || Boolean(directRes?.feedbackClosed) || Boolean(directRes?.recalled);
+              if (!isHardBlock) {
+                console.warn('[review/voice] direct R2 PUT failed, falling back to server upload_only:', directRes?.error || directRes?.status);
                 const fd = new FormData();
                 fd.append('mode', 'upload_only');
-                fd.append('audio', recording.blob, 'voice-note.audio');
-                fd.append('mimeType', recording.mimeType);
+                fd.append('audio', cleanBlob, 'voice-note.audio');
+                fd.append('mimeType', cleanMime);
                 fd.append('projectId', project.id);
                 fd.append('versionId', activeVersion.id);
                 fd.append('durationSec', String(recording.durationSec));

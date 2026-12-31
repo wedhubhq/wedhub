@@ -250,7 +250,8 @@ export function createVoiceRecorder({
 
       const rawMime = recorder.mimeType || chosenMime || chunks[0]?.type || 'audio/webm';
       const mimeType = normalizeAudioMimeType(rawMime) || 'audio/webm';
-      const blob = new Blob(chunks, { type: rawMime || mimeType });
+      // Use normalized base MIME (e.g. 'audio/webm' without ';codecs=opus') so FormData and R2 never reject parameterized codecs.
+      const blob = new Blob(chunks, { type: mimeType });
       const durationSec = Math.max(0.5, Math.min(limitSec, Number(((Date.now() - startedAt) / 1000).toFixed(2))));
 
       if (!blob.size) {

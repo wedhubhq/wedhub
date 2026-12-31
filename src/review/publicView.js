@@ -1181,6 +1181,12 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           retryTranscribe: null
         };
 
+        const cleanMime = String(recording.mimeType || 'audio/webm').split(';')[0].trim().toLowerCase() || 'audio/webm';
+        const cleanBlob =
+          recording?.blob && String(recording.blob.type || '').includes(';')
+            ? new Blob([recording.blob], { type: cleanMime })
+            : recording.blob;
+
         const runBestEffortTranscribe = () => {
           voiceObj.transcribing = true;
           voiceObj.transcriptFailed = false;
@@ -1188,8 +1194,8 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
 
           const txFd = new FormData();
           txFd.append('mode', 'transcribe_only');
-          txFd.append('audio', recording.blob, 'voice-note.audio');
-          txFd.append('mimeType', recording.mimeType);
+          txFd.append('audio', cleanBlob, 'voice-note.audio');
+          txFd.append('mimeType', cleanMime);
           txFd.append('slug', slug);
           txFd.append('pin', state.pin || '');
           txFd.append('authorName', guestName || 'Guest');
@@ -1237,18 +1243,20 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
           const uploadPromise = (async () => {
             try {
               const directRes = await uploadVoiceDirectToR2({
-                blob: recording.blob,
-                mimeType: recording.mimeType,
+                blob: cleanBlob,
+                mimeType: cleanMime,
                 slug,
                 pin: state.pin || ''
               });
               if (directRes?.ok) return directRes;
-              if (directRes?.fallbackToServer) {
-                console.warn('[review/voice] falling back to server-side upload_only');
+              const isHardBlock =
+                directRes?.status === 413 || Boolean(directRes?.feedbackClosed) || Boolean(directRes?.recalled);
+              if (!isHardBlock) {
+                console.warn('[review/voice] direct R2 PUT failed, falling back to server upload_only:', directRes?.error || directRes?.status);
                 const fd = new FormData();
                 fd.append('mode', 'upload_only');
-                fd.append('audio', recording.blob, 'voice-note.audio');
-                fd.append('mimeType', recording.mimeType);
+                fd.append('audio', cleanBlob, 'voice-note.audio');
+                fd.append('mimeType', cleanMime);
                 fd.append('slug', slug);
                 fd.append('pin', state.pin || '');
                 fd.append('authorName', guestName || 'Guest');
