@@ -7638,3 +7638,404 @@ body:not(.review-body) .now-playing-host:empty {
   display: none !important;
 }
 
+/* Flat Account & Plan modal layout (aligned with review.wedhubhq.com) */
+body:not(.review-body) .music-acc-header {
+  margin-bottom: 16px;
+  padding-right: 34px;
+}
+
+body:not(.review-body) .music-acc-tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid #2a2a2a;
+  margin-bottom: 18px;
+}
+
+body:not(.review-body) .music-acc-tab {
+  appearance: none;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 6px 2px 10px;
+  margin-bottom: -1px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #9a9a9a;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease;
+}
+
+body:not(.review-body) .music-acc-tab:hover {
+  color: #e5e5e5;
+}
+
+body:not(.review-body) .music-acc-tab.is-active {
+  color: #fac741;
+  border-bottom-color: #fac741;
+}
+
+body:not(.review-body) .music-bill-flat {
+  display: flex;
+  flex-direction: column;
+}
+
+body:not(.review-body) .music-bill-section {
+  padding: 16px 0;
+  border-top: 1px solid #26262a;
+  margin: 0;
+}
+
+body:not(.review-body) .music-bill-section--first {
+  padding-top: 2px;
+  border-top: 0;
+}
+
+body:not(.review-body) .music-bill-section--last {
+  padding-bottom: 2px;
+}
+
+body:not(.review-body) .music-bill-plan-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .music-bill-plan-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .music-bill-plan-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: #f5f5f5;
+  line-height: 1.25;
+}
+
+body:not(.review-body) .music-bill-usage-text {
+  font-size: 12.5px;
+  color: #9a9a9a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+body:not(.review-body) .music-bill-meta-line {
+  margin-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #8e8e94;
+  font-variant-numeric: tabular-nums;
+}
+
+body:not(.review-body) .music-bill-coupon-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+body:not(.review-body) .music-bill-coupon-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #9a9a9a;
+}
+
+body:not(.review-body) .music-bill-coupon-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+body:not(.review-body) .music-bill-coupon-input {
+  flex: 1;
+  min-width: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+body:not(.review-body) .music-bill-apply-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1px solid #2a2a2a;
+  background: #1c1c1c;
+  color: #e3e3e3;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+body:not(.review-body) .music-bill-apply-btn:hover:not(:disabled) {
+  background: #252527;
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+body:not(.review-body) .music-bill-apply-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+body:not(.review-body) .music-bill-coupon-status {
+  margin-top: 7px;
+  padding-left: 108px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+body:not(.review-body) .music-bill-coupon-status.is-ok {
+  color: #34d399;
+}
+
+body:not(.review-body) .music-bill-coupon-status.is-err {
+  color: #f87171;
+}
+
+body:not(.review-body) .music-bill-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+body:not(.review-body) .music-bill-section-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #9a9a9a;
+  margin: 0 0 8px;
+}
+
+body:not(.review-body) .music-bill-section-head .music-bill-section-title {
+  margin-bottom: 0;
+}
+
+body:not(.review-body) .music-bill-tier-list,
+body:not(.review-body) .music-bill-history-list {
+  display: flex;
+  flex-direction: column;
+}
+
+body:not(.review-body) .music-bill-tier-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid #26262a;
+}
+
+body:not(.review-body) .music-bill-tier-row:first-child {
+  padding-top: 2px;
+}
+
+body:not(.review-body) .music-bill-tier-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+body:not(.review-body) .music-bill-tier-main {
+  min-width: 0;
+}
+
+body:not(.review-body) .music-bill-tier-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #f0f0f0;
+  line-height: 1.3;
+}
+
+body:not(.review-body) .music-bill-tier-desc {
+  font-size: 12px;
+  color: #8e8e94;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+body:not(.review-body) .music-bill-tier-status {
+  font-size: 12px;
+  font-weight: 500;
+  color: #7c7c84;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+body:not(.review-body) .music-bill-tier-status.is-active {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(250, 199, 65, 0.14);
+  color: #fac741;
+  font-weight: 600;
+}
+
+body:not(.review-body) .music-bill-refresh-btn {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8e8e94;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+body:not(.review-body) .music-bill-refresh-btn:hover:not(:disabled) {
+  color: #f0f0f0;
+}
+
+body:not(.review-body) .music-bill-refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+body:not(.review-body) .music-bill-history-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #26262a;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+body:not(.review-body) .music-bill-history-row:first-child {
+  padding-top: 2px;
+}
+
+body:not(.review-body) .music-bill-history-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+body:not(.review-body) .music-bill-history-main {
+  color: #e6e6e6;
+  min-width: 0;
+}
+
+body:not(.review-body) .music-bill-history-date {
+  color: #8e8e94;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+body:not(.review-body) .music-bill-empty {
+  font-size: 12.5px;
+  color: #8e8e94;
+  padding: 2px 0;
+}
+
+body:not(.review-body) .music-bill-empty.is-err {
+  color: #f87171;
+}
+
+@media (max-width: 560px) {
+  body:not(.review-body) .music-bill-coupon-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  body:not(.review-body) .music-bill-coupon-status {
+    padding-left: 0;
+  }
+
+  body:not(.review-body) .music-bill-tier-row,
+  body:not(.review-body) .music-bill-history-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-acc-tabs {
+  border-bottom-color: #e5ded2;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-acc-tab {
+  color: #6e6a63;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-acc-tab:hover {
+  color: #0a0805;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-acc-tab.is-active {
+  color: #9a7218;
+  border-bottom-color: #9a7218;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-section,
+:root[data-theme='light'] body:not(.review-body) .music-bill-tier-row,
+:root[data-theme='light'] body:not(.review-body) .music-bill-history-row {
+  border-color: #e5ded2;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-plan-name,
+:root[data-theme='light'] body:not(.review-body) .music-bill-tier-name,
+:root[data-theme='light'] body:not(.review-body) .music-bill-history-main {
+  color: #0a0805;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-usage-text,
+:root[data-theme='light'] body:not(.review-body) .music-bill-meta-line,
+:root[data-theme='light'] body:not(.review-body) .music-bill-coupon-label,
+:root[data-theme='light'] body:not(.review-body) .music-bill-section-title,
+:root[data-theme='light'] body:not(.review-body) .music-bill-tier-desc,
+:root[data-theme='light'] body:not(.review-body) .music-bill-tier-status:not(.is-active),
+:root[data-theme='light'] body:not(.review-body) .music-bill-history-date,
+:root[data-theme='light'] body:not(.review-body) .music-bill-empty:not(.is-err) {
+  color: #6e6a63;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-apply-btn {
+  background: #faf8f4;
+  border-color: #d4cab9;
+  color: #0a0805;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-apply-btn:hover:not(:disabled) {
+  background: #ece6db;
+  border-color: #bfb39e;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-tier-status.is-active {
+  background: rgba(250, 199, 65, 0.22);
+  color: #9a7218;
+}
+
+:root[data-theme='light'] body:not(.review-body) .plan-status-badge.is-success {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(4, 120, 87, 0.3);
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-coupon-status.is-ok {
+  color: #047857;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-coupon-status.is-err,
+:root[data-theme='light'] body:not(.review-body) .music-bill-empty.is-err {
+  color: #b91c1c;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-refresh-btn {
+  color: #6e6a63;
+}
+
+:root[data-theme='light'] body:not(.review-body) .music-bill-refresh-btn:hover:not(:disabled) {
+  color: #0a0805;
+}
+

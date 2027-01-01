@@ -290,6 +290,13 @@ export function openSignInModal({ initialEmail = '', inviteToken = '', initialEr
   renderInner();
 }
 
+const MUSIC_PLAN_DESCRIPTIONS = {
+  individual_free: 'Full Music & SFX catalog, title/artist search, and up to 2 personal playlists.',
+  individual_paid: 'All filters, handcrafted playlists, unlimited personal playlists, and client song tracking.',
+  studio_trial: 'Unlimited clients & couples, Team playlists, repeat warnings, and Couple Music Portals.',
+  studio_paid: 'Unlimited clients & couples, Team playlists, repeat warnings, and Couple Music Portals.'
+};
+
 export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
   const initialUser = store.state.user || {};
   let tab = initialTab;
@@ -341,8 +348,31 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
     const effCycle = snap.billing_cycle || user.billingCycle || (store.isFreePlan() ? 'free' : 'beta');
     const effExpiresAt = snap.plan_expires_at || user.planExpiresAt || null;
     const effLastPlanName = snap.last_plan_name || user.lastPlanName || null;
-    const effLastPlanEndedAt = snap.last_plan_ended_at || user.lastPlanEndedAt || null;
     const effBetaCode = snap.beta_code_used || user.betaCodeUsed || user.couponCodeUsed || '';
+    const effPlanId = store.getEffectivePlanId();
+    const limits = store.getLimits();
+    const personalCount = (store.state.playlists || []).filter((p) => p.type === 'personal').length;
+    const clientCount = (store.state.clients || []).length;
+    const portalCount = (store.state.couplePortals || []).length;
+    const usageText =
+      effPlanId === 'individual_free' && !store.isCurator()
+        ? `${personalCount}/${limits.maxPlaylists || 2} playlists · ${limits.maxTracksPerPlaylist || 10} tracks/list`
+        : effPlanId === 'individual_paid'
+        ? `${clientCount}/${limits.maxClients || 3} clients · Unlimited playlists`
+        : `Unlimited playlists · ${clientCount} ${clientCount === 1 ? 'client' : 'clients'} · ${portalCount} ${portalCount === 1 ? 'portal' : 'portals'}`;
+
+    const metaParts = [
+      store.isFreePlan()
+        ? 'No expiry'
+        : store.isCurator() || !effExpiresAt
+        ? 'Lifetime / Active'
+        : `Expires ${formatShortDate(effExpiresAt)}`
+    ];
+    if (effBetaCode) metaParts.push(`Code ${effBetaCode}`);
+    if (effLastPlanName) metaParts.push(`Previous ${effLastPlanName}`);
+    if (!effBetaCode && effCycle && String(effCycle).toLowerCase() !== 'free') {
+      metaParts.push(formatBillingCycle(effCycle));
+    }
 
     if (tab === 'billing' && !planHistoryState.loaded && !planHistoryState.loading && store.userId) {
       loadPlanHistory(false);
@@ -350,16 +380,14 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
 
     mountModal(
       `
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;padding-right:32px;">
-        <div>
-          <h2 style="margin:0;font-size:20px;font-weight:700;">Account &amp; Plan</h2>
-          <p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);">${escapeHtml(user.email)} · ${escapeHtml(store.getRoleLabel())} · ${escapeHtml(plan.name)}</p>
-        </div>
+      <div class="music-acc-header">
+        <h2 style="margin:0;font-size:20px;font-weight:700;">Account &amp; Plan</h2>
+        <p style="margin:4px 0 0;font-size:12.5px;color:var(--ink-soft);">${escapeHtml(user.email)} · ${escapeHtml(store.getRoleLabel())} · ${escapeHtml(plan.name)}</p>
       </div>
 
-      <div class="segmented-tabs" style="margin-bottom:18px;">
-        <button type="button" class="segmented-tab ${tab === 'account' ? 'is-active' : ''}" id="acc-tab-details">Account Details</button>
-        <button type="button" class="segmented-tab ${tab === 'billing' ? 'is-active' : ''}" id="acc-tab-billing">Billing &amp; Plans</button>
+      <div class="music-acc-tabs" role="tablist" aria-label="Account and Plan sections">
+        <button type="button" class="music-acc-tab ${tab === 'account' ? 'is-active' : ''}" id="acc-tab-details" role="tab" aria-selected="${tab === 'account' ? 'true' : 'false'}">Account Details</button>
+        <button type="button" class="music-acc-tab ${tab === 'billing' ? 'is-active' : ''}" id="acc-tab-billing" role="tab" aria-selected="${tab === 'billing' ? 'true' : 'false'}">Billing &amp; Plans</button>
       </div>
 
       ${
@@ -441,112 +469,92 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
         }
         `
           : `
-        <div class="card-surface manage-plan-summary" style="margin-bottom:14px;">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;">
-            <div>
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--ink-soft);">Manage Plan</div>
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
-                <span style="font-size:18px;font-weight:700;">${escapeHtml(plan.name)}</span>
+        <div class="music-bill-flat">
+          <div class="music-bill-section music-bill-section--first">
+            <div class="music-bill-plan-head">
+              <div class="music-bill-plan-title-wrap">
+                <span class="music-bill-plan-name">${escapeHtml(plan.name)}</span>
                 <span class="plan-status-badge is-${effStatus.tone}">${escapeHtml(effStatus.label)}</span>
               </div>
-              <div style="font-size:12.5px;color:var(--ink-soft);margin-top:4px;">${escapeHtml(plan.summary)}</div>
+              <span class="music-bill-usage-text">${escapeHtml(usageText)}</span>
             </div>
-            <span class="mini-tag">${escapeHtml(formatBillingCycle(effCycle))}</span>
+            <div class="music-bill-meta-line">${escapeHtml(metaParts.join(' · '))}</div>
           </div>
-          <div class="manage-plan-meta-grid">
-            <div>
-              <div class="manage-plan-meta-label">Expiry Date</div>
-              <div class="manage-plan-meta-value">${!store.isFreePlan() && !store.isCurator() && effExpiresAt ? escapeHtml(formatShortDate(effExpiresAt)) : store.isFreePlan() ? 'No expiry' : 'Lifetime / Active'}</div>
-            </div>
-            <div>
-              <div class="manage-plan-meta-label">Last Plan</div>
-              <div class="manage-plan-meta-value">${effLastPlanName ? `${escapeHtml(effLastPlanName)}${effLastPlanEndedAt ? ` · ended ${escapeHtml(formatShortDate(effLastPlanEndedAt))}` : ''}` : '—'}</div>
-            </div>
-            <div>
-              <div class="manage-plan-meta-label">Beta Code Used</div>
-              <div class="manage-plan-meta-value">${effBetaCode ? escapeHtml(effBetaCode) : '—'}</div>
-            </div>
-          </div>
-        </div>
 
-        ${
-          !store.isCurator()
-            ? `
-          <form id="redeem-beta-code-form" class="card-surface" style="margin-bottom:14px;padding:14px;">
-            <div style="font-weight:700;font-size:13.5px;margin-bottom:4px;">Coupon Code</div>
-            <div style="font-size:12px;color:var(--ink-soft);margin-bottom:10px;">Have a coupon code? Enter it below to unlock your Pro plan.</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-              <input class="field-input" id="beta-code-input" value="${escapeHtml(betaCodeInput)}" placeholder="Enter coupon code" style="flex:1;min-width:170px;text-transform:uppercase;" autocomplete="off" required />
-              <button type="submit" class="btn-pill-dark btn-sm" ${redeemingCode ? 'disabled' : ''}>${redeemingCode ? 'Applying...' : 'Apply Coupon'}</button>
+          ${
+            !store.isCurator()
+              ? `
+            <form id="redeem-beta-code-form" class="music-bill-section">
+              <div class="music-bill-coupon-row">
+                <label class="music-bill-coupon-label" for="beta-code-input">Coupon</label>
+                <div class="music-bill-coupon-controls">
+                  <input class="field-input music-bill-coupon-input" id="beta-code-input" type="text" value="${escapeHtml(betaCodeInput)}" placeholder="ENTER CODE" autocomplete="off" required />
+                  <button type="submit" class="music-bill-apply-btn" ${redeemingCode ? 'disabled' : ''}>${redeemingCode ? 'Applying...' : 'Apply'}</button>
+                </div>
+              </div>
+              ${
+                betaCodeStatus
+                  ? `<div class="music-bill-coupon-status ${betaCodeStatus.ok ? 'is-ok' : 'is-err'}">${escapeHtml(betaCodeStatus.text)}</div>`
+                  : ''
+              }
+            </form>`
+              : ''
+          }
+
+          <div class="music-bill-section">
+            <div class="music-bill-section-title">Plans</div>
+            <div class="music-bill-tier-list">
+              ${Object.values(plans)
+                .filter((p) => !p.hiddenInBilling)
+                .map((p) => {
+                  const isActive =
+                    effPlanId === p.id || (p.id === 'studio_paid' && effPlanId === 'studio_trial');
+                  const desc = MUSIC_PLAN_DESCRIPTIONS[p.id] || p.summary || '';
+                  return `
+                    <div class="music-bill-tier-row">
+                      <div class="music-bill-tier-main">
+                        <div class="music-bill-tier-name">${escapeHtml(p.name)}</div>
+                        <div class="music-bill-tier-desc">${escapeHtml(desc)}</div>
+                      </div>
+                      <span class="music-bill-tier-status ${isActive ? 'is-active' : ''}">${isActive ? 'Active' : 'Coming Soon'}</span>
+                    </div>`;
+                })
+                .join('')}
+            </div>
+          </div>
+
+          <div class="music-bill-section music-bill-section--last">
+            <div class="music-bill-section-head">
+              <div class="music-bill-section-title">History</div>
+              <button type="button" class="music-bill-refresh-btn" id="refresh-plan-history-btn" ${planHistoryState.loading ? 'disabled' : ''}>${planHistoryState.loading ? 'Refreshing...' : '↻ Refresh'}</button>
             </div>
             ${
-              betaCodeStatus
-                ? `<div style="margin-top:8px;font-size:12px;font-weight:600;color:${betaCodeStatus.ok ? 'var(--success)' : 'var(--danger)'};">${escapeHtml(betaCodeStatus.text)}</div>`
-                : ''
+              planHistoryState.loading && !planHistoryState.loaded
+                ? `<div class="music-bill-empty">Loading plan history...</div>`
+                : planHistoryState.error
+                ? `<div class="music-bill-empty is-err">${escapeHtml(planHistoryState.error)}</div>`
+                : planHistoryState.events.length === 0
+                ? `<div class="music-bill-empty">No plan or payment events recorded yet.</div>`
+                : `<div class="music-bill-history-list">
+                    ${planHistoryState.events
+                      .map((ev) => {
+                        const lineParts = [
+                          formatBillingEventLabel(ev.event_type),
+                          ev.plan_label || formatPlanLabel(ev.plan)
+                        ];
+                        if (Number(ev.amount_inr) > 0) lineParts.push(formatInr(ev.amount_inr));
+                        const refCode = ev.gateway_payment_id || ev.discount_code || '';
+                        if (refCode) lineParts.push(refCode);
+                        return `
+                          <div class="music-bill-history-row">
+                            <span class="music-bill-history-main">${escapeHtml(lineParts.join(' · '))}${ev.is_previous_account ? `<span class="billing-prev-account-badge">Previous account</span>` : ''}</span>
+                            <span class="music-bill-history-date">${escapeHtml(formatShortDate(ev.created_at))}</span>
+                          </div>`;
+                      })
+                      .join('')}
+                  </div>`
             }
-          </form>`
-            : ''
-        }
-
-        <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px;">
-          ${Object.values(plans)
-            .filter((p) => !p.hiddenInBilling)
-            .map((p) => {
-              const effPlanId = store.getEffectivePlanId();
-              const isActive =
-                effPlanId === p.id || (p.id === 'studio_paid' && effPlanId === 'studio_trial');
-              return `
-            <div class="card-surface" style="padding:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;${isActive ? 'border-color:var(--accent);background:var(--surface-strong);' : ''}">
-              <div>
-                <div style="font-weight:700;font-size:14px;">${escapeHtml(p.name)}</div>
-                <div style="font-size:12px;color:var(--ink-soft);margin-top:2px;">${escapeHtml(p.summary)}</div>
-              </div>
-              <div style="display:flex;gap:6px;flex-shrink:0;">
-                ${
-                  isActive
-                    ? `<button type="button" class="btn-pill-outline btn-sm" disabled>Active</button>`
-                    : `<button type="button" class="btn-pill-outline btn-sm" disabled>Coming Soon</button>`
-                }
-              </div>
-            </div>
-          `;
-            })
-            .join('')}
-        </div>
-
-        <div class="card-surface manage-plan-history-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-            <div style="font-weight:700;font-size:13.5px;">Plan &amp; Payment History</div>
-            <button type="button" class="btn-ghost-action" id="refresh-plan-history-btn">${planHistoryState.loading ? 'Refreshing...' : 'Refresh'}</button>
           </div>
-          ${
-            planHistoryState.loading && !planHistoryState.loaded
-              ? `<div style="font-size:12.5px;color:var(--ink-soft);">Loading plan history...</div>`
-              : planHistoryState.error
-              ? `<div style="font-size:12.5px;color:var(--danger);">${escapeHtml(planHistoryState.error)}</div>`
-              : planHistoryState.events.length === 0
-              ? `<div style="font-size:12.5px;color:var(--ink-soft);">No plan or payment events recorded yet.</div>`
-              : `<div class="plan-history-list">
-                  ${planHistoryState.events
-                    .map(
-                      (ev) => `
-                    <div class="billing-event-row">
-                      <div class="billing-event-main">
-                        <strong>${escapeHtml(formatBillingEventLabel(ev.event_type))}</strong>
-                        <span class="inline-meta-muted">· ${escapeHtml(ev.plan_label || formatPlanLabel(ev.plan))} · ${escapeHtml(formatBillingCycle(ev.billing_cycle))}</span>
-                        ${ev.is_previous_account ? `<span class="billing-prev-account-badge">Previous account</span>` : ''}
-                      </div>
-                      <div class="billing-event-meta">
-                        <span style="font-variant-numeric:tabular-nums;">${escapeHtml(formatInr(ev.amount_inr))}</span>
-                        <span>${escapeHtml(formatPaymentMethodLabel(ev.payment_method_type))}</span>
-                        ${ev.gateway_payment_id || ev.discount_code ? `<span class="billing-event-ref">${escapeHtml(ev.gateway_payment_id || ev.discount_code)}</span>` : ''}
-                        <span style="font-variant-numeric:tabular-nums;">${escapeHtml(formatShortDate(ev.created_at))}</span>
-                      </div>
-                    </div>`
-                    )
-                    .join('')}
-                </div>`
-          }
         </div>
         `
       }
@@ -629,6 +637,10 @@ export function openAccountModal(initialTab = 'account', initialBetaCode = '') {
         deleteError = res?.error || 'Could not delete account.';
         render();
       }
+    });
+
+    document.getElementById('beta-code-input')?.addEventListener('input', (e) => {
+      betaCodeInput = e.target.value;
     });
 
     document.getElementById('redeem-beta-code-form')?.addEventListener('submit', async (e) => {
