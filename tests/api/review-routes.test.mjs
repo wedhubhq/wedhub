@@ -499,10 +499,17 @@ beforeEach(() => {
       if ((opts.method || 'GET') === 'DELETE') {
         if (world.customProjects) {
           const cliMatch = u.match(/[?&]client_id=eq\.([^&]+)/);
+          const cpMatch = u.match(/[?&]couple_id=eq\.([^&]+)/);
           const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+          const ws = wsMatch ? decodeURIComponent(wsMatch[1]) : null;
+          if (cpMatch) {
+            const cpid = decodeURIComponent(cpMatch[1]);
+            const removed = world.customProjects.filter((p) => p.couple_id === cpid && (!ws || p.workspace_id === ws));
+            world.customProjects = world.customProjects.filter((p) => !(p.couple_id === cpid && (!ws || p.workspace_id === ws)));
+            return json(removed);
+          }
           if (cliMatch) {
             const cid = decodeURIComponent(cliMatch[1]);
-            const ws = wsMatch ? decodeURIComponent(wsMatch[1]) : null;
             const removed = world.customProjects.filter((p) => p.client_id === cid && (!ws || p.workspace_id === ws));
             world.customProjects = world.customProjects.filter((p) => !(p.client_id === cid && (!ws || p.workspace_id === ws)));
             return json(removed);
@@ -583,6 +590,15 @@ beforeEach(() => {
     }
     if (u.includes('/rest/v1/couples') && !u.includes('/rest/v1/couple_portals')) {
       if (world.couples) {
+        if ((opts.method || 'GET') === 'DELETE') {
+          const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+          const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+          const id = idMatch ? decodeURIComponent(idMatch[1]) : '';
+          const ws = wsMatch ? decodeURIComponent(wsMatch[1]) : null;
+          const removed = world.couples.filter((c) => c.id === id && (!ws || c.workspace_id === ws));
+          world.couples = world.couples.filter((c) => !(c.id === id && (!ws || c.workspace_id === ws)));
+          return json(removed);
+        }
         if ((opts.method || 'GET') === 'POST') {
           const row = JSON.parse(opts.body);
           const created = {
@@ -595,7 +611,9 @@ beforeEach(() => {
         }
         let rows = [...world.couples];
         const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
         if (idMatch) rows = rows.filter((c) => c.id === decodeURIComponent(idMatch[1]));
+        if (wsMatch) rows = rows.filter((c) => c.workspace_id === decodeURIComponent(wsMatch[1]));
         return json(rows);
       }
       return json([{ names: 'Asha & Dev' }]);
@@ -3399,6 +3417,138 @@ test('061 create_couple auto-creates portal link + 4-digit PIN and delete_client
   world.couples = undefined;
   world.customProjects = undefined;
   world.reviewCouplePortals = undefined;
+  world.versions = undefined;
+  world.comments = undefined;
+  delete process.env.R2_ACCOUNT_ID;
+  delete process.env.R2_ACCESS_KEY_ID;
+  delete process.env.R2_SECRET_ACCESS_KEY;
+  delete process.env.R2_BUCKET_NAME;
+});
+
+test('062 delete_couple cascades linked deliverables + R2 objects, reclaims quota, and blocks 403/404', async () => {
+  process.env.R2_ACCOUNT_ID = 'acct-062';
+  process.env.R2_ACCESS_KEY_ID = 'ak-062';
+  process.env.R2_SECRET_ACCESS_KEY = 'sk-062';
+  process.env.R2_BUCKET_NAME = 'wedhub-review-test';
+
+  const OWNER_ID = 'u-062-own';
+  const EDITOR_ID = 'u-062-ed';
+  const CLIENT_ID = 'cccccccc-cccc-4ccc-8ccc-000000000621';
+  const COUPLE_ID = '33333333-3333-4333-8333-000000000621';
+  const OTHER_COUPLE_ID = '33333333-3333-4333-8333-000000000999';
+  const DEL_ID = 'dddddddd-dddd-4ddd-8ddd-000000000621';
+  const SIBLING_DEL_ID = 'dddddddd-dddd-4ddd-8ddd-000000000622';
+  const VID_KEY = `workspaces/${WS_ID}/projects/${DEL_ID}/versions/cut1.mp4`;
+  const VOICE_KEY = `workspaces/${WS_ID}/voice-notes/vn62.webm`;
+
+  world.wsOwnerId = OWNER_ID;
+  world.users['o62-own'] = { id: OWNER_ID, email: 'owner@062.test', user_metadata: { name: 'Owner' } };
+  world.users['o62-ed'] = { id: EDITOR_ID, email: 'ed@062.test', user_metadata: { name: 'Editor' } };
+  world.teamProfiles = [
+    { id: OWNER_ID, email: 'owner@062.test', name: 'Owner', role: 'studio_admin', workspace_id: WS_ID },
+    { id: EDITOR_ID, email: 'ed@062.test', name: 'Editor', role: 'studio_editor', workspace_id: WS_ID }
+  ];
+  world.reviewRoles = [
+    {
+      id: '99999999-9999-4999-8999-000000000621',
+      workspace_id: WS_ID,
+      name: 'Studio Owner',
+      slug: 'owner',
+      is_system_owner: true,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: true,
+        can_manage_links_pins: true,
+        can_manage_clients_deliverables: true,
+        can_delete_content: true,
+        can_manage_team_roles: true
+      }
+    },
+    {
+      id: '99999999-9999-4999-8999-000000000622',
+      workspace_id: WS_ID,
+      name: 'Editor',
+      slug: 'editor',
+      is_system_owner: false,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: false,
+        can_manage_links_pins: false,
+        can_manage_clients_deliverables: false,
+        can_delete_content: false,
+        can_manage_team_roles: false
+      }
+    }
+  ];
+  world.reviewMemberRoles = [
+    { id: 'mr-621', workspace_id: WS_ID, user_id: OWNER_ID, role_id: '99999999-9999-4999-8999-000000000621' },
+    { id: 'mr-622', workspace_id: WS_ID, user_id: EDITOR_ID, role_id: '99999999-9999-4999-8999-000000000622' }
+  ];
+  world.clients = [{ id: CLIENT_ID, workspace_id: WS_ID, name: 'M-Studios' }];
+  world.couples = [
+    { id: COUPLE_ID, workspace_id: WS_ID, client_id: CLIENT_ID, names: 'Asha & Dev' },
+    { id: OTHER_COUPLE_ID, workspace_id: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000999', client_id: 'other-cli', names: 'Other Couple' }
+  ];
+  world.customProjects = [
+    { id: DEL_ID, workspace_id: WS_ID, client_id: CLIENT_ID, couple_id: COUPLE_ID, slug: 'm-studios/asha-dev/2026/reel', title: 'Asha & Dev - Reel' },
+    { id: SIBLING_DEL_ID, workspace_id: WS_ID, client_id: CLIENT_ID, couple_id: null, slug: 'm-studios/other/2026/reel', title: 'Other - Reel' }
+  ];
+  world.storageObjects = [
+    { id: '55555555-5555-4555-8555-000000000621', workspace_id: WS_ID, project_id: DEL_ID, object_key: VID_KEY, asset_kind: 'video', size_bytes: 40_000_000, status: 'ready' },
+    { id: '55555555-5555-4555-8555-000000000622', workspace_id: WS_ID, project_id: DEL_ID, object_key: VOICE_KEY, asset_kind: 'voice_note', size_bytes: 150_000, status: 'ready' }
+  ];
+  world.versions = [
+    { id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000621', project_id: DEL_ID, workspace_id: WS_ID, storage_provider: 'r2', r2_object_key: VID_KEY }
+  ];
+  world.comments = [
+    { id: 'cmt-621', project_id: DEL_ID, workspace_id: WS_ID, voice_r2_key: VOICE_KEY }
+  ];
+  world.activityLog = [];
+  world.r2Calls = [];
+
+  // 1. Editor blocked (403)
+  const edRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o62-ed',
+      body: { action: 'delete_couple', coupleId: COUPLE_ID }
+    })
+  );
+  assert.equal(edRes.status, 403);
+
+  // 2. Cross-workspace IDOR blocked (404)
+  const idorRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o62-own',
+      body: { action: 'delete_couple', coupleId: OTHER_COUPLE_ID }
+    })
+  );
+  assert.equal(idorRes.status, 404);
+
+  // 3. Owner deletes couple -> cascades linked deliverable only, leaves sibling untouched, deletes R2 objects, logs couple_deleted
+  const delRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o62-own',
+      body: { action: 'delete_couple', coupleId: COUPLE_ID }
+    })
+  );
+  assert.equal(delRes.status, 200);
+  const delJson = await delRes.json();
+  assert.equal(delJson.ok, true);
+  assert.equal(delJson.deletedCoupleId, COUPLE_ID);
+  assert.deepEqual(delJson.deletedDeliverableIds, [DEL_ID]);
+  assert.equal(delJson.r2DeletedCount, 2);
+  assert.equal(delJson.quota.usedBytes, 0);
+  assert.equal(world.couples.some((c) => c.id === COUPLE_ID), false);
+  assert.deepEqual(world.customProjects.map((p) => p.id), [SIBLING_DEL_ID]);
+  assert.equal(world.storageObjects.every((o) => o.status === 'deleted'), true);
+  assert.equal(world.r2Calls.filter((c) => c.method === 'DELETE').length, 2);
+  assert.equal(world.activityLog.some((e) => e.event_type === 'couple_deleted' && e.project_id === null), true);
+
+  world.clients = undefined;
+  world.couples = undefined;
+  world.customProjects = undefined;
   world.versions = undefined;
   world.comments = undefined;
   delete process.env.R2_ACCOUNT_ID;

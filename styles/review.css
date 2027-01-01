@@ -7527,6 +7527,39 @@ body.review-body .landing-page .landing-footer-right {
   min-width: 0;
 }
 
+.review-body .review-projects-couple-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  background: none;
+  border: none;
+  padding: 2px 4px 2px 0;
+  color: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition: opacity 0.14s ease;
+}
+
+.review-body .review-projects-couple-toggle:hover {
+  opacity: 0.85;
+}
+
+.review-body .review-projects-chevron {
+  color: #8e8e94;
+  flex-shrink: 0;
+  transition: transform 0.16s ease, color 0.14s ease;
+}
+
+.review-body .review-projects-couple-toggle[aria-expanded='true'] .review-projects-chevron {
+  transform: rotate(90deg);
+}
+
+.review-body .review-projects-couple-toggle:hover .review-projects-chevron {
+  color: #FAC741;
+}
+
 .review-body .review-projects-couple-actions {
   display: flex;
   align-items: center;
@@ -7626,6 +7659,14 @@ body.review-body .landing-page .landing-footer-right {
 
 :root[data-theme='light'] body.review-body .review-projects-couple-empty {
   color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-projects-chevron {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] body.review-body .review-projects-couple-toggle:hover .review-projects-chevron {
+  color: #9a7218 !important;
 }
 
 :root[data-theme='light'] body.review-body .review-btn--danger-solid {

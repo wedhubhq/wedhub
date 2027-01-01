@@ -4,7 +4,7 @@ import {
   createWorkspaceCoupleChecked,
   deleteStudioRole,
   deleteWorkspaceClientChecked,
-  deleteWorkspaceCouple,
+  deleteWorkspaceCoupleChecked,
   fetchStudioTeamAndRoles,
   inviteStudioMember,
   saveStudioRole,
@@ -583,29 +583,35 @@ function openEditCoupleModal({ client, couple, onSaved }) {
   });
 }
 
-function openDeleteCoupleModal({ couple, onDeleted }) {
+function openDeleteCoupleModal({ couple, deliverableCount = 0, onDeleted }) {
+  const delLabel = deliverableCount === 1 ? 'deliverable' : 'deliverables';
   mountReviewModal(`
-    <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete Couple?</h2>
-    <p style="margin:0 0 16px;font-size:13px;color:#b5b5b5;line-height:1.5;">
-      Deleting <strong>${escapeHtml(couple.names)}</strong> removes them from your shared Studio directory. Linked review deliverables will stay accessible under their client.
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete ${escapeHtml(couple.names)}?</h2>
+    <p style="margin:0 0 18px;font-size:13px;color:#b5b5b5;line-height:1.55;">
+      Delete <strong>${escapeHtml(couple.names)}</strong> and its ${deliverableCount} ${delLabel}?
+      This will permanently delete all linked deliverables, versions, comments, portal links, and uploaded media. This cannot be undone.
     </p>
     <div style="display:flex;justify-content:flex-end;gap:8px;">
       <button type="button" class="review-btn" id="rst-dcp-cancel">Cancel</button>
-      <button type="button" class="review-btn" id="rst-dcp-confirm" style="background:rgba(239,68,68,0.18);border-color:rgba(248,113,113,0.4);color:#fecaca;">Delete Couple</button>
+      <button type="button" class="review-btn review-btn--danger-solid" id="rst-dcp-confirm">Delete Couple</button>
     </div>
   `);
   document.getElementById('rst-dcp-cancel')?.addEventListener('click', closeReviewModal);
   document.getElementById('rst-dcp-confirm')?.addEventListener('click', async (e) => {
-    e.currentTarget.disabled = true;
-    const res = await deleteWorkspaceCouple(couple.id);
-    if (res.error) {
-      e.currentTarget.disabled = false;
-      showToast(res.error, 'error');
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Deleting...';
+    const res = await deleteWorkspaceCoupleChecked(couple.id);
+    if (!res?.ok || res.error) {
+      btn.disabled = false;
+      btn.textContent = 'Delete Couple';
+      showToast(res?.error || 'Could not delete couple.', 'error');
       return;
     }
+    emitStorageChanged(res.quota || null);
     closeReviewModal();
     showToast(`Deleted "${couple.names}".`, 'success');
-    onDeleted?.();
+    onDeleted?.(res);
   });
 }
 
@@ -825,7 +831,7 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
   `;
 }
 
-export function bindStudioEvents({ profile, bundle, capabilities = null, onCapabilitiesUpdated, onNavigateProjects, onNavigatePortals, onOpenCoupleInPortal, onClientDeleted, onReload }) {
+export function bindStudioEvents({ profile, bundle, capabilities = null, onCapabilitiesUpdated, onNavigateProjects, onNavigatePortals, onOpenCoupleInPortal, onClientDeleted, onCoupleDeleted, onReload }) {
   const { clients = [], couples = [], projects = [] } = bundle;
   const clientById = new Map(clients.map((c) => [c.id, c]));
   const coupleById = new Map(couples.map((cp) => [cp.id, cp]));
@@ -992,7 +998,16 @@ export function bindStudioEvents({ profile, bundle, capabilities = null, onCapab
   document.querySelectorAll('.rst-delete-couple-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const couple = coupleById.get(btn.dataset.coupleId);
-      if (couple) openDeleteCoupleModal({ couple, onDeleted: () => onReload() });
+      if (!couple) return;
+      const deliverableCount = projects.filter((p) => p.couple_id === couple.id).length;
+      openDeleteCoupleModal({
+        couple,
+        deliverableCount,
+        onDeleted: (res) => {
+          if (typeof onCoupleDeleted === 'function') onCoupleDeleted({ coupleId: couple.id, res });
+          else onReload();
+        }
+      });
     });
   });
 

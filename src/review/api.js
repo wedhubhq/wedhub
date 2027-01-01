@@ -916,6 +916,10 @@ export function deleteWorkspaceClientChecked(clientId) {
   return postSessionTouchAction('delete_client', { clientId });
 }
 
+export function deleteWorkspaceCoupleChecked(coupleId) {
+  return postSessionTouchAction('delete_couple', { coupleId });
+}
+
 export function createWorkspaceCoupleChecked({ clientId, names, weddingMonth = '', weddingYear = '' }) {
   return postSessionTouchAction('create_couple', { clientId, names, weddingMonth, weddingYear });
 }

@@ -13,6 +13,7 @@ import {
 } from './utils.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const CHEVRON_SVG = `<svg class="review-projects-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>`;
 
 let projSearchText = '';
 let projStatusTab = 'all'; // all | in_review | changes_requested | approved
@@ -20,6 +21,7 @@ let projClientFilter = '';
 let projYearFilter = '';
 let projMonthFilter = '';
 const collapsedClientIds = new Set();
+const collapsedCoupleIds = new Set();
 
 export function focusCoupleInProjects({ clientId = '', coupleNames = '' } = {}) {
   projClientFilter = clientId || '';
@@ -28,6 +30,7 @@ export function focusCoupleInProjects({ clientId = '', coupleNames = '' } = {}) 
   projYearFilter = '';
   projMonthFilter = '';
   if (clientId) collapsedClientIds.delete(clientId);
+  collapsedCoupleIds.clear();
 }
 
 function matchesStatusTab(status, tab) {
@@ -108,22 +111,25 @@ function renderCoupleBlock({
   canCreate,
   canDelete,
   canManageLinks,
-  isPro
+  isPro,
+  forceExpand = false
 }) {
   const dateLabel = [couple.weddingMonth, couple.weddingYear].filter(Boolean).join(' ') || couple.wedding_date || '';
   const detectedPrefix = deliverables.map((p) => extractGalleryPrefix(p.slug)).find(Boolean) || '';
   const portalSlug = portal?.slug || detectedPrefix || `${slugify(client.name) || 'client'}/${slugify(couple.names) || 'couple'}`;
   const portalUrl = `${window.location.origin}/${String(portalSlug).replace(/^\/+|\/+$/g, '')}`;
   const visiblePin = canManageLinks && portal?.pin && portal.pin !== '****' && /^\d{4}$/.test(portal.pin) ? portal.pin : '';
+  const isExpanded = forceExpand || !collapsedCoupleIds.has(couple.id);
 
   return `
     <div class="review-projects-couple-block" data-projects-couple-block="${escapeHtml(couple.id)}">
       <div class="review-projects-couple-head">
-        <div class="review-projects-couple-info">
+        <button type="button" class="review-projects-couple-toggle" data-prj-toggle-couple="${escapeHtml(couple.id)}" aria-expanded="${isExpanded ? 'true' : 'false'}">
+          ${CHEVRON_SVG}
           <strong class="review-studio-couple-name">${escapeHtml(couple.names)}</strong>
           ${dateLabel ? `<span class="review-studio-meta">· ${escapeHtml(dateLabel)}</span>` : ''}
           <span class="review-studio-meta">· ${deliverables.length} deliverable${deliverables.length === 1 ? '' : 's'}</span>
-        </div>
+        </button>
         <div class="review-projects-couple-actions">
           ${
             canManageLinks
@@ -134,7 +140,7 @@ function renderCoupleBlock({
                     : ''
                 }
                 <button type="button" class="review-btn-subtle" data-copy-share="${escapeHtml(portalUrl)}" title="Copy Couple Portal link">${reviewIcons.copy} <span>Copy Link</span></button>
-                <a class="review-btn-subtle review-projects-portal-btn" href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" title="Open Couple Portal">Open Portal</a>
+                <a class="review-btn-subtle review-projects-portal-btn" href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" data-portal-ext-link title="Open Couple Portal">Open Portal</a>
               `
               : ''
           }
@@ -146,20 +152,22 @@ function renderCoupleBlock({
         </div>
       </div>
       ${
-        deliverables.length
-          ? `<div class="review-projects-del-list">
-              ${deliverables
-                .map((p) =>
-                  renderDeliverableRow(p, {
-                    latestVer: latestVersionByProject.get(p.id),
-                    versionCount: versionCountByProject.get(p.id) || 0,
-                    canDelete,
-                    isPro
-                  })
-                )
-                .join('')}
-            </div>`
-          : `<div class="review-projects-couple-empty">No deliverables yet.</div>`
+        isExpanded
+          ? deliverables.length
+            ? `<div class="review-projects-del-list">
+                ${deliverables
+                  .map((p) =>
+                    renderDeliverableRow(p, {
+                      latestVer: latestVersionByProject.get(p.id),
+                      versionCount: versionCountByProject.get(p.id) || 0,
+                      canDelete,
+                      isPro
+                    })
+                  )
+                  .join('')}
+              </div>`
+            : `<div class="review-projects-couple-empty">No deliverables yet.</div>`
+          : ''
       }
     </div>
   `;
@@ -350,32 +358,42 @@ export function renderProjectsView({ profile, bundle, capabilities = null, isPro
                                 canCreate,
                                 canDelete,
                                 canManageLinks,
-                                isPro
+                                isPro,
+                                forceExpand: hasFilter
                               })
                             )
                             .join('')}
                           ${
                             legacyDels.length
-                              ? `<div class="review-projects-couple-block">
-                                  <div class="review-projects-couple-head">
-                                    <div class="review-projects-couple-info">
-                                      <strong class="review-studio-couple-name">Unassigned Deliverables</strong>
-                                      <span class="review-studio-meta">· ${legacyDels.length} deliverable${legacyDels.length === 1 ? '' : 's'}</span>
+                              ? (() => {
+                                  const uKey = `unassigned:${client.id}`;
+                                  const uExpanded = hasFilter || !collapsedCoupleIds.has(uKey);
+                                  return `<div class="review-projects-couple-block" data-projects-couple-block="${escapeHtml(uKey)}">
+                                    <div class="review-projects-couple-head">
+                                      <button type="button" class="review-projects-couple-toggle" data-prj-toggle-couple="${escapeHtml(uKey)}" aria-expanded="${uExpanded ? 'true' : 'false'}">
+                                        ${CHEVRON_SVG}
+                                        <strong class="review-studio-couple-name">Unassigned Deliverables</strong>
+                                        <span class="review-studio-meta">· ${legacyDels.length} deliverable${legacyDels.length === 1 ? '' : 's'}</span>
+                                      </button>
                                     </div>
-                                  </div>
-                                  <div class="review-projects-del-list">
-                                    ${legacyDels
-                                      .map((p) =>
-                                        renderDeliverableRow(p, {
-                                          latestVer: latestVersionByProject.get(p.id),
-                                          versionCount: versionCountByProject.get(p.id) || 0,
-                                          canDelete,
-                                          isPro
-                                        })
-                                      )
-                                      .join('')}
-                                  </div>
-                                </div>`
+                                    ${
+                                      uExpanded
+                                        ? `<div class="review-projects-del-list">
+                                            ${legacyDels
+                                              .map((p) =>
+                                                renderDeliverableRow(p, {
+                                                  latestVer: latestVersionByProject.get(p.id),
+                                                  versionCount: versionCountByProject.get(p.id) || 0,
+                                                  canDelete,
+                                                  isPro
+                                                })
+                                              )
+                                              .join('')}
+                                          </div>`
+                                        : ''
+                                    }
+                                  </div>`;
+                                })()
                               : ''
                           }
                         </div>`
@@ -492,6 +510,20 @@ export function bindProjectsEvents({
       else collapsedClientIds.add(cid);
       onReload({ localOnly: true });
     });
+  });
+
+  document.querySelectorAll('[data-prj-toggle-couple]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = btn.dataset.prjToggleCouple;
+      if (!cid) return;
+      if (collapsedCoupleIds.has(cid)) collapsedCoupleIds.delete(cid);
+      else collapsedCoupleIds.add(cid);
+      onReload({ localOnly: true });
+    });
+  });
+
+  document.querySelectorAll('[data-portal-ext-link]').forEach((a) => {
+    a.addEventListener('click', (e) => e.stopPropagation());
   });
 
   document.querySelectorAll('[data-prj-status]').forEach((btn) => {

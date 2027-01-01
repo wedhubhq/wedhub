@@ -1025,6 +1025,40 @@ function render({ focusId = '', caret = null, resetScroll = false } = {}) {
         render();
         updateSidebarCountsInPlace();
       },
+      onCoupleDeleted: ({ coupleId, res }) => {
+        const deletedIds = new Set(
+          Array.isArray(res?.deletedDeliverableIds) && res.deletedDeliverableIds.length
+            ? res.deletedDeliverableIds
+            : (state.bundle.projects || []).filter((p) => p.couple_id === coupleId).map((p) => p.id)
+        );
+        const nextLatest = new Map(state.bundle.latestVersionByProject || []);
+        const nextCounts = new Map(state.bundle.versionCountByProject || []);
+        const nextApproved = new Map(state.bundle.approvedDraftByProject || []);
+        for (const pid of deletedIds) {
+          nextLatest.delete(pid);
+          nextCounts.delete(pid);
+          nextApproved.delete(pid);
+          projectDetailCache.delete(pid);
+        }
+        if (state.detail?.project?.id && deletedIds.has(state.detail.project.id)) {
+          state.detail = null;
+        }
+        state.bundle = {
+          ...state.bundle,
+          couples: (state.bundle.couples || []).filter((cp) => cp.id !== coupleId),
+          reviewCouplePortals: (state.bundle.reviewCouplePortals || []).filter((rp) => rp.couple_id !== coupleId),
+          couplePortals: (state.bundle.couplePortals || []).filter((cp) => cp.couple_id !== coupleId),
+          projects: (state.bundle.projects || []).filter((p) => p.couple_id !== coupleId && !deletedIds.has(p.id)),
+          latestVersionByProject: nextLatest,
+          versionCountByProject: nextCounts,
+          approvedDraftByProject: nextApproved
+        };
+        bundleFetchedAt = Date.now();
+        if (res?.quota) applyStorageQuotaPayload(res.quota);
+        else refreshSidebarStorage({ force: true });
+        render();
+        updateSidebarCountsInPlace();
+      },
       onReload: ({ localOnly = false, focusId: nextFocus, caret: nextCaret } = {}) => {
         if (localOnly) render({ focusId: nextFocus, caret: nextCaret });
         else loadDashboard({ force: true });
