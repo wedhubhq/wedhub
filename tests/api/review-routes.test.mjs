@@ -354,6 +354,14 @@ beforeEach(() => {
         world.activityLog.unshift(created);
         return json([created], 201);
       }
+      if ((opts.method || 'GET') === 'DELETE') {
+        const inMatch = u.match(/[?&]project_id=in\.\(([^)]+)\)/);
+        if (inMatch) {
+          const ids = new Set(decodeURIComponent(inMatch[1]).split(',').map((s) => s.trim()));
+          world.activityLog = world.activityLog.filter((e) => !ids.has(e.project_id));
+        }
+        return json([]);
+      }
       let rows = [...world.activityLog];
       const pMatch = u.match(/[?&]project_id=eq\.([^&]+)/);
       const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
@@ -404,15 +412,19 @@ beforeEach(() => {
         const patch = JSON.parse(opts.body);
         const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
         const keyMatch = u.match(/[?&]object_key=eq\.([^&]+)/);
+        const projInMatch = u.match(/[?&]project_id=in\.\(([^)]+)\)/);
+        const projIds = projInMatch ? new Set(decodeURIComponent(projInMatch[1]).split(',').map((s) => s.trim())) : null;
         world.storageObjects = world.storageObjects.map((o) => {
           if (idMatch && o.id === decodeURIComponent(idMatch[1])) return { ...o, ...patch };
           if (keyMatch && o.object_key === decodeURIComponent(keyMatch[1])) return { ...o, ...patch };
+          if (projIds && projIds.has(o.project_id)) return { ...o, ...patch };
           return o;
         });
         return json(
           world.storageObjects.filter((o) => {
             if (idMatch) return o.id === decodeURIComponent(idMatch[1]);
             if (keyMatch) return o.object_key === decodeURIComponent(keyMatch[1]);
+            if (projIds) return false;
             return false;
           })
         );
@@ -457,8 +469,47 @@ beforeEach(() => {
       }
       return json(world.workspace ? [world.workspace] : []);
     }
+    if (u.includes('/rest/v1/review_couple_portals')) {
+      world.reviewCouplePortals = world.reviewCouplePortals || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = {
+          id: `44444444-4444-4444-8444-${String(world.reviewCouplePortals.length + 1).padStart(12, '0')}`,
+          created_at: new Date().toISOString(),
+          ...row
+        };
+        world.reviewCouplePortals.push(created);
+        return json([created], 201);
+      }
+      let rows = [...world.reviewCouplePortals];
+      const slugEq = u.match(/[?&]slug=eq\.([^&]+)/);
+      const slugLike = u.match(/[?&]slug=like\.([^&]+)/);
+      const coupleEq = u.match(/[?&]couple_id=eq\.([^&]+)/);
+      const wsEq = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+      if (slugEq) rows = rows.filter((r) => r.slug === decodeURIComponent(slugEq[1]));
+      if (slugLike) {
+        const pref = decodeURIComponent(slugLike[1]).replace(/%$/, '').toLowerCase();
+        rows = rows.filter((r) => String(r.slug || '').toLowerCase().startsWith(pref));
+      }
+      if (coupleEq) rows = rows.filter((r) => r.couple_id === decodeURIComponent(coupleEq[1]));
+      if (wsEq) rows = rows.filter((r) => r.workspace_id === decodeURIComponent(wsEq[1]));
+      return json(rows);
+    }
     if (u.includes('/rest/v1/review_projects')) {
-      if ((opts.method || 'GET') === 'DELETE') return json([{ id: PROJ_ID }]);
+      if ((opts.method || 'GET') === 'DELETE') {
+        if (world.customProjects) {
+          const cliMatch = u.match(/[?&]client_id=eq\.([^&]+)/);
+          const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+          if (cliMatch) {
+            const cid = decodeURIComponent(cliMatch[1]);
+            const ws = wsMatch ? decodeURIComponent(wsMatch[1]) : null;
+            const removed = world.customProjects.filter((p) => p.client_id === cid && (!ws || p.workspace_id === ws));
+            world.customProjects = world.customProjects.filter((p) => !(p.client_id === cid && (!ws || p.workspace_id === ws)));
+            return json(removed);
+          }
+        }
+        return json([{ id: PROJ_ID }]);
+      }
       if ((opts.method || 'GET') === 'POST') {
         const row = JSON.parse(opts.body);
         const created = {
@@ -474,6 +525,16 @@ beforeEach(() => {
         const patch = JSON.parse(opts.body);
         world.lastProjectPatch = patch;
         return json([{ id: PROJ_ID, status: patch.status || 'approved', ...patch }]);
+      }
+      if (world.customProjects) {
+        let rows = [...world.customProjects];
+        const cliMatch = u.match(/[?&]client_id=eq\.([^&]+)/);
+        const cpMatch = u.match(/[?&]couple_id=eq\.([^&]+)/);
+        const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+        if (cliMatch) rows = rows.filter((p) => p.client_id === decodeURIComponent(cliMatch[1]));
+        if (cpMatch) rows = rows.filter((p) => p.couple_id === decodeURIComponent(cpMatch[1]));
+        if (wsMatch) rows = rows.filter((p) => p.workspace_id === decodeURIComponent(wsMatch[1]));
+        return json(rows);
       }
       if (u.includes('slug=like.')) {
         return json(world.galleryProjects || []);
@@ -500,8 +561,45 @@ beforeEach(() => {
         }
       ]);
     }
-    if (u.includes('/rest/v1/clients?')) return json([{ name: 'Studio Client' }]);
-    if (u.includes('/rest/v1/couples?')) return json([{ names: 'Asha & Dev' }]);
+    if (u.includes('/rest/v1/clients?')) {
+      if (world.clients) {
+        if ((opts.method || 'GET') === 'DELETE') {
+          const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+          const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+          const id = idMatch ? decodeURIComponent(idMatch[1]) : '';
+          const ws = wsMatch ? decodeURIComponent(wsMatch[1]) : null;
+          const removed = world.clients.filter((c) => c.id === id && (!ws || c.workspace_id === ws));
+          world.clients = world.clients.filter((c) => !(c.id === id && (!ws || c.workspace_id === ws)));
+          return json(removed);
+        }
+        let rows = [...world.clients];
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+        if (idMatch) rows = rows.filter((c) => c.id === decodeURIComponent(idMatch[1]));
+        if (wsMatch) rows = rows.filter((c) => c.workspace_id === decodeURIComponent(wsMatch[1]));
+        return json(rows);
+      }
+      return json([{ name: 'Studio Client' }]);
+    }
+    if (u.includes('/rest/v1/couples') && !u.includes('/rest/v1/couple_portals')) {
+      if (world.couples) {
+        if ((opts.method || 'GET') === 'POST') {
+          const row = JSON.parse(opts.body);
+          const created = {
+            id: `33333333-3333-4333-8333-${String(world.couples.length + 1).padStart(12, '0')}`,
+            created_at: new Date().toISOString(),
+            ...row
+          };
+          world.couples.push(created);
+          return json([created], 201);
+        }
+        let rows = [...world.couples];
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        if (idMatch) rows = rows.filter((c) => c.id === decodeURIComponent(idMatch[1]));
+        return json(rows);
+      }
+      return json([{ names: 'Asha & Dev' }]);
+    }
     if (u.includes('/rest/v1/review_versions')) {
       if ((opts.method || 'GET') === 'POST') {
         const row = JSON.parse(opts.body);
@@ -1611,7 +1709,7 @@ test('Pass 2 Step 2: Draft-XXvY helpers, timecode ranges, and parseReviewPathnam
 
   // Path routing
   assert.deepEqual(parseReviewPathname('/projects', ''), { route: 'projects' });
-  assert.deepEqual(parseReviewPathname('/portals', ''), { route: 'couple-portal' });
+  assert.deepEqual(parseReviewPathname('/portals', ''), { route: 'projects' });
   assert.deepEqual(parseReviewPathname('/studio', ''), { route: 'studio' });
   assert.deepEqual(parseReviewPathname('/admin', ''), { route: 'admin' });
   assert.deepEqual(parseReviewPathname('/project/abc-123', ''), { route: 'project', projectId: 'abc-123' });
@@ -3120,6 +3218,189 @@ test('Security red-team: anti-IDOR R2 key verification, path traversal, 15m PUT 
   assert.equal((recalledUnlock.versions || []).length, 0);
 
   world.versions = undefined;
+  delete process.env.R2_ACCOUNT_ID;
+  delete process.env.R2_ACCESS_KEY_ID;
+  delete process.env.R2_SECRET_ACCESS_KEY;
+  delete process.env.R2_BUCKET_NAME;
+});
+
+test('061 create_couple auto-creates portal link + 4-digit PIN and delete_client cascades R2 + quota', async () => {
+  process.env.R2_ACCOUNT_ID = 'acct-061';
+  process.env.R2_ACCESS_KEY_ID = 'ak-061';
+  process.env.R2_SECRET_ACCESS_KEY = 'sk-061';
+  process.env.R2_BUCKET_NAME = 'wedhub-review-test';
+
+  const OWNER_ID = 'u-061-own';
+  const EDITOR_ID = 'u-061-ed';
+  const CLIENT_ID = 'cccccccc-cccc-4ccc-8ccc-000000000611';
+  const OTHER_CLIENT_ID = 'cccccccc-cccc-4ccc-8ccc-000000000999';
+  const DEL1_ID = 'dddddddd-dddd-4ddd-8ddd-000000000611';
+  const DEL2_ID = 'dddddddd-dddd-4ddd-8ddd-000000000612';
+  const VID_KEY_1 = `workspaces/${WS_ID}/projects/${DEL1_ID}/versions/cut1.mp4`;
+  const VOICE_KEY_1 = `workspaces/${WS_ID}/voice-notes/vn1.webm`;
+
+  world.wsOwnerId = OWNER_ID;
+  world.users['o61-own'] = { id: OWNER_ID, email: 'owner@061.test', user_metadata: { name: 'Owner' } };
+  world.users['o61-ed'] = { id: EDITOR_ID, email: 'ed@061.test', user_metadata: { name: 'Editor' } };
+  world.teamProfiles = [
+    { id: OWNER_ID, email: 'owner@061.test', name: 'Owner', role: 'studio_admin', workspace_id: WS_ID },
+    { id: EDITOR_ID, email: 'ed@061.test', name: 'Editor', role: 'studio_editor', workspace_id: WS_ID }
+  ];
+
+  world.reviewRoles = [
+    {
+      id: '99999999-9999-4999-8999-000000000611',
+      workspace_id: WS_ID,
+      name: 'Studio Owner',
+      slug: 'owner',
+      is_system_owner: true,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: true,
+        can_manage_links_pins: true,
+        can_manage_clients_deliverables: true,
+        can_delete_content: true,
+        can_manage_team_roles: true
+      }
+    },
+    {
+      id: '99999999-9999-4999-8999-000000000612',
+      workspace_id: WS_ID,
+      name: 'Editor',
+      slug: 'editor',
+      is_system_owner: false,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: false,
+        can_manage_links_pins: false,
+        can_manage_clients_deliverables: false,
+        can_delete_content: false,
+        can_manage_team_roles: false
+      }
+    }
+  ];
+  world.reviewMemberRoles = [
+    { id: 'mr-611', workspace_id: WS_ID, user_id: OWNER_ID, role_id: '99999999-9999-4999-8999-000000000611' },
+    { id: 'mr-612', workspace_id: WS_ID, user_id: EDITOR_ID, role_id: '99999999-9999-4999-8999-000000000612' }
+  ];
+  world.clients = [
+    { id: CLIENT_ID, workspace_id: WS_ID, name: 'M-Studios' },
+    { id: OTHER_CLIENT_ID, workspace_id: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000999', name: 'Other Studio' }
+  ];
+  world.couples = [];
+  world.reviewCouplePortals = [];
+  world.customProjects = [
+    { id: DEL1_ID, workspace_id: WS_ID, client_id: CLIENT_ID, couple_id: null, slug: 'm-studios/one/2026/reel', title: 'One - Reel' },
+    { id: DEL2_ID, workspace_id: WS_ID, client_id: CLIENT_ID, couple_id: null, slug: 'm-studios/two/2026/reel', title: 'Two - Reel' }
+  ];
+  world.storageObjects = [
+    { id: '55555555-5555-4555-8555-000000000611', workspace_id: WS_ID, project_id: DEL1_ID, object_key: VID_KEY_1, asset_kind: 'video', size_bytes: 50_000_000, status: 'ready' },
+    { id: '55555555-5555-4555-8555-000000000612', workspace_id: WS_ID, project_id: DEL1_ID, object_key: VOICE_KEY_1, asset_kind: 'voice_note', size_bytes: 200_000, status: 'ready' }
+  ];
+  world.versions = [
+    { id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000611', project_id: DEL1_ID, workspace_id: WS_ID, storage_provider: 'r2', r2_object_key: VID_KEY_1 }
+  ];
+  world.comments = [
+    { id: 'cmt-611', project_id: DEL1_ID, workspace_id: WS_ID, voice_r2_key: VOICE_KEY_1 }
+  ];
+  world.activityLog = [];
+  world.r2Calls = [];
+
+  // 1. Editor gets 403 on create_couple
+  const edCreate = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o61-ed',
+      body: { action: 'create_couple', clientId: CLIENT_ID, names: 'Sameeksha & Rohan', weddingMonth: 'Dec', weddingYear: '2026' }
+    })
+  );
+  assert.equal(edCreate.status, 403);
+
+  // 2. Cross-workspace clientId gets 404 on create_couple
+  const idorCreate = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o61-own',
+      body: { action: 'create_couple', clientId: OTHER_CLIENT_ID, names: 'Ghost Couple' }
+    })
+  );
+  assert.equal(idorCreate.status, 404);
+
+  // 3. Owner creates couple -> automatically creates review_couple_portals row with slug + 4-digit PIN
+  const okCreateRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o61-own',
+      body: { action: 'create_couple', clientId: CLIENT_ID, names: 'Sameeksha & Rohan', weddingMonth: 'Dec', weddingYear: '2026' }
+    })
+  );
+  assert.equal(okCreateRes.status, 201);
+  const okCreate = await okCreateRes.json();
+  assert.equal(okCreate.ok, true);
+  assert.equal(okCreate.reviewPortal.slug, 'm-studios/sameeksha-rohan');
+  assert.match(okCreate.reviewPortal.pin, /^\d{4}$/);
+  assert.equal(world.reviewCouplePortals.length, 1);
+
+  // 4. Empty couple portal unlocks cleanly via /api/review/public with deliverables: []
+  world.galleryPinVerdict = { ok: true, couple_id: okCreate.couple.id };
+  const pubHeader = await publicGet(req('GET', 'https://r.test/api/review/public?gallery=m-studios/sameeksha-rohan'));
+  assert.equal(pubHeader.status, 200);
+  const pubHeaderJson = await pubHeader.json();
+  assert.equal(pubHeaderJson.gallery.coupleNames, 'Sameeksha & Rohan');
+
+  const pubUnlock = await publicPost(
+    req('POST', 'https://r.test/api/review/public', {
+      body: { action: 'gallery_unlock', gallerySlug: 'm-studios/sameeksha-rohan', pin: okCreate.reviewPortal.pin }
+    })
+  );
+  assert.equal(pubUnlock.status, 200);
+  const pubUnlockJson = await pubUnlock.json();
+  assert.equal(pubUnlockJson.ok, true);
+  assert.deepEqual(pubUnlockJson.deliverables, []);
+
+  // 5. delete_client blocks Editor (403) and cross-workspace client (404)
+  const edDel = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o61-ed',
+      body: { action: 'delete_client', clientId: CLIENT_ID }
+    })
+  );
+  assert.equal(edDel.status, 403);
+
+  const idorDel = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o61-own',
+      body: { action: 'delete_client', clientId: OTHER_CLIENT_ID }
+    })
+  );
+  assert.equal(idorDel.status, 404);
+
+  // 6. Owner deletes client -> cascades deliverables, deletes R2 video + voice note, reclaims quota, logs client_deleted
+  const delRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'o61-own',
+      body: { action: 'delete_client', clientId: CLIENT_ID }
+    })
+  );
+  assert.equal(delRes.status, 200);
+  const delJson = await delRes.json();
+  assert.equal(delJson.ok, true);
+  assert.equal(delJson.deletedClientId, CLIENT_ID);
+  assert.deepEqual(delJson.deletedDeliverableIds.sort(), [DEL1_ID, DEL2_ID].sort());
+  assert.equal(delJson.r2DeletedCount, 2);
+  assert.equal(delJson.quota.usedBytes, 0);
+  assert.equal(world.clients.some((c) => c.id === CLIENT_ID), false);
+  assert.equal(world.customProjects.length, 0);
+  assert.equal(world.storageObjects.every((o) => o.status === 'deleted'), true);
+  const r2Deletes = world.r2Calls.filter((c) => c.method === 'DELETE');
+  assert.equal(r2Deletes.length, 2);
+  assert.equal(world.activityLog.some((e) => e.event_type === 'client_deleted' && e.project_id === null), true);
+
+  world.clients = undefined;
+  world.couples = undefined;
+  world.customProjects = undefined;
+  world.reviewCouplePortals = undefined;
+  world.versions = undefined;
+  world.comments = undefined;
   delete process.env.R2_ACCOUNT_ID;
   delete process.env.R2_ACCESS_KEY_ID;
   delete process.env.R2_SECRET_ACCESS_KEY;

@@ -134,12 +134,13 @@ export async function submitReviewFeedback({
 }
 
 export async function fetchWorkspaceReviewBundle({ profile = null } = {}) {
-  const [projectsRes, collabRes, clientsRes, couplesRes, portalsRes] = await Promise.allSettled([
+  const [projectsRes, collabRes, clientsRes, couplesRes, portalsRes, reviewPortalsRes] = await Promise.allSettled([
     supabase.rpc('get_workspace_review_projects'),
     supabase.rpc('get_my_collaborator_review_projects'),
     supabase.from('clients').select('id, name, contact_email, created_at').order('created_at', { ascending: false }),
     supabase.from('couples').select('id, client_id, names, wedding_date, created_at').order('created_at', { ascending: true }),
-    supabase.rpc('get_workspace_couple_portals')
+    supabase.rpc('get_workspace_couple_portals'),
+    supabase.rpc('get_workspace_review_couple_portals')
   ]);
 
   const wsProjectsData = projectsRes.status === 'fulfilled' ? projectsRes.value : { data: [], error: projectsRes.reason };
@@ -147,11 +148,13 @@ export async function fetchWorkspaceReviewBundle({ profile = null } = {}) {
   const clientsData = clientsRes.status === 'fulfilled' ? clientsRes.value : { data: [] };
   const couplesData = couplesRes.status === 'fulfilled' ? couplesRes.value : { data: [] };
   const portalsData = portalsRes.status === 'fulfilled' ? portalsRes.value : { data: [] };
+  const reviewPortalsData = reviewPortalsRes.status === 'fulfilled' ? reviewPortalsRes.value : { data: [] };
 
   const wsProjects = Array.isArray(wsProjectsData?.data) ? wsProjectsData.data : [];
   const collaboratorProjects = Array.isArray(collabData?.data) ? collabData.data : [];
   const clients = Array.isArray(clientsData?.data) ? clientsData.data : [];
   const couplePortals = Array.isArray(portalsData?.data) ? portalsData.data : [];
+  const reviewCouplePortals = Array.isArray(reviewPortalsData?.data) ? reviewPortalsData.data : [];
 
   if (wsProjectsData?.error && !collaboratorProjects.length) {
     return { error: wsProjectsData.error.message || 'Could not load workspace review projects.' };
@@ -197,6 +200,7 @@ export async function fetchWorkspaceReviewBundle({ profile = null } = {}) {
     clients,
     couples,
     couplePortals,
+    reviewCouplePortals,
     latestVersionByProject,
     versionCountByProject,
     approvedDraftByProject
@@ -906,6 +910,14 @@ export function recallVersionFromCouple({ projectId, versionId, reason = '' }) {
 
 export function deleteReviewDeliverableChecked(projectId) {
   return postSessionTouchAction('delete_deliverable', { projectId });
+}
+
+export function deleteWorkspaceClientChecked(clientId) {
+  return postSessionTouchAction('delete_client', { clientId });
+}
+
+export function createWorkspaceCoupleChecked({ clientId, names, weddingMonth = '', weddingYear = '' }) {
+  return postSessionTouchAction('create_couple', { clientId, names, weddingMonth, weddingYear });
 }
 
 export function deleteReviewVersionChecked(projectId, versionId) {

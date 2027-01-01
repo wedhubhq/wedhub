@@ -94,7 +94,7 @@ function renderDeliverableRow(project, latestVer, { canDelete = false, isPro = f
   `;
 }
 
-function openDeleteDeliverableModal({ project, onConfirm }) {
+export function openDeleteDeliverableModal({ project, onConfirm }) {
   const safeTitle = escapeHtml(formatDeliverableTitle(project?.title || 'this deliverable'));
   mountReviewModal(`
     <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete &ldquo;${safeTitle}&rdquo;?</h2>
@@ -163,6 +163,10 @@ function renderCouplePortalCard(client, couple, deliverables, latestVersionByPro
  *   - Always auto-generates slug (<client>/<couple>/<year>/<deliverable>), defaults share_role to team_view,
  *     and reuses/auto-assigns a single shared 4-digit Couple PIN.
  */
+export function openNewDeliverableModal(args) {
+  return openCreateReviewPortalModal(args);
+}
+
 export function openCreateReviewPortalModal({
   profile,
   bundle,
@@ -174,6 +178,7 @@ export function openCreateReviewPortalModal({
   const clients = [...(bundle.clients || [])];
   const couples = [...(bundle.couples || [])];
   const couplePortals = bundle.couplePortals || [];
+  const reviewCouplePortals = bundle.reviewCouplePortals || [];
   const existingProjects = bundle.projects || [];
   const existingSlugs = existingProjects.map((p) => p.slug).filter(Boolean);
   const deliverableTypes = getDeliverableTypesFromSettings(settings);
@@ -225,6 +230,18 @@ export function openCreateReviewPortalModal({
   const generatedPinByCouple = new Map();
   const resolveCouplePin = (coupleId) => {
     if (!coupleId) return null;
+    const revPortal = reviewCouplePortals.find((p) => p.couple_id === coupleId);
+    if (revPortal) {
+      const visible = revPortal.pin && revPortal.pin !== '****' && /^\d{4}$/.test(revPortal.pin) ? revPortal.pin : '';
+      return {
+        pin_mode: 'custom',
+        couple_portal_id: null,
+        pin: visible,
+        labelHtml: visible
+          ? `<strong>PIN: ${escapeHtml(visible)}</strong> · Shared for this couple`
+          : `<strong>Shared Couple Portal PIN</strong>`
+      };
+    }
     const portal = couplePortals.find((p) => p.couple_id === coupleId);
     if (portal) {
       const visible = portal.pin && portal.pin !== '****' ? portal.pin : '';
@@ -320,11 +337,11 @@ export function openCreateReviewPortalModal({
 
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:var(--ink,#f0f0f0);">Review Portal</h2>
+      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:var(--ink,#f0f0f0);">New Deliverable</h2>
       <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${
         isRowMode
-          ? 'Create a deliverable for this couple.'
-          : 'Pick a Client &amp; Couple from Studio to create a deliverable.'
+          ? 'Add a deliverable for this couple.'
+          : 'Pick a Client &amp; Couple from Studio to add a deliverable.'
       }</p>
       ${errorMsg ? `<div style="padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="rcp-form">
@@ -407,7 +424,7 @@ export function openCreateReviewPortalModal({
               ? `<button type="button" class="review-btn" id="rcp-cancel-upload">Cancel Upload</button>`
               : `<button type="button" class="review-btn" id="rcp-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
                  <button type="submit" class="review-btn review-btn--primary" id="rcp-submit" ${submitting || !activeClient || !activeCouple ? 'disabled' : ''}>
-                   ${submitting ? 'Creating...' : 'Create Review Portal'}
+                   ${submitting ? 'Creating...' : 'Create Deliverable'}
                  </button>`
           }
         </div>

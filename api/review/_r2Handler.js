@@ -357,6 +357,64 @@ function computeExpiresAtIso(retentionDays) {
   return new Date(Date.now() + retentionDays * 86400_000).toISOString();
 }
 
+export async function deleteR2ObjectsForKeys(
+  config,
+  { workspaceId = '', storageObjectIds = [], objectKeys = [] } = {},
+  helpers,
+  r2 = readR2Config()
+) {
+  if (!workspaceId) return { deletedCount: 0 };
+  const keySet = new Set();
+  for (const raw of Array.isArray(objectKeys) ? objectKeys : []) {
+    const clean = sanitizeObjectKey(raw);
+    if (clean && clean.startsWith(`workspaces/${workspaceId}/`)) {
+      keySet.add(clean);
+    }
+  }
+  const idSet = new Set(
+    (Array.isArray(storageObjectIds) ? storageObjectIds : [])
+      .map((id) => String(id || '').trim())
+      .filter((id) => UUID_RE.test(id))
+  );
+
+  // Also resolve any storage object rows matching those keys so status stays accurate
+  for (const key of keySet) {
+    const resByKey = await helpers.restGet(
+      config,
+      `review_storage_objects?workspace_id=eq.${encodeURIComponent(workspaceId)}&object_key=eq.${encodeURIComponent(key)}&status=in.(uploading,ready)&select=id,object_key&limit=10`
+    );
+    if (Array.isArray(resByKey?.data)) {
+      for (const r of resByKey.data) {
+        if (r?.id) idSet.add(r.id);
+        if (r?.object_key && r.object_key.startsWith(`workspaces/${workspaceId}/`)) {
+          keySet.add(r.object_key);
+        }
+      }
+    }
+  }
+
+  let deletedCount = 0;
+  for (const key of keySet) {
+    if (isR2Configured(r2)) {
+      // Missing / 404 R2 objects are treated as already deleted
+      await r2SignedRequest({ method: 'DELETE', objectKey: key, r2 }).catch(() => null);
+    }
+    deletedCount += 1;
+  }
+
+  for (const rowId of idSet) {
+    await helpers
+      .restPatch(
+        config,
+        `review_storage_objects?id=eq.${encodeURIComponent(rowId)}&workspace_id=eq.${encodeURIComponent(workspaceId)}`,
+        { status: 'deleted' }
+      )
+      .catch(() => null);
+  }
+
+  return { deletedCount };
+}
+
 export async function deleteR2ObjectsForProject(config, projectId, helpers, r2 = readR2Config()) {
   if (!projectId) return { deletedCount: 0 };
   const objRes = await helpers.restGet(

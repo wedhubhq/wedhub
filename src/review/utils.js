@@ -488,7 +488,7 @@ export function parseReviewPathname(pathname = '/', search = '') {
   )
     return { route: 'admin' };
   if (qView === 'studio' || cleanPath === '/studio' || cleanPath === '/studio/') return { route: 'studio' };
-  if (qView === 'portals' || cleanPath === '/portals' || cleanPath === '/portals/') return { route: 'couple-portal' };
+  if (qView === 'portals' || cleanPath === '/portals' || cleanPath === '/portals/') return { route: 'projects' };
   if (qView === 'projects' || cleanPath === '/projects' || cleanPath === '/projects/') return { route: 'projects' };
 
   const pubMatch = cleanPath.match(/^\/r\/(.+?)\/?$/);

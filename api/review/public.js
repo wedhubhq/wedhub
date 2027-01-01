@@ -384,6 +384,39 @@ async function loadProjectHeaderData(config, slug) {
 }
 
 async function loadGalleryContext(config, gallerySlug) {
+  // 1. Check Review's auto-created couple portals first (supports couples with 0 deliverables)
+  const portalRes = await restGet(
+    config,
+    `review_couple_portals?slug=eq.${encodeURIComponent(gallerySlug)}&select=id,workspace_id,client_id,couple_id,slug&limit=1`
+  );
+  const portal = Array.isArray(portalRes.data) ? portalRes.data[0] || null : null;
+  if (portal?.couple_id && portal?.workspace_id) {
+    const [projRes, cliRes, cplRes, settingsRes] = await Promise.all([
+      restGet(
+        config,
+        `review_projects?couple_id=eq.${encodeURIComponent(portal.couple_id)}&workspace_id=eq.${encodeURIComponent(portal.workspace_id)}&select=id,workspace_id,client_id,couple_id,slug,title,expires_at,updated_at,created_at&order=created_at.asc`
+      ),
+      portal.client_id
+        ? restGet(config, `clients?id=eq.${encodeURIComponent(portal.client_id)}&select=name&limit=1`)
+        : Promise.resolve({ ok: true, data: [] }),
+      restGet(config, `couples?id=eq.${encodeURIComponent(portal.couple_id)}&select=names&limit=1`),
+      restRpc(config, 'get_public_review_site_settings', {})
+    ]);
+    const coupleProjects = Array.isArray(projRes.data) ? projRes.data : [];
+    const clientName = Array.isArray(cliRes.data) ? cliRes.data[0]?.name || '' : '';
+    const coupleNames = Array.isArray(cplRes.data) ? cplRes.data[0]?.names || '' : '';
+    const settings = settingsRes.ok && settingsRes.data && typeof settingsRes.data === 'object' ? settingsRes.data : null;
+    return {
+      coupleId: portal.couple_id,
+      workspaceId: portal.workspace_id,
+      clientName,
+      coupleNames,
+      projects: coupleProjects,
+      settings
+    };
+  }
+
+  // 2. Fallback: match by review_projects slug prefix
   const prefix = `${gallerySlug}/`;
   const projRes = await restGet(
     config,

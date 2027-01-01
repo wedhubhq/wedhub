@@ -1,9 +1,9 @@
 import {
   assignStudioMemberRole,
   createWorkspaceClient,
-  createWorkspaceCouple,
+  createWorkspaceCoupleChecked,
   deleteStudioRole,
-  deleteWorkspaceClient,
+  deleteWorkspaceClientChecked,
   deleteWorkspaceCouple,
   fetchStudioTeamAndRoles,
   inviteStudioMember,
@@ -12,6 +12,7 @@ import {
   updateWorkspaceCouple
 } from './api.js';
 import { closeReviewModal, mountReviewModal, reviewIcons, showToast } from './components.js';
+import { emitStorageChanged } from './r2Upload.js';
 import { escapeHtml, preserveScroll } from './utils.js';
 
 const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -432,29 +433,35 @@ function openEditClientModal({ client, onSaved }) {
 }
 
 function openDeleteClientModal({ client, coupleCount, deliverableCount, onDeleted }) {
+  const delLabel = deliverableCount === 1 ? 'deliverable' : 'deliverables';
+  const cpLabel = coupleCount === 1 ? 'couple' : 'couples';
   mountReviewModal(`
-    <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete Client?</h2>
-    <p style="margin:0 0 16px;font-size:13px;color:#b5b5b5;line-height:1.5;">
-      Deleting <strong>${escapeHtml(client.name)}</strong> removes ${coupleCount} couple${coupleCount === 1 ? '' : 's'}
-      and ${deliverableCount} review deliverable${deliverableCount === 1 ? '' : 's'} across your shared workspace. This cannot be undone.
+    <h2 style="margin:0 0 8px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Delete ${escapeHtml(client.name)}?</h2>
+    <p style="margin:0 0 18px;font-size:13px;color:#b5b5b5;line-height:1.55;">
+      Delete <strong>${escapeHtml(client.name)}</strong> and its ${deliverableCount} ${delLabel}${coupleCount ? ` (${coupleCount} ${cpLabel})` : ''}?
+      This will permanently delete all linked couples, deliverables, versions, comments, and uploaded media. This cannot be undone.
     </p>
     <div style="display:flex;justify-content:flex-end;gap:8px;">
       <button type="button" class="review-btn" id="rst-dcli-cancel">Cancel</button>
-      <button type="button" class="review-btn" id="rst-dcli-confirm" style="background:rgba(239,68,68,0.18);border-color:rgba(248,113,113,0.4);color:#fecaca;">Delete Client</button>
+      <button type="button" class="review-btn review-btn--danger-solid" id="rst-dcli-confirm">Delete Client</button>
     </div>
   `);
   document.getElementById('rst-dcli-cancel')?.addEventListener('click', closeReviewModal);
   document.getElementById('rst-dcli-confirm')?.addEventListener('click', async (e) => {
-    e.currentTarget.disabled = true;
-    const res = await deleteWorkspaceClient(client.id);
-    if (res.error) {
-      e.currentTarget.disabled = false;
-      showToast(res.error, 'error');
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.textContent = 'Deleting...';
+    const res = await deleteWorkspaceClientChecked(client.id);
+    if (!res?.ok || res.error) {
+      btn.disabled = false;
+      btn.textContent = 'Delete Client';
+      showToast(res?.error || 'Could not delete client.', 'error');
       return;
     }
+    emitStorageChanged(res.quota || null);
     closeReviewModal();
     showToast(`Deleted "${client.name}".`, 'success');
-    onDeleted?.();
+    onDeleted?.(res);
   });
 }
 
@@ -498,26 +505,25 @@ function openAddCoupleModal({ profile, client, onSaved }) {
     const weddingMonth = String(document.getElementById('rst-cp-month')?.value || '');
     const weddingYear = String(document.getElementById('rst-cp-year')?.value || '');
     if (btn) btn.disabled = true;
-    const res = await createWorkspaceCouple({
-      workspaceId: profile.workspace_id,
-      ownerId: profile.id,
+    const res = await createWorkspaceCoupleChecked({
       clientId: client.id,
       names,
       weddingMonth,
       weddingYear
     });
     if (btn) btn.disabled = false;
-    if (res.error) {
+    if (!res?.ok || res.error) {
       if (errEl) {
-        errEl.textContent = res.error;
+        errEl.textContent = res?.error || 'Could not add couple.';
         errEl.style.display = 'block';
       }
       return;
     }
     studioCollapsedClientIds.delete(client.id);
     closeReviewModal();
-    showToast(`Added couple "${res.couple.names}".`, 'success');
-    onSaved?.(res.couple);
+    const pinSuffix = res.reviewPortal?.pin && res.reviewPortal.pin !== '****' ? ` (Portal PIN ${res.reviewPortal.pin})` : '';
+    showToast(`Added "${res.couple?.names || names}"${pinSuffix}.`, 'success');
+    onSaved?.(res.couple, res.reviewPortal || null);
   });
 }
 
@@ -604,9 +610,13 @@ function openDeleteCoupleModal({ couple, onDeleted }) {
 }
 
 export function renderStudioView({ profile, bundle, capabilities = null }) {
-  const { clients = [], couples = [], projects = [] } = bundle;
+  const { clients = [], couples = [], projects = [], reviewCouplePortals = [] } = bundle;
   const canManage = canManageStudio(profile, capabilities);
   const canManageTeamFlag = canManageTeam(profile, capabilities);
+  const canManageLinks = capabilities?.permissions
+    ? Boolean(capabilities.permissions.can_manage_links_pins)
+    : profile?.role !== 'studio_editor';
+  const portalByCoupleId = new Map(reviewCouplePortals.map((rp) => [rp.couple_id, rp]));
   if (teamState.workspaceId !== (profile?.workspace_id || '')) {
     teamState.workspaceId = profile?.workspace_id || '';
     teamState.loaded = false;
@@ -709,15 +719,21 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
                             .map((cp) => {
                               const dateLabel = [cp.weddingMonth, cp.weddingYear].filter(Boolean).join(' ') || cp.wedding_date || '';
                               const delCount = deliverablesByCouple.get(cp.id) || 0;
+                              const portal = portalByCoupleId.get(cp.id) || null;
+                              const portalUrl = portal?.slug ? `${window.location.origin}/${portal.slug}` : '';
+                              const visiblePin = canManageLinks && portal?.pin && portal.pin !== '****' ? portal.pin : '';
                               return `
                                 <div class="review-studio-couple-row" data-studio-couple-row="${escapeHtml(cp.id)}">
                                   <div class="review-studio-couple-info">
                                     <strong class="review-studio-couple-name">${escapeHtml(cp.names)}</strong>
                                     ${dateLabel ? `<span class="review-studio-meta">· ${escapeHtml(dateLabel)}</span>` : ''}
+                                    ${visiblePin ? `<span class="review-studio-meta">· PIN ${escapeHtml(visiblePin)}</span>` : ''}
                                     ${
-                                      delCount > 0
-                                        ? `<span class="review-studio-meta">·</span><button type="button" class="review-studio-portal-link rst-open-couple-portal-btn" data-client-id="${escapeHtml(client.id)}" data-couple-names="${escapeHtml(cp.names)}" title="Open this couple in Review Portal">Portal Active (${delCount}) →</button>`
-                                        : ''
+                                      portalUrl
+                                        ? `<span class="review-studio-meta">·</span><a class="review-studio-portal-link" href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" title="Open Couple Portal">Open Portal →</a>`
+                                        : delCount > 0
+                                          ? `<span class="review-studio-meta">·</span><button type="button" class="review-studio-portal-link rst-open-couple-portal-btn" data-client-id="${escapeHtml(client.id)}" data-couple-names="${escapeHtml(cp.names)}" title="View this couple in Projects">${delCount} Deliverable${delCount === 1 ? '' : 's'} →</button>`
+                                          : ''
                                     }
                                   </div>
                                   ${
@@ -760,7 +776,7 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
           </div>
         </div>
         <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
-          <button type="button" class="review-btn-subtle" id="rst-goto-portals">Review Portal →</button>
+          <button type="button" class="review-btn-subtle" id="rst-goto-portals">Projects →</button>
           ${activeStudioTab === 'clients' && canManage ? `<button type="button" class="review-cta-primary" id="rst-add-client-btn">+ Add Client</button>` : ''}
         </div>
       </div>
@@ -809,7 +825,7 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
   `;
 }
 
-export function bindStudioEvents({ profile, bundle, capabilities = null, onCapabilitiesUpdated, onNavigatePortals, onOpenCoupleInPortal, onReload }) {
+export function bindStudioEvents({ profile, bundle, capabilities = null, onCapabilitiesUpdated, onNavigateProjects, onNavigatePortals, onOpenCoupleInPortal, onClientDeleted, onReload }) {
   const { clients = [], couples = [], projects = [] } = bundle;
   const clientById = new Map(clients.map((c) => [c.id, c]));
   const coupleById = new Map(couples.map((cp) => [cp.id, cp]));
@@ -902,7 +918,10 @@ export function bindStudioEvents({ profile, bundle, capabilities = null, onCapab
     onReload({ localOnly: true });
   });
 
-  document.getElementById('rst-goto-portals')?.addEventListener('click', () => onNavigatePortals?.());
+  document.getElementById('rst-goto-portals')?.addEventListener('click', () => {
+    if (typeof onNavigateProjects === 'function') onNavigateProjects();
+    else onNavigatePortals?.();
+  });
   document.querySelectorAll('.rst-open-couple-portal-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (typeof onOpenCoupleInPortal === 'function') {
@@ -950,7 +969,15 @@ export function bindStudioEvents({ profile, bundle, capabilities = null, onCapab
       if (!client) return;
       const coupleCount = couples.filter((cp) => cp.client_id === client.id).length;
       const deliverableCount = projects.filter((p) => p.client_id === client.id).length;
-      openDeleteClientModal({ client, coupleCount, deliverableCount, onDeleted: () => onReload() });
+      openDeleteClientModal({
+        client,
+        coupleCount,
+        deliverableCount,
+        onDeleted: (res) => {
+          if (typeof onClientDeleted === 'function') onClientDeleted({ clientId: client.id, res });
+          else onReload();
+        }
+      });
     });
   });
 

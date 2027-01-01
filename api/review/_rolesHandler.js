@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { jsonResponse } from '../_lib/curatorAuth.js';
 import {
   PLAYBACK_URL_TTL_SECONDS,
+  deleteR2ObjectsForKeys,
   deleteR2ObjectsForProject,
   deleteR2ObjectsForVersion,
   resolveWorkspaceQuota,
@@ -97,12 +98,26 @@ const ALLOWED_ACTIVITY_EVENTS = new Set([
   'feedback_reopened',
   'pin_changed',
   'role_changed',
-  'version_deleted'
+  'version_deleted',
+  'client_deleted'
 ]);
 
 const ALLOWED_VERSION_STATUSES = new Set(['pending', 'changes_requested', 'approved']);
 const ALLOWED_PROJECT_STATUSES = new Set(['pending', 'in_review', 'changes_requested', 'approved', 'archived']);
 const PIN_4_RE = /^\d{4}$/;
+
+function slugifySegment(raw = '') {
+  return String(raw || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+}
+
+function generateFourDigitPin() {
+  return String(crypto.randomInt(1000, 10000));
+}
 
 export const ROLE_ACTIONS = new Set([
   'get_my_capabilities',
@@ -111,6 +126,8 @@ export const ROLE_ACTIONS = new Set([
   'save_role',
   'delete_role',
   'invite_team_member',
+  'create_couple',
+  'delete_client',
   'create_deliverable',
   'add_version',
   'update_deliverable_settings',
@@ -277,13 +294,14 @@ function countManagers(members, rolesById, wsOwnerId) {
 }
 
 export async function appendActivityLog(config, helpers, entry) {
-  if (!entry?.workspace_id || !entry?.project_id || !ALLOWED_ACTIVITY_EVENTS.has(entry.event_type)) {
+  const needsProject = entry?.event_type !== 'client_deleted';
+  if (!entry?.workspace_id || (needsProject && !entry?.project_id) || !ALLOWED_ACTIVITY_EVENTS.has(entry.event_type)) {
     return null;
   }
   const actorName = String(entry.actor_name || 'System').trim().slice(0, 160) || 'System';
   const res = await helpers.restInsert(config, 'review_activity_log', {
     workspace_id: entry.workspace_id,
-    project_id: entry.project_id,
+    project_id: entry.project_id || null,
     version_id: entry.version_id || null,
     event_type: entry.event_type,
     actor_type: entry.actor_type || 'studio_member',
@@ -601,11 +619,22 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       pin_mode: pinMode,
       share_role: 'team_view'
     };
-    if (pinMode === 'custom' && rawPin) {
-      if (!PIN_4_RE.test(rawPin)) {
-        return jsonResponse({ ok: false, error: 'PIN must be exactly 4 digits.' }, 400);
+    if (pinMode === 'custom') {
+      let effectivePin = rawPin;
+      if (!effectivePin && coupleId) {
+        const portalRes = await restGet(
+          config,
+          `review_couple_portals?couple_id=eq.${encodeURIComponent(coupleId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=pin&limit=1`
+        );
+        const portalPin = Array.isArray(portalRes.data) ? String(portalRes.data[0]?.pin || '').trim() : '';
+        if (PIN_4_RE.test(portalPin)) effectivePin = portalPin;
       }
-      projectPayload.pin = rawPin;
+      if (effectivePin) {
+        if (!PIN_4_RE.test(effectivePin)) {
+          return jsonResponse({ ok: false, error: 'PIN must be exactly 4 digits.' }, 400);
+        }
+        projectPayload.pin = effectivePin;
+      }
     }
 
     const pIns = await restInsert(config, 'review_projects', projectPayload);
@@ -1010,6 +1039,213 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     });
   }
 
+  if (action === 'create_couple') {
+    if (!caps.permissions.can_manage_clients_deliverables) {
+      return jsonResponse({ ok: false, error: 'You need Manage Clients & Deliverables permission.' }, 403);
+    }
+    const clientId = String(body?.clientId || body?.client_id || '').trim();
+    const names = String(body?.names || '').trim().slice(0, 160);
+    const weddingMonth = String(body?.weddingMonth || '').trim();
+    const weddingYear = String(body?.weddingYear || '').trim();
+    const weddingDate =
+      String(body?.weddingDate || '').trim() || [weddingMonth, weddingYear].filter(Boolean).join(' ');
+    if (!UUID_RE.test(clientId)) return jsonResponse({ ok: false, error: 'Valid clientId is required.' }, 400);
+    if (!names) return jsonResponse({ ok: false, error: 'Couple name is required.' }, 400);
+
+    const cliRes = await restGet(
+      config,
+      `clients?id=eq.${encodeURIComponent(clientId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,name&limit=1`
+    );
+    const client = Array.isArray(cliRes.data) ? cliRes.data[0] || null : null;
+    if (!client) return jsonResponse({ ok: false, error: 'Client not found in your workspace.' }, 404);
+
+    const cpIns = await restInsert(config, 'couples', {
+      workspace_id: wsId,
+      owner_id: uid,
+      client_id: clientId,
+      names,
+      wedding_date: weddingDate
+    });
+    if (!cpIns.ok || !Array.isArray(cpIns.data) || !cpIns.data[0]) {
+      return jsonResponse({ ok: false, error: cpIns.data?.message || 'Could not create couple.' }, 502);
+    }
+    const couple = cpIns.data[0];
+
+    const baseSlug = `${slugifySegment(client.name) || 'client'}/${slugifySegment(names) || 'couple'}`;
+    const existingRes = await restGet(
+      config,
+      `review_couple_portals?slug=like.${encodeURIComponent(`${baseSlug}%`)}&select=slug&limit=100`
+    );
+    const existingSlugs = new Set(
+      (Array.isArray(existingRes.data) ? existingRes.data : []).map((r) => String(r?.slug || '').toLowerCase())
+    );
+    let portalSlug = baseSlug;
+    let suffix = 2;
+    while (existingSlugs.has(portalSlug.toLowerCase())) {
+      portalSlug = `${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+
+    const pin = generateFourDigitPin();
+    const portalIns = await restInsert(config, 'review_couple_portals', {
+      workspace_id: wsId,
+      client_id: clientId,
+      couple_id: couple.id,
+      slug: portalSlug,
+      pin
+    });
+    if (!portalIns.ok || !Array.isArray(portalIns.data) || !portalIns.data[0]) {
+      return jsonResponse(
+        { ok: false, error: portalIns.data?.message || 'Couple created, but could not create couple portal.' },
+        502
+      );
+    }
+    const reviewPortal = {
+      id: portalIns.data[0].id,
+      workspace_id: portalIns.data[0].workspace_id,
+      client_id: portalIns.data[0].client_id,
+      couple_id: portalIns.data[0].couple_id,
+      slug: portalIns.data[0].slug,
+      pin: caps.permissions.can_manage_links_pins ? portalIns.data[0].pin || pin : '****',
+      created_at: portalIns.data[0].created_at
+    };
+    return jsonResponse({ ok: true, couple, reviewPortal }, 201);
+  }
+
+  if (action === 'delete_client') {
+    if (!caps.permissions.can_delete_content) {
+      return jsonResponse({ ok: false, error: 'You need Delete Deliverables / Cuts permission.' }, 403);
+    }
+    const clientId = String(body?.clientId || body?.client_id || '').trim();
+    if (!UUID_RE.test(clientId)) return jsonResponse({ ok: false, error: 'Invalid clientId.' }, 400);
+
+    const cliRes = await restGet(
+      config,
+      `clients?id=eq.${encodeURIComponent(clientId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,name&limit=1`
+    );
+    const client = Array.isArray(cliRes.data) ? cliRes.data[0] || null : null;
+    if (!client) return jsonResponse({ ok: false, error: 'Client not found in your workspace.' }, 404);
+
+    // 1. Collect all deliverables, versions, comments, and R2 media keys for this client
+    const projsRes = await restGet(
+      config,
+      `review_projects?client_id=eq.${encodeURIComponent(clientId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id&limit=500`
+    );
+    const projectIds = (Array.isArray(projsRes.data) ? projsRes.data : [])
+      .map((p) => String(p?.id || '').trim())
+      .filter((id) => UUID_RE.test(id));
+
+    const storageObjectIds = [];
+    const objectKeys = [];
+    if (projectIds.length) {
+      const idList = `in.(${projectIds.map((id) => encodeURIComponent(id)).join(',')})`;
+      const [versRes, cmtsRes, objsRes] = await Promise.all([
+        restGet(
+          config,
+          `review_versions?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,r2_object_key,storage_provider,storage_key&limit=1000`
+        ),
+        restGet(
+          config,
+          `review_comments?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}&select=voice_r2_key&limit=2000`
+        ),
+        restGet(
+          config,
+          `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,object_key&limit=1000`
+        )
+      ]);
+      for (const v of Array.isArray(versRes.data) ? versRes.data : []) {
+        const k = v?.r2_object_key || (v?.storage_provider === 'r2' ? v?.storage_key : '') || '';
+        if (k) objectKeys.push(k);
+      }
+      for (const c of Array.isArray(cmtsRes.data) ? cmtsRes.data : []) {
+        if (c?.voice_r2_key) objectKeys.push(c.voice_r2_key);
+      }
+      for (const o of Array.isArray(objsRes.data) ? objsRes.data : []) {
+        if (o?.id) storageObjectIds.push(o.id);
+        if (o?.object_key) objectKeys.push(o.object_key);
+      }
+
+      // 2. DB-first delete (zero zombies): unlink storage refs, remove comments, versions, logs, deliverables
+      await restPatch(
+        config,
+        `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+        { project_id: null, version_id: null }
+      );
+      await restDelete(
+        config,
+        `review_comments?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+        adminHeaders
+      );
+      await restDelete(
+        config,
+        `review_versions?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+        adminHeaders
+      );
+      await restDelete(
+        config,
+        `review_activity_log?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+        adminHeaders
+      );
+      const delProjs = await restDelete(
+        config,
+        `review_projects?client_id=eq.${encodeURIComponent(clientId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+        adminHeaders
+      );
+      if (!delProjs.ok) {
+        return jsonResponse(
+          { ok: false, error: delProjs.data?.message || 'Could not delete client deliverables. Media was kept intact.' },
+          502
+        );
+      }
+    }
+
+    // 3. Delete client row (cascades couples & review_couple_portals) BEFORE deleting R2 objects
+    const delCli = await restDelete(
+      config,
+      `clients?id=eq.${encodeURIComponent(clientId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+      adminHeaders
+    );
+    if (!delCli.ok) {
+      return jsonResponse(
+        { ok: false, error: delCli.data?.message || 'Could not delete client from database. Media was kept intact.' },
+        502
+      );
+    }
+
+    // 4. Delete all collected R2 video + voice-note objects & mark storage rows deleted
+    const r2Cleanup = await deleteR2ObjectsForKeys(
+      config,
+      { workspaceId: wsId, storageObjectIds, objectKeys },
+      { restGet, restPatch }
+    ).catch(() => ({ deletedCount: 0 }));
+
+    await appendActivityLog(config, helpers, {
+      workspace_id: wsId,
+      project_id: null,
+      version_id: null,
+      event_type: 'client_deleted',
+      actor_type: 'studio_member',
+      actor_id: uid,
+      actor_name: actorName,
+      actor_role: caps.roleName,
+      metadata: {
+        clientId,
+        clientName: client.name || '',
+        deletedDeliverablesCount: projectIds.length,
+        r2DeletedCount: r2Cleanup.deletedCount
+      }
+    }).catch(() => null);
+
+    const quota = await resolveWorkspaceQuota(config, wsId, uid, caps.profile, { restGet }).catch(() => null);
+    return jsonResponse({
+      ok: true,
+      deletedClientId: clientId,
+      deletedDeliverableIds: projectIds,
+      r2DeletedCount: r2Cleanup.deletedCount,
+      quota
+    });
+  }
+
   if (action === 'delete_deliverable') {
     if (!caps.permissions.can_delete_content) {
       return jsonResponse({ ok: false, error: 'You need Delete Deliverables / Cuts permission.' }, 403);
@@ -1031,7 +1267,8 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       adminHeaders
     );
     if (!del.ok) return jsonResponse({ ok: false, error: 'Could not delete deliverable.' }, 502);
-    return jsonResponse({ ok: true, deletedId: projectId, r2DeletedCount: r2Cleanup.deletedCount });
+    const quota = await resolveWorkspaceQuota(config, wsId, uid, caps.profile, { restGet }).catch(() => null);
+    return jsonResponse({ ok: true, deletedId: projectId, r2DeletedCount: r2Cleanup.deletedCount, quota });
   }
 
   if (action === 'delete_version') {
