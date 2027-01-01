@@ -594,25 +594,31 @@ function openSettingsModal({
 
   const renderModal = () => {
     mountReviewModal(`
-      <h2 style="margin:0 0 14px;font-size:18px;font-weight:700;color:var(--ink,#f0f0f0);">Deliverable Settings</h2>
+      <h2 class="review-modal-title" style="margin-bottom:14px;">Deliverable Settings</h2>
       ${verState.errMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(verState.errMsg)}</div>` : ''}
       <form id="rev-settings-form">
-        <div class="field-group">
-          <label class="field-label" style="color:var(--ink-soft,#b5b5b5);">Name</label>
-          <input class="field-input" id="rst-proj-title" value="${escapeHtml(formatDeliverableTitle(project.title))}" maxlength="180" ${canManageLinks ? 'required' : 'disabled'} />
+        <div class="review-modal-rows">
+          <div class="review-modal-row">
+            <label class="review-modal-label" for="rst-proj-title">Name</label>
+            <div class="review-modal-control">
+              <input class="field-input review-modal-input-inline" id="rst-proj-title" value="${escapeHtml(formatDeliverableTitle(project.title))}" maxlength="180" ${canManageLinks ? 'required' : 'disabled'} />
+            </div>
+          </div>
+          <div class="review-modal-row">
+            <label class="review-modal-label" for="rst-proj-status">Status</label>
+            <div class="review-modal-control">
+              <select class="field-select review-modal-select-fit" id="rst-proj-status" ${canManageLinks ? '' : 'disabled'}>
+                ${statusOptions
+                  .map(
+                    (opt) =>
+                      `<option value="${opt.value}" ${currentStatus === opt.value ? 'selected' : ''} ${opt.value === 'approved' && !canApprove ? 'disabled' : ''}>${opt.label}</option>`
+                  )
+                  .join('')}
+              </select>
+            </div>
+          </div>
         </div>
-        <div class="field-group">
-          <label class="field-label" style="color:var(--ink-soft,#b5b5b5);">Status</label>
-          <select class="field-select" id="rst-proj-status" ${canManageLinks ? '' : 'disabled'}>
-            ${statusOptions
-              .map(
-                (opt) =>
-                  `<option value="${opt.value}" ${currentStatus === opt.value ? 'selected' : ''} ${opt.value === 'approved' && !canApprove ? 'disabled' : ''}>${opt.label}</option>`
-              )
-              .join('')}
-          </select>
-        </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <div class="review-modal-footer">
           <button type="button" class="review-btn" id="rst-cancel" ${busy || verState.deletingVerId ? 'disabled' : ''}>Cancel</button>
           ${canManageLinks ? `<button type="submit" class="review-btn review-btn--primary" id="rst-save" ${busy || verState.deletingVerId ? 'disabled' : ''}>${busy ? 'Saving...' : 'Save'}</button>` : ''}
         </div>
@@ -757,23 +763,36 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
 
   const renderModal = () => {
     mountReviewModal(`
-      <h2 style="margin:0 0 6px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Version</h2>
-      <p style="margin:0 0 12px;font-size:13px;color:#9a9a9a;">${escapeHtml(formatDeliverableTitle(project.title))}</p>
-      <div class="review-next-cut-pill">Next cut: ${escapeHtml(next.label)}</div>
-      <div class="review-mode-tabs" role="tablist">
-        <button type="button" class="review-mode-tab ${mode === 'upload' ? 'is-active' : ''}" id="av-tab-upload" role="tab" aria-selected="${mode === 'upload' ? 'true' : 'false'}" ${uploading ? 'disabled' : ''}>Upload Video (Direct)</button>
-        <button type="button" class="review-mode-tab ${mode === 'link' ? 'is-active' : ''}" id="av-tab-link" role="tab" aria-selected="${mode === 'link' ? 'true' : 'false'}" ${uploading ? 'disabled' : ''}>External Link</button>
+      <h2 class="review-modal-title">Add Version</h2>
+      <p class="review-modal-sub">${escapeHtml(formatDeliverableTitle(project.title))}</p>
+      <div class="review-modal-rows">
+        <div class="review-modal-row">
+          <span class="review-modal-label">Next cut</span>
+          <div class="review-modal-control">
+            <span class="review-modal-pin-code">${escapeHtml(next.label)}</span>
+          </div>
+        </div>
+        <div class="review-modal-row">
+          <span class="review-modal-label">Source</span>
+          <div class="review-modal-control">
+            <div class="review-mode-tabs review-mode-tabs--compact" role="tablist">
+              <button type="button" class="review-mode-tab ${mode === 'upload' ? 'is-active' : ''}" id="av-tab-upload" role="tab" aria-selected="${mode === 'upload' ? 'true' : 'false'}" ${uploading ? 'disabled' : ''}>Upload Video</button>
+              <button type="button" class="review-mode-tab ${mode === 'link' ? 'is-active' : ''}" id="av-tab-link" role="tab" aria-selected="${mode === 'link' ? 'true' : 'false'}" ${uploading ? 'disabled' : ''}>External Link</button>
+            </div>
+          </div>
+        </div>
       </div>
+      <div class="review-modal-divider"></div>
       ${
         mode === 'upload'
           ? `
         <form id="rev-upload-version-form">
-          <div class="review-dropzone" id="av-dropzone" role="button" tabindex="0">
+          <div class="review-dropzone review-dropzone--compact" id="av-dropzone" role="button" tabindex="0">
             <input type="file" id="av-file-input" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v" hidden />
             ${
               selectedFile
                 ? `<strong>${escapeHtml(selectedFile.name)}</strong><span>${escapeHtml(formatBytes(selectedFile.size))} · Click to choose a different file</span>`
-                : `<strong>Drop video file here or click to browse</strong><span>MP4, MOV, WebM, or M4V · Direct private upload to R2</span>`
+                : `<strong>Drop video or click to browse</strong><span>MP4, MOV, WebM, or M4V</span>`
             }
           </div>
           ${
@@ -789,12 +808,14 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
             </div>`
               : ''
           }
-          <div class="field-group" style="margin-top:12px;">
-            <label class="field-label" style="color:#b5b5b5;">Cut Notes (Optional)</label>
-            <textarea class="review-textarea" id="av-notes" placeholder="What changed in this cut..." ${uploading ? 'disabled' : ''}>${escapeHtml(notesDraft)}</textarea>
+          <div class="review-modal-section" style="margin-top:12px;">
+            <div class="review-modal-section-head" style="margin-bottom:6px;">
+              <label class="review-modal-section-label" for="av-notes">Cut notes</label>
+            </div>
+            <textarea class="review-textarea review-textarea--compact" id="av-notes" placeholder="What changed in this cut (optional)..." ${uploading ? 'disabled' : ''}>${escapeHtml(notesDraft)}</textarea>
           </div>
-          ${errMsg ? `<div id="av-error" style="color:#f87171;font-size:12.5px;margin-bottom:10px;">${escapeHtml(errMsg)}</div>` : ''}
-          <div style="display:flex;justify-content:flex-end;gap:8px;">
+          ${errMsg ? `<div id="av-error" style="color:#f87171;font-size:12.5px;margin-top:8px;">${escapeHtml(errMsg)}</div>` : ''}
+          <div class="review-modal-footer">
             ${
               uploading
                 ? `<button type="button" class="review-btn" id="av-cancel-upload">Cancel Upload</button>`
@@ -805,17 +826,23 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
         </form>`
           : `
         <form id="rev-add-version-form">
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Video URL</label>
-            <input class="field-input" id="av-url" placeholder="https://www.dropbox.com/scl/fi/... or Drive / Vimeo / YouTube URL" required />
-            <div id="av-preview" style="font-size:11.5px;color:#767676;margin-top:6px;">Paste a Dropbox, Google Drive, Vimeo, YouTube, or direct MP4 URL.</div>
+          <div class="review-modal-rows">
+            <div class="review-modal-row review-modal-row--top">
+              <label class="review-modal-label" for="av-url" style="padding-top:7px;">Video URL</label>
+              <div style="min-width:0;">
+                <input class="field-input review-modal-input-inline" id="av-url" placeholder="https://www.dropbox.com/scl/fi/... or Drive / Vimeo / YouTube URL" required />
+                <div id="av-preview" style="font-size:11.5px;color:#767676;margin-top:5px;">Paste a Dropbox, Google Drive, Vimeo, YouTube, or direct MP4 URL.</div>
+              </div>
+            </div>
           </div>
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Cut Notes (Optional)</label>
-            <textarea class="review-textarea" id="av-notes" placeholder="What changed in this cut...">${escapeHtml(notesDraft)}</textarea>
+          <div class="review-modal-section" style="margin-top:12px;">
+            <div class="review-modal-section-head" style="margin-bottom:6px;">
+              <label class="review-modal-section-label" for="av-notes">Cut notes</label>
+            </div>
+            <textarea class="review-textarea review-textarea--compact" id="av-notes" placeholder="What changed in this cut (optional)...">${escapeHtml(notesDraft)}</textarea>
           </div>
-          <div id="av-error" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;">
+          <div id="av-error" style="display:none;color:#f87171;font-size:12.5px;margin-top:8px;"></div>
+          <div class="review-modal-footer">
             <button type="button" class="review-btn" id="av-cancel">Cancel</button>
             <button type="submit" class="review-btn review-btn--primary" id="av-submit">Add ${escapeHtml(next.label)}</button>
           </div>

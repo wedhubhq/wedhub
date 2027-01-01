@@ -140,7 +140,6 @@ function renderCoupleBlock({
                     : ''
                 }
                 <button type="button" class="review-btn-subtle" data-copy-share="${escapeHtml(portalUrl)}" title="Copy Couple Portal link">${reviewIcons.copy} <span>Copy Link</span></button>
-                <a class="review-btn-subtle review-projects-portal-btn" href="${escapeHtml(portalUrl)}" target="_blank" rel="noopener noreferrer" data-portal-ext-link title="Open Couple Portal">Open Portal</a>
               `
               : ''
           }
@@ -520,10 +519,6 @@ export function bindProjectsEvents({
       else collapsedCoupleIds.add(cid);
       onReload({ localOnly: true });
     });
-  });
-
-  document.querySelectorAll('[data-portal-ext-link]').forEach((a) => {
-    a.addEventListener('click', (e) => e.stopPropagation());
   });
 
   document.querySelectorAll('[data-prj-status]').forEach((btn) => {

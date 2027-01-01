@@ -342,19 +342,25 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
 
 function openAddClientModal({ profile, onSaved }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Client</h2>
-    <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Photographer or filmmaking studio added to your shared directory.</p>
+    <h2 class="review-modal-title">Add Client</h2>
+    <p class="review-modal-sub">Photographer or filmmaking studio added to your shared directory.</p>
     <form id="rev-st-add-client-form">
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Client / Studio Name</label>
-        <input class="field-input" id="rst-cli-name" placeholder="e.g. Knot &amp; Frame Studio" maxlength="160" required />
+      <div class="review-modal-rows">
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-cli-name">Name</label>
+          <div class="review-modal-control">
+            <input class="field-input review-modal-input-inline" id="rst-cli-name" placeholder="e.g. Knot &amp; Frame Studio" maxlength="160" required />
+          </div>
+        </div>
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-cli-email">Email</label>
+          <div class="review-modal-control">
+            <input class="field-input review-modal-input-inline" type="email" id="rst-cli-email" placeholder="Optional - hello@studio.com" maxlength="200" />
+          </div>
+        </div>
       </div>
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Contact Email (Optional)</label>
-        <input class="field-input" type="email" id="rst-cli-email" placeholder="hello@studio.com" maxlength="200" />
-      </div>
-      <div id="rst-cli-err" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <div id="rst-cli-err" style="display:none;color:#f87171;font-size:12.5px;margin-top:10px;"></div>
+      <div class="review-modal-footer">
         <button type="button" class="review-btn" id="rst-cli-cancel">Cancel</button>
         <button type="submit" class="review-btn review-btn--primary" id="rst-cli-submit">Add Client</button>
       </div>
@@ -391,19 +397,25 @@ function openAddClientModal({ profile, onSaved }) {
 
 function openEditClientModal({ client, onSaved }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Edit Client</h2>
-    <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Updates reflect across your shared Studio directory.</p>
+    <h2 class="review-modal-title">Edit Client</h2>
+    <p class="review-modal-sub">Updates reflect across your shared Studio directory.</p>
     <form id="rev-st-edit-client-form">
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Client / Studio Name</label>
-        <input class="field-input" id="rst-ecli-name" value="${escapeHtml(client.name)}" maxlength="160" required />
+      <div class="review-modal-rows">
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-ecli-name">Name</label>
+          <div class="review-modal-control">
+            <input class="field-input review-modal-input-inline" id="rst-ecli-name" value="${escapeHtml(client.name)}" maxlength="160" required />
+          </div>
+        </div>
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-ecli-email">Email</label>
+          <div class="review-modal-control">
+            <input class="field-input review-modal-input-inline" type="email" id="rst-ecli-email" value="${escapeHtml(client.contact_email || '')}" placeholder="Optional - hello@studio.com" maxlength="200" />
+          </div>
+        </div>
       </div>
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Contact Email (Optional)</label>
-        <input class="field-input" type="email" id="rst-ecli-email" value="${escapeHtml(client.contact_email || '')}" maxlength="200" />
-      </div>
-      <div id="rst-ecli-err" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <div id="rst-ecli-err" style="display:none;color:#f87171;font-size:12.5px;margin-top:10px;"></div>
+      <div class="review-modal-footer">
         <button type="button" class="review-btn" id="rst-ecli-cancel">Cancel</button>
         <button type="submit" class="review-btn review-btn--primary" id="rst-ecli-submit">Save Changes</button>
       </div>
@@ -467,29 +479,30 @@ function openDeleteClientModal({ client, coupleCount, deliverableCount, onDelete
 
 function openAddCoupleModal({ profile, client, onSaved }) {
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Add Couple</h2>
-    <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Under <strong>${escapeHtml(client.name)}</strong></p>
+    <h2 class="review-modal-title">Add Couple</h2>
+    <p class="review-modal-sub">Under <strong>${escapeHtml(client.name)}</strong></p>
     <form id="rev-st-add-couple-form">
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Couple Names</label>
-        <input class="field-input" id="rst-cp-names" placeholder="e.g. Asha &amp; Dev" maxlength="160" required />
-      </div>
-      <div class="grid-2" style="gap:10px;">
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Wedding Month</label>
-          <select class="field-select" id="rst-cp-month">
-            ${MONTH_LABELS.map((m) => `<option value="${m}" ${m === 'Dec' ? 'selected' : ''}>${m}</option>`).join('')}
-          </select>
+      <div class="review-modal-rows">
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-cp-names">Names</label>
+          <div class="review-modal-control">
+            <input class="field-input review-modal-input-inline" id="rst-cp-names" placeholder="e.g. Asha &amp; Dev" maxlength="160" required />
+          </div>
         </div>
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Wedding Year</label>
-          <select class="field-select" id="rst-cp-year">
-            ${YEAR_OPTIONS.map((y) => `<option value="${y}" ${y === '2026' ? 'selected' : ''}>${y}</option>`).join('')}
-          </select>
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-cp-month">Wedding</label>
+          <div class="review-modal-control">
+            <select class="field-select review-modal-select-fit" id="rst-cp-month" aria-label="Wedding month">
+              ${MONTH_LABELS.map((m) => `<option value="${m}" ${m === 'Dec' ? 'selected' : ''}>${m}</option>`).join('')}
+            </select>
+            <select class="field-select review-modal-select-fit" id="rst-cp-year" aria-label="Wedding year">
+              ${YEAR_OPTIONS.map((y) => `<option value="${y}" ${y === '2026' ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </div>
         </div>
       </div>
-      <div id="rst-cp-err" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <div id="rst-cp-err" style="display:none;color:#f87171;font-size:12.5px;margin-top:10px;"></div>
+      <div class="review-modal-footer">
         <button type="button" class="review-btn" id="rst-cp-cancel">Cancel</button>
         <button type="submit" class="review-btn review-btn--primary" id="rst-cp-submit">Add Couple</button>
       </div>
@@ -531,29 +544,30 @@ function openEditCoupleModal({ client, couple, onSaved }) {
   const curMonth = couple.weddingMonth || 'Dec';
   const curYear = couple.weddingYear || '2026';
   mountReviewModal(`
-    <h2 style="margin:0 0 4px;font-size:19px;font-weight:700;color:var(--ink,#f0f0f0);">Edit Couple</h2>
-    <p style="margin:0 0 16px;font-size:13px;color:#9a9a9a;">Under <strong>${escapeHtml(client.name)}</strong></p>
+    <h2 class="review-modal-title">Edit Couple</h2>
+    <p class="review-modal-sub">Under <strong>${escapeHtml(client.name)}</strong></p>
     <form id="rev-st-edit-couple-form">
-      <div class="field-group">
-        <label class="field-label" style="color:#b5b5b5;">Couple Names</label>
-        <input class="field-input" id="rst-ecp-names" value="${escapeHtml(couple.names)}" maxlength="160" required />
-      </div>
-      <div class="grid-2" style="gap:10px;">
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Wedding Month</label>
-          <select class="field-select" id="rst-ecp-month">
-            ${MONTH_LABELS.map((m) => `<option value="${m}" ${m === curMonth ? 'selected' : ''}>${m}</option>`).join('')}
-          </select>
+      <div class="review-modal-rows">
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-ecp-names">Names</label>
+          <div class="review-modal-control">
+            <input class="field-input review-modal-input-inline" id="rst-ecp-names" value="${escapeHtml(couple.names)}" maxlength="160" required />
+          </div>
         </div>
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Wedding Year</label>
-          <select class="field-select" id="rst-ecp-year">
-            ${YEAR_OPTIONS.map((y) => `<option value="${y}" ${y === curYear ? 'selected' : ''}>${y}</option>`).join('')}
-          </select>
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rst-ecp-month">Wedding</label>
+          <div class="review-modal-control">
+            <select class="field-select review-modal-select-fit" id="rst-ecp-month" aria-label="Wedding month">
+              ${MONTH_LABELS.map((m) => `<option value="${m}" ${m === curMonth ? 'selected' : ''}>${m}</option>`).join('')}
+            </select>
+            <select class="field-select review-modal-select-fit" id="rst-ecp-year" aria-label="Wedding year">
+              ${YEAR_OPTIONS.map((y) => `<option value="${y}" ${y === curYear ? 'selected' : ''}>${y}</option>`).join('')}
+            </select>
+          </div>
         </div>
       </div>
-      <div id="rst-ecp-err" style="display:none;color:#f87171;font-size:12.5px;margin-bottom:10px;"></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <div id="rst-ecp-err" style="display:none;color:#f87171;font-size:12.5px;margin-top:10px;"></div>
+      <div class="review-modal-footer">
         <button type="button" class="review-btn" id="rst-ecp-cancel">Cancel</button>
         <button type="submit" class="review-btn review-btn--primary" id="rst-ecp-submit">Save Changes</button>
       </div>

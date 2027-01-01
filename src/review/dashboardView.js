@@ -237,9 +237,8 @@ export function openCreateReviewPortalModal({
         pin_mode: 'custom',
         couple_portal_id: null,
         pin: visible,
-        labelHtml: visible
-          ? `<strong>PIN: ${escapeHtml(visible)}</strong> · Shared for this couple`
-          : `<strong>Shared Couple Portal PIN</strong>`
+        pinCode: visible,
+        pinHint: visible ? 'Shared for this couple' : 'Shared Couple Portal PIN'
       };
     }
     const portal = couplePortals.find((p) => p.couple_id === coupleId);
@@ -249,9 +248,8 @@ export function openCreateReviewPortalModal({
         pin_mode: 'couple_portal',
         couple_portal_id: portal.id,
         pin: '',
-        labelHtml: visible
-          ? `<strong>PIN: ${escapeHtml(visible)}</strong> · Shared for this couple`
-          : `<strong>Shared from Couple Portal</strong>`
+        pinCode: visible,
+        pinHint: visible ? 'Shared for this couple' : 'Shared from Couple Portal'
       };
     }
     const prevProject = existingProjects.find(
@@ -265,7 +263,8 @@ export function openCreateReviewPortalModal({
           pin_mode: 'couple_portal',
           couple_portal_id: prevProject.couple_portal_id,
           pin: '',
-          labelHtml: `<strong>Shared from Couple Portal</strong>`
+          pinCode: '',
+          pinHint: 'Shared from Couple Portal'
         };
       }
       const visible = prevProject.pin && prevProject.pin !== '****' && /^\d{4,6}$/.test(prevProject.pin) ? prevProject.pin : '';
@@ -274,7 +273,8 @@ export function openCreateReviewPortalModal({
           pin_mode: 'custom',
           couple_portal_id: null,
           pin: visible,
-          labelHtml: `<strong>PIN: ${escapeHtml(visible)}</strong> · Shared for this couple`
+          pinCode: visible,
+          pinHint: 'Shared for this couple'
         };
       }
     }
@@ -286,7 +286,8 @@ export function openCreateReviewPortalModal({
       pin_mode: 'custom',
       couple_portal_id: null,
       pin: genPin,
-      labelHtml: `<strong>PIN: ${escapeHtml(genPin)}</strong> · Shared for this couple`
+      pinCode: genPin,
+      pinHint: 'Shared for this couple'
     };
   };
 
@@ -305,30 +306,31 @@ export function openCreateReviewPortalModal({
     const identityHtml =
       isRowMode && activeClient && activeCouple
         ? `
-        <div id="rcp-locked-summary" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 14px;margin-bottom:14px;border-radius:10px;background:var(--surface,#222224);border:1px solid var(--line,#303034);">
-          <div style="font-size:14px;font-weight:700;color:var(--ink,#f0f0f0);">
-            ${escapeHtml(activeClient.name)} <span style="color:var(--ink-soft,#767676);font-weight:500;">·</span> ${escapeHtml(activeCouple.names)}
+        <div id="rcp-locked-summary" class="review-modal-summary-bar">
+          <div class="review-modal-summary-title">
+            ${escapeHtml(activeClient.name)} <span class="review-studio-meta">·</span> ${escapeHtml(activeCouple.names)}
           </div>
           ${savedDateLabel ? `<span class="mini-tag">${escapeHtml(savedDateLabel)}</span>` : ''}
         </div>`
         : !clients.length
           ? `
-        <div style="padding:12px 14px;border-radius:8px;background:var(--surface,#141414);border:1px solid var(--line,#2e2e30);font-size:12.5px;color:var(--ink-soft,#b5b5b5);margin-bottom:14px;">
+        <div class="review-modal-empty-note">
           No clients found in Studio yet. Add a Client &amp; Couple in <strong>Studio</strong> first.
         </div>`
           : `
-        <div class="grid-2" style="gap:12px;align-items:start;">
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Client</label>
-            <select class="field-select" id="rcp-client-select" required>
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rcp-client-select">Client</label>
+          <div class="review-modal-control">
+            <select class="field-select review-modal-select-fit" id="rcp-client-select" required>
               <option value="">Select client...</option>
               ${clients.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === selectedClientId ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}
             </select>
           </div>
-
-          <div class="field-group">
-            <label class="field-label" style="color:#b5b5b5;">Couple</label>
-            <select class="field-select" id="rcp-couple-select" ${selectedClientId ? '' : 'disabled'} required>
+        </div>
+        <div class="review-modal-row">
+          <label class="review-modal-label" for="rcp-couple-select">Couple</label>
+          <div class="review-modal-control">
+            <select class="field-select review-modal-select-fit" id="rcp-couple-select" ${selectedClientId ? '' : 'disabled'} required>
               <option value="">${selectedClientId ? (clientCouples.length ? 'Select couple...' : 'No couples yet - add one in Studio') : 'Select a client first'}</option>
               ${clientCouples.map((cp) => `<option value="${escapeHtml(cp.id)}" ${cp.id === selectedCoupleId ? 'selected' : ''}>${escapeHtml(cp.names)}</option>`).join('')}
             </select>
@@ -337,55 +339,71 @@ export function openCreateReviewPortalModal({
 
     mountReviewModal(
       `
-      <h2 style="margin:0 0 4px;font-size:20px;font-weight:700;color:var(--ink,#f0f0f0);">New Deliverable</h2>
-      <p style="margin:0 0 14px;font-size:13px;color:#9a9a9a;">${
+      <h2 class="review-modal-title">New Deliverable</h2>
+      <p class="review-modal-sub">${
         isRowMode
           ? 'Add a deliverable for this couple.'
           : 'Pick a Client &amp; Couple from Studio to add a deliverable.'
       }</p>
-      ${errorMsg ? `<div style="padding:10px 12px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
+      ${errorMsg ? `<div style="padding:9px 11px;border-radius:8px;background:rgba(239,68,68,0.16);border:1px solid rgba(248,113,113,0.35);color:#fecaca;font-size:12.5px;margin-bottom:12px;">${escapeHtml(errorMsg)}</div>` : ''}
       <form id="rcp-form">
-        ${identityHtml}
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Deliverable Type</label>
-          <select class="field-select" id="rcp-preset">
-            ${deliverableTypes.map((p) => `<option value="${escapeHtml(p)}" ${deliverablePreset === p ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
-          </select>
+        <div class="review-modal-rows">
+          ${identityHtml}
+          <div class="review-modal-row">
+            <label class="review-modal-label" for="rcp-preset">Type</label>
+            <div class="review-modal-control">
+              <select class="field-select review-modal-select-fit" id="rcp-preset">
+                ${deliverableTypes.map((p) => `<option value="${escapeHtml(p)}" ${deliverablePreset === p ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+          <div class="review-modal-row">
+            <label class="review-modal-label" for="rcp-title">Title</label>
+            <div class="review-modal-control">
+              <input
+                class="field-input review-modal-input-inline ${customMode ? '' : 'review-input-locked'}"
+                id="rcp-title"
+                value="${escapeHtml(computedTitle)}"
+                placeholder="${customMode ? 'Enter custom deliverable title' : 'Auto-filled from Couple & Type'}"
+                maxlength="180"
+                ${customMode ? 'required' : 'readonly tabindex="-1"'}
+              />
+            </div>
+          </div>
+          ${
+            pinInfo
+              ? `<div class="review-modal-row">
+                  <span class="review-modal-label">PIN</span>
+                  <div class="review-modal-control">
+                    <div class="review-modal-pin-inline" id="rcp-pin-note">
+                      ${pinInfo.pinCode ? `<span class="review-modal-pin-code">${escapeHtml(pinInfo.pinCode)}</span>` : ''}
+                      <span class="review-modal-pin-hint">${escapeHtml(pinInfo.pinHint)}</span>
+                    </div>
+                  </div>
+                </div>`
+              : ''
+          }
         </div>
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Deliverable Title</label>
-          <input
-            class="field-input ${customMode ? '' : 'review-input-locked'}"
-            id="rcp-title"
-            value="${escapeHtml(computedTitle)}"
-            placeholder="${customMode ? 'Enter custom deliverable title' : 'Auto-filled from Couple & Deliverable Type'}"
-            maxlength="180"
-            ${customMode ? 'required' : 'readonly tabindex="-1"'}
-          />
-        </div>
-        ${
-          pinInfo
-            ? `<div class="field-group">
-                <label class="field-label" style="color:#b5b5b5;">Couple PIN</label>
-                <div class="review-pin-readonly-note" id="rcp-pin-note">${pinInfo.labelHtml}</div>
-              </div>`
-            : ''
-        }
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">First Cut (Optional)</label>
-          <div class="review-mode-tabs" role="tablist" style="margin-bottom:10px;">
-            <button type="button" class="review-mode-tab ${firstCutMode === 'upload' ? 'is-active' : ''}" id="rcp-tab-upload" role="tab" aria-selected="${firstCutMode === 'upload' ? 'true' : 'false'}" ${submitting ? 'disabled' : ''}>Upload Video (Direct)</button>
-            <button type="button" class="review-mode-tab ${firstCutMode === 'link' ? 'is-active' : ''}" id="rcp-tab-link" role="tab" aria-selected="${firstCutMode === 'link' ? 'true' : 'false'}" ${submitting ? 'disabled' : ''}>External Link</button>
+
+        <div class="review-modal-divider"></div>
+
+        <div class="review-modal-section">
+          <div class="review-modal-section-head">
+            <span class="review-modal-section-label">First cut</span>
+            <div class="review-mode-tabs review-mode-tabs--compact" role="tablist">
+              <button type="button" class="review-mode-tab ${firstCutMode === 'upload' ? 'is-active' : ''}" id="rcp-tab-upload" role="tab" aria-selected="${firstCutMode === 'upload' ? 'true' : 'false'}" ${submitting ? 'disabled' : ''}>Upload Video</button>
+              <button type="button" class="review-mode-tab ${firstCutMode === 'link' ? 'is-active' : ''}" id="rcp-tab-link" role="tab" aria-selected="${firstCutMode === 'link' ? 'true' : 'false'}" ${submitting ? 'disabled' : ''}>External Link</button>
+            </div>
           </div>
           ${
             firstCutMode === 'upload'
               ? `
-            <div class="review-dropzone" id="rcp-dropzone" role="button" tabindex="0">
+            <div class="review-dropzone review-dropzone--compact" id="rcp-dropzone" role="button" tabindex="0">
               <input type="file" id="rcp-file-input" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v" hidden />
               ${
                 firstCutFile
-                  ? `<strong>${escapeHtml(firstCutFile.name)}</strong><span>${escapeHtml(formatBytes(firstCutFile.size))} · Click to change or leave to upload as Draft-01v1</span>`
-                  : `<strong>Drop video file here or click to browse</strong><span>Optional · MP4, MOV, WebM, or M4V uploaded directly to private R2</span>`
+                  ? `<strong>${escapeHtml(firstCutFile.name)}</strong><span>${escapeHtml(formatBytes(firstCutFile.size))} · Click to change (uploads as Draft-01v1)</span>`
+                  : `<strong>Drop video or click to browse</strong><span>Optional · MP4, MOV, WebM, or M4V</span>`
               }
             </div>
             ${
@@ -403,7 +421,7 @@ export function openCreateReviewPortalModal({
             }`
               : `
             <input
-              class="field-input"
+              class="field-input review-modal-input-inline"
               id="rcp-first-url"
               value="${escapeHtml(firstCutUrlDraft)}"
               placeholder="https://www.dropbox.com/scl/fi/... or Vimeo / YouTube URL"
@@ -414,11 +432,15 @@ export function openCreateReviewPortalModal({
             </div>`
           }
         </div>
-        <div class="field-group">
-          <label class="field-label" style="color:#b5b5b5;">Notes (Optional)</label>
-          <textarea class="review-textarea" id="rcp-desc" placeholder="Cut context or music notes..." ${submitting ? 'disabled' : ''}>${escapeHtml(descDraft)}</textarea>
+
+        <div class="review-modal-section" style="margin-top:12px;">
+          <div class="review-modal-section-head" style="margin-bottom:6px;">
+            <label class="review-modal-section-label" for="rcp-desc">Notes</label>
+          </div>
+          <textarea class="review-textarea review-textarea--compact" id="rcp-desc" placeholder="Cut context or music notes (optional)..." ${submitting ? 'disabled' : ''}>${escapeHtml(descDraft)}</textarea>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;">
+
+        <div class="review-modal-footer">
           ${
             uploadingFile
               ? `<button type="button" class="review-btn" id="rcp-cancel-upload">Cancel Upload</button>`
@@ -430,7 +452,7 @@ export function openCreateReviewPortalModal({
         </div>
       </form>
       `,
-      { wide: !isRowMode }
+      { wide: false }
     );
 
     const syncDrafts = () => {
