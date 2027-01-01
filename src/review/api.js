@@ -1,4 +1,4 @@
-import { getAuthHeaders, supabase } from '../services/supabaseClient.js';
+import { SUPABASE_URL, getAuthHeaders, supabase } from '../services/supabaseClient.js';
 
 const R2_URL_CACHE_TTL_MS = 90 * 60 * 1000;
 const r2SignedUrlCache = new Map();
@@ -61,21 +61,57 @@ export async function fetchPublicReviewSiteSettings() {
 }
 
 export async function fetchSessionAndProfile() {
-  let { data: sessionData } = await supabase.auth.getSession();
-  let session = sessionData?.session || null;
+  let session = null;
+  try {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    if (sessionErr) {
+      console.error('[Review Auth] getSession failed:', {
+        supabaseUrl: SUPABASE_URL,
+        name: sessionErr?.name,
+        message: sessionErr?.message
+      });
+    }
+    session = sessionData?.session || null;
+  } catch (err) {
+    console.error('[Review Auth] getSession failed:', {
+      supabaseUrl: SUPABASE_URL,
+      name: err?.name,
+      message: err?.message
+    });
+  }
 
   if (!session?.user && typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const accessToken = hashParams.get('access_token') || '';
     const refreshToken = hashParams.get('refresh_token') || '';
     if (accessToken && refreshToken) {
-      const setRes = await supabase.auth.setSession({
-        access_token: accessToken,
-        refresh_token: refreshToken
-      });
+      let setRes = null;
+      try {
+        setRes = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken
+        });
+      } catch (err) {
+        console.error('[Review Auth] setSession failed:', {
+          supabaseUrl: SUPABASE_URL,
+          name: err?.name,
+          message: err?.message,
+          status: err?.status
+        });
+        if (window.history?.replaceState) {
+          window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+        }
+        return { session: null, profile: null, error: err?.message || 'Could not verify sign-in token.' };
+      }
       if (setRes?.data?.session?.user) {
         session = setRes.data.session;
       } else if (setRes?.error) {
+        console.error('[Review Auth] setSession failed:', {
+          supabaseUrl: SUPABASE_URL,
+          name: setRes.error?.name,
+          message: setRes.error?.message,
+          status: setRes.error?.status
+        });
         if (window.history?.replaceState) {
           window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
         }
@@ -100,7 +136,15 @@ export async function fetchSessionAndProfile() {
       .maybeSingle();
 
   let { data: profile, error } = await loadProfile();
-  if (error) return { session, profile: null, error: error.message };
+  if (error) {
+    console.error('[Review Auth] loadProfile failed:', {
+      supabaseUrl: SUPABASE_URL,
+      name: error?.name,
+      message: error?.message,
+      code: error?.code
+    });
+    return { session, profile: null, error: error.message };
+  }
 
   if (!profile || !profile.workspace_id) {
     try {

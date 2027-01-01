@@ -70,12 +70,24 @@ function maybeTouchReviewSession(session) {
   }
   sessionTouchedUserIds.add(uid);
   touchReviewSession()
-    .then((res) => {
+    .then(async (res) => {
       if (res?.ok) {
         try {
           sessionStorage.setItem(key, '1');
         } catch {
           // ignore
+        }
+        if (!state.profile?.workspace_id) {
+          const refreshed = await fetchSessionAndProfile().catch(() => null);
+          if (refreshed?.profile) {
+            state.profile = refreshed.profile;
+          }
+          if (refreshed?.session) {
+            state.session = refreshed.session;
+          }
+          if (isDashboardRoute(state.route)) {
+            await loadDashboard({ force: true });
+          }
         }
       } else {
         sessionTouchedUserIds.delete(uid);
@@ -1934,11 +1946,22 @@ async function runBootInner() {
     fetchSessionAndProfile()
   ]);
   const siteSettings = siteSettled.status === 'fulfilled' ? siteSettled.value : null;
-  const authRes = authSettled.status === 'fulfilled' ? authSettled.value : { session: null, profile: null };
+  let authRes = { session: null, profile: null };
+  if (authSettled.status === 'fulfilled') {
+    authRes = authSettled.value || { session: null, profile: null };
+  } else {
+    console.error('[Review Auth] fetchSessionAndProfile rejected:', authSettled.reason);
+    authRes = {
+      session: null,
+      profile: null,
+      error: authSettled.reason?.message || 'Could not verify sign-in session.'
+    };
+  }
   if (siteSettings) state.settings = siteSettings;
   state.session = authRes.session || null;
   state.profile = authRes.profile || null;
   if (authRes?.error && !state.session) {
+    console.error('[Review Auth] boot sign-in failed:', authRes.error);
     showToast(authRes.error, 'error');
   }
   clearAuthCallbackHash({ redirectHomeToProjects: Boolean(state.session) });
@@ -1959,6 +1982,14 @@ async function runBootInner() {
   }
   routeCurrent();
 }
+
+window.addEventListener('securitypolicyviolation', (ev) => {
+  console.error('[Review CSP violation]', {
+    directive: ev.effectiveDirective,
+    blockedURI: ev.blockedURI,
+    sourceFile: ev.sourceFile
+  });
+});
 
 window.addEventListener('click', (e) => {
   if (!profileMenuOpen) return;

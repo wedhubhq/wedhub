@@ -3751,3 +3751,50 @@ test('Google OAuth CSP allows auth.wedhubhq.com + brand-new user session-touch b
   world.bootstrappedProfiles = undefined;
   world.bootstrappedWorkspaces = undefined;
 });
+
+test('Review HTML routes prevent 304 stale-CSP caching while keeping Music unchanged', () => {
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve('vercel.json'), 'utf8'));
+  const reviewHtmlRule = vercelCfg.headers.find((h) => h.source === '/review.html' && !h.has);
+  assert.ok(reviewHtmlRule, '/review.html header rule must exist');
+  assert.equal(
+    reviewHtmlRule.headers.find((h) => h.key === 'Cache-Control')?.value,
+    'no-store, max-age=0'
+  );
+
+  const reviewSpaRule = vercelCfg.headers.find(
+    (h) =>
+      Array.isArray(h.has) &&
+      h.has.some((c) => c.type === 'host' && c.value === 'review.wedhubhq.com') &&
+      h.headers.some((hdr) => hdr.key === 'Cache-Control')
+  );
+  assert.ok(reviewSpaRule, 'review.wedhubhq.com SPA HTML Cache-Control rule must exist');
+  assert.equal(
+    reviewSpaRule.headers.find((h) => h.key === 'Cache-Control')?.value,
+    'no-store, max-age=0'
+  );
+
+  const rootRule = vercelCfg.headers.find((h) => h.source === '/' && !h.has);
+  assert.equal(
+    rootRule?.headers.find((h) => h.key === 'Cache-Control')?.value,
+    'public, max-age=0, must-revalidate'
+  );
+  const indexRule = vercelCfg.headers.find((h) => h.source === '/index.html' && !h.has);
+  assert.equal(
+    indexRule?.headers.find((h) => h.key === 'Cache-Control')?.value,
+    'public, max-age=0, must-revalidate'
+  );
+
+  const revCspBlock = vercelCfg.headers.find(
+    (h) =>
+      Array.isArray(h.has) &&
+      h.has.some((c) => c.type === 'host' && c.value === 'review.wedhubhq.com') &&
+      h.headers.some((hdr) => hdr.key === 'Content-Security-Policy')
+  );
+  const cspHeader = revCspBlock?.headers.find((h) => h.key === 'Content-Security-Policy')?.value || '';
+  assert.ok(cspHeader.includes('connect-src'));
+  assert.ok(cspHeader.includes('https://auth.wedhubhq.com'));
+  assert.ok(cspHeader.includes('wss://auth.wedhubhq.com'));
+
+  const reviewHtml = fs.readFileSync(path.resolve('review.html'), 'utf8');
+  assert.equal(/http-equiv=["']Content-Security-Policy["']/i.test(reviewHtml), false);
+});

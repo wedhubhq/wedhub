@@ -55,7 +55,19 @@
     {
       "source": "/review.html",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+        { "key": "Cache-Control", "value": "no-store, max-age=0" }
+      ]
+    },
+    {
+      "source": "/((?!api/|assets/|src/|styles/|favicon\\.png|favicon-180\\.png|favicon\\.ico|robots\\.txt|sitemap\\.xml).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "review.wedhubhq.com"
+        }
+      ],
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, max-age=0" }
       ]
     },
     {
