@@ -498,10 +498,17 @@ beforeEach(() => {
     if (u.includes('/rest/v1/review_projects')) {
       if ((opts.method || 'GET') === 'DELETE') {
         if (world.customProjects) {
+          const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
           const cliMatch = u.match(/[?&]client_id=eq\.([^&]+)/);
           const cpMatch = u.match(/[?&]couple_id=eq\.([^&]+)/);
           const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
           const ws = wsMatch ? decodeURIComponent(wsMatch[1]) : null;
+          if (idMatch) {
+            const pid = decodeURIComponent(idMatch[1]);
+            const removed = world.customProjects.filter((p) => p.id === pid && (!ws || p.workspace_id === ws));
+            world.customProjects = world.customProjects.filter((p) => !(p.id === pid && (!ws || p.workspace_id === ws)));
+            return json(removed);
+          }
           if (cpMatch) {
             const cpid = decodeURIComponent(cpMatch[1]);
             const removed = world.customProjects.filter((p) => p.couple_id === cpid && (!ws || p.workspace_id === ws));
@@ -535,9 +542,11 @@ beforeEach(() => {
       }
       if (world.customProjects) {
         let rows = [...world.customProjects];
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
         const cliMatch = u.match(/[?&]client_id=eq\.([^&]+)/);
         const cpMatch = u.match(/[?&]couple_id=eq\.([^&]+)/);
         const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
+        if (idMatch) rows = rows.filter((p) => p.id === decodeURIComponent(idMatch[1]));
         if (cliMatch) rows = rows.filter((p) => p.client_id === decodeURIComponent(cliMatch[1]));
         if (cpMatch) rows = rows.filter((p) => p.couple_id === decodeURIComponent(cpMatch[1]));
         if (wsMatch) rows = rows.filter((p) => p.workspace_id === decodeURIComponent(wsMatch[1]));
@@ -3548,6 +3557,119 @@ test('062 delete_couple cascades linked deliverables + R2 objects, reclaims quot
 
   world.clients = undefined;
   world.couples = undefined;
+  world.customProjects = undefined;
+  world.versions = undefined;
+  world.comments = undefined;
+  delete process.env.R2_ACCOUNT_ID;
+  delete process.env.R2_ACCESS_KEY_ID;
+  delete process.env.R2_SECRET_ACCESS_KEY;
+  delete process.env.R2_BUCKET_NAME;
+});
+
+test('063 delete_deliverable deletes an Approved deliverable (with activity log + R2 cleanup + quota reclaim)', async () => {
+  process.env.R2_ACCOUNT_ID = 'acct-063';
+  process.env.R2_ACCESS_KEY_ID = 'ak-063';
+  process.env.R2_SECRET_ACCESS_KEY = 'sk-063';
+  process.env.R2_BUCKET_NAME = 'wedhub-review-test';
+
+  const OWNER_ID = 'u-063-own';
+  const EDITOR_ID = 'u-063-ed';
+  const DEL_ID = 'dddddddd-dddd-4ddd-8ddd-000000000631';
+  const OTHER_DEL_ID = 'dddddddd-dddd-4ddd-8ddd-000000000999';
+  const VID_KEY = `workspaces/${WS_ID}/projects/${DEL_ID}/versions/approved-cut.mp4`;
+  const VOICE_KEY = `workspaces/${WS_ID}/voice-notes/approved-vn.webm`;
+
+  world.wsOwnerId = OWNER_ID;
+  world.users['o63-own'] = { id: OWNER_ID, email: 'owner@063.test', user_metadata: { name: 'Owner' } };
+  world.users['o63-ed'] = { id: EDITOR_ID, email: 'ed@063.test', user_metadata: { name: 'Editor' } };
+  world.teamProfiles = [
+    { id: OWNER_ID, email: 'owner@063.test', name: 'Owner', role: 'studio_admin', workspace_id: WS_ID },
+    { id: EDITOR_ID, email: 'ed@063.test', name: 'Editor', role: 'studio_editor', workspace_id: WS_ID }
+  ];
+  world.reviewRoles = [
+    {
+      id: '99999999-9999-4999-8999-000000000631',
+      workspace_id: WS_ID,
+      name: 'Studio Owner',
+      slug: 'owner',
+      is_system_owner: true,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: true,
+        can_manage_links_pins: true,
+        can_manage_clients_deliverables: true,
+        can_delete_content: true,
+        can_manage_team_roles: true
+      }
+    },
+    {
+      id: '99999999-9999-4999-8999-000000000632',
+      workspace_id: WS_ID,
+      name: 'Editor',
+      slug: 'editor',
+      is_system_owner: false,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: false,
+        can_manage_links_pins: false,
+        can_manage_clients_deliverables: false,
+        can_delete_content: false,
+        can_manage_team_roles: false
+      }
+    }
+  ];
+  world.reviewMemberRoles = [
+    { id: 'mr-631', workspace_id: WS_ID, user_id: OWNER_ID, role_id: '99999999-9999-4999-8999-000000000631' },
+    { id: 'mr-632', workspace_id: WS_ID, user_id: EDITOR_ID, role_id: '99999999-9999-4999-8999-000000000632' }
+  ];
+  world.customProjects = [
+    { id: DEL_ID, workspace_id: WS_ID, client_id: 'c1', couple_id: null, title: 'Srishty & Tanay - Reel', status: 'approved' },
+    { id: OTHER_DEL_ID, workspace_id: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000999', client_id: 'other', couple_id: null, title: 'Other', status: 'approved' }
+  ];
+  world.versions = [
+    { id: 'bbbbbbbb-bbbb-4bbb-8bbb-000000000631', project_id: DEL_ID, workspace_id: WS_ID, storage_provider: 'r2', r2_object_key: VID_KEY, approved_for_client_at: '2026-12-30T10:00:00Z' }
+  ];
+  world.comments = [
+    { id: 'cmt-631', project_id: DEL_ID, workspace_id: WS_ID, voice_r2_key: VOICE_KEY }
+  ];
+  world.storageObjects = [
+    { id: '55555555-5555-4555-8555-000000000631', workspace_id: WS_ID, project_id: DEL_ID, object_key: VID_KEY, asset_kind: 'video', size_bytes: 55_000_000, status: 'ready' },
+    { id: '55555555-5555-4555-8555-000000000632', workspace_id: WS_ID, project_id: DEL_ID, object_key: VOICE_KEY, asset_kind: 'voice_note', size_bytes: 180_000, status: 'ready' }
+  ];
+  world.activityLog = [
+    { id: 'act-631', workspace_id: WS_ID, project_id: DEL_ID, event_type: 'promoted_to_couple_draft', actor_name: 'Owner', created_at: '2026-12-30T10:00:00Z' }
+  ];
+  world.r2Calls = [];
+
+  // 1. Editor blocked (403)
+  const edRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', { token: 'o63-ed', body: { action: 'delete_deliverable', projectId: DEL_ID } })
+  );
+  assert.equal(edRes.status, 403);
+
+  // 2. Cross-workspace IDOR blocked (404)
+  const idorRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', { token: 'o63-own', body: { action: 'delete_deliverable', projectId: OTHER_DEL_ID } })
+  );
+  assert.equal(idorRes.status, 404);
+
+  // 3. Owner deletes Approved deliverable cleanly (DB before R2, zero activity delete attempts)
+  const delRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', { token: 'o63-own', body: { action: 'delete_deliverable', projectId: DEL_ID } })
+  );
+  assert.equal(delRes.status, 200);
+  const delJson = await delRes.json();
+  assert.equal(delJson.ok, true);
+  assert.equal(delJson.deletedId, DEL_ID);
+  assert.equal(delJson.r2DeletedCount, 2);
+  assert.equal(delJson.quota.usedBytes, 0);
+  assert.equal(world.customProjects.some((p) => p.id === DEL_ID), false);
+  assert.equal(world.storageObjects.every((o) => o.status === 'deleted'), true);
+  assert.equal(world.r2Calls.filter((c) => c.method === 'DELETE').length, 2);
+  assert.equal(world.activityLog.some((e) => e.event_type === 'deliverable_deleted' && e.project_id === null), true);
+
   world.customProjects = undefined;
   world.versions = undefined;
   world.comments = undefined;

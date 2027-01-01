@@ -87,6 +87,7 @@ export const DEFAULT_ROLE_PRESETS = [
 
 const ALLOWED_ACTIVITY_EVENTS = new Set([
   'deliverable_created',
+  'deliverable_deleted',
   'version_uploaded',
   'submitted_for_qc',
   'promoted_to_couple_draft',
@@ -296,7 +297,10 @@ function countManagers(members, rolesById, wsOwnerId) {
 }
 
 export async function appendActivityLog(config, helpers, entry) {
-  const needsProject = entry?.event_type !== 'client_deleted' && entry?.event_type !== 'couple_deleted';
+  const needsProject =
+    entry?.event_type !== 'client_deleted' &&
+    entry?.event_type !== 'couple_deleted' &&
+    entry?.event_type !== 'deliverable_deleted';
   if (!entry?.workspace_id || (needsProject && !entry?.project_id) || !ALLOWED_ACTIVITY_EVENTS.has(entry.event_type)) {
     return null;
   }
@@ -1152,7 +1156,7 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
         ),
         restGet(
           config,
-          `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,object_key&limit=1000`
+          `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}&status=in.(uploading,ready)&select=id,object_key&limit=1000`
         )
       ]);
       for (const v of Array.isArray(versRes.data) ? versRes.data : []) {
@@ -1167,7 +1171,8 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
         if (o?.object_key) objectKeys.push(o.object_key);
       }
 
-      // 2. DB-first delete (zero zombies): unlink storage refs, remove comments, versions, logs, deliverables
+      // 2. DB-first delete (zero zombies): unlink storage refs, remove comments, versions, deliverables
+      //    (review_activity_log is append-only; ON DELETE SET NULL preserves audit rows cleanly).
       await restPatch(
         config,
         `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
@@ -1181,11 +1186,6 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       await restDelete(
         config,
         `review_versions?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
-        adminHeaders
-      );
-      await restDelete(
-        config,
-        `review_activity_log?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
         adminHeaders
       );
       const delProjs = await restDelete(
@@ -1287,7 +1287,7 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
         ),
         restGet(
           config,
-          `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,object_key&limit=1000`
+          `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}&status=in.(uploading,ready)&select=id,object_key&limit=1000`
         )
       ]);
       for (const v of Array.isArray(versRes.data) ? versRes.data : []) {
@@ -1302,7 +1302,8 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
         if (o?.object_key) objectKeys.push(o.object_key);
       }
 
-      // 2. DB-first delete (zero zombies): unlink storage refs, remove comments, versions, logs, deliverables
+      // 2. DB-first delete (zero zombies): unlink storage refs, remove comments, versions, deliverables
+      //    (review_activity_log is append-only; ON DELETE SET NULL preserves audit rows cleanly).
       await restPatch(
         config,
         `review_storage_objects?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
@@ -1316,11 +1317,6 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       await restDelete(
         config,
         `review_versions?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
-        adminHeaders
-      );
-      await restDelete(
-        config,
-        `review_activity_log?project_id=${idList}&workspace_id=eq.${encodeURIComponent(wsId)}`,
         adminHeaders
       );
       const delProjs = await restDelete(
@@ -1389,21 +1385,97 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     }
     const projectId = String(body?.projectId || '').trim();
     if (!UUID_RE.test(projectId)) return jsonResponse({ ok: false, error: 'Invalid projectId.' }, 400);
-    // Verify project belongs to workspace before deleting R2 objects
+
+    // 1. Verify project belongs to caller's workspace (blocks cross-workspace IDOR)
     const pCheck = await restGet(
       config,
-      `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id&limit=1`
+      `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,title,status&limit=1`
     );
-    const exists = Array.isArray(pCheck.data) && pCheck.data.length > 0;
-    const r2Cleanup = exists
-      ? await deleteR2ObjectsForProject(config, projectId, { restGet, restPatch }).catch(() => ({ deletedCount: 0 }))
-      : { deletedCount: 0 };
+    const proj = Array.isArray(pCheck.data) ? pCheck.data[0] || null : null;
+    if (!proj) return jsonResponse({ ok: false, error: 'Deliverable not found in your workspace.' }, 404);
+
+    // 2. Collect all R2 video & voice-note keys tied to this deliverable
+    const [versRes, cmtsRes, objsRes] = await Promise.all([
+      restGet(
+        config,
+        `review_versions?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,r2_object_key,storage_provider,storage_key&limit=1000`
+      ),
+      restGet(
+        config,
+        `review_comments?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=voice_r2_key&limit=2000`
+      ),
+      restGet(
+        config,
+        `review_storage_objects?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&status=in.(uploading,ready)&select=id,object_key&limit=1000`
+      )
+    ]);
+    const storageObjectIds = [];
+    const objectKeys = [];
+    for (const v of Array.isArray(versRes.data) ? versRes.data : []) {
+      const k = v?.r2_object_key || (v?.storage_provider === 'r2' ? v?.storage_key : '') || '';
+      if (k) objectKeys.push(k);
+    }
+    for (const c of Array.isArray(cmtsRes.data) ? cmtsRes.data : []) {
+      if (c?.voice_r2_key) objectKeys.push(c.voice_r2_key);
+    }
+    for (const o of Array.isArray(objsRes.data) ? objsRes.data : []) {
+      if (o?.id) storageObjectIds.push(o.id);
+      if (o?.object_key) objectKeys.push(o.object_key);
+    }
+
+    // 3. DB-first delete (zero zombies): unlink storage refs, remove comments, versions, and deliverable
+    //    (review_activity_log is append-only; ON DELETE SET NULL preserves audit rows cleanly).
+    await restPatch(
+      config,
+      `review_storage_objects?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+      { project_id: null, version_id: null }
+    );
+    await restDelete(
+      config,
+      `review_comments?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+      adminHeaders
+    );
+    await restDelete(
+      config,
+      `review_versions?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
+      adminHeaders
+    );
     const del = await restDelete(
       config,
       `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}`,
       adminHeaders
     );
-    if (!del.ok) return jsonResponse({ ok: false, error: 'Could not delete deliverable.' }, 502);
+    if (!del.ok) {
+      return jsonResponse(
+        { ok: false, error: del.data?.message || 'Could not delete deliverable from database. Media was kept intact.' },
+        502
+      );
+    }
+
+    // 4. Clean up R2 video + voice-note objects after DB delete succeeds (404 treated as success)
+    const r2Cleanup = await deleteR2ObjectsForKeys(
+      config,
+      { workspaceId: wsId, storageObjectIds, objectKeys },
+      { restGet, restPatch }
+    ).catch(() => ({ deletedCount: 0 }));
+
+    await appendActivityLog(config, helpers, {
+      workspace_id: wsId,
+      project_id: null,
+      version_id: null,
+      event_type: 'deliverable_deleted',
+      actor_type: 'studio_member',
+      actor_id: uid,
+      actor_name: actorName,
+      actor_role: caps.roleName,
+      metadata: {
+        projectId,
+        title: proj.title || '',
+        status: proj.status || '',
+        r2DeletedCount: r2Cleanup.deletedCount
+      }
+    }).catch(() => null);
+
     const quota = await resolveWorkspaceQuota(config, wsId, uid, caps.profile, { restGet }).catch(() => null);
     return jsonResponse({ ok: true, deletedId: projectId, r2DeletedCount: r2Cleanup.deletedCount, quota });
   }
