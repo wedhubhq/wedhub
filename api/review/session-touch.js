@@ -1,5 +1,5 @@
 import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
-import { R2_ACTIONS, handleR2Action } from './_r2Handler.js';
+import { R2_ACTIONS, handleR2Action, resolveWorkspaceQuota } from './_r2Handler.js';
 import { ROLE_ACTIONS, handleRoleAction } from './_rolesHandler.js';
 
 const TWO_MINUTES_MS = 2 * 60 * 1000;
@@ -246,7 +246,7 @@ export async function POST(request) {
 
       const [couponRes, profRes, custRes] = await Promise.all([
         restGet(config, `review_coupons?code=eq.${encodeURIComponent(code)}&select=*&limit=1`),
-        restGet(config, `profiles?id=eq.${encodeURIComponent(uid)}&select=id,name,email,workspace_id&limit=1`),
+        restGet(config, `profiles?id=eq.${encodeURIComponent(uid)}&select=id,name,email,role,workspace_id&limit=1`),
         restGet(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}&select=*&limit=1`)
       ]);
 
@@ -339,11 +339,13 @@ export async function POST(request) {
         created_by: uid
       });
       const event = Array.isArray(evRes.data) ? evRes.data[0] || null : null;
+      const quota = await resolveWorkspaceQuota(config, prof?.workspace_id || '', uid, prof, { restGet });
 
       return jsonResponse({
         ok: true,
         customer: updatedCustomer,
         event,
+        quota,
         coupon: {
           code: coupon.code,
           plan_key: coupon.plan_key,
@@ -356,7 +358,10 @@ export async function POST(request) {
     // Default: session touch heartbeat
     const nowIso = new Date().toISOString();
     const [existingRes, profRes] = await Promise.all([
-      restGet(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}&select=id,first_registered_site,status&limit=1`),
+      restGet(
+        config,
+        `review_customers?user_id=eq.${encodeURIComponent(uid)}&select=id,first_registered_site,status,plan_key,billing_cycle,beta_end_at,coupon_code&limit=1`
+      ),
       restGet(config, `profiles?id=eq.${encodeURIComponent(uid)}&select=name,email,workspace_id,plan,billing_cycle&limit=1`)
     ]);
 

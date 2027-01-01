@@ -304,11 +304,62 @@ export function extractUploadIdFromXml(xml = '') {
   return m ? m[1].trim() : '';
 }
 
+function normalizeReviewPlanKey(raw = '') {
+  const k = String(raw || '').trim().toLowerCase();
+  if (k === 'studio_paid' || k === 'studio_pro' || k === 'studio_trial') return 'studio_pro';
+  if (k === 'individual_paid' || k === 'freelancer_pro' || k === 'individual_pro') return 'freelancer_pro';
+  return 'freelancer_basic';
+}
+
+function getReviewPlanLabel(planKey = '') {
+  if (planKey === 'studio_pro') return 'Studio Pro';
+  if (planKey === 'freelancer_pro') return 'Solo (Pro)';
+  return 'Solo (Basic)';
+}
+
+export function resolveReviewPlanFromSources({ ws = null, cust = null, profile = null, nowMs = Date.now() } = {}) {
+  const wsName = String(ws?.name || '').trim().toLowerCase();
+  const profRole = String(profile?.role || '').trim().toLowerCase();
+
+  let custPlan = '';
+  if (cust && String(cust?.status || 'active').trim().toLowerCase() === 'active') {
+    const isBetaExpired =
+      String(cust?.billing_cycle || '').trim().toLowerCase() === 'beta' &&
+      cust?.beta_end_at &&
+      new Date(cust.beta_end_at).getTime() <= nowMs;
+    if (!isBetaExpired && cust?.plan_key) {
+      custPlan = normalizeReviewPlanKey(cust.plan_key);
+    }
+  }
+
+  const wsExpired =
+    Boolean(ws?.plan_expires_at) &&
+    new Date(ws.plan_expires_at).getTime() <= nowMs;
+  const wsMappedPlan = !wsExpired && ws?.plan ? normalizeReviewPlanKey(ws.plan) : 'freelancer_basic';
+
+  let planKey = 'freelancer_basic';
+  if (profRole === 'wedhub_admin' || wsName === 'vedhas studios') {
+    planKey = 'studio_pro';
+  } else if (custPlan === 'studio_pro' || custPlan === 'freelancer_pro') {
+    planKey = custPlan;
+  } else if (wsMappedPlan === 'studio_pro' || wsMappedPlan === 'freelancer_pro') {
+    planKey = wsMappedPlan;
+  }
+
+  return {
+    planKey,
+    planLabel: getReviewPlanLabel(planKey),
+    isPro: planKey === 'studio_pro' || planKey === 'freelancer_pro'
+  };
+}
+
 export async function resolveWorkspaceQuota(config, workspaceId, uid, profile, helpers) {
   const { restGet } = helpers;
   if (!workspaceId) {
     return {
       tier: 'free',
+      planKey: 'freelancer_basic',
+      planLabel: 'Solo (Basic)',
       limitBytes: FREE_STORAGE_LIMIT_BYTES,
       retentionDays: FREE_RETENTION_DAYS,
       usedBytes: 0
@@ -318,7 +369,7 @@ export async function resolveWorkspaceQuota(config, workspaceId, uid, profile, h
   const [wsRes, custRes, objRes] = await Promise.all([
     restGet(config, `workspaces?id=eq.${encodeURIComponent(workspaceId)}&select=id,name,plan,plan_status,plan_expires_at&limit=1`),
     uid
-      ? restGet(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}&select=plan_key,status&limit=1`)
+      ? restGet(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}&select=plan_key,status,billing_cycle,beta_end_at,coupon_code&limit=1`)
       : Promise.resolve({ ok: true, data: [] }),
     restGet(
       config,
@@ -328,16 +379,7 @@ export async function resolveWorkspaceQuota(config, workspaceId, uid, profile, h
 
   const ws = Array.isArray(wsRes.data) ? wsRes.data[0] || null : null;
   const cust = Array.isArray(custRes.data) ? custRes.data[0] || null : null;
-  const wsPlan = String(ws?.plan || '').trim().toLowerCase();
-  const wsName = String(ws?.name || '').trim().toLowerCase();
-  const custPlan = String(cust?.plan_key || '').trim().toLowerCase();
-  const profRole = String(profile?.role || '').trim().toLowerCase();
-
-  const isPro =
-    PRO_PLAN_KEYS.has(wsPlan) ||
-    PRO_PLAN_KEYS.has(custPlan) ||
-    profRole === 'wedhub_admin' ||
-    wsName === 'vedhas studios';
+  const { planKey, planLabel, isPro } = resolveReviewPlanFromSources({ ws, cust, profile });
 
   const usedBytes = (Array.isArray(objRes.data) ? objRes.data : []).reduce(
     (sum, row) => sum + Math.max(0, Number(row?.size_bytes) || 0),
@@ -346,6 +388,8 @@ export async function resolveWorkspaceQuota(config, workspaceId, uid, profile, h
 
   return {
     tier: isPro ? 'pro' : 'free',
+    planKey,
+    planLabel,
     limitBytes: isPro ? PRO_STORAGE_LIMIT_BYTES : FREE_STORAGE_LIMIT_BYTES,
     retentionDays: isPro ? null : FREE_RETENTION_DAYS,
     usedBytes

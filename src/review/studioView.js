@@ -1,6 +1,6 @@
 import {
   assignStudioMemberRole,
-  createWorkspaceClient,
+  createWorkspaceClientChecked,
   createWorkspaceCoupleChecked,
   deleteStudioRole,
   deleteWorkspaceClientChecked,
@@ -375,16 +375,14 @@ function openAddClientModal({ profile, onSaved }) {
     const name = String(document.getElementById('rst-cli-name')?.value || '').trim();
     const contactEmail = String(document.getElementById('rst-cli-email')?.value || '').trim();
     if (btn) btn.disabled = true;
-    const res = await createWorkspaceClient({
-      workspaceId: profile.workspace_id,
-      ownerId: profile.id,
+    const res = await createWorkspaceClientChecked({
       name,
       contactEmail
     });
     if (btn) btn.disabled = false;
-    if (res.error) {
+    if (!res?.ok || res.error || !res.client) {
       if (errEl) {
-        errEl.textContent = res.error;
+        errEl.textContent = res?.error || 'Could not add client.';
         errEl.style.display = 'block';
       }
       return;

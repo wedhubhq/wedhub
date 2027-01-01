@@ -128,6 +128,7 @@ export const ROLE_ACTIONS = new Set([
   'save_role',
   'delete_role',
   'invite_team_member',
+  'create_client',
   'create_couple',
   'delete_couple',
   'delete_client',
@@ -1045,6 +1046,26 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     });
   }
 
+  if (action === 'create_client') {
+    if (!caps.permissions.can_manage_clients_deliverables) {
+      return jsonResponse({ ok: false, error: 'You need Manage Clients & Deliverables permission.' }, 403);
+    }
+    const name = String(body?.name || '').trim().slice(0, 160);
+    const contactEmail = String(body?.contactEmail || body?.contact_email || '').trim().slice(0, 200);
+    if (!name) return jsonResponse({ ok: false, error: 'Client name is required.' }, 400);
+
+    const ins = await restInsert(config, 'clients', {
+      workspace_id: wsId,
+      owner_id: uid,
+      name,
+      contact_email: contactEmail
+    });
+    if (!ins.ok || !Array.isArray(ins.data) || !ins.data[0]) {
+      return jsonResponse({ ok: false, error: 'Could not create client.' }, 502);
+    }
+    return jsonResponse({ ok: true, client: ins.data[0] }, 201);
+  }
+
   if (action === 'create_couple') {
     if (!caps.permissions.can_manage_clients_deliverables) {
       return jsonResponse({ ok: false, error: 'You need Manage Clients & Deliverables permission.' }, 403);
@@ -1073,7 +1094,9 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       wedding_date: weddingDate
     });
     if (!cpIns.ok || !Array.isArray(cpIns.data) || !cpIns.data[0]) {
-      return jsonResponse({ ok: false, error: cpIns.data?.message || 'Could not create couple.' }, 502);
+      const rawErr = String(cpIns.data?.message || '').trim();
+      const safeErr = /song tracking/i.test(rawErr) ? 'Could not create couple.' : rawErr || 'Could not create couple.';
+      return jsonResponse({ ok: false, error: safeErr }, 502);
     }
     const couple = cpIns.data[0];
 

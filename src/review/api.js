@@ -292,21 +292,14 @@ export async function fetchWorkspaceReviewBundle({ profile = null } = {}) {
 
 // ---- Shared Studio Clients & Couples CRUD (public.clients / public.couples) ----
 
-export async function createWorkspaceClient({ workspaceId, ownerId, name, contactEmail = '' }) {
+export async function createWorkspaceClient({ name, contactEmail = '' }) {
   const cleanName = String(name || '').trim();
   if (!cleanName) return { error: 'Client name is required.' };
-  const { data, error } = await supabase
-    .from('clients')
-    .insert({
-      workspace_id: workspaceId,
-      owner_id: ownerId,
-      name: cleanName,
-      contact_email: String(contactEmail || '').trim()
-    })
-    .select('id, name, contact_email, created_at')
-    .single();
-  if (error) return { error: error.message };
-  return { client: data };
+  const res = await createWorkspaceClientChecked({ name: cleanName, contactEmail });
+  if (!res?.ok || !res.client) {
+    return { error: res?.error || 'Could not create client.' };
+  }
+  return { client: res.client };
 }
 
 export async function updateWorkspaceClient(clientId, { name, contactEmail = '' }) {
@@ -1001,6 +994,10 @@ export function deleteWorkspaceClientChecked(clientId) {
 
 export function deleteWorkspaceCoupleChecked(coupleId) {
   return postSessionTouchAction('delete_couple', { coupleId });
+}
+
+export function createWorkspaceClientChecked({ name, contactEmail = '' }) {
+  return postSessionTouchAction('create_client', { name, contactEmail });
 }
 
 export function createWorkspaceCoupleChecked({ clientId, names, weddingMonth = '', weddingYear = '' }) {

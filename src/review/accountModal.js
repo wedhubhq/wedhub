@@ -10,6 +10,7 @@ import {
   updateReviewAccountProfile
 } from './api.js';
 import { closeReviewModal, mountReviewModal, showToast } from './components.js';
+import { emitStorageChanged } from './r2Upload.js';
 import { escapeHtml, formatBytes, preserveScroll } from './utils.js';
 
 const PLAN_LABELS = {
@@ -98,9 +99,24 @@ function formatDate(iso) {
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+function isReviewCustomerActive(cust) {
+  if (!cust?.plan_key) return false;
+  if (String(cust.status || 'active').trim().toLowerCase() !== 'active') return false;
+  if (
+    String(cust.billing_cycle || '').trim().toLowerCase() === 'beta' &&
+    cust.beta_end_at &&
+    new Date(cust.beta_end_at).getTime() <= Date.now()
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function openReviewAccountModal({
   profile,
   session,
+  reviewCustomer = null,
+  storageUsage = null,
   initialTab = 'account',
   onProfileRefresh,
   onSignedOut
@@ -123,7 +139,14 @@ export function openReviewAccountModal({
   let deleteError = '';
   let deletingAccount = false;
 
-  let billingState = { loading: false, loaded: false, error: '', customer: null, events: [], storage: null };
+  let billingState = {
+    loading: false,
+    loaded: false,
+    error: '',
+    customer: reviewCustomer || null,
+    events: [],
+    storage: storageUsage || null
+  };
   let couponInput = '';
   let couponStatus = null; // { ok, text }
   let redeeming = false;
@@ -131,7 +154,13 @@ export function openReviewAccountModal({
   const isAdminOrCurator = profile?.role === 'wedhub_admin' || profile?.role === 'curator';
 
   const getEffectivePlanKey = () => {
-    if (billingState.customer?.plan_key) return mapToReviewPlanKey(billingState.customer.plan_key);
+    if (isReviewCustomerActive(billingState.customer)) {
+      const ck = mapToReviewPlanKey(billingState.customer.plan_key);
+      if (ck !== 'freelancer_basic') return ck;
+    }
+    if (billingState.storage?.planKey) return mapToReviewPlanKey(billingState.storage.planKey);
+    if (billingState.storage?.tier === 'pro') return 'studio_pro';
+    if (isReviewCustomerActive(billingState.customer)) return mapToReviewPlanKey(billingState.customer.plan_key);
     return mapToReviewPlanKey(profile?.workspace?.plan || profile?.plan || 'individual_free');
   };
 
@@ -512,9 +541,13 @@ export function openReviewAccountModal({
       couponInput = '';
       if (res.customer) billingState.customer = res.customer;
       if (res.event) billingState.events = [res.event, ...billingState.events];
+      if (res.quota) {
+        billingState.storage = res.quota;
+        emitStorageChanged(res.quota);
+      }
       showToast('Coupon applied.', 'success');
       preserveScroll(render);
-      await onProfileRefresh?.();
+      await onProfileRefresh?.({ customer: res.customer || null, quota: res.quota || null });
     });
   };
 
@@ -522,7 +555,7 @@ export function openReviewAccountModal({
   if (tab === 'billing') loadBilling(false);
 }
 
-export function openReviewReportIssueModal({ session, profile = null } = {}) {
+export function openReviewReportIssueModal({ session, profile = null, planKey = '' } = {}) {
   let busy = false;
   let errMsg = '';
   const userId = session?.user?.id || '';
@@ -554,7 +587,7 @@ export function openReviewReportIssueModal({ session, profile = null } = {}) {
       render();
       const userName = profile?.name || session?.user?.user_metadata?.name || '';
       const userEmail = profile?.email || session?.user?.email || '';
-      const planLabel = formatReviewPlanName(profile?.workspace?.plan || profile?.plan || 'individual_free');
+      const planLabel = formatReviewPlanName(planKey || profile?.workspace?.plan || profile?.plan || 'individual_free');
       const res = await submitReviewFeedback({
         userId,
         userName,

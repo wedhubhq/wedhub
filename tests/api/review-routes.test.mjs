@@ -119,7 +119,7 @@ beforeEach(() => {
       if (u.includes('select=id,workspace_id')) {
         return json(world.adminProfiles || [{ id: 'u-cust-1', workspace_id: WS_ID }]);
       }
-      if (u.includes('select=id,role,workspace_id,agency') || u.includes('select=id,name,email,workspace_id')) {
+      if (u.includes('select=id,role,workspace_id,agency') || u.includes('select=id,name,email,workspace_id') || u.includes('select=id,name,email,role,workspace_id')) {
         if ((opts.method || 'GET') === 'PATCH') {
           const patch = JSON.parse(opts.body);
           world.accountProfile = { ...(world.accountProfile || {}), ...patch };
@@ -601,8 +601,18 @@ beforeEach(() => {
         }
       ]);
     }
-    if (u.includes('/rest/v1/clients?')) {
+    if (u.includes('/rest/v1/clients')) {
       if (world.clients) {
+        if ((opts.method || 'GET') === 'POST') {
+          const row = JSON.parse(opts.body);
+          const created = {
+            id: `44444444-4444-4444-8444-${String(world.clients.length + 1).padStart(12, '0')}`,
+            created_at: new Date().toISOString(),
+            ...row
+          };
+          world.clients.push(created);
+          return json([created], 201);
+        }
         if ((opts.method || 'GET') === 'DELETE') {
           const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
           const wsMatch = u.match(/[?&]workspace_id=eq\.([^&]+)/);
@@ -3797,4 +3807,132 @@ test('Review HTML routes prevent 304 stale-CSP caching while keeping Music uncha
 
   const reviewHtml = fs.readFileSync(path.resolve('review.html'), 'utf8');
   assert.equal(/http-equiv=["']Content-Security-Policy["']/i.test(reviewHtml), false);
+});
+
+test('Review coupon decouples Studio Pro plan display and Client/Couple creation from Music individual_free', async () => {
+  const UID_OWN = '10000000-0000-4000-8000-000000000901';
+  const UID_ED = '10000000-0000-4000-8000-000000000902';
+  const WS_FREE = '20000000-0000-4000-8000-000000000901';
+
+  world.wsOwnerId = UID_OWN;
+  world.workspace = {
+    id: WS_FREE,
+    name: 'Vedhas Films',
+    owner_id: UID_OWN,
+    plan: 'individual_free',
+    plan_status: 'active',
+    plan_expires_at: null
+  };
+  world.users['rev-coupon-own'] = { id: UID_OWN, email: 'owner@vedhas.test' };
+  world.users['rev-coupon-ed'] = { id: UID_ED, email: 'editor@vedhas.test' };
+  world.roles[UID_OWN] = 'individual_editor';
+  world.roles[UID_ED] = 'studio_editor';
+  world.teamProfiles = [
+    { id: UID_OWN, name: 'Vedhas Owner', email: 'owner@vedhas.test', role: 'individual_editor', workspace_id: WS_FREE },
+    { id: UID_ED, name: 'Vedhas Editor', email: 'editor@vedhas.test', role: 'studio_editor', workspace_id: WS_FREE }
+  ];
+  world.reviewRoles = [];
+  world.reviewMemberRoles = [];
+  world.clients = [];
+  world.couples = [];
+  world.reviewCouplePortals = [];
+  world.storageObjects = [];
+  world.reviewCustomers = [
+    {
+      id: '77777777-7777-4777-8777-000000000901',
+      user_id: UID_OWN,
+      email: 'owner@vedhas.test',
+      display_name: 'Vedhas Owner',
+      status: 'active',
+      plan_key: 'freelancer_basic',
+      billing_cycle: 'Free',
+      beta_end_at: null,
+      coupon_code: null
+    }
+  ];
+  world.adminCoupons = [
+    {
+      id: 'cpn-vedhas-1',
+      code: 'TEAMVEDHAS',
+      plan_key: 'studio_pro',
+      max_redemptions: 5,
+      redeemed_count: 0,
+      duration_days: 7,
+      status: 'active'
+    }
+  ];
+  world.adminCouponRedemptions = [];
+
+  // 1. Redeem Review Studio Pro coupon while Music workspaces.plan === 'individual_free'
+  const redRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rev-coupon-own',
+      body: { action: 'redeem_coupon', code: 'TEAMVEDHAS' }
+    })
+  );
+  assert.equal(redRes.status, 200);
+  const redJson = await redRes.json();
+  assert.equal(redJson.ok, true);
+  assert.equal(redJson.customer.plan_key, 'studio_pro');
+  assert.equal(redJson.quota.tier, 'pro');
+  assert.equal(redJson.quota.planKey, 'studio_pro');
+  assert.equal(redJson.quota.planLabel, 'Studio Pro');
+  assert.equal(redJson.quota.limitBytes, 100 * 1024 * 1024 * 1024);
+  assert.equal(redJson.quota.retentionDays, null);
+
+  // 2. r2_get_storage_usage resolves Studio Pro + 100 GB despite Music individual_free
+  const usageRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rev-coupon-own',
+      body: { action: 'r2_get_storage_usage' }
+    })
+  );
+  assert.equal(usageRes.status, 200);
+  const usageJson = await usageRes.json();
+  assert.equal(usageJson.tier, 'pro');
+  assert.equal(usageJson.planKey, 'studio_pro');
+  assert.equal(usageJson.planLabel, 'Studio Pro');
+  assert.equal(usageJson.limitBytes, 100 * 1024 * 1024 * 1024);
+
+  // 3. Owner creates Client & Couple via Review backend with zero Music plan errors
+  const cliRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rev-coupon-own',
+      body: { action: 'create_client', name: 'M-Studios', contactEmail: 'hi@mstudios.test' }
+    })
+  );
+  assert.equal(cliRes.status, 201);
+  const cliJson = await cliRes.json();
+  assert.equal(cliJson.ok, true);
+  assert.equal(cliJson.client.name, 'M-Studios');
+
+  const cpRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rev-coupon-own',
+      body: { action: 'create_couple', clientId: cliJson.client.id, names: 'Asha & Dev', weddingMonth: 'Dec', weddingYear: '2026' }
+    })
+  );
+  assert.equal(cpRes.status, 201);
+  const cpJson = await cpRes.json();
+  assert.equal(cpJson.ok, true);
+  assert.equal(cpJson.couple.names, 'Asha & Dev');
+
+  // 4. Editor without can_manage_clients_deliverables still gets 403 on create_client
+  const edRes = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', {
+      token: 'rev-coupon-ed',
+      body: { action: 'create_client', name: 'Forbidden Client' }
+    })
+  );
+  assert.equal(edRes.status, 403);
+
+  // 5. Static isolation guards: sidebar reads getEffectiveReviewPlanKey() and Review API never inserts clients directly
+  const appSrc = fs.readFileSync(path.resolve('src/review/app.js'), 'utf8');
+  assert.ok(appSrc.includes('getEffectiveReviewPlanKey()'));
+  assert.ok(appSrc.includes('rev-sidebar-plan-label'));
+  assert.ok(appSrc.includes("isFreeReviewPlan(getEffectiveReviewPlanKey()) ? 'Upgrade Plan' : 'Manage Plan'"));
+
+  const apiSrc = fs.readFileSync(path.resolve('src/review/api.js'), 'utf8');
+  assert.ok(apiSrc.includes("postSessionTouchAction('create_client'"));
+  assert.equal(/\.from\('clients'\)\s*\.insert\(/.test(apiSrc), false);
 });

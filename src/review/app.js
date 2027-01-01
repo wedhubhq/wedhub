@@ -77,6 +77,10 @@ function maybeTouchReviewSession(session) {
         } catch {
           // ignore
         }
+        if (res.customer) {
+          state.reviewCustomer = res.customer;
+          updateSidebarPlanAndStorageInPlace();
+        }
         if (!state.profile?.workspace_id) {
           const refreshed = await fetchSessionAndProfile().catch(() => null);
           if (refreshed?.profile) {
@@ -244,14 +248,43 @@ const state = {
     settings: null
   },
   adminState: { loading: false, error: '', admin: null, settings: null, stats: null },
+  reviewCustomer: null,
   storageUsage: null
 };
 
+function isReviewCustomerPlanActive(cust) {
+  if (!cust?.plan_key) return false;
+  if (String(cust.status || 'active').trim().toLowerCase() !== 'active') return false;
+  if (
+    String(cust.billing_cycle || '').trim().toLowerCase() === 'beta' &&
+    cust.beta_end_at &&
+    new Date(cust.beta_end_at).getTime() <= Date.now()
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function getEffectiveReviewPlanKey() {
+  if (isReviewCustomerPlanActive(state.reviewCustomer)) {
+    const ck = String(state.reviewCustomer.plan_key || '').trim().toLowerCase();
+    if (ck && ck !== 'freelancer_basic' && ck !== 'individual_free') return ck;
+  }
+  if (state.storageUsage?.planKey) return String(state.storageUsage.planKey).trim().toLowerCase();
+  if (state.storageUsage?.tier === 'pro') return 'studio_pro';
+  if (isReviewCustomerPlanActive(state.reviewCustomer)) {
+    return String(state.reviewCustomer.plan_key || '').trim().toLowerCase();
+  }
+  return String(state.profile?.workspace?.plan || state.profile?.plan || 'individual_free').trim().toLowerCase();
+}
+
+function isFreeReviewPlan(planKey = '') {
+  const k = String(planKey || '').trim().toLowerCase();
+  return !k || k === 'individual_free' || k === 'freelancer_basic';
+}
+
 function isCurrentWorkspacePro() {
-  if (state.storageUsage?.tier === 'pro') return true;
-  if (state.storageUsage?.tier === 'free') return false;
-  const plan = String(state.profile?.workspace?.plan || state.profile?.plan || '').toLowerCase();
-  return ['studio_paid', 'studio_pro', 'studio_trial', 'individual_paid', 'freelancer_pro'].includes(plan);
+  return !isFreeReviewPlan(getEffectiveReviewPlanKey());
 }
 
 function renderSidebarStorageHtml() {
@@ -276,7 +309,12 @@ function renderSidebarStorageHtml() {
   `;
 }
 
-function updateSidebarStorageInPlace() {
+function updateSidebarPlanAndStorageInPlace() {
+  const effPlan = getEffectiveReviewPlanKey();
+  const labelEl = document.getElementById('rev-sidebar-plan-label');
+  if (labelEl) labelEl.textContent = formatReviewPlanName(effPlan);
+  const btnEl = document.getElementById('rev-sidebar-plan-btn');
+  if (btnEl) btnEl.textContent = isFreeReviewPlan(effPlan) ? 'Upgrade Plan' : 'Manage Plan';
   const slot = document.getElementById('rev-sidebar-storage-slot');
   if (slot) slot.innerHTML = renderSidebarStorageHtml();
 }
@@ -291,10 +329,12 @@ function applyStorageQuotaPayload(q) {
     usedBytes: Number(q.usedBytes),
     limitBytes: Number(q.limitBytes),
     ...(q.tier ? { tier: q.tier } : {}),
+    ...(q.planKey ? { planKey: q.planKey } : {}),
+    ...(q.planLabel ? { planLabel: q.planLabel } : {}),
     ...(q.retentionDays !== undefined ? { retentionDays: q.retentionDays } : {})
   };
   storageFetchedAt = Date.now();
-  updateSidebarStorageInPlace();
+  updateSidebarPlanAndStorageInPlace();
   return true;
 }
 
@@ -305,10 +345,10 @@ function refreshSidebarStorage({ force = false } = {}) {
     .then((res) => {
       if (res?.ok) {
         storageFetchedAt = Date.now();
-        const prevSig = `${state.storageUsage?.usedBytes}:${state.storageUsage?.limitBytes}:${state.storageUsage?.tier}`;
-        const nextSig = `${res.usedBytes}:${res.limitBytes}:${res.tier}`;
+        const prevSig = `${state.storageUsage?.usedBytes}:${state.storageUsage?.limitBytes}:${state.storageUsage?.tier}:${state.storageUsage?.planKey || ''}`;
+        const nextSig = `${res.usedBytes}:${res.limitBytes}:${res.tier}:${res.planKey || ''}`;
         state.storageUsage = res;
-        if (prevSig !== nextSig) updateSidebarStorageInPlace();
+        if (prevSig !== nextSig) updateSidebarPlanAndStorageInPlace();
       }
     })
     .catch(() => {});
@@ -353,6 +393,8 @@ function bindTopbarEventsOnly() {
     openReviewAccountModal({
       profile: state.profile,
       session: state.session,
+      reviewCustomer: state.reviewCustomer,
+      storageUsage: state.storageUsage,
       initialTab: 'account',
       onProfileRefresh: refreshProfileFromDb,
       onSignedOut: performSignOut
@@ -364,6 +406,8 @@ function bindTopbarEventsOnly() {
     openReviewAccountModal({
       profile: state.profile,
       session: state.session,
+      reviewCustomer: state.reviewCustomer,
+      storageUsage: state.storageUsage,
       initialTab: 'billing',
       onProfileRefresh: refreshProfileFromDb,
       onSignedOut: performSignOut
@@ -383,7 +427,7 @@ function bindTopbarEventsOnly() {
   document.getElementById('rev-dd-issue')?.addEventListener('click', () => {
     profileMenuOpen = false;
     syncWorkspaceTopbarOnly();
-    openReviewReportIssueModal({ session: state.session, profile: state.profile });
+    openReviewReportIssueModal({ session: state.session, profile: state.profile, planKey: getEffectiveReviewPlanKey() });
   });
   document.getElementById('rev-signout-btn')?.addEventListener('click', performSignOut);
 }
@@ -651,8 +695,8 @@ function renderSidebarNav() {
     </nav>
     <div class="sidebar-bottom">
       <div class="sidebar-quota-card">
-        <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
-          ${escapeHtml(formatReviewPlanName(state.profile?.workspace?.plan || state.profile?.plan || 'individual_free'))}
+        <div id="rev-sidebar-plan-label" style="font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);margin-bottom:6px;">
+          ${escapeHtml(formatReviewPlanName(getEffectiveReviewPlanKey()))}
         </div>
         <div id="rev-sidebar-counts" style="color:var(--ink-soft);line-height:1.45;font-size:12px;">
           ${formatSidebarCounts()}
@@ -661,7 +705,7 @@ function renderSidebarNav() {
         ${
           state.session && !isCollabOnly
             ? `<button type="button" class="review-sidebar-plan-btn" id="rev-sidebar-plan-btn" style="width:100%;margin-top:10px;">
-                ${(state.profile?.workspace?.plan || state.profile?.plan || 'individual_free') === 'individual_free' ? 'Upgrade Plan' : 'Manage Plan'}
+                ${isFreeReviewPlan(getEffectiveReviewPlanKey()) ? 'Upgrade Plan' : 'Manage Plan'}
               </button>`
             : ''
         }
@@ -735,6 +779,7 @@ async function performSignOut() {
   state.session = null;
   state.profile = null;
   state.capabilities = null;
+  state.reviewCustomer = null;
   state.storageUsage = null;
   state.detail = null;
   state.bundle = {
@@ -753,7 +798,16 @@ async function performSignOut() {
   navigate('/');
 }
 
-async function refreshProfileFromDb() {
+async function refreshProfileFromDb(opts = {}) {
+  if (opts?.customer) {
+    state.reviewCustomer = opts.customer;
+  }
+  if (opts?.quota) {
+    applyStorageQuotaPayload(opts.quota);
+  } else {
+    refreshSidebarStorage({ force: true });
+  }
+  updateSidebarPlanAndStorageInPlace();
   const authRes = await fetchSessionAndProfile().catch(() => ({ session: state.session, profile: state.profile }));
   if (authRes?.profile) {
     state.profile = authRes.profile;
@@ -806,6 +860,8 @@ function bindShellEvents() {
     openReviewAccountModal({
       profile: state.profile,
       session: state.session,
+      reviewCustomer: state.reviewCustomer,
+      storageUsage: state.storageUsage,
       initialTab: 'account',
       onProfileRefresh: refreshProfileFromDb,
       onSignedOut: performSignOut
@@ -817,6 +873,8 @@ function bindShellEvents() {
     openReviewAccountModal({
       profile: state.profile,
       session: state.session,
+      reviewCustomer: state.reviewCustomer,
+      storageUsage: state.storageUsage,
       initialTab: 'billing',
       onProfileRefresh: refreshProfileFromDb,
       onSignedOut: performSignOut
@@ -838,6 +896,8 @@ function bindShellEvents() {
     openReviewAccountModal({
       profile: state.profile,
       session: state.session,
+      reviewCustomer: state.reviewCustomer,
+      storageUsage: state.storageUsage,
       initialTab: 'billing',
       onProfileRefresh: refreshProfileFromDb,
       onSignedOut: performSignOut
@@ -846,11 +906,11 @@ function bindShellEvents() {
   document.getElementById('rev-dd-issue')?.addEventListener('click', () => {
     profileMenuOpen = false;
     syncWorkspaceTopbarOnly();
-    openReviewReportIssueModal({ session: state.session, profile: state.profile });
+    openReviewReportIssueModal({ session: state.session, profile: state.profile, planKey: getEffectiveReviewPlanKey() });
   });
   document.getElementById('rev-sidebar-feedback-btn')?.addEventListener('click', () => {
     mobileSidebarOpen = false;
-    openReviewReportIssueModal({ session: state.session, profile: state.profile });
+    openReviewReportIssueModal({ session: state.session, profile: state.profile, planKey: getEffectiveReviewPlanKey() });
   });
   document.getElementById('rev-signout-btn')?.addEventListener('click', performSignOut);
 }
