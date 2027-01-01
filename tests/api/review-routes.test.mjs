@@ -456,6 +456,30 @@ beforeEach(() => {
       }
       return json(rows);
     }
+    if (u.includes('/rest/v1/profiles') && world.bootstrapMode) {
+      world.bootstrappedProfiles = world.bootstrappedProfiles || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        world.bootstrappedProfiles.push(row);
+        return json([row], 201);
+      }
+      if ((opts.method || 'GET') === 'PATCH') {
+        const patch = JSON.parse(opts.body);
+        world.bootstrappedProfiles = world.bootstrappedProfiles.map((p) => ({ ...p, ...patch }));
+        return json(world.bootstrappedProfiles);
+      }
+      return json(world.bootstrappedProfiles);
+    }
+    if (u.includes('/rest/v1/workspaces') && world.bootstrapMode) {
+      world.bootstrappedWorkspaces = world.bootstrappedWorkspaces || [];
+      if ((opts.method || 'GET') === 'POST') {
+        const row = JSON.parse(opts.body);
+        const created = { id: '22222222-2222-4222-8222-000000000641', ...row };
+        world.bootstrappedWorkspaces.push(created);
+        return json([created], 201);
+      }
+      return json(world.bootstrappedWorkspaces);
+    }
     if (u.includes('/rest/v1/workspaces?')) {
       if ((opts.method || 'GET') === 'PATCH') {
         world.lastWorkspacePatch = JSON.parse(opts.body);
@@ -3677,4 +3701,53 @@ test('063 delete_deliverable deletes an Approved deliverable (with activity log 
   delete process.env.R2_ACCESS_KEY_ID;
   delete process.env.R2_SECRET_ACCESS_KEY;
   delete process.env.R2_BUCKET_NAME;
+});
+
+test('Google OAuth CSP allows auth.wedhubhq.com + brand-new user session-touch bootstraps workspace', async () => {
+  // 1. Static guard: vercel.json CSP for review.wedhubhq.com allows auth.wedhubhq.com
+  const vercelCfg = JSON.parse(fs.readFileSync(path.resolve('vercel.json'), 'utf8'));
+  const revHeaderBlock = vercelCfg.headers.find(
+    (h) => Array.isArray(h.has) && h.has.some((c) => c.type === 'host' && c.value === 'review.wedhubhq.com')
+  );
+  assert.ok(revHeaderBlock, 'review.wedhubhq.com header block must exist');
+  const cspHeader = revHeaderBlock.headers.find((h) => h.key === 'Content-Security-Policy')?.value || '';
+  assert.ok(cspHeader.includes('connect-src') && cspHeader.includes('https://auth.wedhubhq.com') && cspHeader.includes('wss://auth.wedhubhq.com'));
+  assert.ok(cspHeader.includes('media-src') && cspHeader.includes('https://auth.wedhubhq.com'));
+
+  const apiSrc = fs.readFileSync(path.resolve('src/review/api.js'), 'utf8');
+  assert.ok(apiSrc.includes('supabase.auth.setSession'));
+  assert.ok(apiSrc.includes("rpc('ensure_my_profile')"));
+
+  // 2. Brand-new authenticated user with zero profile/workspace/customer rows gets bootstrapped cleanly
+  world.bootstrapMode = true;
+  world.bootstrappedProfiles = [];
+  world.bootstrappedWorkspaces = [];
+  world.reviewCustomers = [];
+  world.musicPlaylists = [];
+  world.musicUsage = [];
+  world.musicPortals = [];
+  world.users['brand-new-oauth'] = {
+    id: 'u-brand-new',
+    email: 'newfilmmaker@review.test',
+    created_at: new Date(Date.now() - 10_000).toISOString(),
+    user_metadata: { full_name: 'New Filmmaker' }
+  };
+
+  const res = await sessionTouchPost(
+    req('POST', 'https://r.test/api/review/session-touch', { token: 'brand-new-oauth' })
+  );
+  assert.equal(res.status, 201);
+  const body = await res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.created, true);
+  assert.equal(body.bootstrappedWorkspace, true);
+  assert.equal(body.workspaceId, '22222222-2222-4222-8222-000000000641');
+  assert.equal(body.customer.first_registered_site, 'review');
+  assert.equal(world.bootstrappedWorkspaces.length, 1);
+  assert.equal(world.bootstrappedProfiles.length, 1);
+  assert.equal(world.bootstrappedProfiles[0].workspace_id, '22222222-2222-4222-8222-000000000641');
+
+  world.bootstrapMode = false;
+  world.bootstrappedProfiles = undefined;
+  world.bootstrappedWorkspaces = undefined;
 });

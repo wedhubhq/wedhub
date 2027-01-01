@@ -360,9 +360,52 @@ export async function POST(request) {
       restGet(config, `profiles?id=eq.${encodeURIComponent(uid)}&select=name,email,workspace_id,plan,billing_cycle&limit=1`)
     ]);
 
-    const prof = Array.isArray(profRes.data) ? profRes.data[0] || null : null;
+    let prof = Array.isArray(profRes.data) ? profRes.data[0] || null : null;
     let workspace = null;
-    if (prof?.workspace_id) {
+    let bootstrappedWorkspace = false;
+    let workspaceId = prof?.workspace_id || null;
+
+    if (!prof || !workspaceId) {
+      const fallbackName = String(
+        prof?.name || user?.user_metadata?.full_name || user?.user_metadata?.name || email.split('@')[0] || 'User'
+      )
+        .trim()
+        .slice(0, 120) || 'User';
+      const newWsName = `${fallbackName} Workspace`;
+      const wsIns = await restInsert(config, 'workspaces', {
+        name: newWsName,
+        kind: 'individual',
+        plan: 'individual_free',
+        owner_id: uid
+      });
+      if (wsIns.ok && Array.isArray(wsIns.data) && wsIns.data[0]?.id) {
+        workspace = wsIns.data[0];
+        workspaceId = workspace.id;
+        bootstrappedWorkspace = true;
+        if (!prof) {
+          const profIns = await restInsert(config, 'profiles', {
+            id: uid,
+            email,
+            name: fallbackName,
+            agency: newWsName,
+            role: 'individual_editor',
+            plan: 'individual_free',
+            workspace_id: workspaceId,
+            needs_onboarding: false
+          });
+          if (profIns.ok && Array.isArray(profIns.data) && profIns.data[0]) {
+            prof = profIns.data[0];
+          }
+        } else {
+          const profPatch = await restPatch(config, `profiles?id=eq.${encodeURIComponent(uid)}`, {
+            workspace_id: workspaceId
+          });
+          if (profPatch.ok && Array.isArray(profPatch.data) && profPatch.data[0]) {
+            prof = profPatch.data[0];
+          }
+        }
+      }
+    } else if (prof?.workspace_id) {
       const wsRes = await restGet(
         config,
         `workspaces?id=eq.${encodeURIComponent(prof.workspace_id)}&select=name,plan,billing_cycle&limit=1`
@@ -370,7 +413,7 @@ export async function POST(request) {
       workspace = Array.isArray(wsRes.data) ? wsRes.data[0] || null : null;
     }
 
-    const displayName = String(prof?.name || user?.user_metadata?.name || '').trim().slice(0, 120) || null;
+    const displayName = String(prof?.name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().slice(0, 120) || null;
     const workspaceName = String(workspace?.name || '').trim().slice(0, 120) || null;
 
     const existing = Array.isArray(existingRes.data) ? existingRes.data[0] || null : null;
@@ -387,6 +430,8 @@ export async function POST(request) {
       return jsonResponse({
         ok: true,
         customer: Array.isArray(patchRes.data) ? patchRes.data[0] || existing : existing,
+        workspaceId,
+        bootstrappedWorkspace,
         created: false
       });
     }
@@ -431,6 +476,8 @@ export async function POST(request) {
       return jsonResponse({
         ok: true,
         customer: Array.isArray(fallback.data) ? fallback.data[0] || null : null,
+        workspaceId,
+        bootstrappedWorkspace,
         created: false
       });
     }
@@ -439,7 +486,7 @@ export async function POST(request) {
       return jsonResponse({ ok: false, error: 'Could not register Review session.' }, 502);
     }
 
-    return jsonResponse({ ok: true, customer: insRes.data[0], created: true }, 201);
+    return jsonResponse({ ok: true, customer: insRes.data[0], workspaceId, bootstrappedWorkspace, created: true }, 201);
   } catch (err) {
     console.error('[review/session-touch] POST error:', err?.message || err);
     return jsonResponse({ ok: false, error: 'Could not complete request.' }, 500);

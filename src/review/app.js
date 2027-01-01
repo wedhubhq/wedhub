@@ -1787,7 +1787,74 @@ function hasLocalSupabaseSession() {
   return false;
 }
 
+const AUTH_ERROR_MESSAGES = {
+  email_otp_exists: 'This email is already registered with Email OTP. Please sign in using OTP instead.',
+  google_oauth_denied: 'Google sign-in was cancelled or denied.',
+  google_oauth_invalid_state: 'Google sign-in verification expired. Please try again.',
+  google_oauth_config: 'Google sign-in is not configured properly on the server.',
+  google_oauth_failed: 'Could not complete Google sign-in. Please try again.'
+};
+
+let bootInFlight = false;
+let pendingReboot = false;
+
+function hasAuthCallbackHash() {
+  try {
+    const h = String(window.location.hash || '');
+    return h.includes('access_token=') || h.includes('refresh_token=');
+  } catch {
+    return false;
+  }
+}
+
+function clearAuthCallbackHash({ redirectHomeToProjects = false } = {}) {
+  try {
+    if (!window.history?.replaceState) return;
+    const isHome = window.location.pathname === '/' || window.location.pathname === '';
+    const hasHash = hasAuthCallbackHash();
+    if (!hasHash && !(redirectHomeToProjects && isHome)) return;
+    const target = redirectHomeToProjects && isHome ? `/projects${window.location.search || ''}` : `${window.location.pathname}${window.location.search || ''}`;
+    window.history.replaceState({}, '', target);
+  } catch {
+    // ignore history errors
+  }
+}
+
+function handleAuthErrorQuery() {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const code = params.get('auth_error') || '';
+    if (!code) return;
+    const msg = AUTH_ERROR_MESSAGES[code] || 'Sign-in could not be completed. Please try again.';
+    showToast(msg, 'error');
+    params.delete('auth_error');
+    const qs = params.toString();
+    if (window.history?.replaceState) {
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`);
+    }
+  } catch {
+    // ignore query parse errors
+  }
+}
+
 async function boot() {
+  if (bootInFlight) {
+    pendingReboot = true;
+    return;
+  }
+  bootInFlight = true;
+  try {
+    await runBootInner();
+  } finally {
+    bootInFlight = false;
+    if (pendingReboot) {
+      pendingReboot = false;
+      boot();
+    }
+  }
+}
+
+async function runBootInner() {
   try {
     const savedTheme = localStorage.getItem('wedhub_review_theme');
     if (savedTheme === 'light' || savedTheme === 'dark') {
@@ -1796,6 +1863,8 @@ async function boot() {
   } catch {
     // ignore
   }
+  handleAuthErrorQuery();
+
   const parsed = parseRouteFromUrl();
   state.route = parsed.route;
   state.projectId = parsed.projectId || '';
@@ -1810,9 +1879,11 @@ async function boot() {
     return;
   }
 
+  const hasOAuthHash = hasAuthCallbackHash();
   const isDefaultPublicLanding =
     (state.route === 'projects' || state.route === 'studio') &&
-    !hasLocalSupabaseSession();
+    !hasLocalSupabaseSession() &&
+    !hasOAuthHash;
 
   // Instant cold load: render signed-out landing page on frame 1 without waiting for network
   if (isDefaultPublicLanding) {
@@ -1831,6 +1902,7 @@ async function boot() {
         if (authRes?.session) {
           state.session = authRes.session;
           state.profile = authRes.profile || null;
+          clearAuthCallbackHash({ redirectHomeToProjects: true });
           maybeTouchReviewSession(state.session);
           refreshSidebarStorage();
           fetchMyReviewCapabilities()
@@ -1852,6 +1924,11 @@ async function boot() {
     return;
   }
 
+  if (hasOAuthHash) {
+    state.loading = true;
+    render();
+  }
+
   const [siteSettled, authSettled] = await Promise.allSettled([
     fetchPublicReviewSiteSettings(),
     fetchSessionAndProfile()
@@ -1861,6 +1938,10 @@ async function boot() {
   if (siteSettings) state.settings = siteSettings;
   state.session = authRes.session || null;
   state.profile = authRes.profile || null;
+  if (authRes?.error && !state.session) {
+    showToast(authRes.error, 'error');
+  }
+  clearAuthCallbackHash({ redirectHomeToProjects: Boolean(state.session) });
   if (state.session) {
     maybeTouchReviewSession(state.session);
     refreshSidebarStorage();

@@ -61,18 +61,57 @@ export async function fetchPublicReviewSiteSettings() {
 }
 
 export async function fetchSessionAndProfile() {
-  const { data: sessionData } = await supabase.auth.getSession();
-  const session = sessionData?.session || null;
+  let { data: sessionData } = await supabase.auth.getSession();
+  let session = sessionData?.session || null;
+
+  if (!session?.user && typeof window !== 'undefined' && window.location.hash.includes('access_token=')) {
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const accessToken = hashParams.get('access_token') || '';
+    const refreshToken = hashParams.get('refresh_token') || '';
+    if (accessToken && refreshToken) {
+      const setRes = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken
+      });
+      if (setRes?.data?.session?.user) {
+        session = setRes.data.session;
+      } else if (setRes?.error) {
+        if (window.history?.replaceState) {
+          window.history.replaceState({}, '', `${window.location.pathname}${window.location.search}`);
+        }
+        return { session: null, profile: null, error: setRes.error.message || 'Could not verify sign-in token.' };
+      }
+      if (window.history?.replaceState) {
+        const nextPath = window.location.pathname === '/' ? '/projects' : `${window.location.pathname}${window.location.search}`;
+        window.history.replaceState({}, '', nextPath);
+      }
+    }
+  }
+
   if (!session?.user) return { session: null, profile: null };
 
-  const { data: profile, error } = await supabase
-    .from('profiles')
-    .select(
-      'id, email, name, role, agency, phone, avatar, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, beta_code_used, workspace_id'
-    )
-    .eq('id', session.user.id)
-    .maybeSingle();
+  const loadProfile = () =>
+    supabase
+      .from('profiles')
+      .select(
+        'id, email, name, role, agency, phone, avatar, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, beta_code_used, workspace_id'
+      )
+      .eq('id', session.user.id)
+      .maybeSingle();
+
+  let { data: profile, error } = await loadProfile();
   if (error) return { session, profile: null, error: error.message };
+
+  if (!profile || !profile.workspace_id) {
+    try {
+      await supabase.rpc('ensure_my_profile');
+      const retry = await loadProfile();
+      if (!retry.error && retry.data) profile = retry.data;
+    } catch {
+      // session-touch fallback handles workspace bootstrap if RPC is unavailable
+    }
+  }
+
   if (profile?.workspace_id) {
     const { data: ws } = await supabase
       .from('workspaces')
