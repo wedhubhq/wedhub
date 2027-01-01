@@ -8807,3 +8807,334 @@ body.review-body .landing-page .landing-footer-right {
 .review-body .review-voice-tx-retry:hover {
   color: #fde073;
 }
+
+/* Flat Billing & Plans modal layout (inline-row design system) */
+#review-modal-root .review-bill-flat {
+  display: flex;
+  flex-direction: column;
+}
+
+#review-modal-root .review-bill-section {
+  padding: 16px 0;
+  border-top: 1px solid var(--border-subtle, #26262a);
+  margin: 0;
+}
+
+#review-modal-root .review-bill-section--first {
+  padding-top: 2px;
+  border-top: 0;
+}
+
+#review-modal-root .review-bill-section--last {
+  padding-bottom: 2px;
+}
+
+#review-modal-root .review-bill-plan-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#review-modal-root .review-bill-plan-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#review-modal-root .review-bill-plan-name {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink, #f5f5f5);
+  line-height: 1.25;
+}
+
+#review-modal-root .review-bill-storage-text {
+  font-size: 12.5px;
+  color: #9a9a9a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#review-modal-root .review-bill-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: #26262a;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+#review-modal-root .review-bill-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: #FAC741;
+  transition: width 0.2s ease;
+}
+
+#review-modal-root .review-bill-progress-fill.is-warn {
+  background: #f59e0b;
+}
+
+#review-modal-root .review-bill-progress-fill.is-full {
+  background: #ef4444;
+}
+
+#review-modal-root .review-bill-meta-line {
+  margin-top: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #8e8e94;
+  font-variant-numeric: tabular-nums;
+}
+
+#review-modal-root .review-bill-coupon-row {
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+#review-modal-root .review-bill-coupon-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#review-modal-root .review-bill-coupon-input {
+  flex: 1;
+  min-width: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+#review-modal-root .review-bill-apply-btn {
+  height: 34px;
+  padding: 0 14px;
+  flex-shrink: 0;
+}
+
+#review-modal-root .review-bill-coupon-status {
+  margin-top: 7px;
+  padding-left: 108px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+#review-modal-root .review-bill-coupon-status.is-ok {
+  color: #34d399;
+}
+
+#review-modal-root .review-bill-coupon-status.is-err {
+  color: #f87171;
+}
+
+#review-modal-root .review-bill-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+#review-modal-root .review-bill-section-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #9a9a9a;
+  margin: 0 0 8px;
+}
+
+#review-modal-root .review-bill-section-head .review-bill-section-title {
+  margin-bottom: 0;
+}
+
+#review-modal-root .review-bill-tier-list,
+#review-modal-root .review-bill-history-list {
+  display: flex;
+  flex-direction: column;
+}
+
+#review-modal-root .review-bill-tier-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle, #26262a);
+}
+
+#review-modal-root .review-bill-tier-row:first-child {
+  padding-top: 2px;
+}
+
+#review-modal-root .review-bill-tier-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+#review-modal-root .review-bill-tier-main {
+  min-width: 0;
+}
+
+#review-modal-root .review-bill-tier-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink, #f0f0f0);
+  line-height: 1.3;
+}
+
+#review-modal-root .review-bill-tier-desc {
+  font-size: 12px;
+  color: #8e8e94;
+  line-height: 1.4;
+  margin-top: 2px;
+}
+
+#review-modal-root .review-bill-tier-status {
+  font-size: 12px;
+  font-weight: 500;
+  color: #7c7c84;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+#review-modal-root .review-bill-tier-status.is-active {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(250, 199, 65, 0.14);
+  color: #FAC741;
+  font-weight: 600;
+}
+
+#review-modal-root .review-bill-refresh-btn {
+  background: transparent;
+  border: 0;
+  padding: 2px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8e8e94;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#review-modal-root .review-bill-refresh-btn:hover:not(:disabled) {
+  color: #f0f0f0;
+}
+
+#review-modal-root .review-bill-refresh-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#review-modal-root .review-bill-history-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border-subtle, #26262a);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+#review-modal-root .review-bill-history-row:first-child {
+  padding-top: 2px;
+}
+
+#review-modal-root .review-bill-history-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+#review-modal-root .review-bill-history-main {
+  color: var(--ink, #e6e6e6);
+  min-width: 0;
+}
+
+#review-modal-root .review-bill-history-date {
+  color: #8e8e94;
+  font-size: 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#review-modal-root .review-bill-empty {
+  font-size: 12.5px;
+  color: #8e8e94;
+  padding: 2px 0;
+}
+
+#review-modal-root .review-bill-empty.is-err {
+  color: #f87171;
+}
+
+@media (max-width: 560px) {
+  #review-modal-root .review-bill-coupon-row {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  #review-modal-root .review-bill-coupon-status {
+    padding-left: 0;
+  }
+
+  #review-modal-root .review-bill-tier-row,
+  #review-modal-root .review-bill-history-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-section,
+:root[data-theme='light'] #review-modal-root .review-bill-tier-row,
+:root[data-theme='light'] #review-modal-root .review-bill-history-row {
+  border-color: #e5ded2 !important;
+}
+
+:root[data-theme='light'] #review-modal-root :is(.review-bill-plan-name, .review-bill-tier-name, .review-bill-history-main) {
+  color: #0a0805 !important;
+}
+
+:root[data-theme='light'] #review-modal-root :is(
+  .review-bill-storage-text,
+  .review-bill-meta-line,
+  .review-bill-section-title,
+  .review-bill-tier-desc,
+  .review-bill-tier-status:not(.is-active),
+  .review-bill-history-date,
+  .review-bill-empty:not(.is-err)
+) {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-progress-track {
+  background: #e5ded2 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-progress-fill:not(.is-warn):not(.is-full) {
+  background: #d9a420 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-tier-status.is-active {
+  background: rgba(250, 199, 65, 0.22) !important;
+  color: #9a7218 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-coupon-status.is-ok {
+  color: #047857 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-coupon-status.is-err,
+:root[data-theme='light'] #review-modal-root .review-bill-empty.is-err {
+  color: #b91c1c !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-refresh-btn {
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] #review-modal-root .review-bill-refresh-btn:hover:not(:disabled) {
+  color: #0a0805 !important;
+}

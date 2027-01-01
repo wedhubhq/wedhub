@@ -27,17 +27,17 @@ const REVIEW_PLAN_TIERS = [
   {
     id: 'freelancer_basic',
     name: 'Solo (Basic)',
-    summary: 'Core wedding film review workflow with unlisted link playback, timecoded notes, and PIN-protected sharing.'
+    summary: 'Unlisted link playback, timecoded notes, and PIN-protected sharing.'
   },
   {
     id: 'freelancer_pro',
     name: 'Solo (Pro)',
-    summary: 'Extended draft retention, voice note transcription, NLE marker sync (Resolve/Premiere/FCP), and priority tools.'
+    summary: 'Extended storage, voice note transcription, and NLE marker sync.'
   },
   {
     id: 'studio_pro',
     name: 'Studio Pro',
-    summary: 'Full studio team seats, shared Clients & Couples portals, unlimited review drafts, and client approval tracking.'
+    summary: 'Team seats, shared Clients & Couples portals, and 100 GB storage.'
   }
 ];
 
@@ -299,112 +299,110 @@ export function openReviewAccountModal({
           </div>`
             : ''
         }`
-        : `
-        <div class="review-acc-card">
-          <div class="review-ss-label" style="margin-bottom:6px;">MANAGE PLAN</div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span style="font-size:18px;font-weight:700;color:var(--ink,#f5f5f5);">${escapeHtml(planName)}</span>
-            <span class="review-acc-badge is-success">Active</span>
-          </div>
-          <p style="margin:6px 0 4px;font-size:12.5px;line-height:1.5;color:var(--ink-soft,#9a9a9a);">${escapeHtml(planTierObj.summary)}</p>
-          <div style="font-size:12px;color:var(--ink-muted,#7c7c84);">${escapeHtml(effCycle)}</div>
+        : (() => {
+            const storageObj = billingState.storage?.limitBytes ? billingState.storage : null;
+            const storagePct = storageObj
+              ? Math.max(0, Math.min(100, (Number(storageObj.usedBytes || 0) / Number(storageObj.limitBytes)) * 100))
+              : 0;
+            const storageFillCls = storagePct >= 100 ? 'is-full' : storagePct >= 85 ? 'is-warn' : '';
+            const metaParts = [
+              effPlanKey === 'freelancer_basic'
+                ? 'No expiry'
+                : isAdminOrCurator || !effBetaEnd
+                  ? 'Lifetime / Active'
+                  : `Expires ${formatDate(effBetaEnd)}`
+            ];
+            if (effBetaCode) metaParts.push(`Code ${effBetaCode}`);
+            if (effLastPlan) metaParts.push(`Previous ${effLastPlan}`);
+            if (!effBetaCode && effCycle && effCycle !== 'Free') metaParts.push(effCycle);
 
-          <div class="review-acc-meta-grid">
-            <div>
-              <div class="review-acc-meta-label">EXPIRY DATE</div>
-              <div class="review-acc-meta-value">${escapeHtml(expiryLabel)}</div>
-            </div>
-            <div>
-              <div class="review-acc-meta-label">LAST PLAN</div>
-              <div class="review-acc-meta-value">${effLastPlan ? `${escapeHtml(effLastPlan)}${effLastEnded ? ` (${escapeHtml(formatDate(effLastEnded))})` : ''}` : '-'}</div>
-            </div>
-            <div>
-              <div class="review-acc-meta-label">BETA CODE USED</div>
-              <div class="review-acc-meta-value">${effBetaCode ? escapeHtml(effBetaCode) : '-'}</div>
-            </div>
-          </div>
-          ${
-            billingState.storage?.limitBytes
-              ? (() => {
-                  const s = billingState.storage;
-                  const pct = Math.max(0, Math.min(100, (Number(s.usedBytes || 0) / Number(s.limitBytes)) * 100));
-                  const ret = s.retentionDays ? ` · ${s.retentionDays}-day retention` : '';
-                  return `
-                    <div class="review-storage-meter" style="margin-top:14px;">
-                      <div class="review-storage-meter-label">Storage: ${escapeHtml(formatBytes(s.usedBytes))} / ${escapeHtml(formatBytes(s.limitBytes))}${escapeHtml(ret)}</div>
-                      <div class="review-storage-meter-track">
-                        <div class="review-storage-meter-fill ${pct >= 85 ? 'is-near-limit' : ''}" style="width:${pct.toFixed(1)}%;"></div>
-                      </div>
-                    </div>`;
-                })()
-              : ''
-          }
-        </div>
-
-        <form id="rev-coupon-form" class="review-acc-card">
-          <div style="font-weight:700;font-size:13.5px;color:var(--ink,#f0f0f0);margin-bottom:4px;">Coupon Code</div>
-          <div style="font-size:12px;color:var(--ink-soft,#9a9a9a);margin-bottom:10px;">Have a coupon code? Enter it below to unlock your Pro plan.</div>
-          <div class="review-acc-coupon-row">
-            <input class="review-input" id="rev-coupon-input" type="text" value="${escapeHtml(couponInput)}" placeholder="ENTER COUPON CODE" style="text-transform:uppercase;" autocomplete="off" required />
-            <button type="submit" class="review-acc-btn-dark" id="rev-apply-coupon-btn" ${redeeming ? 'disabled' : ''}>${redeeming ? 'Applying...' : 'Apply Coupon'}</button>
-          </div>
-          ${
-            couponStatus
-              ? `<div style="margin-top:8px;font-size:12px;font-weight:600;color:${couponStatus.ok ? '#34d399' : '#f87171'};">${escapeHtml(couponStatus.text)}</div>`
-              : ''
-          }
-        </form>
-
-        <div class="review-acc-tiers">
-          ${REVIEW_PLAN_TIERS.map((p) => {
-            const isActive = effPlanKey === p.id;
             return `
-              <div class="review-acc-tier ${isActive ? 'is-active' : ''}">
-                <div style="min-width:0;">
-                  <div style="font-weight:700;font-size:14px;color:var(--ink,#f0f0f0);">${escapeHtml(p.name)}</div>
-                  <div style="font-size:12px;color:var(--ink-soft,#9a9a9a);margin-top:2px;">${escapeHtml(p.summary)}</div>
-                </div>
-                <span class="review-acc-tier-badge">${isActive ? 'Active' : 'Coming Soon'}</span>
-              </div>`;
-          }).join('')}
-        </div>
-
-        <div class="review-acc-card">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-            <div style="font-weight:700;font-size:13.5px;color:var(--ink,#f0f0f0);">Plan &amp; Payment History</div>
-            <button type="button" class="review-acc-btn-dark" id="rev-refresh-history" ${billingState.loading ? 'disabled' : ''}>${billingState.loading ? 'Refreshing...' : 'Refresh'}</button>
+        <div class="review-bill-flat">
+          <div class="review-bill-section review-bill-section--first">
+            <div class="review-bill-plan-head">
+              <div class="review-bill-plan-title-wrap">
+                <span class="review-bill-plan-name">${escapeHtml(planName)}</span>
+                <span class="review-acc-badge is-success">Active</span>
+              </div>
+              ${
+                storageObj
+                  ? `<span class="review-bill-storage-text">${escapeHtml(formatBytes(storageObj.usedBytes))} / ${escapeHtml(formatBytes(storageObj.limitBytes))}${storageObj.retentionDays ? ` · ${escapeHtml(String(storageObj.retentionDays))}d` : ''}</span>`
+                  : ''
+              }
+            </div>
+            ${
+              storageObj
+                ? `<div class="review-bill-progress-track">
+                    <div class="review-bill-progress-fill ${storageFillCls}" style="width:${storagePct.toFixed(1)}%;"></div>
+                  </div>`
+                : ''
+            }
+            <div class="review-bill-meta-line">${escapeHtml(metaParts.join(' · '))}</div>
           </div>
-          ${
-            billingState.loading && !billingState.loaded
-              ? `<div style="font-size:12.5px;color:var(--ink-soft,#9a9a9a);">Loading plan history...</div>`
-              : billingState.error
-                ? `<div style="font-size:12.5px;color:#f87171;">${escapeHtml(billingState.error)}</div>`
-                : billingState.events.length === 0
-                  ? `<div style="font-size:12.5px;color:var(--ink-soft,#9a9a9a);">No plan or payment events recorded yet.</div>`
-                  : `<div class="review-ss-event-list">
-                      ${billingState.events
-                        .map(
-                          (ev) => `
-                        <div class="review-ss-event-row">
-                          <div class="review-ss-event-main">
-                            <div class="review-ss-event-title">
-                              <span>${escapeHtml(ev.title || formatEventLabel(ev.event_type))}</span>
-                              <span class="review-ss-event-type">${escapeHtml(formatEventLabel(ev.event_type))}</span>
-                            </div>
-                            ${ev.note ? `<div class="review-ss-event-note">${escapeHtml(ev.note)}</div>` : ''}
-                          </div>
-                          <div class="review-ss-event-meta">
-                            ${Number(ev.amount_inr) ? `<strong style="color:var(--ink,#ededed);">${escapeHtml(formatInr(ev.amount_inr))}</strong>` : ''}
-                            ${ev.plan_label ? `<span>${escapeHtml(ev.plan_label)}</span>` : ''}
-                            <span>${escapeHtml(formatDate(ev.created_at))}</span>
-                          </div>
-                        </div>`
-                        )
-                        .join('')}
-                    </div>`
-          }
+
+          <form id="rev-coupon-form" class="review-bill-section">
+            <div class="review-modal-row review-bill-coupon-row">
+              <label class="review-modal-label" for="rev-coupon-input">Coupon</label>
+              <div class="review-bill-coupon-controls">
+                <input class="field-input review-modal-input-inline review-bill-coupon-input" id="rev-coupon-input" type="text" value="${escapeHtml(couponInput)}" placeholder="Enter code" autocomplete="off" required />
+                <button type="submit" class="review-acc-btn-dark review-bill-apply-btn" id="rev-apply-coupon-btn" ${redeeming ? 'disabled' : ''}>${redeeming ? 'Applying...' : 'Apply'}</button>
+              </div>
+            </div>
+            ${
+              couponStatus
+                ? `<div class="review-bill-coupon-status ${couponStatus.ok ? 'is-ok' : 'is-err'}">${escapeHtml(couponStatus.text)}</div>`
+                : ''
+            }
+          </form>
+
+          <div class="review-bill-section">
+            <div class="review-bill-section-title">Plans</div>
+            <div class="review-bill-tier-list">
+              ${REVIEW_PLAN_TIERS.map((p) => {
+                const isActive = effPlanKey === p.id;
+                return `
+                  <div class="review-bill-tier-row">
+                    <div class="review-bill-tier-main">
+                      <div class="review-bill-tier-name">${escapeHtml(p.name)}</div>
+                      <div class="review-bill-tier-desc">${escapeHtml(p.summary)}</div>
+                    </div>
+                    <span class="review-bill-tier-status ${isActive ? 'is-active' : ''}">${isActive ? 'Active' : 'Coming Soon'}</span>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>
+
+          <div class="review-bill-section review-bill-section--last">
+            <div class="review-bill-section-head">
+              <div class="review-bill-section-title">History</div>
+              <button type="button" class="review-bill-refresh-btn" id="rev-refresh-history" ${billingState.loading ? 'disabled' : ''}>${billingState.loading ? 'Refreshing...' : '↻ Refresh'}</button>
+            </div>
+            ${
+              billingState.loading && !billingState.loaded
+                ? `<div class="review-bill-empty">Loading plan history...</div>`
+                : billingState.error
+                  ? `<div class="review-bill-empty is-err">${escapeHtml(billingState.error)}</div>`
+                  : billingState.events.length === 0
+                    ? `<div class="review-bill-empty">No plan or payment events recorded yet.</div>`
+                    : `<div class="review-bill-history-list">
+                        ${billingState.events
+                          .map((ev) => {
+                            const lineParts = [ev.title || formatEventLabel(ev.event_type)];
+                            if (ev.plan_label) lineParts.push(ev.plan_label);
+                            if (Number(ev.amount_inr) > 0) lineParts.push(formatInr(ev.amount_inr));
+                            return `
+                              <div class="review-bill-history-row">
+                                <span class="review-bill-history-main">${escapeHtml(lineParts.join(' · '))}</span>
+                                <span class="review-bill-history-date">${escapeHtml(formatDate(ev.created_at))}</span>
+                              </div>`;
+                          })
+                          .join('')}
+                      </div>`
+            }
+          </div>
         </div>
         `;
+          })();
 
     mountReviewModal(
       `
