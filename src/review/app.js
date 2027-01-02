@@ -25,7 +25,7 @@ import {
   unlockPublicGallery,
   unlockPublicProject
 } from './api.js';
-import { closeReviewModal, openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from './components.js';
+import { closeReviewModal, mountReviewModal, openReviewSignInModal, renderReviewLogo, reviewIcons, showToast } from './components.js';
 import { bindProjectEvents, destroyProjectPlayer, renderProjectView } from './projectView.js';
 import { bindProjectsEvents, focusCoupleInProjects, renderProjectsView } from './projectsView.js';
 import {
@@ -622,6 +622,132 @@ function clearPendingInviteToken() {
   } catch {
     // ignore storage/history errors
   }
+}
+
+function openInviteConflictModal(message = '') {
+  mountReviewModal(`
+    <h2 class="review-modal-title">Unable to Join Studio</h2>
+    <div style="margin:12px 0 0;padding:12px 14px;border-radius:10px;background:rgba(239,68,68,0.12);border:1px solid rgba(248,113,113,0.32);color:#fecaca;font-size:13px;line-height:1.55;">
+      ${escapeHtml(message || 'This invite could not be accepted with your current account.')}
+    </div>
+    <div class="review-modal-footer">
+      <button type="button" class="review-btn review-btn--primary" id="rev-inv-conflict-ok">Back to Projects</button>
+    </div>
+  `);
+  document.getElementById('rev-inv-conflict-ok')?.addEventListener('click', () => {
+    closeReviewModal();
+    navigate('/projects');
+  });
+}
+
+function openInvitePlanCancelModal({ token, studioName = 'Studio', roleLabel = 'Editor' }) {
+  const safeStudio = escapeHtml(studioName);
+  const safeRole = escapeHtml(roleLabel);
+
+  mountReviewModal(`
+    <h2 class="review-modal-title">Join ${safeStudio}?</h2>
+    <div style="margin:12px 0 0;padding:14px 16px;border-radius:10px;background-color:#1E1A0F;border:1px solid rgba(250,199,65,0.28);color:#F5D576;font-size:13px;line-height:1.55;">
+      Accepting this invite joins <strong style="color:#FDE68A;">${safeStudio}</strong> as <strong style="color:#FDE68A;">${safeRole}</strong>, cancels your active Individual Pro plan, and flags it for a manual pro-rata refund.
+    </div>
+    <div id="rev-inv-confirm-err" style="display:none;color:#f87171;font-size:12.5px;margin-top:10px;"></div>
+    <div class="review-modal-footer">
+      <button type="button" class="review-btn" id="rev-inv-confirm-cancel">Cancel</button>
+      <button type="button" class="review-btn review-btn--primary" id="rev-inv-confirm-submit">Confirm &amp; Join Studio</button>
+    </div>
+  `);
+
+  document.getElementById('rev-inv-confirm-cancel')?.addEventListener('click', () => {
+    closeReviewModal();
+    navigate('/projects');
+  });
+
+  document.getElementById('rev-inv-confirm-submit')?.addEventListener('click', async () => {
+    const btn = document.getElementById('rev-inv-confirm-submit');
+    const errEl = document.getElementById('rev-inv-confirm-err');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Joining...';
+    }
+    if (errEl) errEl.style.display = 'none';
+
+    const confirmRes = await acceptStudioInvite(token, { confirmPlanCancel: true }).catch(() => ({
+      ok: false,
+      error: 'Could not accept studio invite.'
+    }));
+    if (!confirmRes?.ok) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Confirm & Join Studio';
+      }
+      if (confirmRes?.code === 'studio_owner_conflict' || confirmRes?.code === 'already_in_studio') {
+        openInviteConflictModal(confirmRes.error);
+        return;
+      }
+      if (errEl) {
+        errEl.textContent = confirmRes?.error || 'Could not accept studio invite.';
+        errEl.style.display = 'block';
+      }
+      return;
+    }
+
+    closeReviewModal();
+    resetWorkspaceCaches();
+    const refreshed = await fetchSessionAndProfile().catch(() => null);
+    if (refreshed?.profile) state.profile = refreshed.profile;
+    refreshSidebarStorage({ force: true });
+    fetchMyReviewCapabilities()
+      .then((res) => {
+        if (res?.ok) {
+          state.capabilities = res;
+          if (isDashboardRoute(state.route) || state.route === 'project') render();
+        }
+      })
+      .catch(() => {});
+    showToast(
+      `Joined ${confirmRes.studioName || studioName} on WedHub Review. Your Individual Pro plan has been flagged for a manual pro-rata refund.`,
+      'success'
+    );
+    navigate('/projects');
+  });
+}
+
+async function processPendingStudioInvite(token) {
+  if (!token) return;
+  const invRes = await acceptStudioInvite(token).catch(() => ({
+    ok: false,
+    error: 'Could not accept studio invite.'
+  }));
+  clearPendingInviteToken();
+
+  if (invRes?.ok) {
+    resetWorkspaceCaches();
+    const refreshed = await fetchSessionAndProfile().catch(() => null);
+    if (refreshed?.profile) state.profile = refreshed.profile;
+    showToast(
+      invRes.alreadyMember
+        ? `You are already a member of ${invRes.studioName || 'this studio'}.`
+        : `Joined ${invRes.studioName || 'studio'} on WedHub Review.`,
+      'success'
+    );
+    return;
+  }
+
+  if (invRes?.requiresConfirmation && invRes?.code === 'confirm_plan_cancel') {
+    openInvitePlanCancelModal({
+      token,
+      studioName: invRes.studioName || 'Studio',
+      roleLabel: invRes.roleLabel || 'Editor',
+      message: invRes.message || ''
+    });
+    return;
+  }
+
+  if (invRes?.code === 'studio_owner_conflict' || invRes?.code === 'already_in_studio') {
+    openInviteConflictModal(invRes.error);
+    return;
+  }
+
+  showToast(invRes?.error || 'Could not accept studio invite.', 'error');
 }
 
 function openSignInWithPendingInvite(extra = {}) {
@@ -2029,16 +2155,7 @@ async function runBootInner() {
           clearAuthCallbackHash({ redirectHomeToProjects: true });
           const activeInvite = readPendingInviteToken();
           if (activeInvite) {
-            const invRes = await acceptStudioInvite(activeInvite).catch(() => ({ ok: false }));
-            clearPendingInviteToken();
-            if (invRes?.ok) {
-              resetWorkspaceCaches();
-              const refreshed = await fetchSessionAndProfile().catch(() => null);
-              if (refreshed?.profile) state.profile = refreshed.profile;
-              showToast(`Joined ${invRes.studioName || 'studio'} on WedHub Review.`, 'success');
-            } else {
-              showToast(invRes?.error || 'Could not accept studio invite.', 'error');
-            }
+            await processPendingStudioInvite(activeInvite);
           }
           maybeTouchReviewSession(state.session);
           refreshSidebarStorage();
@@ -2093,16 +2210,7 @@ async function runBootInner() {
   if (state.session) {
     const activeInvite = readPendingInviteToken();
     if (activeInvite) {
-      const invRes = await acceptStudioInvite(activeInvite).catch(() => ({ ok: false }));
-      clearPendingInviteToken();
-      if (invRes?.ok) {
-        resetWorkspaceCaches();
-        const refreshed = await fetchSessionAndProfile().catch(() => null);
-        if (refreshed?.profile) state.profile = refreshed.profile;
-        showToast(`Joined ${invRes.studioName || 'studio'} on WedHub Review.`, 'success');
-      } else {
-        showToast(invRes?.error || 'Could not accept studio invite.', 'error');
-      }
+      await processPendingStudioInvite(activeInvite);
     }
     maybeTouchReviewSession(state.session);
     refreshSidebarStorage();

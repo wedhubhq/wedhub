@@ -4436,8 +4436,10 @@ test('Studio team invites: email dispatch, duplicate guards, resend, revoke, rem
         }
         let rows = world.invites.filter((i) => !u.includes('accepted_at=is.null') || !i.accepted_at);
         const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const tokMatch = u.match(/[?&]token=eq\.([^&]+)/);
         const emailMatch = u.match(/[?&]invited_email=ilike\.([^&]+)/);
         if (idMatch) rows = rows.filter((i) => i.id === decodeURIComponent(idMatch[1]));
+        if (tokMatch) rows = rows.filter((i) => i.token === decodeURIComponent(tokMatch[1]));
         if (emailMatch) rows = rows.filter((i) => String(i.invited_email || '').toLowerCase() === decodeURIComponent(emailMatch[1]).toLowerCase());
         return json(rows);
       }
@@ -4663,5 +4665,252 @@ test('review-send-invite HTML template matches dark mode Music layout with #FAC7
     assert.equal(totalMatches.length, 1);
   } finally {
     fs.rmSync(tmpFile, { force: true });
+  }
+});
+
+test('Studio invite acceptance guards: studio_owner_conflict, already_in_studio, Individual Pro confirm & refund flag, free & idempotent', async () => {
+  const WS_INVITING = '20000000-0000-4000-8000-000000000801';
+  const WS_OTHER_STUDIO = '20000000-0000-4000-8000-000000000802';
+  const WS_IND_PRO = '20000000-0000-4000-8000-000000000803';
+  const WS_OTHER_MEMBER = '20000000-0000-4000-8000-000000000804';
+  const WS_FREE_OWN = '20000000-0000-4000-8000-000000000805';
+
+  const UID_STUDIO_OWNER = '10000000-0000-4000-8000-000000000801';
+  const UID_OTHER_MEMBER = '10000000-0000-4000-8000-000000000802';
+  const UID_IND_PRO = '10000000-0000-4000-8000-000000000803';
+  const UID_FREE = '10000000-0000-4000-8000-000000000804';
+  const UID_ALREADY_SAME = '10000000-0000-4000-8000-000000000805';
+  const UID_REV_STUDIO_PRO = '10000000-0000-4000-8000-000000000806';
+  const WS_REV_STUDIO_PRO = '20000000-0000-4000-8000-000000000806';
+
+  world.users['g-owner'] = { id: UID_STUDIO_OWNER, email: 'studioowner@test.local' };
+  world.users['g-revowner'] = { id: UID_REV_STUDIO_PRO, email: 'revowner@test.local' };
+  world.users['g-member'] = { id: UID_OTHER_MEMBER, email: 'member@test.local' };
+  world.users['g-pro'] = { id: UID_IND_PRO, email: 'pro@test.local' };
+  world.users['g-free'] = { id: UID_FREE, email: 'free@test.local' };
+  world.users['g-same'] = { id: UID_ALREADY_SAME, email: 'same@test.local' };
+
+  const profilesMap = new Map([
+    [UID_STUDIO_OWNER, { id: UID_STUDIO_OWNER, email: 'studioowner@test.local', name: 'Owner One', role: 'studio_admin', plan: 'studio_paid', workspace_id: WS_OTHER_STUDIO }],
+    [UID_REV_STUDIO_PRO, { id: UID_REV_STUDIO_PRO, email: 'revowner@test.local', name: 'Rev Pro Owner', role: 'individual_editor', plan: 'individual_free', workspace_id: WS_REV_STUDIO_PRO }],
+    [UID_OTHER_MEMBER, { id: UID_OTHER_MEMBER, email: 'member@test.local', name: 'Member One', role: 'studio_editor', plan: 'studio_paid', workspace_id: WS_OTHER_MEMBER }],
+    [UID_IND_PRO, { id: UID_IND_PRO, email: 'pro@test.local', name: 'Ind Pro', role: 'individual_editor', plan: 'individual_paid', workspace_id: WS_IND_PRO }],
+    [UID_FREE, { id: UID_FREE, email: 'free@test.local', name: 'Free User', role: 'individual_editor', plan: 'individual_free', workspace_id: WS_FREE_OWN }],
+    [UID_ALREADY_SAME, { id: UID_ALREADY_SAME, email: 'same@test.local', name: 'Already Same', role: 'studio_editor', plan: 'studio_paid', workspace_id: WS_INVITING }]
+  ]);
+
+  const workspaces = [
+    { id: WS_INVITING, name: 'Inviting Studio', kind: 'studio', plan: 'studio_paid', plan_status: 'active', plan_expires_at: null, owner_id: 'owner-of-inviting' },
+    { id: WS_OTHER_STUDIO, name: 'My Own Studio', kind: 'studio', plan: 'studio_paid', plan_status: 'active', plan_expires_at: null, owner_id: UID_STUDIO_OWNER },
+    { id: WS_REV_STUDIO_PRO, name: 'Coupon Studio', kind: 'individual', plan: 'individual_free', plan_status: 'active', plan_expires_at: null, owner_id: UID_REV_STUDIO_PRO },
+    { id: WS_OTHER_MEMBER, name: 'Other Team Studio', kind: 'studio', plan: 'studio_paid', plan_status: 'active', plan_expires_at: null, owner_id: 'someone-else' },
+    { id: WS_IND_PRO, name: 'Ind Pro WS', kind: 'individual', plan: 'individual_paid', plan_status: 'active', plan_expires_at: null, owner_id: UID_IND_PRO },
+    { id: WS_FREE_OWN, name: 'Free WS', kind: 'individual', plan: 'individual_free', plan_status: 'active', plan_expires_at: null, owner_id: UID_FREE }
+  ];
+
+  const customers = [
+    { id: 'cust-revpro', user_id: UID_REV_STUDIO_PRO, plan_key: 'studio_pro', status: 'active', billing_cycle: 'Beta', beta_end_at: new Date(Date.now() + 86400_000 * 10).toISOString() },
+    { id: 'cust-indpro', user_id: UID_IND_PRO, plan_key: 'freelancer_pro', status: 'active', billing_cycle: 'Monthly', beta_end_at: null }
+  ];
+
+  const invites = [
+    { id: 'inv-1', studio_id: WS_INVITING, token: 'tok_studio_owner_1', role: 'studio_editor', invited_email: 'studioowner@test.local', accepted_at: null, accepted_by: null, expires_at: new Date(Date.now() + 86400_000).toISOString() },
+    { id: 'inv-2', studio_id: WS_INVITING, token: 'tok_rev_owner_1', role: 'studio_editor', invited_email: 'revowner@test.local', accepted_at: null, accepted_by: null, expires_at: new Date(Date.now() + 86400_000).toISOString() },
+    { id: 'inv-3', studio_id: WS_INVITING, token: 'tok_other_member_1', role: 'studio_editor', invited_email: 'member@test.local', accepted_at: null, accepted_by: null, expires_at: new Date(Date.now() + 86400_000).toISOString() },
+    { id: 'inv-4', studio_id: WS_INVITING, token: 'tok_ind_pro_1234', role: 'studio_editor', invited_email: 'pro@test.local', accepted_at: null, accepted_by: null, expires_at: new Date(Date.now() + 86400_000).toISOString() },
+    { id: 'inv-5', studio_id: WS_INVITING, token: 'tok_free_user_12', role: 'studio_editor', invited_email: 'free@test.local', accepted_at: null, accepted_by: null, expires_at: new Date(Date.now() + 86400_000).toISOString() },
+    { id: 'inv-6', studio_id: WS_INVITING, token: 'tok_already_same', role: 'studio_editor', invited_email: 'same@test.local', accepted_at: null, accepted_by: null, expires_at: new Date(Date.now() + 86400_000).toISOString() }
+  ];
+
+  const rpcCalls = [];
+  const profilePatches = [];
+  const wsPatches = [];
+  const customerPatches = [];
+  const customerEvents = [];
+
+  world.reviewRoles = [
+    { id: 'r-inv-owner', workspace_id: WS_INVITING, name: 'Studio Owner', slug: 'owner', is_system_owner: true, is_default: true, permissions: {} },
+    { id: 'r-inv-cd', workspace_id: WS_INVITING, name: 'CD', slug: 'creative_director', is_system_owner: false, is_default: true, permissions: {} },
+    { id: 'r-inv-pm', workspace_id: WS_INVITING, name: 'PM', slug: 'project_manager', is_system_owner: false, is_default: true, permissions: {} },
+    { id: 'r-inv-ed', workspace_id: WS_INVITING, name: 'Editor', slug: 'editor', is_system_owner: false, is_default: true, permissions: {} }
+  ];
+  world.reviewMemberRoles = [];
+
+  const origFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      const method = (opts.method || 'GET').toUpperCase();
+
+      if (u.endsWith('/rest/v1/rpc/accept_invite')) {
+        const body = JSON.parse(opts.body);
+        rpcCalls.push(body.p_token);
+        const target = invites.find((i) => i.token === body.p_token);
+        const userEntry = [...profilesMap.values()].find((p) => p.email === target?.invited_email);
+        if (userEntry && target) {
+          userEntry.workspace_id = target.studio_id;
+          userEntry.role = 'studio_editor';
+          target.accepted_at = new Date().toISOString();
+          target.accepted_by = userEntry.id;
+        }
+        return json({ ok: true, role: 'studio_editor', studioName: 'Inviting Studio', cancelledPro: false });
+      }
+      if (u.includes('/rest/v1/invites')) {
+        if (method === 'PATCH') {
+          const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+          const patch = JSON.parse(opts.body);
+          const row = invites.find((i) => idMatch && i.id === decodeURIComponent(idMatch[1]));
+          if (row) Object.assign(row, patch);
+          return json(row ? [row] : []);
+        }
+        const tokMatch = u.match(/[?&]token=eq\.([^&]+)/);
+        return json(tokMatch ? invites.filter((i) => i.token === decodeURIComponent(tokMatch[1])) : invites);
+      }
+      if (u.includes('/rest/v1/profiles?')) {
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const id = idMatch ? decodeURIComponent(idMatch[1]) : '';
+        if (method === 'PATCH') {
+          const patch = JSON.parse(opts.body);
+          profilePatches.push({ id, patch });
+          const cur = profilesMap.get(id);
+          if (cur) Object.assign(cur, patch);
+          return json(cur ? [cur] : []);
+        }
+        const cur = profilesMap.get(id);
+        return json(cur ? [cur] : []);
+      }
+      if (u.includes('/rest/v1/workspaces?')) {
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const ownerMatch = u.match(/[?&]owner_id=eq\.([^&]+)/);
+        if (method === 'PATCH') {
+          const patch = JSON.parse(opts.body);
+          const id = idMatch ? decodeURIComponent(idMatch[1]) : '';
+          wsPatches.push({ id, patch });
+          const cur = workspaces.find((w) => w.id === id);
+          if (cur) Object.assign(cur, patch);
+          return json(cur ? [cur] : []);
+        }
+        if (idMatch) return json(workspaces.filter((w) => w.id === decodeURIComponent(idMatch[1])));
+        if (ownerMatch) return json(workspaces.filter((w) => w.owner_id === decodeURIComponent(ownerMatch[1])));
+        return json(workspaces);
+      }
+      if (u.includes('/rest/v1/review_customers')) {
+        const uidMatch = u.match(/[?&]user_id=eq\.([^&]+)/);
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        if (method === 'PATCH') {
+          const patch = JSON.parse(opts.body);
+          customerPatches.push({ url: u, patch });
+          return json([{ id: 'patched', ...patch }]);
+        }
+        if (uidMatch) return json(customers.filter((c) => c.user_id === decodeURIComponent(uidMatch[1])));
+        if (idMatch) return json(customers.filter((c) => c.id === decodeURIComponent(idMatch[1])));
+        return json(customers);
+      }
+      if (u.includes('/rest/v1/review_customer_events') && method === 'POST') {
+        const row = JSON.parse(opts.body);
+        customerEvents.push(row);
+        return json([row], 201);
+      }
+      return origFetch(url, opts);
+    };
+
+    // Case A1: Active Studio Owner blocked with 409 studio_owner_conflict
+    const a1 = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'g-owner',
+        body: { action: 'accept_team_invite', token: 'tok_studio_owner_1' }
+      })
+    );
+    assert.equal(a1.status, 409);
+    const a1Json = await a1.json();
+    assert.equal(a1Json.code, 'studio_owner_conflict');
+    assert.match(a1Json.error, /already owns an active Studio workspace/i);
+
+    // Case A2: Owner with active Review Studio Pro coupon blocked with 409 studio_owner_conflict
+    const a2 = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'g-revowner',
+        body: { action: 'accept_team_invite', token: 'tok_rev_owner_1' }
+      })
+    );
+    assert.equal(a2.status, 409);
+    assert.equal((await a2.json()).code, 'studio_owner_conflict');
+
+    // Case B: Non-owner member of another studio blocked with 409 already_in_studio
+    const b1 = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'g-member',
+        body: { action: 'accept_team_invite', token: 'tok_other_member_1' }
+      })
+    );
+    assert.equal(b1.status, 409);
+    const b1Json = await b1.json();
+    assert.equal(b1Json.code, 'already_in_studio');
+    assert.match(b1Json.error, /already a member of another studio workspace/i);
+
+    // Case C1: Individual Pro without confirm_plan_cancel returns preview, does NOT call accept_invite
+    const c1 = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'g-pro',
+        body: { action: 'accept_team_invite', token: 'tok_ind_pro_1234' }
+      })
+    );
+    assert.equal(c1.status, 200);
+    const c1Json = await c1.json();
+    assert.equal(c1Json.ok, false);
+    assert.equal(c1Json.requiresConfirmation, true);
+    assert.equal(c1Json.code, 'confirm_plan_cancel');
+    assert.match(c1Json.message, /manual pro-rata refund/i);
+    assert.equal(rpcCalls.length, 0);
+
+    // Case C2: Individual Pro WITH confirm_plan_cancel: true accepts & flags manual refund
+    const c2 = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'g-pro',
+        body: { action: 'accept_team_invite', token: 'tok_ind_pro_1234', confirm_plan_cancel: true }
+      })
+    );
+    assert.equal(c2.status, 200);
+    const c2Json = await c2.json();
+    assert.equal(c2Json.ok, true);
+    assert.equal(c2Json.cancelledPro, true);
+    assert.equal(c2Json.pendingManualRefund, true);
+    assert.equal(rpcCalls[0], 'tok_ind_pro_1234');
+    const proPatch = profilePatches.find((p) => p.id === UID_IND_PRO)?.patch;
+    assert.equal(proPatch?.previous_plan, 'individual_paid');
+    assert.equal(proPatch?.pending_manual_refund, true);
+    assert.ok(proPatch?.cancelled_pro_at);
+    assert.equal(wsPatches.find((w) => w.id === WS_IND_PRO)?.patch?.plan, 'individual_free');
+    assert.equal(customerEvents.length, 1);
+    assert.equal(customerEvents[0].event_type, 'manual_refund_flagged');
+    assert.ok(customerPatches.some((p) => p.patch.plan_key === 'freelancer_basic'));
+
+    // Case D1: Normal free user accepts immediately
+    const d1 = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'g-free',
+        body: { action: 'accept_team_invite', token: 'tok_free_user_12' }
+      })
+    );
+    assert.equal(d1.status, 200);
+    const d1Json = await d1.json();
+    assert.equal(d1Json.ok, true);
+    assert.equal(d1Json.cancelledPro, false);
+    assert.equal(rpcCalls[1], 'tok_free_user_12');
+
+    // Case D2: Already in same inviting workspace succeeds idempotently without re-calling RPC
+    const d2 = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'g-same',
+        body: { action: 'accept_team_invite', token: 'tok_already_same' }
+      })
+    );
+    assert.equal(d2.status, 200);
+    const d2Json = await d2.json();
+    assert.equal(d2Json.ok, true);
+    assert.equal(d2Json.alreadyMember, true);
+    assert.equal(rpcCalls.length, 2);
+  } finally {
+    globalThis.fetch = origFetch;
   }
 });

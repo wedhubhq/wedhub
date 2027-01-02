@@ -448,6 +448,35 @@ async function dispatchReviewInviteEmail({ config, accessToken, inviteId }) {
   }
 }
 
+function isActiveStudioWorkspace(ws, excludeWsId, uid, nowMs) {
+  if (!ws || ws.id === excludeWsId || ws.owner_id !== uid) return false;
+  if (String(ws.plan_status || '').trim().toLowerCase() === 'cancelled') return false;
+  if (ws.plan_expires_at && new Date(ws.plan_expires_at).getTime() <= nowMs) return false;
+  const plan = String(ws.plan || '').trim().toLowerCase();
+  const kind = String(ws.kind || '').trim().toLowerCase();
+  return (
+    plan === 'studio_paid' ||
+    plan === 'studio_pro' ||
+    plan === 'studio_trial' ||
+    kind === 'studio'
+  );
+}
+
+function isPaidIndividualPlanKey(raw = '') {
+  const k = String(raw || '').trim().toLowerCase();
+  return k === 'individual_paid' || k === 'freelancer_pro' || k === 'individual_pro';
+}
+
+function isActiveReviewCustomerPlan(cust, targetPlans, nowMs) {
+  if (!cust || String(cust.status || 'active').trim().toLowerCase() !== 'active') return false;
+  const isBetaExpired =
+    String(cust.billing_cycle || '').trim().toLowerCase() === 'beta' &&
+    cust.beta_end_at &&
+    new Date(cust.beta_end_at).getTime() <= nowMs;
+  if (isBetaExpired) return false;
+  return targetPlans.has(String(cust.plan_key || '').trim().toLowerCase());
+}
+
 export async function handleRoleAction(action, body, auth, config, helpers) {
   const { restGet, restPatch, restInsert, adminHeaders } = helpers;
   const uid = auth.user.id;
@@ -459,11 +488,187 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       return jsonResponse({ ok: false, error: 'Invalid invite token.' }, 400);
     }
 
-    const profCheck = await restGet(
+    const invRes = await restGet(
       config,
-      `profiles?id=eq.${encodeURIComponent(uid)}&select=id,email,name,workspace_id&limit=1`
+      `invites?token=eq.${encodeURIComponent(token)}&select=id,studio_id,token,role,invited_name,invited_email,accepted_at,accepted_by,expires_at&limit=1`
     );
+    const inv = Array.isArray(invRes.data) ? invRes.data[0] || null : null;
+    if (!inv) {
+      return jsonResponse({ ok: false, code: 'invite_not_found', error: 'Invite link not found.' }, 404);
+    }
+    if (inv.accepted_at && inv.accepted_by && inv.accepted_by !== uid) {
+      return jsonResponse(
+        { ok: false, code: 'invite_claimed', error: 'This invite link has already been claimed.' },
+        409
+      );
+    }
+    const nowMs = Date.now();
+    if (inv.expires_at && new Date(inv.expires_at).getTime() < nowMs) {
+      return jsonResponse({ ok: false, code: 'invite_expired', error: 'This invite link has expired.' }, 410);
+    }
+    if (
+      inv.invited_email &&
+      String(inv.invited_email).trim().toLowerCase() !== String(auth.user.email || '').trim().toLowerCase()
+    ) {
+      return jsonResponse(
+        { ok: false, code: 'email_mismatch', error: 'This invite was issued for a different email address.' },
+        403
+      );
+    }
+
+    const [targetWsRes, profCheck, custRes, ownedWsRes] = await Promise.all([
+      restGet(
+        config,
+        `workspaces?id=eq.${encodeURIComponent(inv.studio_id)}&select=id,name,plan&limit=1`
+      ),
+      restGet(
+        config,
+        `profiles?id=eq.${encodeURIComponent(uid)}&select=id,email,name,role,plan,workspace_id&limit=1`
+      ),
+      restGet(
+        config,
+        `review_customers?user_id=eq.${encodeURIComponent(uid)}&select=id,plan_key,status,billing_cycle,beta_end_at&limit=1`
+      ),
+      restGet(
+        config,
+        `workspaces?owner_id=eq.${encodeURIComponent(uid)}&select=id,name,kind,plan,plan_status,plan_expires_at,owner_id&limit=10`
+      )
+    ]);
+
+    const targetWs = Array.isArray(targetWsRes.data) ? targetWsRes.data[0] || null : null;
     const existingProf = Array.isArray(profCheck.data) ? profCheck.data[0] || null : null;
+    const reviewCustomer = Array.isArray(custRes.data) ? custRes.data[0] || null : null;
+    const ownedWorkspaces = Array.isArray(ownedWsRes.data) ? ownedWsRes.data : [];
+
+    let currentWs = existingProf?.workspace_id
+      ? ownedWorkspaces.find((w) => w.id === existingProf.workspace_id) || null
+      : null;
+    if (existingProf?.workspace_id && !currentWs) {
+      const curWsRes = await restGet(
+        config,
+        `workspaces?id=eq.${encodeURIComponent(existingProf.workspace_id)}&select=id,name,kind,plan,plan_status,plan_expires_at,owner_id&limit=1`
+      );
+      currentWs = Array.isArray(curWsRes.data) ? curWsRes.data[0] || null : null;
+    }
+
+    const studioName = String(targetWs?.name || 'Studio').trim() || 'Studio';
+    const roleLabel = inv.role === 'studio_admin' ? 'Studio Manager' : 'Editor';
+
+    const ensureEditorRoleAssignment = async (studioId) => {
+      if (!studioId) return;
+      const roles = await ensureDefaultRoles(config, studioId, helpers);
+      const editorRole = roles.find((r) => r.slug === 'editor') || roles[0] || null;
+      const existingAssign = await restGet(
+        config,
+        `review_member_roles?workspace_id=eq.${encodeURIComponent(studioId)}&user_id=eq.${encodeURIComponent(uid)}&select=id&limit=1`
+      );
+      if (editorRole?.id && (!Array.isArray(existingAssign.data) || existingAssign.data.length === 0)) {
+        await restInsert(config, 'review_member_roles', {
+          workspace_id: studioId,
+          user_id: uid,
+          role_id: editorRole.id,
+          assigned_by: uid
+        });
+      }
+    };
+
+    // Case D: Already a member of the same inviting workspace (idempotent)
+    if (existingProf?.workspace_id && existingProf.workspace_id === inv.studio_id) {
+      if (!inv.accepted_at) {
+        await restPatch(config, `invites?id=eq.${encodeURIComponent(inv.id)}`, {
+          accepted_at: new Date(nowMs).toISOString(),
+          accepted_by: uid
+        }).catch(() => null);
+      }
+      await ensureEditorRoleAssignment(inv.studio_id);
+      return jsonResponse({
+        ok: true,
+        alreadyMember: true,
+        studioName,
+        role: inv.role || 'studio_editor',
+        roleLabel,
+        workspaceId: inv.studio_id
+      });
+    }
+
+    // Case A: Active owner of a different Studio workspace
+    const activeOwnedStudio =
+      ownedWorkspaces.find((w) => isActiveStudioWorkspace(w, inv.studio_id, uid, nowMs)) || null;
+    const ownedOtherWs = ownedWorkspaces.find((w) => w && w.id !== inv.studio_id) || null;
+    const hasActiveReviewStudioPro =
+      Boolean(ownedOtherWs) &&
+      isActiveReviewCustomerPlan(reviewCustomer, new Set(['studio_pro', 'studio_paid']), nowMs);
+    const isStudioAdminOnOwnedOtherWs =
+      Boolean(ownedOtherWs) &&
+      existingProf?.workspace_id === ownedOtherWs.id &&
+      existingProf?.role === 'studio_admin';
+
+    if (activeOwnedStudio || hasActiveReviewStudioPro || isStudioAdminOnOwnedOtherWs) {
+      const conflictedWs = activeOwnedStudio || ownedOtherWs;
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'studio_owner_conflict',
+          studioName,
+          currentStudioName: conflictedWs?.name || '',
+          error:
+            'This account already owns an active Studio workspace. To join another studio, either use a different email address or cancel your current Studio plan first.'
+        },
+        409
+      );
+    }
+
+    // Case B: Already a non-owner member of another Studio workspace
+    if (
+      existingProf?.workspace_id &&
+      existingProf.workspace_id !== inv.studio_id &&
+      currentWs &&
+      currentWs.owner_id !== uid
+    ) {
+      return jsonResponse(
+        {
+          ok: false,
+          code: 'already_in_studio',
+          studioName,
+          currentStudioName: currentWs.name || '',
+          error:
+            'You are already a member of another studio workspace. Please leave your current studio before accepting a new invite.'
+        },
+        409
+      );
+    }
+
+    // Case C: Active paid Individual / Freelancer Pro plan requires explicit confirmation
+    const isIndividualProWs = Boolean(
+      currentWs &&
+        currentWs.owner_id === uid &&
+        isPaidIndividualPlanKey(currentWs.plan) &&
+        String(currentWs.plan_status || '').trim().toLowerCase() !== 'cancelled' &&
+        (!currentWs.plan_expires_at || new Date(currentWs.plan_expires_at).getTime() > nowMs)
+    );
+    const isIndividualPro =
+      isPaidIndividualPlanKey(existingProf?.plan) ||
+      isIndividualProWs ||
+      isActiveReviewCustomerPlan(
+        reviewCustomer,
+        new Set(['freelancer_pro', 'individual_pro', 'individual_paid']),
+        nowMs
+      );
+
+    const confirmPlanCancel = body?.confirm_plan_cancel === true;
+    if (isIndividualPro && !confirmPlanCancel) {
+      return jsonResponse({
+        ok: false,
+        requiresConfirmation: true,
+        code: 'confirm_plan_cancel',
+        studioName,
+        role: inv.role || 'studio_editor',
+        roleLabel,
+        currentPlanLabel: 'Individual Pro',
+        message: `Accepting this invite joins ${studioName} as ${roleLabel}, cancels your active Individual Pro plan, and flags it for a manual pro-rata refund.`
+      });
+    }
+
     if (!existingProf) {
       const fallbackName =
         String(
@@ -503,38 +708,65 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
       );
     }
 
+    const resolvedStudioName = String(rpcData.studioName || studioName).slice(0, 120);
+    const nowIso = new Date().toISOString();
+
+    if (isIndividualPro && confirmPlanCancel) {
+      await restPatch(config, `profiles?id=eq.${encodeURIComponent(uid)}`, {
+        previous_plan: 'individual_paid',
+        pending_manual_refund: true,
+        cancelled_pro_at: nowIso
+      }).catch(() => null);
+
+      if (currentWs && currentWs.owner_id === uid && currentWs.id !== inv.studio_id) {
+        await restPatch(config, `workspaces?id=eq.${encodeURIComponent(currentWs.id)}`, {
+          plan: 'individual_free',
+          billing: { status: 'Cancelled (Pending Manual Refund)' }
+        }).catch(() => null);
+      }
+
+      if (reviewCustomer?.id) {
+        await restPatch(config, `review_customers?id=eq.${encodeURIComponent(reviewCustomer.id)}`, {
+          plan_key: 'freelancer_basic',
+          billing_cycle: 'Free',
+          last_plan_label: 'Individual Pro',
+          last_plan_ended_at: nowIso,
+          workspace_name: resolvedStudioName
+        }).catch(() => null);
+        await restInsert(config, 'review_customer_events', {
+          customer_id: reviewCustomer.id,
+          event_type: 'manual_refund_flagged',
+          title: 'Individual Pro cancelled on Studio join',
+          amount_inr: 0,
+          plan_label: 'Individual Pro',
+          note: `Joined ${resolvedStudioName} as ${roleLabel}; flagged for manual pro-rata refund.`,
+          created_by: uid
+        }).catch(() => null);
+      }
+    }
+
     const reloadedProfRes = await restGet(
       config,
       `profiles?id=eq.${encodeURIComponent(uid)}&select=workspace_id&limit=1`
     );
     const studioId = Array.isArray(reloadedProfRes.data) ? reloadedProfRes.data[0]?.workspace_id || '' : '';
-    if (studioId) {
-      const roles = await ensureDefaultRoles(config, studioId, helpers);
-      const editorRole = roles.find((r) => r.slug === 'editor') || roles[0] || null;
-      const existingAssign = await restGet(
-        config,
-        `review_member_roles?workspace_id=eq.${encodeURIComponent(studioId)}&user_id=eq.${encodeURIComponent(uid)}&select=id&limit=1`
-      );
-      if (editorRole?.id && (!Array.isArray(existingAssign.data) || existingAssign.data.length === 0)) {
-        await restInsert(config, 'review_member_roles', {
-          workspace_id: studioId,
-          user_id: uid,
-          role_id: editorRole.id,
-          assigned_by: uid
-        });
-      }
-      if (rpcData.studioName) {
-        await restPatch(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}`, {
-          workspace_name: String(rpcData.studioName).slice(0, 120)
-        }).catch(() => null);
-      }
+    await ensureEditorRoleAssignment(studioId);
+
+    if (!isIndividualPro && resolvedStudioName) {
+      await restPatch(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}`, {
+        workspace_name: resolvedStudioName
+      }).catch(() => null);
     }
 
+    const cancelledPro = Boolean(isIndividualPro || rpcData.cancelledPro);
     return jsonResponse({
       ok: true,
-      studioName: rpcData.studioName || 'Studio',
-      role: rpcData.role || 'studio_editor',
-      workspaceId: studioId
+      studioName: resolvedStudioName,
+      role: rpcData.role || inv.role || 'studio_editor',
+      roleLabel,
+      workspaceId: studioId,
+      cancelledPro,
+      pendingManualRefund: cancelledPro
     });
   }
 

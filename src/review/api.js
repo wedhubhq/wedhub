@@ -972,8 +972,11 @@ export function removeStudioMember(userId) {
   return postSessionTouchAction('remove_team_member', { userId });
 }
 
-export function acceptStudioInvite(token) {
-  return postSessionTouchAction('accept_team_invite', { token });
+export function acceptStudioInvite(token, { confirmPlanCancel = false } = {}) {
+  return postSessionTouchAction('accept_team_invite', {
+    token,
+    ...(confirmPlanCancel ? { confirm_plan_cancel: true } : {})
+  });
 }
 
 export function createReviewDeliverableChecked(payload) {
