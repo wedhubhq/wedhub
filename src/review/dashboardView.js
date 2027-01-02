@@ -1,6 +1,6 @@
-import { createReviewDeliverableChecked } from './api.js';
+import { createReviewDeliverableChecked, importVideoFromDrive } from './api.js';
 import { closeReviewModal, mountReviewModal, renderStatusBadge, reviewIcons, showToast } from './components.js';
-import { uploadVideoDirectToR2 } from './r2Upload.js';
+import { emitStorageChanged, uploadVideoDirectToR2 } from './r2Upload.js';
 import {
   buildDeliverableSlug,
   escapeHtml,
@@ -204,6 +204,8 @@ export function openCreateReviewPortalModal({
   let customTitleDraft = '';
   let firstCutMode = 'upload'; // upload | link
   let firstCutFile = null;
+  let firstCutDriveImportUrl = '';
+  let importingDrive = false;
   let firstCutUrlDraft = '';
   let descDraft = '';
   let errorMsg = '';
@@ -406,6 +408,18 @@ export function openCreateReviewPortalModal({
                   : `<strong>Drop video or click to browse</strong><span>Optional · MP4, MOV, WebM, or M4V</span>`
               }
             </div>
+            <div class="review-modal-row review-drive-import-row">
+              <label class="review-modal-label" for="rcp-drive-import-url">Or import</label>
+              <div class="review-drive-import-controls">
+                <input class="field-input review-modal-input-inline" id="rcp-drive-import-url" value="${escapeHtml(firstCutDriveImportUrl)}" placeholder="Paste public Google Drive link..." ${submitting || importingDrive ? 'disabled' : ''} />
+                <button type="button" class="review-btn review-btn--sm review-drive-import-btn" id="rcp-drive-import-btn" ${submitting || importingDrive || !firstCutDriveImportUrl.trim() ? 'disabled' : ''}>${importingDrive ? 'Importing...' : 'Import'}</button>
+              </div>
+            </div>
+            ${
+              importingDrive
+                ? `<div style="font-size:12px;color:#8e8e94;margin-top:8px;">Importing from Google Drive into R2 storage...</div>`
+                : ''
+            }
             ${
               uploadingFile
                 ? `
@@ -509,8 +523,24 @@ export function openCreateReviewPortalModal({
     });
     const rcpDrop = document.getElementById('rcp-dropzone');
     const rcpFile = document.getElementById('rcp-file-input');
+    const rcpDriveInput = document.getElementById('rcp-drive-import-url');
+    const rcpDriveBtn = document.getElementById('rcp-drive-import-btn');
+    rcpDriveInput?.addEventListener('input', (e) => {
+      firstCutDriveImportUrl = e.target.value;
+      if (firstCutDriveImportUrl.trim() && firstCutFile) {
+        firstCutFile = null;
+        renderModal();
+        document.getElementById('rcp-drive-import-url')?.focus();
+        return;
+      }
+      if (rcpDriveBtn) rcpDriveBtn.disabled = submitting || importingDrive || !firstCutDriveImportUrl.trim();
+    });
+    rcpDriveBtn?.addEventListener('click', () => {
+      if (submitting || importingDrive || !firstCutDriveImportUrl.trim()) return;
+      document.getElementById('rcp-form')?.requestSubmit?.();
+    });
     rcpDrop?.addEventListener('click', () => {
-      if (!submitting) rcpFile?.click();
+      if (!submitting && !importingDrive) rcpFile?.click();
     });
     rcpDrop?.addEventListener('dragover', (e) => {
       e.preventDefault();
@@ -520,10 +550,11 @@ export function openCreateReviewPortalModal({
     rcpDrop?.addEventListener('drop', (e) => {
       e.preventDefault();
       rcpDrop.classList.remove('is-dragover');
-      if (submitting) return;
+      if (submitting || importingDrive) return;
       const f = e.dataTransfer?.files?.[0];
       if (f) {
         firstCutFile = f;
+        firstCutDriveImportUrl = '';
         errorMsg = '';
         renderModal();
       }
@@ -532,6 +563,7 @@ export function openCreateReviewPortalModal({
       const f = e.target?.files?.[0];
       if (f) {
         firstCutFile = f;
+        firstCutDriveImportUrl = '';
         errorMsg = '';
         renderModal();
       }
@@ -601,6 +633,15 @@ export function openCreateReviewPortalModal({
       }
 
       const fileToUpload = firstCutMode === 'upload' ? firstCutFile : null;
+      const driveImportToRun = firstCutMode === 'upload' && !fileToUpload ? firstCutDriveImportUrl.trim() : '';
+      if (driveImportToRun) {
+        const parsedDrive = parseStreamVideoUrl(driveImportToRun);
+        if (!parsedDrive.ok || parsedDrive.provider !== 'google_drive') {
+          errorMsg = 'Paste a valid public Google Drive file link.';
+          renderModal();
+          return;
+        }
+      }
 
       const resolvedPin = resolveCouplePin(cp.id);
       if (!resolvedPin) {
@@ -644,6 +685,33 @@ export function openCreateReviewPortalModal({
         submitting = false;
         errorMsg = res?.error || 'Could not create deliverable.';
         renderModal();
+        return;
+      }
+
+      if (driveImportToRun && res.project?.id) {
+        importingDrive = true;
+        renderModal();
+        const impRes = await importVideoFromDrive({
+          projectId: res.project.id,
+          driveUrl: driveImportToRun,
+          draftNumber: 1,
+          versionNumber: 1,
+          versionLabel: 'Draft-01v1',
+          videoLabel: customModeSubmit ? title : deliverablePreset,
+          notes: ''
+        });
+        importingDrive = false;
+        submitting = false;
+        if (impRes?.quota) emitStorageChanged(impRes.quota);
+        if (!impRes?.ok || !impRes.version) {
+          closeReviewModal();
+          showToast(`Created "${title}", but Google Drive import failed: ${impRes?.error || 'Unknown error'}`, 'error');
+          onCreated?.(res.project);
+          return;
+        }
+        closeReviewModal();
+        showToast(`Created "${title}" and imported Draft-01v1 from Google Drive.`, 'success');
+        onCreated?.(res.project);
         return;
       }
 

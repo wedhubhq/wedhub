@@ -4093,3 +4093,292 @@ test('Drive adapter cache-busts stream URLs, recovers mid-playback seek errors, 
     globalThis.fetch = prevFetch;
   }
 });
+
+test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review CSP', async () => {
+  const {
+    extractGoogleDriveFileId,
+    signDriveStreamToken,
+    buildSignedDriveProxyStreamUrl
+  } = await import('../../api/review/_r2Handler.js');
+  const workerMod = await import('../../workers/drive-proxy/src/index.js');
+  const worker = workerMod.default;
+
+  // 1. Google Drive fileId parsing across standard formats + invalid rejection
+  assert.equal(extractGoogleDriveFileId('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view?usp=sharing'), '1AbCdEfGhIjKlMnOpQr');
+  assert.equal(extractGoogleDriveFileId('https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQr'), '1AbCdEfGhIjKlMnOpQr');
+  assert.equal(extractGoogleDriveFileId('https://drive.google.com/uc?id=1AbCdEfGhIjKlMnOpQr&export=download'), '1AbCdEfGhIjKlMnOpQr');
+  assert.equal(extractGoogleDriveFileId('1AbCdEfGhIjKlMnOpQr'), '1AbCdEfGhIjKlMnOpQr');
+  assert.equal(extractGoogleDriveFileId('https://evil.example.com/file/d/1AbCdEfGhIjKlMnOpQr'), '');
+  assert.equal(extractGoogleDriveFileId('not-a-valid-url', { allowBareId: false }), '');
+  assert.equal(extractGoogleDriveFileId('bad!'), '');
+
+  // 2. Signed stream token + Worker GET /stream (206 Range, 401 bad/expired, 403 quota_exceeded, 404 not_public)
+  const secret = 'test-shared-secret-123456';
+  const env = {
+    ALLOWED_ORIGIN: 'https://review.wedhubhq.com',
+    GOOGLE_DRIVE_API_KEY: 'test-drive-key',
+    WORKER_SHARED_SECRET: secret,
+    R2_BUCKET: {
+      puts: [],
+      async put(key, body, opts) {
+        this.puts.push({ key, body, opts });
+      }
+    }
+  };
+
+  const validToken = signDriveStreamToken({ fileId: '1AbCdEfGhIjKlMnOpQr', secret, ttlSeconds: 300 });
+  assert.ok(validToken.includes('.'));
+  const expiredToken = signDriveStreamToken({
+    fileId: '1AbCdEfGhIjKlMnOpQr',
+    secret,
+    ttlSeconds: 60,
+    nowSec: Math.floor(Date.now() / 1000) - 600
+  });
+
+  const badTokRes = await worker.fetch(new Request(`https://proxy.workers.dev/stream?token=${expiredToken}`), env, {}, async () => {
+    throw new Error('should not call Drive');
+  });
+  assert.equal(badTokRes.status, 401);
+
+  const rangeRes = await worker.fetch(
+    new Request(`https://proxy.workers.dev/stream?token=${encodeURIComponent(validToken)}`, {
+      headers: { Origin: 'https://review.wedhubhq.com', Range: 'bytes=0-15' }
+    }),
+    env,
+    {},
+    async (url, opts) => {
+      assert.ok(String(url).includes('googleapis.com/drive/v3/files/1AbCdEfGhIjKlMnOpQr?alt=media'));
+      assert.equal(opts.headers.Range, 'bytes=0-15');
+      return new Response('0123456789abcdef', {
+        status: 206,
+        headers: {
+          'Content-Type': 'video/mp4',
+          'Content-Range': 'bytes 0-15/100',
+          'Content-Length': '16'
+        }
+      });
+    }
+  );
+  assert.equal(rangeRes.status, 206);
+  assert.equal(rangeRes.headers.get('Access-Control-Allow-Origin'), 'https://review.wedhubhq.com');
+  assert.equal(rangeRes.headers.get('Accept-Ranges'), 'bytes');
+  assert.equal(rangeRes.headers.get('Content-Range'), 'bytes 0-15/100');
+
+  const quotaErrRes = await worker.fetch(
+    new Request(`https://proxy.workers.dev/stream?token=${encodeURIComponent(validToken)}`),
+    env,
+    {},
+    async () =>
+      new Response(
+        JSON.stringify({ error: { errors: [{ reason: 'downloadQuotaExceeded' }], message: 'Quota exceeded' } }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } }
+      )
+  );
+  assert.equal(quotaErrRes.status, 403);
+  assert.equal((await quotaErrRes.json()).code, 'quota_exceeded');
+
+  const notPubRes = await worker.fetch(
+    new Request(`https://proxy.workers.dev/stream?token=${encodeURIComponent(validToken)}`),
+    env,
+    {},
+    async () => new Response(JSON.stringify({ error: { message: 'File not found' } }), { status: 404 })
+  );
+  assert.equal(notPubRes.status, 404);
+  assert.equal((await notPubRes.json()).code, 'not_public');
+
+  // 3. Worker POST /import: Bearer guard 401, non-video 400, quota 413, direct pipe to R2 200
+  const unauthImp = await worker.fetch(
+    new Request('https://proxy.workers.dev/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/v.mp4', maxBytes: 1024 })
+    }),
+    env,
+    {},
+    async () => {
+      throw new Error('should not call Drive');
+    }
+  );
+  assert.equal(unauthImp.status, 401);
+
+  const tooBigImp = await worker.fetch(
+    new Request('https://proxy.workers.dev/import', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/v.mp4', maxBytes: 500 })
+    }),
+    env,
+    {},
+    async (u) => {
+      assert.ok(String(u).includes('fields=id,name,size,mimeType'));
+      return new Response(JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'film.mp4', size: '9999', mimeType: 'video/mp4' }), {
+        status: 200
+      });
+    }
+  );
+  assert.equal(tooBigImp.status, 413);
+  assert.equal(env.R2_BUCKET.puts.length, 0);
+
+  const nonVidImp = await worker.fetch(
+    new Request('https://proxy.workers.dev/import', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/v.mp4', maxBytes: 50000 })
+    }),
+    env,
+    {},
+    async () =>
+      new Response(JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'doc.pdf', size: '100', mimeType: 'application/pdf' }), {
+        status: 200
+      })
+  );
+  assert.equal(nonVidImp.status, 400);
+
+  const okImp = await worker.fetch(
+    new Request('https://proxy.workers.dev/import', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/projects/p1/versions/v1.mp4', maxBytes: 50000 })
+    }),
+    env,
+    {},
+    async (u) => {
+      if (String(u).includes('fields=id,name,size,mimeType')) {
+        return new Response(JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'highlight.mp4', size: '2048', mimeType: 'video/mp4' }), {
+          status: 200
+        });
+      }
+      return new Response('video-bytes', { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '2048' } });
+    }
+  );
+  assert.equal(okImp.status, 200);
+  const okImpJson = await okImp.json();
+  assert.equal(okImpJson.sizeBytes, 2048);
+  assert.equal(env.R2_BUCKET.puts.length, 1);
+  assert.equal(env.R2_BUCKET.puts[0].key, 'workspaces/w1/projects/p1/versions/v1.mp4');
+  assert.equal(env.R2_BUCKET.puts[0].opts.httpMetadata.contentType, 'video/mp4');
+
+  // 4. Backend session-touch drive_stream_url & import_from_drive + quota/auth checks
+  const prevEnv = {
+    R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
+    R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+    R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+    R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
+    DRIVE_PROXY_URL: process.env.DRIVE_PROXY_URL,
+    DRIVE_PROXY_SECRET: process.env.DRIVE_PROXY_SECRET
+  };
+  process.env.R2_ACCOUNT_ID = 'acct-test';
+  process.env.R2_ACCESS_KEY_ID = 'ak-test';
+  process.env.R2_SECRET_ACCESS_KEY = 'sk-test';
+  process.env.R2_BUCKET_NAME = 'bucket-test';
+  process.env.DRIVE_PROXY_URL = 'https://wedhub-drive-proxy.example.workers.dev';
+  process.env.DRIVE_PROXY_SECRET = secret;
+
+  const UID_OWN = '10000000-0000-4000-8000-000000000951';
+  const UID_ED = '10000000-0000-4000-8000-000000000952';
+  const WS_ID_T = '20000000-0000-4000-8000-000000000951';
+  const PROJ_ID_T = '30000000-0000-4000-8000-000000000951';
+  const prevFetch = globalThis.fetch;
+  try {
+    world.wsOwnerId = UID_OWN;
+    world.workspace = { id: WS_ID_T, name: 'Drive Studio', owner_id: UID_OWN, plan: 'individual_free', plan_status: 'active', plan_expires_at: null };
+    world.users['dp-own'] = { id: UID_OWN, email: 'own@drive.test' };
+    world.users['dp-ed'] = { id: UID_ED, email: 'ed@drive.test' };
+    world.roles[UID_OWN] = 'individual_editor';
+    world.roles[UID_ED] = 'studio_editor';
+    world.teamProfiles = [
+      { id: UID_OWN, name: 'Owner', email: 'own@drive.test', role: 'individual_editor', workspace_id: WS_ID_T },
+      { id: UID_ED, name: 'Editor', email: 'ed@drive.test', role: 'studio_editor', workspace_id: WS_ID_T }
+    ];
+    world.reviewRoles = [
+      {
+        id: 'rr-ed-no-up',
+        workspace_id: WS_ID_T,
+        name: 'Reviewer',
+        slug: 'reviewer',
+        is_system_owner: false,
+        permissions: { can_upload_cuts: false, can_internal_notes: true }
+      }
+    ];
+    world.reviewMemberRoles = [{ id: 'mr-ed', workspace_id: WS_ID_T, user_id: UID_ED, role_id: 'rr-ed-no-up' }];
+    world.customProjects = [{ id: PROJ_ID_T, workspace_id: WS_ID_T, title: 'Asha & Dev - Reel' }];
+    world.storageObjects = [];
+    world.versions = [];
+    world.activityLog = [];
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (u, opts = {}) => {
+      if (String(u).startsWith('https://wedhub-drive-proxy.example.workers.dev/import')) {
+        assert.equal(opts.headers.Authorization, `Bearer ${secret}`);
+        const p = JSON.parse(opts.body);
+        return json({ ok: true, sizeBytes: 4096, contentType: 'video/mp4', fileName: 'reel.mp4', r2Key: p.r2Key });
+      }
+      return origFetch(u, opts);
+    };
+
+    const sUrlRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-own',
+        body: { action: 'drive_stream_url', driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view' }
+      })
+    );
+    assert.equal(sUrlRes.status, 200);
+    const sUrlJson = await sUrlRes.json();
+    assert.equal(sUrlJson.configured, true);
+    assert.ok(sUrlJson.url.startsWith('https://wedhub-drive-proxy.example.workers.dev/stream?token='));
+    assert.ok(buildSignedDriveProxyStreamUrl('1AbCdEfGhIjKlMnOpQr').includes('/stream?token='));
+
+    const edImp = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-ed',
+        body: { action: 'import_from_drive', projectId: PROJ_ID_T, driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view' }
+      })
+    );
+    assert.equal(edImp.status, 403);
+
+    const badUrlImp = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-own',
+        body: { action: 'import_from_drive', projectId: PROJ_ID_T, driveUrl: 'https://youtube.com/watch?v=12345678901' }
+      })
+    );
+    assert.equal(badUrlImp.status, 400);
+
+    const okImpApi = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-own',
+        body: {
+          action: 'import_from_drive',
+          projectId: PROJ_ID_T,
+          driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view',
+          draft_number: 1,
+          version_number: 1
+        }
+      })
+    );
+    assert.equal(okImpApi.status, 201);
+    const okImpApiJson = await okImpApi.json();
+    assert.equal(okImpApiJson.ok, true);
+    assert.equal(okImpApiJson.version.source_type, 'direct_upload');
+    assert.equal(okImpApiJson.version.storage_provider, 'r2');
+    assert.equal(okImpApiJson.quota.usedBytes, 4096);
+
+    // 5. vercel.json Review CSP allows Worker origins without affecting Music
+    const vercelCfg = JSON.parse(fs.readFileSync(path.resolve('vercel.json'), 'utf8'));
+    const revCspBlock = vercelCfg.headers.find(
+      (h) =>
+        Array.isArray(h.has) &&
+        h.has.some((c) => c.type === 'host' && c.value === 'review.wedhubhq.com') &&
+        h.headers.some((hdr) => hdr.key === 'Content-Security-Policy')
+    );
+    const cspHeader = revCspBlock?.headers.find((h) => h.key === 'Content-Security-Policy')?.value || '';
+    assert.ok(cspHeader.includes('media-src') && cspHeader.includes('https://*.workers.dev'));
+    assert.ok(cspHeader.includes('connect-src') && cspHeader.includes('https://*.workers.dev'));
+  } finally {
+    globalThis.fetch = prevFetch;
+    for (const [k, v] of Object.entries(prevEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});

@@ -1,6 +1,7 @@
 import {
   deletePublicComment,
   editPublicComment,
+  fetchPublicDriveStreamUrl,
   postPublicComment,
   submitPublicApproval,
   transcribeR2VoiceNote,
@@ -912,6 +913,12 @@ export function bindPublicEvents({ slug, gallerySlug = '', state, onStateChange,
     publicPlayer = createPlayerController({
       version: activeVersion,
       comments: verComments,
+      resolveDriveStreamUrl: () =>
+        fetchPublicDriveStreamUrl({
+          slug: state.data?.project?.slug || state.publicSlug || '',
+          pin: state.pin || '',
+          versionId: activeVersion.id
+        }),
       onTimeUpdate: (sec) => {
         pubLivePlayheadSec = sec;
         if (composerMode === 'timestamped' && pubLockedTimecode === null && !pubFallbackManualMode) {

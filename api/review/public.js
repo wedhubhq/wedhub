@@ -4,7 +4,10 @@ import {
   PLAYBACK_URL_TTL_SECONDS,
   attachR2PlaybackUrlsToVersions,
   attachR2VoiceUrlsToComments,
+  buildSignedDriveProxyStreamUrl,
+  extractGoogleDriveFileId,
   initGuestR2VoiceUpload,
+  readDriveProxyConfig,
   signR2GetUrl
 } from './_r2Handler.js';
 
@@ -770,6 +773,7 @@ export async function POST(request) {
       'delete_comment',
       'approve',
       'r2_get_playback_url',
+      'drive_stream_url',
       'r2_init_voice_upload'
     ]);
     if (!ALLOWED_ACTIONS.has(action)) {
@@ -840,7 +844,16 @@ export async function POST(request) {
           settings
         });
       }
-      const versions = await attachR2PlaybackUrlsToVersions(filteredVersions);
+      const versionsWithR2 = await attachR2PlaybackUrlsToVersions(filteredVersions);
+      const driveProxyCfg = readDriveProxyConfig();
+      const versions = driveProxyCfg.configured
+        ? versionsWithR2.map((v) => {
+            if (v?.source_provider !== 'google_drive' || !v?.source_url) return v;
+            const fid = extractGoogleDriveFileId(v.source_url);
+            const streamUrl = fid ? buildSignedDriveProxyStreamUrl(fid, driveProxyCfg, PLAYBACK_URL_TTL_SECONDS) : '';
+            return streamUrl ? { ...v, drive_stream_url: streamUrl } : v;
+          })
+        : versionsWithR2;
       const approvedVersionIds = new Set(versions.map((v) => v.id));
 
       const rawComments = Array.isArray(cmtRes.data) ? cmtRes.data : [];
@@ -919,6 +932,39 @@ export async function POST(request) {
       const url = signR2GetUrl(key, PLAYBACK_URL_TTL_SECONDS);
       if (!url) return jsonResponse({ ok: false, error: 'R2 storage is not configured.' }, 500);
       return jsonResponse({ ok: true, url, expiresIn: PLAYBACK_URL_TTL_SECONDS });
+    }
+
+    if (action === 'drive_stream_url') {
+      if (!isTeamView && !(await hasAnyApprovedVersion(config, project.id))) {
+        return recalledCutResponse();
+      }
+      const versionId = String(body?.versionId || body?.version_id || '').trim();
+      if (!UUID_RE.test(versionId)) {
+        return jsonResponse({ ok: false, error: 'Valid versionId is required.' }, 400);
+      }
+      const verRes = await restGet(
+        config,
+        `review_versions?id=eq.${encodeURIComponent(versionId)}&project_id=eq.${encodeURIComponent(project.id)}&select=id,source_provider,source_url,approved_for_client_at&limit=1`
+      );
+      const ver = Array.isArray(verRes.data) ? verRes.data[0] || null : null;
+      if (!ver || (!isTeamView && !ver.approved_for_client_at)) {
+        return jsonResponse({ ok: false, error: 'Review version not found for this project.' }, 404);
+      }
+      const fileId = extractGoogleDriveFileId(ver.source_url || '');
+      if (!fileId) {
+        return jsonResponse({ ok: false, error: 'No Google Drive link for this version.' }, 404);
+      }
+      const proxyCfg = readDriveProxyConfig();
+      if (proxyCfg.configured) {
+        const url = buildSignedDriveProxyStreamUrl(fileId, proxyCfg, PLAYBACK_URL_TTL_SECONDS);
+        return jsonResponse({ ok: true, configured: true, url, fileId, expiresIn: PLAYBACK_URL_TTL_SECONDS });
+      }
+      return jsonResponse({
+        ok: true,
+        configured: false,
+        url: `/api/review/drive-stream?id=${encodeURIComponent(fileId)}`,
+        fileId
+      });
     }
 
     if (action === 'r2_init_voice_upload') {

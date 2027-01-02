@@ -1,0 +1,11 @@
+name = "wedhub-drive-proxy"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ALLOWED_ORIGIN = "https://review.wedhubhq.com"
+
+# Match bucket_name to your existing WedHub Review Cloudflare R2 bucket.
+[[r2_buckets]]
+binding = "R2_BUCKET"
+bucket_name = "wedhub-review-media"

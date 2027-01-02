@@ -9190,3 +9190,37 @@ body.review-body .landing-page .landing-footer-right {
   background: rgba(250, 199, 65, 0.2) !important;
   border-color: #9a7218 !important;
 }
+
+/* Inline "Or import" Google Drive -> R2 row inside Upload Video tabs */
+.review-body .review-drive-import-row {
+  margin-top: 10px;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.review-body .review-drive-import-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.review-body .review-drive-import-controls .review-modal-input-inline {
+  flex: 1;
+  min-width: 0;
+}
+
+.review-body .review-drive-import-btn {
+  height: 34px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 520px) {
+  .review-body .review-drive-import-row {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+}

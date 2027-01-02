@@ -112,14 +112,15 @@ export function createPlayerController({
   onTimeUpdate = null,
   onSelectComment = null,
   onCapabilitiesChange = null,
-  onOpenFileDetails = null
+  onOpenFileDetails = null,
+  resolveDriveStreamUrl = null
 } = {}) {
   const isDirectR2 = Boolean(
     (version?.source_type === 'direct_upload' || version?.storage_provider === 'r2') &&
       version?.playback_url &&
       /^https?:\/\//i.test(String(version.playback_url))
   );
-  const parsed = isDirectR2
+  const parsedBase = isDirectR2
     ? {
         ok: true,
         provider: 'cloudflare_r2',
@@ -130,6 +131,15 @@ export function createPlayerController({
     : version?.source_type === 'stream_link'
       ? parseStreamVideoUrl(version.source_url || '')
       : { ok: false, provider: '', supportsTimeSync: false };
+
+  const parsed =
+    parsedBase.ok && parsedBase.provider === 'google_drive'
+      ? {
+          ...parsedBase,
+          ...(version?.drive_stream_url ? { driveStreamUrl: version.drive_stream_url } : {}),
+          ...(typeof resolveDriveStreamUrl === 'function' ? { resolveDriveStreamUrl } : {})
+        }
+      : parsedBase;
 
   if (!parsed.ok) {
     return {
@@ -162,6 +172,7 @@ export function createPlayerController({
   let isScrubbing = false;
   let timelineZoomed = false;
   let moreMenuOpen = false;
+  let fallbackReason = '';
   let destroyed = false;
 
   const shellEl = document.getElementById('review-player-shell');
@@ -304,9 +315,10 @@ export function createPlayerController({
     if (!capabilities.customChrome) {
       if (clickLayerEl) clickLayerEl.style.display = 'none';
       if (adapter.provider === 'google_drive' && typeof adapter.retryCustomPlayer === 'function') {
+        const msg = fallbackReason || 'Using Google Drive preview because the direct stream failed to load.';
         controlsRoot.innerHTML = `
           <div class="review-drive-fallback-bar" role="status">
-            <span>Using Google Drive preview because the direct stream failed to load.</span>
+            <span>${escapeHtml(msg)}</span>
             <button type="button" class="review-drive-retry-btn" id="rev-drive-retry-player">Retry WedHub player</button>
           </div>
         `;
@@ -589,6 +601,9 @@ export function createPlayerController({
       },
       onCapabilitiesChange: (nextCaps) => {
         if (destroyed) return;
+        if (nextCaps && Object.prototype.hasOwnProperty.call(nextCaps, 'fallbackReason')) {
+          fallbackReason = String(nextCaps.fallbackReason || '');
+        }
         capabilities = { ...capabilities, ...nextCaps };
         renderControls();
         if (typeof onCapabilitiesChange === 'function') onCapabilitiesChange({ ...capabilities });

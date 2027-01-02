@@ -1042,6 +1042,18 @@ export function getR2PlaybackUrl(versionId) {
   return postSessionTouchAction('r2_get_playback_url', { versionId });
 }
 
+export function fetchDriveStreamUrl({ versionId = '', fileId = '', driveUrl = '' } = {}) {
+  return postSessionTouchAction('drive_stream_url', { versionId, fileId, driveUrl });
+}
+
+export function fetchPublicDriveStreamUrl({ slug, pin = '', versionId }) {
+  return postPublic({ action: 'drive_stream_url', slug, pin, versionId });
+}
+
+export function importVideoFromDrive(payload = {}) {
+  return postSessionTouchAction('import_from_drive', payload);
+}
+
 export function initR2VoiceUpload({ projectId = '', mimeType, sizeBytes }) {
   return postSessionTouchAction('r2_init_voice_upload', { projectId, mimeType, sizeBytes });
 }

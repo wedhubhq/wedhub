@@ -1,6 +1,7 @@
-// Google Drive unified HTML5 <video> adapter via our Range-capable proxy
-// (/api/review/drive-stream?id=<FILE_ID>), falling back to /preview iframe ONLY
-// when the proxy returns an error (e.g. genuinely private unshared file).
+// Google Drive unified HTML5 <video> adapter:
+// Prefers signed Cloudflare Worker Drive API v3 Range proxy (/stream?token=...) when configured,
+// falling back to /api/review/drive-stream?id=<FILE_ID>, and switching to /preview iframe ONLY
+// when the stream genuinely fails (e.g. quota_exceeded / not_public / repeated load failure).
 import { createHtml5Adapter } from './html5Adapter.js';
 
 export function createDriveAdapter(parsed) {
@@ -26,13 +27,18 @@ export function createDriveAdapter(parsed) {
   let recoveryTimer = null;
   let attemptSeq = 0;
   let manualRetryCount = 0;
+  let activeStreamBaseUrl = String(parsed?.driveStreamUrl || '').trim();
+  let isWorkerStream = activeStreamBaseUrl.includes('/stream?token=');
+  let fallbackReason = '';
 
-  const baseDirectUrl = parsed?.videoId
+  const legacyBaseUrl = parsed?.videoId
     ? `/api/review/drive-stream?id=${encodeURIComponent(parsed.videoId)}`
     : parsed?.directUrl || parsed?.embedUrl || '';
   const fallbackPreviewUrl =
     parsed?.fallbackEmbedUrl ||
     (parsed?.videoId ? `https://drive.google.com/file/d/${parsed.videoId}/preview` : '');
+
+  const getBaseDirectUrl = () => activeStreamBaseUrl || legacyBaseUrl;
 
   const clearRecoveryTimer = () => {
     if (recoveryTimer !== null) {
@@ -42,19 +48,21 @@ export function createDriveAdapter(parsed) {
   };
 
   const buildStreamUrl = ({ retry = 0 } = {}) => {
-    if (!baseDirectUrl) return '';
+    const base = getBaseDirectUrl();
+    if (!base) return '';
     attemptSeq += 1;
-    const sep = baseDirectUrl.includes('?') ? '&' : '?';
+    const sep = base.includes('?') ? '&' : '?';
     const params = [];
     if (retry > 0) params.push(`retry=${encodeURIComponent(String(retry))}`);
     params.push(`t=${Date.now()}`, `a=${attemptSeq}`);
-    return `${baseDirectUrl}${sep}${params.join('&')}`;
+    return `${base}${sep}${params.join('&')}`;
   };
 
-  const switchToPreviewIframe = () => {
+  const switchToPreviewIframe = (reason = '') => {
     if (destroyed || fellBack || !container) return;
     clearRecoveryTimer();
     fellBack = true;
+    fallbackReason = String(reason || '').trim();
     if (html5) {
       html5.destroy();
       html5 = null;
@@ -75,8 +83,66 @@ export function createDriveAdapter(parsed) {
     container.appendChild(iframe);
 
     callbacks.onPlayState?.(false);
-    callbacks.onCapabilitiesChange?.({ ...capabilities });
+    callbacks.onCapabilitiesChange?.({ ...capabilities, ...(fallbackReason ? { fallbackReason } : {}) });
     callbacks.onReady?.();
+  };
+
+  const probeStreamError = async (probeUrl) => {
+    try {
+      const probeRes = await fetch(probeUrl, {
+        method: isWorkerStream ? 'GET' : 'HEAD',
+        cache: 'no-store',
+        ...(isWorkerStream ? { headers: { Range: 'bytes=0-0' } } : {})
+      });
+      if (probeRes.ok || probeRes.status === 206) {
+        if (typeof probeRes.body?.cancel === 'function') {
+          probeRes.body.cancel().catch(() => {});
+        }
+        return { fatal: false, status: probeRes.status, code: '', error: '' };
+      }
+      let payload = null;
+      if (isWorkerStream) {
+        payload = await probeRes.json().catch(() => null);
+      }
+      const code = String(payload?.code || '');
+      const error = String(payload?.error || '').trim();
+      if (code === 'quota_exceeded' || code === 'not_public') {
+        return { fatal: true, status: probeRes.status, code, error };
+      }
+      if (probeRes.status === 403 || probeRes.status === 404) {
+        return {
+          fatal: true,
+          status: probeRes.status,
+          code: probeRes.status === 403 ? 'quota_exceeded' : 'not_public',
+          error: error || 'Google Drive file is not publicly shared or cannot be downloaded.'
+        };
+      }
+      return { fatal: false, status: probeRes.status, code, error };
+    } catch {
+      return { fatal: false, status: 0, code: '', error: '' };
+    }
+  };
+
+  const resolveStreamAndMount = async ({ retry = 0 } = {}) => {
+    if (destroyed || fellBack || !container) return;
+    if (!activeStreamBaseUrl && typeof parsed?.resolveDriveStreamUrl === 'function') {
+      try {
+        const res = await parsed.resolveDriveStreamUrl();
+        if (destroyed || fellBack) return;
+        if (res?.ok && res?.url) {
+          activeStreamBaseUrl = String(res.url).trim();
+          isWorkerStream = Boolean(res.configured) || activeStreamBaseUrl.includes('/stream?token=');
+        }
+      } catch {
+        // Fallback smoothly to legacy Edge proxy URL below
+      }
+    }
+    const url = buildStreamUrl({ retry });
+    if (!url) {
+      switchToPreviewIframe('Google Drive preview link could not be loaded.');
+      return;
+    }
+    mountHtml5Attempt(url);
   };
 
   const mountHtml5Attempt = (srcUrl) => {
@@ -153,36 +219,28 @@ export function createDriveAdapter(parsed) {
             }, 250);
             return;
           }
-          switchToPreviewIframe();
+          switchToPreviewIframe('Direct Google Drive stream was interrupted. Switch to retry playback.');
           return;
         }
 
         if (initialRetries < 1 && parsed?.videoId) {
           initialRetries += 1;
-          try {
-            const headRes = await fetch(buildStreamUrl({ retry: initialRetries }), {
-              method: 'HEAD',
-              cache: 'no-store'
-            });
-            if (destroyed || fellBack) return;
-            if (headRes.status === 403 || headRes.status === 404) {
-              switchToPreviewIframe();
-              return;
-            }
-            mountHtml5Attempt(buildStreamUrl({ retry: initialRetries }));
-            return;
-          } catch {
-            if (destroyed || fellBack) return;
-            mountHtml5Attempt(buildStreamUrl({ retry: initialRetries }));
+          const probe = await probeStreamError(buildStreamUrl({ retry: initialRetries }));
+          if (destroyed || fellBack) return;
+          if (probe.fatal) {
+            switchToPreviewIframe(probe.error || 'Google Drive file could not be streamed directly.');
             return;
           }
+          mountHtml5Attempt(buildStreamUrl({ retry: initialRetries }));
+          return;
         }
-        switchToPreviewIframe();
+        switchToPreviewIframe('Direct Google Drive stream failed to load.');
       }
     });
   };
 
   const restoreCustomCapabilities = () => {
+    fallbackReason = '';
     capabilities.customChrome = true;
     capabilities.timeSync = true;
     capabilities.playbackRate = true;
@@ -204,19 +262,24 @@ export function createDriveAdapter(parsed) {
       wasPlaying = false;
       pendingResumeTime = null;
       pendingResumePlay = false;
+      fallbackReason = '';
       container = containerEl;
       callbacks = cbs;
 
-      if (!baseDirectUrl) {
-        switchToPreviewIframe();
+      if (!activeStreamBaseUrl && !legacyBaseUrl && typeof parsed?.resolveDriveStreamUrl !== 'function') {
+        switchToPreviewIframe('Google Drive preview link could not be loaded.');
         return;
       }
 
       restoreCustomCapabilities();
-      mountHtml5Attempt(buildStreamUrl());
+      if (!activeStreamBaseUrl && typeof parsed?.resolveDriveStreamUrl === 'function') {
+        resolveStreamAndMount();
+      } else {
+        mountHtml5Attempt(buildStreamUrl());
+      }
     },
     retryCustomPlayer() {
-      if (destroyed || !container || !baseDirectUrl) return;
+      if (destroyed || !container) return;
       clearRecoveryTimer();
       fellBack = false;
       initialRetries = 0;
@@ -225,9 +288,13 @@ export function createDriveAdapter(parsed) {
       pendingResumeTime = lastKnownTime > 0 ? lastKnownTime : null;
       pendingResumePlay = false;
       restoreCustomCapabilities();
-      callbacks.onCapabilitiesChange?.({ ...capabilities });
+      callbacks.onCapabilitiesChange?.({ ...capabilities, fallbackReason: '' });
       manualRetryCount += 1;
-      mountHtml5Attempt(buildStreamUrl({ retry: manualRetryCount }));
+      if (!activeStreamBaseUrl && typeof parsed?.resolveDriveStreamUrl === 'function') {
+        resolveStreamAndMount({ retry: manualRetryCount });
+      } else {
+        mountHtml5Attempt(buildStreamUrl({ retry: manualRetryCount }));
+      }
     },
     play() {
       if (!fellBack) html5?.play();
