@@ -4623,3 +4623,45 @@ test('Studio team invites: email dispatch, duplicate guards, resend, revoke, rem
     globalThis.fetch = origFetch;
   }
 });
+
+test('review-send-invite HTML template matches dark mode Music layout with #FAC741 & escapes XSS', async () => {
+  const rawTs = fs.readFileSync(new URL('../../supabase/functions/review-send-invite/index.ts', import.meta.url), 'utf8');
+  const withoutImport = rawTs.replace(/^import \{ createClient \} from .*$/m, 'const createClient = () => { throw new Error("unused"); };');
+  const jsCode = stripTypeScriptTypes(withoutImport);
+  const tmpFile = path.join(os.tmpdir(), `review-send-invite-test-${Date.now()}.mjs`);
+  fs.writeFileSync(tmpFile, jsCode, 'utf8');
+  try {
+    const { buildReviewInviteEmailHtml } = await import(pathToFileURL(tmpFile).href);
+    const inviteUrl = 'https://review.wedhubhq.com/?invite=tok_abc123def456';
+    const html = buildReviewInviteEmailHtml({
+      workspaceName: 'Vedhas <script>alert(1)</script>',
+      inviteeName: 'Maya',
+      inviteeEmail: 'maya@studio.com',
+      roleLabel: 'Editor',
+      inviteUrl
+    });
+
+    assert.ok(html.includes('background-color:#0B0B0B'));
+    assert.ok(html.includes('background-color:#141414'));
+    assert.ok(html.includes('border:1px solid #262626'));
+    assert.ok(html.includes('https://review.wedhubhq.com/assets/review-logo-white.png'));
+    assert.ok(html.includes("You're invited to WedHub Review"));
+    assert.ok(html.includes('background-color:#1E1A0F'));
+    assert.ok(html.includes('background-color:#FAC741'));
+    assert.ok(html.includes(`href="${inviteUrl}"`));
+    assert.ok(html.includes('Accept Invite &amp; Sign In &rarr;'));
+    assert.ok(html.includes('maya&#8203;@studio.com'));
+    assert.ok(html.includes('WedHub Review &middot; Timecoded film review for wedding filmmakers'));
+    assert.equal(/wedhub\s+music/i.test(html), false);
+    assert.equal(html.includes('<script>'), false);
+    assert.ok(html.includes('&lt;script&gt;'));
+
+    // Ensure raw ?invite= URL only appears inside href="..." and never as visible body text
+    const hrefMatches = html.match(/href="https:\/\/review\.wedhubhq\.com\/\?invite=[^"]+"/g) || [];
+    const totalMatches = html.match(/\?invite=/g) || [];
+    assert.equal(hrefMatches.length, 1);
+    assert.equal(totalMatches.length, 1);
+  } finally {
+    fs.rmSync(tmpFile, { force: true });
+  }
+});

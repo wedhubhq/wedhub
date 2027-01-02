@@ -12,6 +12,7 @@ const corsHeaders = {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REVIEW_ORIGIN = 'https://review.wedhubhq.com';
+const REVIEW_LOGO_WHITE_URL = `${REVIEW_ORIGIN}/assets/review-logo-white.png`;
 
 function escapeHtml(raw = '') {
   return String(raw ?? '')
@@ -20,6 +21,86 @@ function escapeHtml(raw = '') {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function formatEmailNoAutoLink(email = '') {
+  return escapeHtml(String(email || '').trim().toLowerCase()).replace('@', '&#8203;@');
+}
+
+export function buildReviewInviteEmailHtml({
+  workspaceName = 'your studio',
+  inviteeName = 'there',
+  inviteeEmail = '',
+  roleLabel = 'Editor',
+  inviteUrl = REVIEW_ORIGIN
+}: {
+  workspaceName?: string;
+  inviteeName?: string;
+  inviteeEmail?: string;
+  roleLabel?: string;
+  inviteUrl?: string;
+}) {
+  const safeWorkspaceName = escapeHtml(workspaceName);
+  const safeInviteeName = escapeHtml(inviteeName);
+  const safeInviteeEmail = formatEmailNoAutoLink(inviteeEmail);
+  const safeRoleLabel = escapeHtml(roleLabel);
+  const safeInviteUrl = escapeHtml(inviteUrl);
+
+  return `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>You're invited to WedHub Review</title>
+</head>
+<body style="margin:0;padding:0;background-color:#0B0B0B;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#E4E4E7;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0B0B0B;padding:40px 16px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background-color:#141414;border-radius:16px;border:1px solid #262626;overflow:hidden;">
+          <tr>
+            <td style="padding:28px 32px 20px;text-align:center;border-bottom:1px solid #262626;">
+              <img src="${REVIEW_LOGO_WHITE_URL}" alt="WedHub Review" height="32" style="display:block;margin:0 auto;height:32px;width:auto;border:0;" />
+              <div style="margin-top:8px;font-size:10px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#71717A;">REVIEW</div>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:32px 32px 28px;">
+              <h1 style="margin:0 0 14px;font-size:22px;line-height:1.3;font-weight:700;color:#FFFFFF;letter-spacing:-0.02em;">
+                You're invited to WedHub Review
+              </h1>
+              <p style="margin:0 0 12px;font-size:14px;line-height:1.5;color:#A1A1AA;">
+                Hi ${safeInviteeName},
+              </p>
+              <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#E4E4E7;">
+                <strong style="color:#FFFFFF;">${safeWorkspaceName}</strong> invited you to collaborate in <strong style="color:#FFFFFF;">${safeWorkspaceName}</strong> on WedHub Review as <strong style="color:#FFFFFF;">${safeRoleLabel}</strong>.
+              </p>
+              <div style="margin:0 0 24px;padding:14px 16px;border-radius:10px;background-color:#1E1A0F;border:1px solid rgba(250,199,65,0.28);font-size:13px;line-height:1.55;color:#F5D576;">
+                Accepting this invite joins <strong style="color:#FDE68A;">${safeWorkspaceName}</strong> as <strong style="color:#FDE68A;">${safeRoleLabel}</strong> so you can upload cuts, leave timecoded feedback, and collaborate with the team.
+              </div>
+              <div style="margin:0 0 24px;text-align:center;">
+                <a href="${safeInviteUrl}" style="display:inline-block;background-color:#FAC741;color:#0B0B0B;text-decoration:none;padding:13px 28px;border-radius:9999px;font-weight:700;font-size:14px;letter-spacing:0.01em;outline:none;border:0;">
+                  Accept Invite &amp; Sign In &rarr;
+                </a>
+              </div>
+              <p style="margin:0;font-size:12px;line-height:1.6;color:#A1A1AA;">
+                Sign in with <span style="color:#FAC741;font-weight:600;">${safeInviteeEmail}</span> to review and confirm this invitation. This invite expires in 7 days.
+              </p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:18px 32px;border-top:1px solid #262626;text-align:center;font-size:11px;line-height:1.5;color:#71717A;">
+              WedHub Review &middot; Timecoded film review for wedding filmmakers &middot; <a href="${REVIEW_ORIGIN}" style="color:#A1A1AA;text-decoration:none;font-weight:600;">review.wedhubhq.com</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+  `.trim();
 }
 
 function resolveReviewSender(rawFrom = '') {
@@ -169,70 +250,17 @@ export async function handleReviewSendInvite(
     }
 
     const workspaceName = String(wsRow?.name || 'your studio').trim() || 'your studio';
-    const inviterName = String(callerProf?.name || callerProf?.email || 'Your team').trim();
     const inviteeName = String(inviteRow.invited_name || 'there').trim() || 'there';
     const inviteeEmail = String(inviteRow.invited_email || '').trim().toLowerCase();
+    const roleLabel = inviteRow.role === 'studio_admin' ? 'Studio Manager' : 'Editor';
 
-    const safeWorkspaceName = escapeHtml(workspaceName);
-    const safeInviterName = escapeHtml(inviterName);
-    const safeInviteeName = escapeHtml(inviteeName);
-    const safeInviteeEmail = escapeHtml(inviteeEmail);
-    const safeInviteUrl = escapeHtml(inviteUrl);
-
-    const html = `
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>You've been invited to join ${safeWorkspaceName} on WedHub Review</title>
-</head>
-<body style="margin:0;padding:0;background-color:#141414;font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#f0f0f0;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#141414;padding:44px 16px;">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background-color:#1c1c1c;border-radius:16px;border:1px solid #2a2a2a;overflow:hidden;">
-          <tr>
-            <td style="padding:28px 36px 20px;border-bottom:1px solid #2a2a2a;">
-              <span style="font-size:18px;font-weight:800;letter-spacing:-0.03em;color:#f5f5f5;">wedhub</span>
-              <span style="font-size:11px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#FAC741;margin-left:6px;vertical-align:middle;">review</span>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:32px 36px 28px;">
-              <h1 style="margin:0 0 12px;font-size:21px;line-height:1.3;font-weight:700;color:#f5f5f5;letter-spacing:-0.02em;">
-                You've been invited to join ${safeWorkspaceName} on WedHub Review
-              </h1>
-              <p style="margin:0 0 24px;font-size:14.5px;line-height:1.6;color:#b4b4ba;">
-                Hi ${safeInviteeName},<br/><br/>
-                <strong style="color:#f5f5f5;">${safeInviterName}</strong> invited you to review cuts, leave timecoded feedback, and collaborate with <strong style="color:#f5f5f5;">${safeWorkspaceName}</strong> on WedHub Review.
-              </p>
-              <div style="margin:0 0 24px;">
-                <a href="${safeInviteUrl}" style="display:inline-block;background-color:#FAC741;color:#141414;text-decoration:none;padding:12px 24px;border-radius:999px;font-weight:700;font-size:13.5px;letter-spacing:0.01em;">
-                  Accept Invite &amp; Sign In &rarr;
-                </a>
-              </div>
-              <p style="margin:0 0 10px;font-size:12.5px;line-height:1.6;color:#8e8e94;">
-                Sign in with <strong style="color:#d4d4d8;">${safeInviteeEmail}</strong> to join the studio workspace. Your default role is <strong style="color:#d4d4d8;">Editor</strong>, and your studio manager can update permissions anytime.
-              </p>
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#727278;">
-                This invite expires in 7 days. If the button does not work, copy this link into your browser:<br/>
-                <a href="${safeInviteUrl}" style="color:#FAC741;word-break:break-all;text-decoration:none;">${safeInviteUrl}</a>
-              </p>
-            </td>
-          </tr>
-          <tr>
-            <td style="padding:16px 36px;background-color:#171717;border-top:1px solid #2a2a2a;font-size:11.5px;color:#76767c;">
-              WedHub Review &middot; Timecoded film review for wedding filmmakers &middot; <a href="https://review.wedhubhq.com" style="color:#9a9aa0;text-decoration:none;">review.wedhubhq.com</a>
-            </td>
-          </tr>
-        </table>
-      </td>
-    </tr>
-  </table>
-</body>
-</html>
-    `;
+    const html = buildReviewInviteEmailHtml({
+      workspaceName,
+      inviteeName,
+      inviteeEmail,
+      roleLabel,
+      inviteUrl
+    });
 
     const resendRes = await fetchFn('https://api.resend.com/emails', {
       method: 'POST',
