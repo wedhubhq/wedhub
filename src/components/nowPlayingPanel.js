@@ -1,21 +1,14 @@
 import { store } from '../services/store.js';
 import { icons } from '../utils/icons.js';
+import { getYouTubeId, resolveNowPlayingContext } from '../utils/playbackPlatform.js';
 import { openAddToCoupleListModal, openAddToPlaylistModal, openUseTrackModal, openWishlistNoteModal } from './modals.js';
 import { escapeHtml } from './trackRow.js';
 import { normalizeLanguages, splitMultiValue } from '../utils/searchMatcher.js';
 
+export { getYouTubeId, resolveNowPlayingContext };
+
 export function isMobileInlineViewport() {
   return typeof window !== 'undefined' && window.innerWidth < 768;
-}
-
-export function getYouTubeId(url = '') {
-  const match = url.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([A-Za-z0-9_-]{6,})/);
-  return match ? match[1] : null;
-}
-
-function getSpotifyTrackId(url = '') {
-  const match = url.match(/open\.spotify\.com\/track\/([A-Za-z0-9]+)/);
-  return match ? match[1] : null;
 }
 
 // Loads Spotify Embed IFrame API once and triggers EmbedController.play() when ready
@@ -201,34 +194,6 @@ export function resolveNowPlayingTrack(couplePortal = null) {
   return null;
 }
 
-export function resolveNowPlayingContext(track, nowPlayingPlatform = 'auto') {
-  const ytUrl =
-    track.youtubeUrl ||
-    (track.source === 'YouTube' || getYouTubeId(track.url || '') ? track.url : '');
-  const spUrl =
-    track.spotifyUrl ||
-    (track.source === 'Spotify' || getSpotifyTrackId(track.url || '') ? track.url : '');
-  const scUrl =
-    track.soundcloudUrl ||
-    (track.source === 'SoundCloud' || /soundcloud\.com/i.test(track.url || '') ? track.url : '');
-
-  const ytId = getYouTubeId(ytUrl);
-  const spId = getSpotifyTrackId(spUrl);
-  const isPreview = Boolean(track.isPreview);
-
-  let mode = nowPlayingPlatform || 'auto';
-  if (mode === 'auto') {
-    if (track.source === 'Spotify' && spId) mode = 'spotify';
-    else if (track.source === 'SoundCloud' && scUrl) mode = 'soundcloud';
-    else if (track.source === 'YouTube' && ytId) mode = 'youtube';
-    else if (spId) mode = 'spotify';
-    else if (scUrl) mode = 'soundcloud';
-    else if (ytId) mode = 'youtube';
-  }
-
-  return { ytUrl, spUrl, scUrl, ytId, spId, mode, isPreview };
-}
-
 export function renderNowPlayingMetaChipsHtml(track, { isPreview = false } = {}) {
   const parts = [];
   if (isPreview && track.contentType === 'sfx') parts.push('SFX');
@@ -250,9 +215,9 @@ export function renderNowPlayingPlatformSwitcherHtml(ctx) {
   const { spId, scUrl, ytId, mode } = ctx;
   return `
     <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+      ${ytId ? `<button type="button" class="np-mode-btn ${mode === 'youtube' ? 'is-active' : ''}" data-np-mode="youtube">YouTube</button>` : ''}
       ${spId ? `<button type="button" class="np-mode-btn ${mode === 'spotify' ? 'is-active' : ''}" data-np-mode="spotify">Spotify</button>` : ''}
       ${scUrl ? `<button type="button" class="np-mode-btn ${mode === 'soundcloud' ? 'is-active' : ''}" data-np-mode="soundcloud">SoundCloud</button>` : ''}
-      ${ytId ? `<button type="button" class="np-mode-btn ${mode === 'youtube' ? 'is-active' : ''}" data-np-mode="youtube">YouTube</button>` : ''}
     </div>
   `;
 }
@@ -349,9 +314,9 @@ export function renderNowPlayingExternalLinksHtml(ctx) {
   if (!spUrl && !scUrl && !ytUrl) return '';
   return `
     <div style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line-soft);display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--ink-soft);font-weight:600;">
+      ${ytUrl ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on YouTube ↗</a>` : ''}
       ${spUrl ? `<a href="${escapeHtml(spUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on Spotify ↗</a>` : ''}
       ${scUrl ? `<a href="${escapeHtml(scUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on SoundCloud ↗</a>` : ''}
-      ${ytUrl ? `<a href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="opacity:0.85;text-decoration:underline;">Open on YouTube ↗</a>` : ''}
     </div>`;
 }
 
@@ -534,7 +499,9 @@ export function mountNowPlayingMedia(id, hostEl) {
 export function bindNowPlayingControlEvents(id, { couplePortal = null } = {}) {
   document.querySelectorAll('.np-mode-btn[data-np-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      store.openNowPlaying(id, btn.dataset.npMode);
+      store.openNowPlaying(id, btn.dataset.npMode, {
+        handcraftedPlaylistId: store.state.nowPlayingQueuePlaylistId
+      });
     });
   });
 

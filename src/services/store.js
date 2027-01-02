@@ -1794,6 +1794,7 @@ class WedHubStore {
   closeNowPlaying() {
     this.state.nowPlayingTrackId = null;
     this.state.nowPlayingPreviewTrack = null;
+    this.state.nowPlayingPlatform = 'auto';
     this.state.nowPlayingQueuePlaylistId = null;
     this.state.nowPlayingPaused = false;
     this.notify({ playerChanged: true });
