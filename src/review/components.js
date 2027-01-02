@@ -92,8 +92,17 @@ export function openReviewSignInModal({
   title = 'Sign in to WedHub',
   subtitle = 'Continue with Google or enter your email for a one-time code.',
   blurLanding = false,
+  inviteToken = '',
   onSuccess = null
 } = {}) {
+  const effectiveTitle = inviteToken ? 'Accept Studio Invite' : title;
+  const effectiveSubtitle = inviteToken
+    ? 'Sign in with your invited email to join this studio on WedHub Review.'
+    : subtitle;
+  const getInviteRedirectUrl = () =>
+    inviteToken
+      ? `${window.location.origin}/?invite=${encodeURIComponent(inviteToken)}`
+      : window.location.origin;
   let showEmailOtp = false;
   let otpSent = false;
   let sending = false;
@@ -104,8 +113,8 @@ export function openReviewSignInModal({
     mountReviewModal(
       `
       <div style="text-align:center;margin-bottom:18px;">
-        <h2 style="margin:0;font-size:22px;font-weight:700;letter-spacing:-0.02em;">${escapeHtml(title)}</h2>
-        <p style="margin:6px 0 0;font-size:13px;opacity:0.75;">${escapeHtml(subtitle)}</p>
+        <h2 style="margin:0;font-size:22px;font-weight:700;letter-spacing:-0.02em;">${escapeHtml(effectiveTitle)}</h2>
+        <p style="margin:6px 0 0;font-size:13px;opacity:0.75;">${escapeHtml(effectiveSubtitle)}</p>
       </div>
 
       ${
@@ -184,7 +193,11 @@ export function openReviewSignInModal({
       sending = true;
       errorMsg = '';
       render();
-      window.location.assign('/api/auth/google');
+      window.location.assign(
+        inviteToken
+          ? `/api/auth/google?invite=${encodeURIComponent(inviteToken)}`
+          : '/api/auth/google'
+      );
     });
 
     const requestOtp = async (email) => {
@@ -194,7 +207,10 @@ export function openReviewSignInModal({
       render();
       const { error } = await supabase.auth.signInWithOtp({
         email,
-        options: { shouldCreateUser: true }
+        options: {
+          shouldCreateUser: true,
+          emailRedirectTo: getInviteRedirectUrl()
+        }
       });
       sending = false;
       if (error) {

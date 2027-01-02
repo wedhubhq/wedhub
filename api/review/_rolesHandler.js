@@ -128,6 +128,10 @@ export const ROLE_ACTIONS = new Set([
   'save_role',
   'delete_role',
   'invite_team_member',
+  'resend_team_invite',
+  'revoke_team_invite',
+  'remove_team_member',
+  'accept_team_invite',
   'create_client',
   'create_couple',
   'delete_couple',
@@ -334,13 +338,28 @@ async function buildTeamPayload(config, caps, helpers) {
     ),
     restGet(
       config,
-      `invites?studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null&select=id,invited_name,invited_email,role,created_at,expires_at&order=created_at.desc&limit=100`
+      `invites?studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null&select=id,token,invited_name,invited_email,role,created_at,expires_at&order=created_at.desc&limit=100`
     )
   ]);
 
   const profs = Array.isArray(membersProfRes.data) ? membersProfRes.data : [];
   const assigns = Array.isArray(assignRes.data) ? assignRes.data : [];
-  const invites = Array.isArray(invitesRes.data) ? invitesRes.data : [];
+  const rawInvites = Array.isArray(invitesRes.data) ? invitesRes.data : [];
+  const canManage = Boolean(caps.permissions?.can_manage_team_roles);
+  const invites = rawInvites.map((inv) => {
+    const safeInv = {
+      id: inv.id,
+      invited_name: inv.invited_name,
+      invited_email: inv.invited_email,
+      role: inv.role,
+      created_at: inv.created_at,
+      expires_at: inv.expires_at
+    };
+    if (canManage && inv.token) {
+      safeInv.inviteUrl = `https://review.wedhubhq.com/?invite=${encodeURIComponent(inv.token)}`;
+    }
+    return safeInv;
+  });
   const roles = caps.roles || [];
   const rolesById = new Map(roles.map((r) => [r.id, r]));
   const assignByUser = new Map(assigns.map((a) => [a.user_id, a]));
@@ -393,9 +412,132 @@ async function buildTeamPayload(config, caps, helpers) {
   };
 }
 
+function escapeLikePattern(value = '') {
+  return String(value || '').replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+const INVITE_TOKEN_RE = /^[a-zA-Z0-9_-]{8,128}$/;
+
+async function dispatchReviewInviteEmail({ config, accessToken, inviteId }) {
+  if (!config?.supabaseUrl || !config?.publishableKey || !accessToken || !inviteId) {
+    return { sent: false, emailError: 'Invite email service is not configured.' };
+  }
+  try {
+    const res = await fetch(`${config.supabaseUrl}/functions/v1/review-send-invite`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        apikey: config.publishableKey,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ inviteId })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        sent: false,
+        emailError: String(data?.emailError || data?.error || `Email service returned HTTP ${res.status}.`)
+      };
+    }
+    return {
+      sent: Boolean(data?.sent),
+      emailError: String(data?.emailError || data?.error || '')
+    };
+  } catch {
+    return { sent: false, emailError: 'Could not reach invite email service.' };
+  }
+}
+
 export async function handleRoleAction(action, body, auth, config, helpers) {
   const { restGet, restPatch, restInsert, adminHeaders } = helpers;
   const uid = auth.user.id;
+
+  // Allow newly signed-up invitees without a workspace to accept an invite.
+  if (action === 'accept_team_invite') {
+    const token = String(body?.token || '').trim();
+    if (!INVITE_TOKEN_RE.test(token)) {
+      return jsonResponse({ ok: false, error: 'Invalid invite token.' }, 400);
+    }
+
+    const profCheck = await restGet(
+      config,
+      `profiles?id=eq.${encodeURIComponent(uid)}&select=id,email,name,workspace_id&limit=1`
+    );
+    const existingProf = Array.isArray(profCheck.data) ? profCheck.data[0] || null : null;
+    if (!existingProf) {
+      const fallbackName =
+        String(
+          auth.user.raw?.user_metadata?.full_name ||
+            auth.user.raw?.user_metadata?.name ||
+            auth.user.email.split('@')[0] ||
+            'Member'
+        )
+          .trim()
+          .slice(0, 120) || 'Member';
+      await restInsert(config, 'profiles', {
+        id: uid,
+        email: auth.user.email,
+        name: fallbackName,
+        agency: 'Studio',
+        role: 'studio_editor',
+        plan: 'individual_free',
+        needs_onboarding: false
+      });
+    }
+
+    const rpcRes = await fetch(`${config.supabaseUrl}/rest/v1/rpc/accept_invite`, {
+      method: 'POST',
+      headers: {
+        apikey: config.publishableKey,
+        Authorization: `Bearer ${auth.accessToken || ''}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json'
+      },
+      body: JSON.stringify({ p_token: token })
+    }).catch(() => null);
+    const rpcData = rpcRes ? await rpcRes.json().catch(() => null) : null;
+    if (!rpcRes || !rpcRes.ok || !rpcData?.ok || rpcData?.error) {
+      return jsonResponse(
+        { ok: false, error: rpcData?.error || rpcData?.message || 'Could not accept studio invite.' },
+        400
+      );
+    }
+
+    const reloadedProfRes = await restGet(
+      config,
+      `profiles?id=eq.${encodeURIComponent(uid)}&select=workspace_id&limit=1`
+    );
+    const studioId = Array.isArray(reloadedProfRes.data) ? reloadedProfRes.data[0]?.workspace_id || '' : '';
+    if (studioId) {
+      const roles = await ensureDefaultRoles(config, studioId, helpers);
+      const editorRole = roles.find((r) => r.slug === 'editor') || roles[0] || null;
+      const existingAssign = await restGet(
+        config,
+        `review_member_roles?workspace_id=eq.${encodeURIComponent(studioId)}&user_id=eq.${encodeURIComponent(uid)}&select=id&limit=1`
+      );
+      if (editorRole?.id && (!Array.isArray(existingAssign.data) || existingAssign.data.length === 0)) {
+        await restInsert(config, 'review_member_roles', {
+          workspace_id: studioId,
+          user_id: uid,
+          role_id: editorRole.id,
+          assigned_by: uid
+        });
+      }
+      if (rpcData.studioName) {
+        await restPatch(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}`, {
+          workspace_name: String(rpcData.studioName).slice(0, 120)
+        }).catch(() => null);
+      }
+    }
+
+    return jsonResponse({
+      ok: true,
+      studioName: rpcData.studioName || 'Studio',
+      role: rpcData.role || 'studio_editor',
+      workspaceId: studioId
+    });
+  }
+
   const caps = await resolveMemberCapabilities(config, uid, helpers);
   const wsId = caps.workspaceId;
   const actorName = caps.profile?.name || auth.user.email || 'Team Member';
@@ -569,6 +711,28 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     if (!invitedName || !EMAIL_RE.test(invitedEmail)) {
       return jsonResponse({ ok: false, error: 'Enter a valid name and email address.' }, 400);
     }
+
+    const emailPattern = encodeURIComponent(escapeLikePattern(invitedEmail));
+    const [existingProfRes, existingInvRes] = await Promise.all([
+      restGet(
+        config,
+        `profiles?workspace_id=eq.${encodeURIComponent(wsId)}&email=ilike.${emailPattern}&select=id&limit=1`
+      ),
+      restGet(
+        config,
+        `invites?studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null&invited_email=ilike.${emailPattern}&select=id&limit=1`
+      )
+    ]);
+    if (Array.isArray(existingProfRes.data) && existingProfRes.data.length > 0) {
+      return jsonResponse({ ok: false, error: `${invitedEmail} is already a member of this studio.` }, 409);
+    }
+    if (Array.isArray(existingInvRes.data) && existingInvRes.data.length > 0) {
+      return jsonResponse(
+        { ok: false, error: `An invite for ${invitedEmail} is already pending. Use Resend or Copy Link instead.` },
+        409
+      );
+    }
+
     const token = crypto.randomBytes(18).toString('hex');
     const expiresAt = new Date(Date.now() + 7 * 86400_000).toISOString();
     const ins = await restInsert(config, 'invites', {
@@ -583,13 +747,159 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     if (!ins.ok || !Array.isArray(ins.data) || !ins.data[0]) {
       return jsonResponse({ ok: false, error: 'Could not create invite.' }, 502);
     }
+    const createdInvite = ins.data[0];
+    const inviteUrl = `https://review.wedhubhq.com/?invite=${encodeURIComponent(token)}`;
+    const mailRes = await dispatchReviewInviteEmail({
+      config,
+      accessToken: auth.accessToken,
+      inviteId: createdInvite.id
+    });
     const nextPayload = await buildTeamPayload(config, caps, helpers);
     return jsonResponse({
       ok: true,
-      invite: ins.data[0],
-      inviteUrl: `https://review.wedhubhq.com/?invite=${encodeURIComponent(token)}`,
+      invite: { ...createdInvite, inviteUrl },
+      inviteUrl,
+      sent: mailRes.sent,
+      emailError: mailRes.emailError,
       ...nextPayload
     }, 201);
+  }
+
+  if (action === 'resend_team_invite') {
+    if (!caps.permissions.can_manage_team_roles) {
+      return jsonResponse({ ok: false, error: 'You need Manage Team & Roles permission to resend invites.' }, 403);
+    }
+    const inviteId = String(body?.inviteId || '').trim();
+    if (!UUID_RE.test(inviteId)) {
+      return jsonResponse({ ok: false, error: 'Valid inviteId is required.' }, 400);
+    }
+    const invRes = await restGet(
+      config,
+      `invites?id=eq.${encodeURIComponent(inviteId)}&studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null&select=id,token,invited_email&limit=1`
+    );
+    const inv = Array.isArray(invRes.data) ? invRes.data[0] || null : null;
+    if (!inv) return jsonResponse({ ok: false, error: 'Pending invite not found.' }, 404);
+
+    const newExpiresAt = new Date(Date.now() + 7 * 86400_000).toISOString();
+    await restPatch(
+      config,
+      `invites?id=eq.${encodeURIComponent(inviteId)}&studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null`,
+      { expires_at: newExpiresAt }
+    );
+
+    const inviteUrl = `https://review.wedhubhq.com/?invite=${encodeURIComponent(inv.token)}`;
+    const mailRes = await dispatchReviewInviteEmail({
+      config,
+      accessToken: auth.accessToken,
+      inviteId: inv.id
+    });
+    const nextPayload = await buildTeamPayload(config, caps, helpers);
+    return jsonResponse({
+      ok: true,
+      sent: mailRes.sent,
+      emailError: mailRes.emailError,
+      inviteUrl,
+      ...nextPayload
+    });
+  }
+
+  if (action === 'revoke_team_invite') {
+    if (!caps.permissions.can_manage_team_roles) {
+      return jsonResponse({ ok: false, error: 'You need Manage Team & Roles permission to remove invites.' }, 403);
+    }
+    const inviteId = String(body?.inviteId || '').trim();
+    if (!UUID_RE.test(inviteId)) {
+      return jsonResponse({ ok: false, error: 'Valid inviteId is required.' }, 400);
+    }
+    const invRes = await restGet(
+      config,
+      `invites?id=eq.${encodeURIComponent(inviteId)}&studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null&select=id&limit=1`
+    );
+    const inv = Array.isArray(invRes.data) ? invRes.data[0] || null : null;
+    if (!inv) return jsonResponse({ ok: false, error: 'Pending invite not found.' }, 404);
+
+    const del = await restDelete(
+      config,
+      `invites?id=eq.${encodeURIComponent(inviteId)}&studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null`,
+      adminHeaders
+    );
+    if (!del.ok) return jsonResponse({ ok: false, error: 'Could not remove pending invite.' }, 502);
+
+    const nextPayload = await buildTeamPayload(config, caps, helpers);
+    return jsonResponse({ ok: true, ...nextPayload });
+  }
+
+  if (action === 'remove_team_member') {
+    if (!caps.permissions.can_manage_team_roles) {
+      return jsonResponse({ ok: false, error: 'You need Manage Team & Roles permission to remove members.' }, 403);
+    }
+    const targetUserId = String(body?.userId || '').trim();
+    if (!UUID_RE.test(targetUserId)) {
+      return jsonResponse({ ok: false, error: 'Valid userId is required.' }, 400);
+    }
+
+    const payload = await buildTeamPayload(config, caps, helpers);
+    const targetMember = payload.members.find((m) => m.userId === targetUserId);
+    if (!targetMember) return jsonResponse({ ok: false, error: 'Member not found in your workspace.' }, 404);
+    if (targetMember.isWorkspaceOwner) {
+      return jsonResponse({ ok: false, error: 'Workspace owner cannot be removed.' }, 400);
+    }
+    if (targetUserId === uid) {
+      return jsonResponse({ ok: false, error: 'You cannot remove yourself from the studio.' }, 400);
+    }
+
+    const rolesById = new Map(payload.roles.map((r) => [r.id, r]));
+    const remaining = payload.members.filter((m) => m.userId !== targetUserId);
+    if (countManagers(remaining, rolesById, caps.workspace?.owner_id) < 1) {
+      return jsonResponse({ ok: false, error: 'Cannot remove the last studio manager.' }, 400);
+    }
+
+    await restDelete(
+      config,
+      `review_member_roles?workspace_id=eq.${encodeURIComponent(wsId)}&user_id=eq.${encodeURIComponent(targetUserId)}`,
+      adminHeaders
+    );
+    if (targetMember.email) {
+      await restDelete(
+        config,
+        `invites?studio_id=eq.${encodeURIComponent(wsId)}&invited_email=ilike.${encodeURIComponent(escapeLikePattern(targetMember.email.toLowerCase()))}`,
+        adminHeaders
+      );
+    }
+
+    const ownWsRes = await restGet(
+      config,
+      `workspaces?owner_id=eq.${encodeURIComponent(targetUserId)}&id=neq.${encodeURIComponent(wsId)}&select=id,name&limit=1`
+    );
+    let ownWs = Array.isArray(ownWsRes.data) ? ownWsRes.data[0] || null : null;
+    if (!ownWs?.id) {
+      const wsName = `${String(targetMember.name || 'Freelance').trim().slice(0, 80)} Workspace`;
+      const wsIns = await restInsert(config, 'workspaces', {
+        name: wsName,
+        kind: 'individual',
+        plan: 'individual_free',
+        owner_id: targetUserId
+      });
+      if (!wsIns.ok || !Array.isArray(wsIns.data) || !wsIns.data[0]?.id) {
+        return jsonResponse({ ok: false, error: 'Could not detach member workspace.' }, 502);
+      }
+      ownWs = wsIns.data[0];
+    }
+
+    const profPatch = await restPatch(config, `profiles?id=eq.${encodeURIComponent(targetUserId)}`, {
+      workspace_id: ownWs.id,
+      role: 'individual_editor',
+      plan: 'individual_free',
+      agency: ownWs.name || 'Personal Workspace'
+    });
+    if (!profPatch.ok) return jsonResponse({ ok: false, error: 'Could not remove member from studio.' }, 502);
+
+    await restPatch(config, `review_customers?user_id=eq.${encodeURIComponent(targetUserId)}`, {
+      workspace_name: ownWs.name || 'Personal Workspace'
+    }).catch(() => null);
+
+    const nextPayload = await buildTeamPayload(config, caps, helpers);
+    return jsonResponse({ ok: true, ...nextPayload });
   }
 
   if (action === 'create_deliverable') {

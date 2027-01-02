@@ -960,6 +960,22 @@ export function inviteStudioMember({ name, email }) {
   return postSessionTouchAction('invite_team_member', { name, email });
 }
 
+export function resendStudioInvite(inviteId) {
+  return postSessionTouchAction('resend_team_invite', { inviteId });
+}
+
+export function revokeStudioInvite(inviteId) {
+  return postSessionTouchAction('revoke_team_invite', { inviteId });
+}
+
+export function removeStudioMember(userId) {
+  return postSessionTouchAction('remove_team_member', { userId });
+}
+
+export function acceptStudioInvite(token) {
+  return postSessionTouchAction('accept_team_invite', { token });
+}
+
 export function createReviewDeliverableChecked(payload) {
   return postSessionTouchAction('create_deliverable', payload);
 }

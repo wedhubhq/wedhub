@@ -8,6 +8,7 @@ import {
 } from './accountModal.js';
 import { bindAdminEvents, renderAdminView } from './adminView.js';
 import {
+  acceptStudioInvite,
   clearR2SignedUrlCache,
   deleteReviewDeliverableChecked,
   deleteReviewProject,
@@ -380,7 +381,7 @@ function bindTopbarEventsOnly() {
     syncSidebarClasses();
   });
   document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
-    openReviewSignInModal({ onSuccess: () => boot() });
+    openSignInWithPendingInvite();
   });
   document.getElementById('rev-avatar-menu-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -586,6 +587,52 @@ function renderLanding() {
   `;
 }
 
+const PENDING_INVITE_STORAGE_KEY = 'wedhub_review_pending_invite';
+
+function readPendingInviteToken() {
+  try {
+    const params = new URLSearchParams(window.location.search || '');
+    const fromUrl = String(params.get('invite') || '').trim();
+    if (/^[a-zA-Z0-9_-]{8,128}$/.test(fromUrl)) {
+      sessionStorage.setItem(PENDING_INVITE_STORAGE_KEY, fromUrl);
+      return fromUrl;
+    }
+    const stored = String(sessionStorage.getItem(PENDING_INVITE_STORAGE_KEY) || '').trim();
+    return /^[a-zA-Z0-9_-]{8,128}$/.test(stored) ? stored : '';
+  } catch {
+    return '';
+  }
+}
+
+function clearPendingInviteToken() {
+  try {
+    sessionStorage.removeItem(PENDING_INVITE_STORAGE_KEY);
+    if (window.history?.replaceState) {
+      const params = new URLSearchParams(window.location.search || '');
+      if (params.has('invite')) {
+        params.delete('invite');
+        const qs = params.toString();
+        window.history.replaceState(
+          {},
+          '',
+          `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash || ''}`
+        );
+      }
+    }
+  } catch {
+    // ignore storage/history errors
+  }
+}
+
+function openSignInWithPendingInvite(extra = {}) {
+  const inviteToken = readPendingInviteToken();
+  openReviewSignInModal({
+    ...extra,
+    ...(inviteToken ? { inviteToken } : {}),
+    onSuccess: () => boot()
+  });
+}
+
 function bindLanding() {
   document.getElementById('rev-landing-theme-toggle')?.addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -593,7 +640,7 @@ function bindLanding() {
     render();
   });
   document.getElementById('rev-get-started-btn')?.addEventListener('click', () => {
-    openReviewSignInModal({ blurLanding: true, onSuccess: () => boot() });
+    openSignInWithPendingInvite({ blurLanding: true });
   });
 }
 
@@ -613,7 +660,7 @@ function bindTopbar() {
     navigate('/site-settings');
   });
   document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
-    openReviewSignInModal({ onSuccess: () => boot() });
+    openSignInWithPendingInvite();
   });
   document.getElementById('rev-signout-btn')?.addEventListener('click', async () => {
     await supabase.auth.signOut();
@@ -847,7 +894,7 @@ function bindShellEvents() {
     });
   });
   document.getElementById('rev-signin-btn')?.addEventListener('click', () => {
-    openReviewSignInModal({ onSuccess: () => boot() });
+    openSignInWithPendingInvite();
   });
   document.getElementById('rev-avatar-menu-btn')?.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -1957,13 +2004,18 @@ async function runBootInner() {
     !hasLocalSupabaseSession() &&
     !hasOAuthHash;
 
+  const pendingInviteToken = readPendingInviteToken();
+
   // Instant cold load: render signed-out landing page on frame 1 without waiting for network
   if (isDefaultPublicLanding) {
     state.loading = false;
     state.session = null;
     render();
+    if (pendingInviteToken) {
+      openSignInWithPendingInvite({ blurLanding: true });
+    }
     Promise.allSettled([fetchPublicReviewSiteSettings(), fetchSessionAndProfile()]).then(
-      ([siteSettled, authSettled]) => {
+      async ([siteSettled, authSettled]) => {
         const siteSettings = siteSettled.status === 'fulfilled' ? siteSettled.value : null;
         const authRes = authSettled.status === 'fulfilled' ? authSettled.value : { session: null, profile: null };
         let needsRender = false;
@@ -1975,6 +2027,19 @@ async function runBootInner() {
           state.session = authRes.session;
           state.profile = authRes.profile || null;
           clearAuthCallbackHash({ redirectHomeToProjects: true });
+          const activeInvite = readPendingInviteToken();
+          if (activeInvite) {
+            const invRes = await acceptStudioInvite(activeInvite).catch(() => ({ ok: false }));
+            clearPendingInviteToken();
+            if (invRes?.ok) {
+              resetWorkspaceCaches();
+              const refreshed = await fetchSessionAndProfile().catch(() => null);
+              if (refreshed?.profile) state.profile = refreshed.profile;
+              showToast(`Joined ${invRes.studioName || 'studio'} on WedHub Review.`, 'success');
+            } else {
+              showToast(invRes?.error || 'Could not accept studio invite.', 'error');
+            }
+          }
           maybeTouchReviewSession(state.session);
           refreshSidebarStorage();
           fetchMyReviewCapabilities()
@@ -2026,6 +2091,19 @@ async function runBootInner() {
   }
   clearAuthCallbackHash({ redirectHomeToProjects: Boolean(state.session) });
   if (state.session) {
+    const activeInvite = readPendingInviteToken();
+    if (activeInvite) {
+      const invRes = await acceptStudioInvite(activeInvite).catch(() => ({ ok: false }));
+      clearPendingInviteToken();
+      if (invRes?.ok) {
+        resetWorkspaceCaches();
+        const refreshed = await fetchSessionAndProfile().catch(() => null);
+        if (refreshed?.profile) state.profile = refreshed.profile;
+        showToast(`Joined ${invRes.studioName || 'studio'} on WedHub Review.`, 'success');
+      } else {
+        showToast(invRes?.error || 'Could not accept studio invite.', 'error');
+      }
+    }
     maybeTouchReviewSession(state.session);
     refreshSidebarStorage();
     fetchMyReviewCapabilities()

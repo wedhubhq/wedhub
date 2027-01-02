@@ -7,6 +7,9 @@ import {
   deleteWorkspaceCoupleChecked,
   fetchStudioTeamAndRoles,
   inviteStudioMember,
+  removeStudioMember,
+  resendStudioInvite,
+  revokeStudioInvite,
   saveStudioRole,
   updateWorkspaceClient,
   updateWorkspaceCouple
@@ -44,7 +47,9 @@ const teamState = {
   roles: [],
   invites: [],
   inviting: false,
-  busyUserId: ''
+  busyUserId: '',
+  busyInviteId: '',
+  busyInviteAction: ''
 };
 
 function canManageStudio(profile, capabilities = null) {
@@ -250,7 +255,7 @@ function openManageRolesModal({ onUpdated }) {
   renderModal();
 }
 
-function renderTeamTabHtml({ canManageTeamFlag }) {
+function renderTeamTabHtml({ canManageTeamFlag, currentUserId = '' }) {
   if (teamState.loading && !teamState.loaded) {
     return `<div class="review-ss-empty">Loading team members and roles...</div>`;
   }
@@ -273,6 +278,8 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
               ${teamState.members
                 .map((m) => {
                   const disableSelect = !canManageTeamFlag || m.isWorkspaceOwner || teamState.busyUserId === m.userId;
+                  const canRemoveMember =
+                    canManageTeamFlag && !m.isWorkspaceOwner && m.userId !== currentUserId;
                   return `
                     <div class="review-ss-row">
                       <div class="review-ss-row-main">
@@ -282,7 +289,7 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
                         </div>
                         <div class="review-ss-row-meta">${escapeHtml(m.email)}${m.joinedAt ? ` · Joined ${escapeHtml(formatJoinedDate(m.joinedAt))}` : ''}</div>
                       </div>
-                      <div style="display:flex;align-items:center;gap:10px;">
+                      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                         <select
                           class="review-select"
                           style="width:auto;min-width:190px;"
@@ -294,6 +301,11 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
                             .map((r) => `<option value="${escapeHtml(r.id)}" ${r.id === m.roleId ? 'selected' : ''}>${escapeHtml(r.name)}</option>`)
                             .join('')}
                         </select>
+                        ${
+                          canRemoveMember
+                            ? `<button type="button" class="review-studio-link is-danger" data-rst-remove-member="${escapeHtml(m.userId)}" ${teamState.busyUserId === m.userId ? 'disabled' : ''}>Remove</button>`
+                            : ''
+                        }
                       </div>
                     </div>
                   `;
@@ -308,15 +320,27 @@ function renderTeamTabHtml({ canManageTeamFlag }) {
               <div class="review-ss-label" style="margin-bottom:8px;">PENDING INVITES (${teamState.invites.length})</div>
               <div class="review-ss-list">
                 ${teamState.invites
-                  .map(
-                    (inv) => `
+                  .map((inv) => {
+                    const isBusy = teamState.busyInviteId === inv.id;
+                    const isResending = isBusy && teamState.busyInviteAction === 'resend';
+                    const isRevoking = isBusy && teamState.busyInviteAction === 'revoke';
+                    return `
                   <div class="review-ss-row">
                     <div class="review-ss-row-main">
                       <div class="review-ss-row-title">${escapeHtml(inv.invited_name || inv.invited_email)}</div>
                       <div class="review-ss-row-meta">${escapeHtml(inv.invited_email)} · Default role: Editor · Pending</div>
                     </div>
-                  </div>`
-                  )
+                    ${
+                      canManageTeamFlag
+                        ? `<div class="review-team-invite-actions">
+                            <button type="button" class="review-studio-link" data-rst-copy-invite="${escapeHtml(inv.inviteUrl || '')}" ${!inv.inviteUrl ? 'disabled' : ''}>Copy Link</button>
+                            <button type="button" class="review-studio-link" data-rst-resend-invite="${escapeHtml(inv.id)}" ${isBusy ? 'disabled' : ''}>${isResending ? 'Resending...' : 'Resend'}</button>
+                            <button type="button" class="review-studio-link is-danger" data-rst-revoke-invite="${escapeHtml(inv.id)}" ${isBusy ? 'disabled' : ''}>${isRevoking ? 'Removing...' : 'Remove'}</button>
+                          </div>`
+                        : ''
+                    }
+                  </div>`;
+                  })
                   .join('')}
               </div>
             </div>`
@@ -801,7 +825,7 @@ export function renderStudioView({ profile, bundle, capabilities = null }) {
 
       ${
         activeStudioTab === 'team'
-          ? renderTeamTabHtml({ canManageTeamFlag })
+          ? renderTeamTabHtml({ canManageTeamFlag, currentUserId: profile?.id || '' })
           : `
       ${
         clients.length > 0
@@ -929,11 +953,133 @@ export function bindStudioEvents({ profile, bundle, capabilities = null, onCapab
     teamState.invites = res.invites || teamState.invites;
     try {
       if (res.inviteUrl) await navigator.clipboard.writeText(res.inviteUrl);
-      showToast('Invite created & link copied.', 'success');
     } catch {
-      showToast('Invite created.', 'success');
+      // ignore clipboard errors
+    }
+    if (res.sent) {
+      showToast(`Invite emailed to ${email} (link also copied).`, 'success');
+    } else {
+      showToast(
+        `Invite created & link copied - email not sent (${res.emailError || 'mailer unavailable'}).`,
+        'info'
+      );
     }
     onReload({ localOnly: true });
+  });
+
+  document.querySelectorAll('[data-rst-copy-invite]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const url = btn.dataset.rstCopyInvite || '';
+      if (!url) return;
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast('Invite link copied.', 'success');
+      } catch {
+        showToast('Could not copy invite link.', 'error');
+      }
+    });
+  });
+
+  document.querySelectorAll('[data-rst-resend-invite]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const inviteId = btn.dataset.rstResendInvite || '';
+      if (!inviteId || teamState.busyInviteId) return;
+      const inv = teamState.invites.find((item) => item.id === inviteId);
+      teamState.busyInviteId = inviteId;
+      teamState.busyInviteAction = 'resend';
+      preserveScroll(() => onReload({ localOnly: true }));
+      const res = await resendStudioInvite(inviteId);
+      teamState.busyInviteId = '';
+      teamState.busyInviteAction = '';
+      if (!res.ok) {
+        showToast(res.error || 'Could not resend invite.', 'error');
+        preserveScroll(() => onReload({ localOnly: true }));
+        return;
+      }
+      teamState.invites = Array.isArray(res.invites) ? res.invites : teamState.invites;
+      if (res.sent) {
+        showToast(`Invite resent to ${inv?.invited_email || 'member'}.`, 'success');
+      } else {
+        showToast(
+          `Invite refreshed - email not sent (${res.emailError || 'mailer unavailable'}). Use Copy Link instead.`,
+          'info'
+        );
+      }
+      preserveScroll(() => onReload({ localOnly: true }));
+    });
+  });
+
+  document.querySelectorAll('[data-rst-revoke-invite]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const inviteId = btn.dataset.rstRevokeInvite || '';
+      if (!inviteId || teamState.busyInviteId) return;
+      teamState.busyInviteId = inviteId;
+      teamState.busyInviteAction = 'revoke';
+      preserveScroll(() => onReload({ localOnly: true }));
+      const res = await revokeStudioInvite(inviteId);
+      teamState.busyInviteId = '';
+      teamState.busyInviteAction = '';
+      if (!res.ok) {
+        showToast(res.error || 'Could not remove pending invite.', 'error');
+        preserveScroll(() => onReload({ localOnly: true }));
+        return;
+      }
+      teamState.invites = Array.isArray(res.invites)
+        ? res.invites
+        : teamState.invites.filter((item) => item.id !== inviteId);
+      showToast('Pending invite removed.', 'success');
+      preserveScroll(() => onReload({ localOnly: true }));
+    });
+  });
+
+  document.querySelectorAll('[data-rst-remove-member]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const userId = btn.dataset.rstRemoveMember || '';
+      const member = teamState.members.find((m) => m.userId === userId);
+      if (!member) return;
+      const safeName = escapeHtml(member.name || member.email || 'this member');
+      mountReviewModal(`
+        <h2 class="review-modal-title">Remove &ldquo;${safeName}&rdquo;?</h2>
+        <p style="margin:6px 0 0;font-size:13px;line-height:1.55;color:#a1a1aa;">
+          They will immediately lose access to this studio workspace and its deliverables. Their personal login remains intact.
+        </p>
+        <div id="rst-rm-err" style="display:none;color:#f87171;font-size:12.5px;margin-top:10px;"></div>
+        <div class="review-modal-footer">
+          <button type="button" class="review-btn" id="rst-rm-cancel">Cancel</button>
+          <button type="button" class="review-btn review-btn--danger" id="rst-rm-confirm">Remove Member</button>
+        </div>
+      `);
+      document.getElementById('rst-rm-cancel')?.addEventListener('click', closeReviewModal);
+      document.getElementById('rst-rm-confirm')?.addEventListener('click', async () => {
+        const confirmBtn = document.getElementById('rst-rm-confirm');
+        const errEl = document.getElementById('rst-rm-err');
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+          confirmBtn.textContent = 'Removing...';
+        }
+        teamState.busyUserId = userId;
+        const res = await removeStudioMember(userId);
+        teamState.busyUserId = '';
+        if (!res.ok) {
+          if (confirmBtn) {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = 'Remove Member';
+          }
+          if (errEl) {
+            errEl.textContent = res.error || 'Could not remove member.';
+            errEl.style.display = 'block';
+          }
+          return;
+        }
+        closeReviewModal();
+        teamState.members = Array.isArray(res.members) ? res.members : teamState.members.filter((m) => m.userId !== userId);
+        teamState.invites = Array.isArray(res.invites) ? res.invites : teamState.invites;
+        teamState.roles = Array.isArray(res.roles) ? res.roles : teamState.roles;
+        if (res.myCapabilities) onCapabilitiesUpdated?.(res.myCapabilities);
+        showToast(`Removed ${member.name || member.email} from studio.`, 'success');
+        preserveScroll(() => onReload({ localOnly: true }));
+      });
+    });
   });
 
   document.getElementById('rst-goto-portals')?.addEventListener('click', () => {

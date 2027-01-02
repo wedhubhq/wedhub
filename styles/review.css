@@ -3180,6 +3180,14 @@ body.review-body {
   opacity: 1;
 }
 
+.review-body .review-team-invite-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
 .review-body .review-studio-couple-list {
   margin-top: 14px;
   display: flex;

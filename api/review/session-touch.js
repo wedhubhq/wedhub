@@ -131,7 +131,10 @@ async function authenticateUser(request, config) {
   if (!user?.id || !user?.email) {
     return { response: jsonResponse({ ok: false, error: 'Invalid or expired session.' }, 401) };
   }
-  return { user: { id: String(user.id).trim(), email: String(user.email).trim().toLowerCase(), raw: user } };
+  return {
+    user: { id: String(user.id).trim(), email: String(user.email).trim().toLowerCase(), raw: user },
+    accessToken: token
+  };
 }
 
 export async function OPTIONS() {

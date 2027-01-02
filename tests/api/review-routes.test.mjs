@@ -4317,3 +4317,309 @@ test('Drive Proxy Worker + backend drive_stream_url + Review CSP', async () => {
     }
   }
 });
+
+test('Studio team invites: email dispatch, duplicate guards, resend, revoke, remove member, accept & token privacy', async () => {
+  const WS_INV = '20000000-0000-4000-8000-000000000971';
+  const UID_OWN = '10000000-0000-4000-8000-000000000971';
+  const UID_ED = '10000000-0000-4000-8000-000000000972';
+  const UID_NEW = '10000000-0000-4000-8000-000000000973';
+  const ROLE_OWN = '30000000-0000-4000-8000-000000000971';
+  const ROLE_ED = '30000000-0000-4000-8000-000000000972';
+
+  const origFetch = globalThis.fetch;
+  const mailCalls = [];
+  const acceptCalls = [];
+
+  world.users['inv-own'] = { id: UID_OWN, email: 'owner@inv.test' };
+  world.users['inv-ed'] = { id: UID_ED, email: 'editor@inv.test' };
+  world.users['inv-new'] = { id: UID_NEW, email: 'maya@inv.test' };
+  world.roles[UID_OWN] = 'studio_admin';
+  world.roles[UID_ED] = 'studio_editor';
+  world.roles[UID_NEW] = 'studio_editor';
+  world.wsOwnerId = UID_OWN;
+  world.wsName = 'Vedhas Review Studio';
+  world.teamProfiles = [
+    { id: UID_OWN, name: 'Paritosh', email: 'owner@inv.test', role: 'studio_admin', workspace_id: WS_INV, created_at: '2026-01-01T00:00:00Z' },
+    { id: UID_ED, name: 'Riya', email: 'editor@inv.test', role: 'studio_editor', workspace_id: WS_INV, created_at: '2026-01-02T00:00:00Z' }
+  ];
+  world.reviewRoles = [
+    {
+      id: ROLE_OWN,
+      workspace_id: WS_INV,
+      name: 'Studio Owner',
+      slug: 'owner',
+      is_system_owner: true,
+      is_default: true,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: true,
+        can_manage_links_pins: true,
+        can_manage_clients_deliverables: true,
+        can_delete_content: true,
+        can_manage_team_roles: true
+      }
+    },
+    { id: 'rr-cd', workspace_id: WS_INV, name: 'CD', slug: 'creative_director', is_system_owner: false, is_default: true, permissions: { can_manage_team_roles: false } },
+    { id: 'rr-pm', workspace_id: WS_INV, name: 'PM', slug: 'project_manager', is_system_owner: false, is_default: true, permissions: { can_manage_team_roles: false } },
+    {
+      id: ROLE_ED,
+      workspace_id: WS_INV,
+      name: 'Editor',
+      slug: 'editor',
+      is_system_owner: false,
+      is_default: true,
+      permissions: {
+        can_upload_cuts: true,
+        can_internal_notes: true,
+        can_approve_for_couple: false,
+        can_manage_links_pins: false,
+        can_manage_clients_deliverables: false,
+        can_delete_content: false,
+        can_manage_team_roles: false
+      }
+    }
+  ];
+  world.reviewMemberRoles = [
+    { id: 'mr-own', workspace_id: WS_INV, user_id: UID_OWN, role_id: ROLE_OWN },
+    { id: 'mr-ed', workspace_id: WS_INV, user_id: UID_ED, role_id: ROLE_ED }
+  ];
+  world.invites = [];
+
+  try {
+    globalThis.fetch = async (url, opts = {}) => {
+      const u = String(url);
+      const method = (opts.method || 'GET').toUpperCase();
+      if (u.endsWith('/functions/v1/review-send-invite')) {
+        mailCalls.push({ auth: opts.headers?.Authorization, body: JSON.parse(opts.body) });
+        return json({ ok: true, sent: true, emailError: '' });
+      }
+      if (u.endsWith('/rest/v1/rpc/accept_invite')) {
+        const parsed = JSON.parse(opts.body);
+        acceptCalls.push(parsed);
+        const target = world.invites.find((i) => i.token === parsed.p_token);
+        if (!target) return json({ error: 'Invite link not found.' });
+        target.accepted_at = new Date().toISOString();
+        world.teamProfiles.push({ id: UID_NEW, name: 'Maya', email: 'maya@inv.test', role: 'studio_editor', workspace_id: WS_INV });
+        return json({ ok: true, role: 'studio_editor', studioName: 'Vedhas Review Studio' });
+      }
+      if (u.includes('/rest/v1/invites')) {
+        if (method === 'POST') {
+          const row = JSON.parse(opts.body);
+          const created = {
+            id: `66666666-2222-4222-8222-${String(world.invites.length + 1).padStart(12, '0')}`,
+            created_at: new Date().toISOString(),
+            accepted_at: null,
+            ...row
+          };
+          world.invites.unshift(created);
+          return json([created], 201);
+        }
+        if (method === 'PATCH') {
+          const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+          const patch = JSON.parse(opts.body);
+          world.invites = world.invites.map((i) =>
+            idMatch && i.id === decodeURIComponent(idMatch[1]) ? { ...i, ...patch } : i
+          );
+          return json(world.invites.filter((i) => idMatch && i.id === decodeURIComponent(idMatch[1])));
+        }
+        if (method === 'DELETE') {
+          const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+          const emailMatch = u.match(/[?&]invited_email=ilike\.([^&]+)/);
+          const removed = world.invites.filter((i) => {
+            if (idMatch) return i.id === decodeURIComponent(idMatch[1]);
+            if (emailMatch) return String(i.invited_email || '').toLowerCase() === decodeURIComponent(emailMatch[1]).toLowerCase();
+            return false;
+          });
+          world.invites = world.invites.filter((i) => !removed.includes(i));
+          return json(removed);
+        }
+        let rows = world.invites.filter((i) => !u.includes('accepted_at=is.null') || !i.accepted_at);
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const emailMatch = u.match(/[?&]invited_email=ilike\.([^&]+)/);
+        if (idMatch) rows = rows.filter((i) => i.id === decodeURIComponent(idMatch[1]));
+        if (emailMatch) rows = rows.filter((i) => String(i.invited_email || '').toLowerCase() === decodeURIComponent(emailMatch[1]).toLowerCase());
+        return json(rows);
+      }
+      if (u.includes('/rest/v1/review_member_roles') && method === 'DELETE') {
+        const uMatch = u.match(/[?&]user_id=eq\.([^&]+)/);
+        if (uMatch) {
+          world.reviewMemberRoles = world.reviewMemberRoles.filter((m) => m.user_id !== decodeURIComponent(uMatch[1]));
+        }
+        return json([]);
+      }
+      if (u.includes('/rest/v1/workspaces?owner_id=eq.') && method === 'GET') {
+        return json([]);
+      }
+      if (u.includes('/rest/v1/workspaces') && method === 'POST') {
+        const row = JSON.parse(opts.body);
+        return json([{ id: '20000000-0000-4000-8000-000000000999', ...row }], 201);
+      }
+      if (u.includes('/rest/v1/profiles?') && method === 'GET' && u.includes('email=ilike.')) {
+        const emailMatch = u.match(/[?&]email=ilike\.([^&]+)/);
+        const targetEmail = emailMatch ? decodeURIComponent(emailMatch[1]).toLowerCase() : '';
+        return json(world.teamProfiles.filter((p) => p.workspace_id === WS_INV && p.email.toLowerCase() === targetEmail));
+      }
+      if (u.includes('/rest/v1/profiles?') && method === 'GET' && u.includes('select=workspace_id')) {
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const targetId = idMatch ? decodeURIComponent(idMatch[1]) : '';
+        return json(world.teamProfiles.filter((p) => p.id === targetId));
+      }
+      if (u.includes('/rest/v1/profiles?') && method === 'PATCH') {
+        const idMatch = u.match(/[?&]id=eq\.([^&]+)/);
+        const patch = JSON.parse(opts.body);
+        const targetId = idMatch ? decodeURIComponent(idMatch[1]) : '';
+        world.teamProfiles = world.teamProfiles.map((p) => (p.id === targetId ? { ...p, ...patch } : p));
+        return json(world.teamProfiles.filter((p) => p.id === targetId));
+      }
+      return origFetch(url, opts);
+    };
+
+    // 1. Invite member -> calls review-send-invite Edge Function with caller JWT
+    const invRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-own',
+        body: { action: 'invite_team_member', name: 'Maya', email: 'maya@inv.test' }
+      })
+    );
+    assert.equal(invRes.status, 201);
+    const invJson = await invRes.json();
+    assert.equal(invJson.ok, true);
+    assert.equal(invJson.sent, true);
+    assert.ok(invJson.inviteUrl.startsWith('https://review.wedhubhq.com/?invite='));
+    assert.equal(mailCalls.length, 1);
+    assert.equal(mailCalls[0].auth, 'Bearer inv-own');
+    assert.equal(mailCalls[0].body.inviteId, invJson.invite.id);
+
+    // 2. Duplicate pending invite & existing member -> 409
+    const dupInvRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-own',
+        body: { action: 'invite_team_member', name: 'Maya', email: 'maya@inv.test' }
+      })
+    );
+    assert.equal(dupInvRes.status, 409);
+    const dupMemRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-own',
+        body: { action: 'invite_team_member', name: 'Riya', email: 'editor@inv.test' }
+      })
+    );
+    assert.equal(dupMemRes.status, 409);
+
+    // 3. list_team_and_roles exposes inviteUrl to manager, hides from non-manager
+    const ownList = await (
+      await sessionTouchPost(
+        req('POST', 'https://r.test/api/review/session-touch', {
+          token: 'inv-own',
+          body: { action: 'list_team_and_roles' }
+        })
+      )
+    ).json();
+    assert.ok(ownList.invites[0].inviteUrl.includes('https://review.wedhubhq.com/?invite='));
+    assert.equal(ownList.invites[0].token, undefined);
+
+    const edList = await (
+      await sessionTouchPost(
+        req('POST', 'https://r.test/api/review/session-touch', {
+          token: 'inv-ed',
+          body: { action: 'list_team_and_roles' }
+        })
+      )
+    ).json();
+    assert.equal(edList.invites[0].inviteUrl, undefined);
+    assert.equal(edList.invites[0].token, undefined);
+
+    // 4. Resend invite -> 403 for Editor, 200 for Owner (calls mailer again)
+    const edResend = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-ed',
+        body: { action: 'resend_team_invite', inviteId: invJson.invite.id }
+      })
+    );
+    assert.equal(edResend.status, 403);
+
+    const ownResend = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-own',
+        body: { action: 'resend_team_invite', inviteId: invJson.invite.id }
+      })
+    );
+    assert.equal(ownResend.status, 200);
+    assert.equal((await ownResend.json()).sent, true);
+    assert.equal(mailCalls.length, 2);
+
+    // 5. Accept invite -> calls accept_invite RPC & assigns Editor role
+    const invToken = world.invites[0].token;
+    const accRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-new',
+        body: { action: 'accept_team_invite', token: invToken }
+      })
+    );
+    assert.equal(accRes.status, 200);
+    const accJson = await accRes.json();
+    assert.equal(accJson.ok, true);
+    assert.equal(accJson.studioName, 'Vedhas Review Studio');
+    assert.equal(acceptCalls.length, 1);
+    assert.ok(world.reviewMemberRoles.some((m) => m.user_id === UID_NEW && m.role_id === ROLE_ED));
+
+    // 6. Revoke pending invite -> 403 Editor, 200 Owner removes invite
+    const tempInv = {
+      id: '66666666-2222-4222-8222-000000000099',
+      studio_id: WS_INV,
+      token: 'tok-revoke-999999',
+      invited_name: 'Temp',
+      invited_email: 'temp@inv.test',
+      role: 'studio_editor',
+      accepted_at: null
+    };
+    world.invites.push(tempInv);
+    const edRevoke = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-ed',
+        body: { action: 'revoke_team_invite', inviteId: tempInv.id }
+      })
+    );
+    assert.equal(edRevoke.status, 403);
+    const ownRevoke = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-own',
+        body: { action: 'revoke_team_invite', inviteId: tempInv.id }
+      })
+    );
+    assert.equal(ownRevoke.status, 200);
+    assert.equal(world.invites.some((i) => i.id === tempInv.id), false);
+
+    // 7. Remove member guards: non-manager 403, owner 400, self 400, non-owner 200 detaches workspace
+    const edRem = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-ed',
+        body: { action: 'remove_team_member', userId: UID_NEW }
+      })
+    );
+    assert.equal(edRem.status, 403);
+
+    const remOwner = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-own',
+        body: { action: 'remove_team_member', userId: UID_OWN }
+      })
+    );
+    assert.equal(remOwner.status, 400);
+
+    const remOk = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'inv-own',
+        body: { action: 'remove_team_member', userId: UID_ED }
+      })
+    );
+    assert.equal(remOk.status, 200);
+    assert.equal(world.reviewMemberRoles.some((m) => m.user_id === UID_ED), false);
+    const detachedProf = world.teamProfiles.find((p) => p.id === UID_ED);
+    assert.equal(detachedProf.workspace_id, '20000000-0000-4000-8000-000000000999');
+    assert.equal(detachedProf.role, 'individual_editor');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
