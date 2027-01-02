@@ -4094,7 +4094,7 @@ test('Drive adapter cache-busts stream URLs, recovers mid-playback seek errors, 
   }
 });
 
-test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review CSP', async () => {
+test('Drive Proxy Worker + backend drive_stream_url + Review CSP', async () => {
   const {
     extractGoogleDriveFileId,
     signDriveStreamToken,
@@ -4186,79 +4186,27 @@ test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review
   assert.equal(notPubRes.status, 404);
   assert.equal((await notPubRes.json()).code, 'not_public');
 
-  // 3. Worker POST /import: Bearer guard 401, non-video 400, quota 413, direct pipe to R2 200
-  const unauthImp = await worker.fetch(
+  // 3. Removed /import* routes return 404 cleanly on the Worker
+  const impInit404 = await worker.fetch(
+    new Request('https://proxy.workers.dev/import/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    }),
+    env
+  );
+  assert.equal(impInit404.status, 404);
+  const impLegacy404 = await worker.fetch(
     new Request('https://proxy.workers.dev/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/v.mp4', maxBytes: 1024 })
+      body: JSON.stringify({})
     }),
-    env,
-    {},
-    async () => {
-      throw new Error('should not call Drive');
-    }
+    env
   );
-  assert.equal(unauthImp.status, 401);
+  assert.equal(impLegacy404.status, 404);
 
-  const tooBigImp = await worker.fetch(
-    new Request('https://proxy.workers.dev/import', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/v.mp4', maxBytes: 500 })
-    }),
-    env,
-    {},
-    async (u) => {
-      assert.ok(String(u).includes('fields=id,name,size,mimeType'));
-      return new Response(JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'film.mp4', size: '9999', mimeType: 'video/mp4' }), {
-        status: 200
-      });
-    }
-  );
-  assert.equal(tooBigImp.status, 413);
-  assert.equal(env.R2_BUCKET.puts.length, 0);
-
-  const nonVidImp = await worker.fetch(
-    new Request('https://proxy.workers.dev/import', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/v.mp4', maxBytes: 50000 })
-    }),
-    env,
-    {},
-    async () =>
-      new Response(JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'doc.pdf', size: '100', mimeType: 'application/pdf' }), {
-        status: 200
-      })
-  );
-  assert.equal(nonVidImp.status, 400);
-
-  const okImp = await worker.fetch(
-    new Request('https://proxy.workers.dev/import', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ fileId: '1AbCdEfGhIjKlMnOpQr', r2Key: 'workspaces/w1/projects/p1/versions/v1.mp4', maxBytes: 50000 })
-    }),
-    env,
-    {},
-    async (u) => {
-      if (String(u).includes('fields=id,name,size,mimeType')) {
-        return new Response(JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'highlight.mp4', size: '2048', mimeType: 'video/mp4' }), {
-          status: 200
-        });
-      }
-      return new Response('video-bytes', { status: 200, headers: { 'Content-Type': 'video/mp4', 'Content-Length': '2048' } });
-    }
-  );
-  assert.equal(okImp.status, 200);
-  const okImpJson = await okImp.json();
-  assert.equal(okImpJson.sizeBytes, 2048);
-  assert.equal(env.R2_BUCKET.puts.length, 1);
-  assert.equal(env.R2_BUCKET.puts[0].key, 'workspaces/w1/projects/p1/versions/v1.mp4');
-  assert.equal(env.R2_BUCKET.puts[0].opts.httpMetadata.contentType, 'video/mp4');
-
-  // 4. Backend session-touch drive_stream_url & import_from_drive + quota/auth checks
+  // 4. Backend session-touch drive_stream_url check
   const prevEnv = {
     R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
     R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
@@ -4275,46 +4223,15 @@ test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review
   process.env.DRIVE_PROXY_SECRET = secret;
 
   const UID_OWN = '10000000-0000-4000-8000-000000000951';
-  const UID_ED = '10000000-0000-4000-8000-000000000952';
   const WS_ID_T = '20000000-0000-4000-8000-000000000951';
-  const PROJ_ID_T = '30000000-0000-4000-8000-000000000951';
-  const prevFetch = globalThis.fetch;
   try {
     world.wsOwnerId = UID_OWN;
     world.workspace = { id: WS_ID_T, name: 'Drive Studio', owner_id: UID_OWN, plan: 'individual_free', plan_status: 'active', plan_expires_at: null };
     world.users['dp-own'] = { id: UID_OWN, email: 'own@drive.test' };
-    world.users['dp-ed'] = { id: UID_ED, email: 'ed@drive.test' };
     world.roles[UID_OWN] = 'individual_editor';
-    world.roles[UID_ED] = 'studio_editor';
     world.teamProfiles = [
-      { id: UID_OWN, name: 'Owner', email: 'own@drive.test', role: 'individual_editor', workspace_id: WS_ID_T },
-      { id: UID_ED, name: 'Editor', email: 'ed@drive.test', role: 'studio_editor', workspace_id: WS_ID_T }
+      { id: UID_OWN, name: 'Owner', email: 'own@drive.test', role: 'individual_editor', workspace_id: WS_ID_T }
     ];
-    world.reviewRoles = [
-      {
-        id: 'rr-ed-no-up',
-        workspace_id: WS_ID_T,
-        name: 'Reviewer',
-        slug: 'reviewer',
-        is_system_owner: false,
-        permissions: { can_upload_cuts: false, can_internal_notes: true }
-      }
-    ];
-    world.reviewMemberRoles = [{ id: 'mr-ed', workspace_id: WS_ID_T, user_id: UID_ED, role_id: 'rr-ed-no-up' }];
-    world.customProjects = [{ id: PROJ_ID_T, workspace_id: WS_ID_T, title: 'Asha & Dev - Reel' }];
-    world.storageObjects = [];
-    world.versions = [];
-    world.activityLog = [];
-
-    const origFetch = globalThis.fetch;
-    globalThis.fetch = async (u, opts = {}) => {
-      if (String(u).startsWith('https://wedhub-drive-proxy.example.workers.dev/import')) {
-        assert.equal(opts.headers.Authorization, `Bearer ${secret}`);
-        const p = JSON.parse(opts.body);
-        return json({ ok: true, sizeBytes: 4096, contentType: 'video/mp4', fileName: 'reel.mp4', r2Key: p.r2Key });
-      }
-      return origFetch(u, opts);
-    };
 
     const sUrlRes = await sessionTouchPost(
       req('POST', 'https://r.test/api/review/session-touch', {
@@ -4327,41 +4244,6 @@ test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review
     assert.equal(sUrlJson.configured, true);
     assert.ok(sUrlJson.url.startsWith('https://wedhub-drive-proxy.example.workers.dev/stream?token='));
     assert.ok(buildSignedDriveProxyStreamUrl('1AbCdEfGhIjKlMnOpQr').includes('/stream?token='));
-
-    const edImp = await sessionTouchPost(
-      req('POST', 'https://r.test/api/review/session-touch', {
-        token: 'dp-ed',
-        body: { action: 'import_from_drive', projectId: PROJ_ID_T, driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view' }
-      })
-    );
-    assert.equal(edImp.status, 403);
-
-    const badUrlImp = await sessionTouchPost(
-      req('POST', 'https://r.test/api/review/session-touch', {
-        token: 'dp-own',
-        body: { action: 'import_from_drive', projectId: PROJ_ID_T, driveUrl: 'https://youtube.com/watch?v=12345678901' }
-      })
-    );
-    assert.equal(badUrlImp.status, 400);
-
-    const okImpApi = await sessionTouchPost(
-      req('POST', 'https://r.test/api/review/session-touch', {
-        token: 'dp-own',
-        body: {
-          action: 'import_from_drive',
-          projectId: PROJ_ID_T,
-          driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view',
-          draft_number: 1,
-          version_number: 1
-        }
-      })
-    );
-    assert.equal(okImpApi.status, 201);
-    const okImpApiJson = await okImpApi.json();
-    assert.equal(okImpApiJson.ok, true);
-    assert.equal(okImpApiJson.version.source_type, 'direct_upload');
-    assert.equal(okImpApiJson.version.storage_provider, 'r2');
-    assert.equal(okImpApiJson.quota.usedBytes, 4096);
 
     // 5. vercel.json Review CSP allows Worker origins without affecting Music
     const vercelCfg = JSON.parse(fs.readFileSync(path.resolve('vercel.json'), 'utf8'));
@@ -4376,7 +4258,7 @@ test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review
     assert.ok(cspHeader.includes('connect-src') && cspHeader.includes('https://*.workers.dev'));
 
     // 6. Worker bounded range rewriting + 403 rate-limit retry -> 206
-    const { normalizeBoundedRange, fetchDriveWithRetry, verifyImportToken } = workerMod;
+    const { normalizeBoundedRange, fetchDriveWithRetry } = workerMod;
     assert.equal(normalizeBoundedRange(''), 'bytes=0-8388607');
     assert.equal(normalizeBoundedRange('bytes=0-'), 'bytes=0-8388607');
     assert.equal(normalizeBoundedRange('bytes=16777216-'), 'bytes=16777216-25165823');
@@ -4428,217 +4310,7 @@ test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review
     assert.equal(missRes.res, null);
     assert.equal(missRes.error.code, 'not_public');
     assert.equal(missCalls, 1);
-
-    // 7. Chunked direct browser -> Worker multipart import (/import/init, /import/part, /import/complete, /import/abort)
-    const { signDriveImportToken } = await import('../../api/review/_r2Handler.js');
-    const mpKey = `workspaces/${WS_ID_T}/projects/${PROJ_ID_T}/versions/mp-test.mp4`;
-    const importTok = signDriveImportToken({
-      fileId: '1AbCdEfGhIjKlMnOpQr',
-      r2Key: mpKey,
-      maxBytes: 100 * 1024 * 1024,
-      secret,
-      ttlSeconds: 600
-    });
-    const tokCheck = await verifyImportToken(importTok, secret);
-    assert.equal(tokCheck.ok, true);
-    assert.equal(tokCheck.r2Key, mpKey);
-
-    const mpLog = { init: [], parts: [], complete: [], abort: [] };
-    const mpEnv = {
-      ...env,
-      R2_BUCKET: {
-        ...env.R2_BUCKET,
-        async createMultipartUpload(key, opts) {
-          mpLog.init.push({ key, opts });
-          return { uploadId: 'mpu-123' };
-        },
-        resumeMultipartUpload(key, uploadId) {
-          return {
-            async uploadPart(partNumber, _body) {
-              mpLog.parts.push({ key, uploadId, partNumber });
-              return { etag: `etag-${partNumber}` };
-            },
-            async complete(parts) {
-              mpLog.complete.push({ key, uploadId, parts });
-            },
-            async abort() {
-              mpLog.abort.push({ key, uploadId });
-            }
-          };
-        }
-      }
-    };
-
-    const mpInitRes = await worker.fetch(
-      new Request('https://proxy.workers.dev/import/init', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: importTok })
-      }),
-      mpEnv,
-      {},
-      async (u) => {
-        assert.ok(String(u).includes('fields=id,name,size,mimeType'));
-        return new Response(
-          JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'film.mp4', size: '2048', mimeType: 'video/mp4' }),
-          { status: 200 }
-        );
-      }
-    );
-    assert.equal(mpInitRes.status, 200);
-    const mpInitJson = await mpInitRes.json();
-    assert.equal(mpInitJson.uploadId, 'mpu-123');
-    assert.equal(mpInitJson.partSize, 8 * 1024 * 1024);
-    assert.equal(mpInitJson.partCount, 1);
-
-    // Reject chunks larger than 8 MB
-    const oversizePartRes = await worker.fetch(
-      new Request('https://proxy.workers.dev/import/part', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: importTok,
-          uploadId: 'mpu-123',
-          partNumber: 1,
-          start: 0,
-          end: 8 * 1024 * 1024 // 8 MB + 1 byte
-        })
-      }),
-      mpEnv
-    );
-    assert.equal(oversizePartRes.status, 400);
-
-    // Accept exact 8 MB bounded Range chunk
-    const exact8MbRes = await worker.fetch(
-      new Request('https://proxy.workers.dev/import/part', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: importTok,
-          uploadId: 'mpu-123',
-          partNumber: 2,
-          start: 0,
-          end: 8 * 1024 * 1024 - 1
-        })
-      }),
-      mpEnv,
-      {},
-      async (_u, opts) => {
-        assert.equal(opts.headers.Range, 'bytes=0-8388607');
-        return new Response('x'.repeat(16), {
-          status: 206,
-          headers: {
-            'Content-Type': 'video/mp4',
-            'Content-Range': 'bytes 0-8388607/16777216',
-            'Content-Length': '8388608'
-          }
-        });
-      }
-    );
-    assert.equal(exact8MbRes.status, 200);
-    const exact8MbJson = await exact8MbRes.json();
-    assert.equal(exact8MbJson.etag, 'etag-2');
-    assert.equal(exact8MbJson.bytes, 8 * 1024 * 1024);
-
-    const mpPartRes = await worker.fetch(
-      new Request('https://proxy.workers.dev/import/part', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: importTok, uploadId: 'mpu-123', partNumber: 1, start: 0, end: 2047 })
-      }),
-      mpEnv,
-      {},
-      async (_u, opts) => {
-        assert.equal(opts.headers.Range, 'bytes=0-2047');
-        return new Response('x'.repeat(16), {
-          status: 206,
-          headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-2047/2048', 'Content-Length': '2048' }
-        });
-      }
-    );
-    assert.equal(mpPartRes.status, 200);
-    const mpPartJson = await mpPartRes.json();
-    assert.equal(mpPartJson.etag, 'etag-1');
-
-    const mpDoneRes = await worker.fetch(
-      new Request('https://proxy.workers.dev/import/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: importTok, uploadId: 'mpu-123', parts: [{ partNumber: 1, etag: 'etag-1' }] })
-      }),
-      mpEnv
-    );
-    assert.equal(mpDoneRes.status, 200);
-    assert.equal(mpLog.complete.length, 1);
-    assert.equal(mpLog.complete[0].parts[0].etag, 'etag-1');
-
-    const mpAbortRes = await worker.fetch(
-      new Request('https://proxy.workers.dev/import/abort', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: importTok, uploadId: 'mpu-123' })
-      }),
-      mpEnv
-    );
-    assert.equal(mpAbortRes.status, 200);
-    assert.equal(mpLog.abort.length, 1);
-
-    // 8. Backend init_drive_import & complete_drive_import (403 Editor, 413 quota, 201 happy path)
-    const edInitRes = await sessionTouchPost(
-      req('POST', 'https://r.test/api/review/session-touch', {
-        token: 'dp-ed',
-        body: { action: 'init_drive_import', projectId: PROJ_ID_T, driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view' }
-      })
-    );
-    assert.equal(edInitRes.status, 403);
-
-    const ownInitRes = await sessionTouchPost(
-      req('POST', 'https://r.test/api/review/session-touch', {
-        token: 'dp-own',
-        body: { action: 'init_drive_import', projectId: PROJ_ID_T, driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view' }
-      })
-    );
-    assert.equal(ownInitRes.status, 200);
-    const ownInitJson = await ownInitRes.json();
-    assert.equal(ownInitJson.ok, true);
-    assert.ok(ownInitJson.importToken.includes('.'));
-    assert.ok(ownInitJson.objectKey.startsWith(`workspaces/${WS_ID_T}/projects/${PROJ_ID_T}/versions/`));
-
-    const overQuotaRes = await sessionTouchPost(
-      req('POST', 'https://r.test/api/review/session-touch', {
-        token: 'dp-own',
-        body: {
-          action: 'complete_drive_import',
-          projectId: PROJ_ID_T,
-          objectKey: ownInitJson.objectKey,
-          sizeBytes: 10 * 1024 * 1024 * 1024, // 10 GB > 5 GB Free limit
-          contentType: 'video/mp4'
-        }
-      })
-    );
-    assert.equal(overQuotaRes.status, 413);
-
-    const ownDoneRes = await sessionTouchPost(
-      req('POST', 'https://r.test/api/review/session-touch', {
-        token: 'dp-own',
-        body: {
-          action: 'complete_drive_import',
-          projectId: PROJ_ID_T,
-          objectKey: ownInitJson.objectKey,
-          sizeBytes: 8192,
-          contentType: 'video/mp4',
-          draft_number: 1,
-          version_number: 2
-        }
-      })
-    );
-    assert.equal(ownDoneRes.status, 201);
-    const ownDoneJson = await ownDoneRes.json();
-    assert.equal(ownDoneJson.version.source_type, 'direct_upload');
-    assert.equal(ownDoneJson.version.storage_provider, 'r2');
-    assert.equal(ownDoneJson.quota.usedBytes, 12288);
   } finally {
-    globalThis.fetch = prevFetch;
     for (const [k, v] of Object.entries(prevEnv)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;

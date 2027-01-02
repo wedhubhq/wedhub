@@ -18,7 +18,7 @@ import {
   updateReviewCommentBody,
   uploadStudioVoiceNote
 } from './api.js';
-import { emitStorageChanged, importVideoFromDriveDirect, uploadVideoDirectToR2, uploadVoiceDirectToR2 } from './r2Upload.js';
+import { emitStorageChanged, uploadVideoDirectToR2, uploadVoiceDirectToR2 } from './r2Upload.js';
 import { closeReviewModal, mountReviewModal, showToast } from './components.js';
 import { openMarkerSyncModal } from './markerModal.js';
 import { createPlayerController, renderVideoPlayerHtml } from './player.js';
@@ -742,8 +742,6 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
 
   let mode = 'upload'; // upload | link
   let selectedFile = null;
-  let driveImportUrl = '';
-  let importingDrive = false;
   let notesDraft = '';
   let uploading = false;
   let uploadController = null;
@@ -760,9 +758,7 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
     const lblEl = document.getElementById('av-prog-label');
     if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
     if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
-    if (mbEl) {
-      mbEl.textContent = totalBytes > 0 ? `${formatBytes(uploadedBytes)} / ${formatBytes(totalBytes)}` : importingDrive ? 'Fetching file metadata...' : `${formatBytes(uploadedBytes)} / ${formatBytes(totalBytes)}`;
-    }
+    if (mbEl) mbEl.textContent = `${formatBytes(uploadedBytes)} / ${formatBytes(totalBytes)}`;
     if (lblEl && statusText) lblEl.textContent = statusText;
   };
 
@@ -800,26 +796,6 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
                 : `<strong>Drop video or click to browse</strong><span>MP4, MOV, WebM, or M4V</span>`
             }
           </div>
-          <div class="review-modal-row review-drive-import-row">
-            <label class="review-modal-label" for="av-drive-import-url">Or import</label>
-            <div class="review-drive-import-controls">
-              <input class="field-input review-modal-input-inline" id="av-drive-import-url" value="${escapeHtml(driveImportUrl)}" placeholder="Paste public Google Drive link..." ${uploading || importingDrive ? 'disabled' : ''} />
-              <button type="button" class="review-btn review-btn--sm review-drive-import-btn" id="av-drive-import-btn" ${uploading || importingDrive || !driveImportUrl.trim() ? 'disabled' : ''}>${importingDrive ? 'Importing...' : 'Import'}</button>
-            </div>
-          </div>
-          ${
-            importingDrive
-              ? `
-            <div class="review-upload-progress">
-              <div class="review-upload-progress-head">
-                <span id="av-prog-label">${escapeHtml(statusText || 'Importing from Google Drive...')}</span>
-                <span id="av-prog-pct">${Math.round(pct)}%</span>
-              </div>
-              <div class="review-upload-bar-track"><div class="review-upload-bar-fill" id="av-prog-fill" style="width:${Math.round(pct)}%;"></div></div>
-              <div style="font-size:11.5px;color:#8e8e94;margin-top:6px;font-variant-numeric:tabular-nums;" id="av-prog-mb">${escapeHtml(totalBytes > 0 ? `${formatBytes(uploadedBytes)} / ${formatBytes(totalBytes)}` : 'Fetching file metadata...')}</div>
-            </div>`
-              : ''
-          }
           ${
             uploading
               ? `
@@ -837,15 +813,15 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
             <div class="review-modal-section-head" style="margin-bottom:6px;">
               <label class="review-modal-section-label" for="av-notes">Cut notes</label>
             </div>
-            <textarea class="review-textarea review-textarea--compact" id="av-notes" placeholder="What changed in this cut (optional)..." ${uploading || importingDrive ? 'disabled' : ''}>${escapeHtml(notesDraft)}</textarea>
+            <textarea class="review-textarea review-textarea--compact" id="av-notes" placeholder="What changed in this cut (optional)..." ${uploading ? 'disabled' : ''}>${escapeHtml(notesDraft)}</textarea>
           </div>
           ${errMsg ? `<div id="av-error" style="color:#f87171;font-size:12.5px;margin-top:8px;">${escapeHtml(errMsg)}</div>` : ''}
           <div class="review-modal-footer">
             ${
-              uploading || importingDrive
-                ? `<button type="button" class="review-btn" id="av-cancel-upload">${importingDrive ? 'Cancel Import' : 'Cancel Upload'}</button>`
+              uploading
+                ? `<button type="button" class="review-btn" id="av-cancel-upload">Cancel Upload</button>`
                 : `<button type="button" class="review-btn" id="av-cancel">Cancel</button>
-                   <button type="submit" class="review-btn review-btn--primary" id="av-upload-submit" ${!selectedFile && !driveImportUrl.trim() ? 'disabled' : ''}>${driveImportUrl.trim() ? `Import ${escapeHtml(next.label)}` : `Upload ${escapeHtml(next.label)}`}</button>`
+                   <button type="submit" class="review-btn review-btn--primary" id="av-upload-submit" ${!selectedFile ? 'disabled' : ''}>Upload ${escapeHtml(next.label)}</button>`
             }
           </div>
         </form>`
@@ -897,104 +873,23 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
       onCancelled?.();
     });
     document.getElementById('av-cancel-upload')?.addEventListener('click', async () => {
-      const wasDrive = importingDrive;
       await uploadController?.cancel();
       uploadController = null;
       uploading = false;
-      importingDrive = false;
       statusText = '';
       pct = 0;
       uploadedBytes = 0;
       totalBytes = 0;
-      errMsg = wasDrive ? 'Google Drive import cancelled.' : 'Upload cancelled - storage quota released.';
+      errMsg = 'Upload cancelled - storage quota released.';
       renderModal();
     });
 
     if (mode === 'upload') {
       const dropzone = document.getElementById('av-dropzone');
       const fileInput = document.getElementById('av-file-input');
-      const driveInput = document.getElementById('av-drive-import-url');
-      const driveBtn = document.getElementById('av-drive-import-btn');
-      const submitBtn = document.getElementById('av-upload-submit');
-
-      const syncAvDriveButtons = () => {
-        const hasDrive = Boolean(driveImportUrl.trim());
-        if (driveBtn) driveBtn.disabled = uploading || importingDrive || !hasDrive;
-        if (submitBtn) {
-          submitBtn.disabled = importingDrive || (!selectedFile && !hasDrive);
-          submitBtn.textContent = importingDrive
-            ? 'Importing...'
-            : hasDrive
-              ? `Import ${next.label}`
-              : `Upload ${next.label}`;
-        }
-      };
-
-      const runDriveImport = async () => {
-        const url = driveImportUrl.trim();
-        if (!url || uploading || importingDrive) return;
-        const parsed = parseStreamVideoUrl(url);
-        if (!parsed.ok || parsed.provider !== 'google_drive') {
-          errMsg = 'Paste a valid public Google Drive file link.';
-          renderModal();
-          return;
-        }
-        errMsg = '';
-        importingDrive = true;
-        pct = 0;
-        uploadedBytes = 0;
-        totalBytes = 0;
-        statusText = 'Preparing Drive import...';
-        renderModal();
-        const res = await importVideoFromDriveDirect({
-          projectId: project.id,
-          driveUrl: url,
-          draftNumber: next.draftNumber,
-          versionNumber: next.versionNumber,
-          versionLabel: next.label,
-          videoLabel: inheritedVideoLabel,
-          notes: notesDraft.trim(),
-          onController: (ctrl) => {
-            uploadController = ctrl;
-          },
-          onProgress: (p) => {
-            pct = p.pct;
-            uploadedBytes = p.uploadedBytes;
-            totalBytes = p.totalBytes;
-            statusText = p.statusText;
-            updateProgressUi();
-          }
-        });
-        uploadController = null;
-        importingDrive = false;
-        if (res?.quota) emitStorageChanged(res.quota);
-        if (res?.aborted) return;
-        if (!res?.ok || !res.version) {
-          errMsg = res?.error || 'Could not import video from Google Drive.';
-          renderModal();
-          return;
-        }
-        closeReviewModal();
-        selectedVersionId = res.version.id;
-        notesVersionId = res.version.id;
-        showToast(`Imported ${next.label} from Google Drive.`, 'success');
-        onAdded?.(res.version);
-      };
-
-      driveInput?.addEventListener('input', (e) => {
-        driveImportUrl = e.target.value;
-        if (driveImportUrl.trim() && selectedFile) {
-          selectedFile = null;
-          renderModal();
-          document.getElementById('av-drive-import-url')?.focus();
-          return;
-        }
-        syncAvDriveButtons();
-      });
-      driveBtn?.addEventListener('click', runDriveImport);
 
       dropzone?.addEventListener('click', () => {
-        if (!uploading && !importingDrive) fileInput?.click();
+        if (!uploading) fileInput?.click();
       });
       dropzone?.addEventListener('dragover', (e) => {
         e.preventDefault();
@@ -1004,11 +899,10 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
       dropzone?.addEventListener('drop', (e) => {
         e.preventDefault();
         dropzone.classList.remove('is-dragover');
-        if (uploading || importingDrive) return;
+        if (uploading) return;
         const f = e.dataTransfer?.files?.[0];
         if (f) {
           selectedFile = f;
-          driveImportUrl = '';
           errMsg = '';
           renderModal();
         }
@@ -1017,7 +911,6 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
         const f = e.target?.files?.[0];
         if (f) {
           selectedFile = f;
-          driveImportUrl = '';
           errMsg = '';
           renderModal();
         }
@@ -1025,12 +918,7 @@ function openAddVersionModal({ project, versions, profile, onAdded, onCancelled 
 
       document.getElementById('rev-upload-version-form')?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        if (uploading || importingDrive) return;
-        if (!selectedFile && driveImportUrl.trim()) {
-          await runDriveImport();
-          return;
-        }
-        if (!selectedFile) return;
+        if (uploading || !selectedFile) return;
         errMsg = '';
         uploading = true;
         pct = 0;
