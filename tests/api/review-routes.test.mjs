@@ -3936,3 +3936,160 @@ test('Review coupon decouples Studio Pro plan display and Client/Couple creation
   assert.ok(apiSrc.includes("postSessionTouchAction('create_client'"));
   assert.equal(/\.from\('clients'\)\s*\.insert\(/.test(apiSrc), false);
 });
+
+test('Drive adapter cache-busts stream URLs, recovers mid-playback seek errors, and exposes retryCustomPlayer', async () => {
+  const { createDriveAdapter } = await import('../../src/review/playerAdapters/driveAdapter.js');
+  const { createHtml5Adapter } = await import('../../src/review/playerAdapters/html5Adapter.js');
+
+  const prevDoc = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const createdElements = [];
+
+  const makeMockEl = (tag) => {
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      className: '',
+      src: '',
+      preload: '',
+      playsInline: false,
+      title: '',
+      allow: '',
+      allowFullscreen: false,
+      _innerHTML: '',
+      get innerHTML() {
+        return this._innerHTML;
+      },
+      set innerHTML(val) {
+        this._innerHTML = val;
+        if (val === '') this.children = [];
+      },
+      children: [],
+      duration: 120,
+      currentTime: 0,
+      readyState: 0,
+      volume: 1,
+      muted: false,
+      playbackRate: 1,
+      paused: true,
+      ended: false,
+      error: null,
+      setAttribute(k, v) {
+        this[k] = v;
+      },
+      appendChild(child) {
+        this.children.push(child);
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener(type, fn) {
+        const list = listeners.get(type) || [];
+        listeners.set(type, list.filter((f) => f !== fn));
+      },
+      emit(type) {
+        for (const fn of [...(listeners.get(type) || [])]) fn();
+      },
+      play() {
+        this.paused = false;
+        this.emit('play');
+        return Promise.resolve();
+      },
+      pause() {
+        this.paused = true;
+      },
+      removeAttribute(k) {
+        delete this[k];
+      },
+      load() {}
+    };
+    createdElements.push(el);
+    return el;
+  };
+
+  globalThis.document = { createElement: (tag) => makeMockEl(tag) };
+
+  try {
+    // 1. html5Adapter.seekTo clamps negative and > duration values cleanly
+    const hContainer = makeMockEl('div');
+    const html5 = createHtml5Adapter({ provider: 'google_drive', embedUrl: '/api/review/drive-stream?id=abc' });
+    html5.mount(hContainer);
+    const v0 = hContainer.children[0];
+    assert.equal(v0.preload, 'metadata');
+    assert.equal(html5.seekTo(-10), true);
+    assert.equal(v0.currentTime, 0);
+    assert.equal(html5.seekTo(999), true);
+    assert.equal(v0.currentTime, 120);
+    html5.destroy();
+
+    // 2. Mid-playback seek error recovers in-place with fresh cache-busted URL & keeps customChrome=true
+    createdElements.length = 0;
+    const container = makeMockEl('div');
+    const capEvents = [];
+    const drive = createDriveAdapter({
+      provider: 'google_drive',
+      videoId: '1AbCdEfGhIjKlMnOp',
+      fallbackEmbedUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/preview'
+    });
+    drive.mount(container, {
+      onCapabilitiesChange: (c) => capEvents.push(c)
+    });
+
+    const firstVideo = container.children[0];
+    assert.equal(firstVideo.tagName, 'VIDEO');
+    assert.equal(firstVideo.preload, 'metadata');
+    assert.match(firstVideo.src, /\/api\/review\/drive-stream\?id=1AbCdEfGhIjKlMnOp&t=\d+&a=1$/);
+
+    firstVideo.readyState = 4;
+    firstVideo.currentTime = 24;
+    firstVideo.emit('loadedmetadata');
+    firstVideo.emit('timeupdate');
+    firstVideo.error = { code: 2 };
+    firstVideo.emit('error');
+
+    await new Promise((r) => setTimeout(r, 320));
+    const recoveredVideo = container.children[0];
+    assert.equal(recoveredVideo.tagName, 'VIDEO', 'must stay on custom <video>, not fall back to iframe on single seek error');
+    assert.notEqual(recoveredVideo.src, firstVideo.src, 'must cache-bust recovery URL');
+    assert.match(recoveredVideo.src, /retry=1&t=\d+&a=2$/);
+    assert.equal(drive.capabilities.customChrome, true);
+    recoveredVideo.emit('loadedmetadata');
+    assert.equal(recoveredVideo.currentTime, 24, 'must resume at last clamped seek position');
+
+    // 3. Initial 403 falls back to iframe, and retryCustomPlayer() restores custom <video>
+    drive.destroy();
+    const headCalls = [];
+    globalThis.fetch = async (url, opts = {}) => {
+      headCalls.push({ url: String(url), opts });
+      return { ok: false, status: 403 };
+    };
+    const c2 = makeMockEl('div');
+    const drive2 = createDriveAdapter({
+      provider: 'google_drive',
+      videoId: '1AbCdEfGhIjKlMnOp',
+      fallbackEmbedUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/preview'
+    });
+    drive2.mount(c2);
+    const vInit = c2.children[0];
+    assert.equal(vInit.tagName, 'VIDEO');
+    vInit.readyState = 0;
+    vInit.emit('error');
+    await new Promise((r) => setTimeout(r, 30));
+
+    assert.equal(headCalls.length, 1);
+    assert.equal(headCalls[0].opts.method, 'HEAD');
+    assert.equal(headCalls[0].opts.cache, 'no-store');
+    assert.equal(c2.children[0].tagName, 'IFRAME');
+    assert.equal(drive2.capabilities.customChrome, false);
+
+    drive2.retryCustomPlayer();
+    assert.equal(c2.children[0].tagName, 'VIDEO');
+    assert.equal(drive2.capabilities.customChrome, true);
+    assert.match(c2.children[0].src, /retry=1&t=\d+&a=/);
+    drive2.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.fetch = prevFetch;
+  }
+});

@@ -65,7 +65,7 @@ export function createHtml5Adapter(parsed) {
       videoEl.className = 'review-player-media';
       videoEl.playsInline = true;
       videoEl.setAttribute('playsinline', '');
-      videoEl.preload = 'auto';
+      videoEl.preload = parsed?.preload || (parsed?.provider === 'google_drive' ? 'metadata' : 'auto');
       videoEl.src = parsed?.embedUrl || '';
 
       addListener(videoEl, 'loadedmetadata', () => {
@@ -112,10 +112,16 @@ export function createHtml5Adapter(parsed) {
 
       addListener(videoEl, 'error', () => {
         callbacks.onPlayState?.(false);
+        const errInfo = {
+          code: Number(videoEl?.error?.code) || 0,
+          readyState: Number(videoEl?.readyState) || 0,
+          currentTime: Number(videoEl?.currentTime) || 0
+        };
         callbacks.onError?.(
           parsed?.provider === 'dropbox'
             ? 'Could not load this Dropbox video. Check that sharing is enabled and the link points to a single MP4/MOV file.'
-            : 'Could not load this video URL. Check that the link is public and playable in the browser.'
+            : 'Could not load this video URL. Check that the link is public and playable in the browser.',
+          errInfo
         );
       });
 
@@ -132,7 +138,9 @@ export function createHtml5Adapter(parsed) {
     },
     seekTo(seconds) {
       if (!videoEl || destroyed) return false;
-      const target = Math.max(0, Number(seconds) || 0);
+      const raw = Math.max(0, Number(seconds) || 0);
+      const dur = Number(videoEl.duration);
+      const target = Number.isFinite(dur) && dur > 0 ? Math.min(dur, raw) : raw;
       try {
         videoEl.currentTime = target;
         emitTime();
@@ -140,6 +148,9 @@ export function createHtml5Adapter(parsed) {
       } catch {
         return false;
       }
+    },
+    getReadyState() {
+      return videoEl ? Number(videoEl.readyState) || 0 : 0;
     },
     setRate(rate) {
       if (!videoEl || destroyed) return;

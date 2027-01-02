@@ -303,7 +303,19 @@ export function createPlayerController({
 
     if (!capabilities.customChrome) {
       if (clickLayerEl) clickLayerEl.style.display = 'none';
-      controlsRoot.innerHTML = '';
+      if (adapter.provider === 'google_drive' && typeof adapter.retryCustomPlayer === 'function') {
+        controlsRoot.innerHTML = `
+          <div class="review-drive-fallback-bar" role="status">
+            <span>Using Google Drive preview because the direct stream failed to load.</span>
+            <button type="button" class="review-drive-retry-btn" id="rev-drive-retry-player">Retry WedHub player</button>
+          </div>
+        `;
+        controlsRoot.querySelector('#rev-drive-retry-player')?.addEventListener('click', () => {
+          adapter.retryCustomPlayer();
+        });
+      } else {
+        controlsRoot.innerHTML = '';
+      }
       return;
     }
 
@@ -516,12 +528,14 @@ export function createPlayerController({
     } else if (key === 'j' || key === 'J' || key === 'ArrowLeft') {
       e.preventDefault();
       const delta = e.shiftKey ? 1 : 5;
-      adapter.seekTo(Math.max(0, currentTime - delta));
+      const target = Math.max(0, Number(currentTime || 0) - delta);
+      adapter.seekTo(target);
     } else if (key === 'l' || key === 'L' || key === 'ArrowRight') {
       e.preventDefault();
       const delta = e.shiftKey ? 1 : 5;
-      const maxT = duration > 0 ? duration : currentTime + delta;
-      adapter.seekTo(Math.min(maxT, currentTime + delta));
+      const base = Math.max(0, Number(currentTime || 0));
+      const target = duration > 0 ? Math.min(duration, base + delta) : base + delta;
+      adapter.seekTo(target);
     } else if (key === 'm' || key === 'M') {
       toggleMute();
     } else if (key === 'f' || key === 'F') {
@@ -594,6 +608,7 @@ export function createPlayerController({
     play: () => adapter.play(),
     pause: () => adapter.pause(),
     seekTo: (sec) => adapter.seekTo(sec),
+    retryCustomPlayer: () => adapter.retryCustomPlayer?.(),
     getCurrentTime: () => adapter.getCurrentTime?.() ?? currentTime,
     getDuration: () => duration,
     getVideoInfo,

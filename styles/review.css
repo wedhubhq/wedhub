@@ -9138,3 +9138,55 @@ body.review-body .landing-page .landing-footer-right {
 :root[data-theme='light'] #review-modal-root .review-bill-refresh-btn:hover:not(:disabled) {
   color: #0a0805 !important;
 }
+
+/* Google Drive preview fallback bar & retry escape hatch */
+.review-body .review-drive-fallback-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-top: 1px solid #26262a;
+  background: #171719;
+  color: #a1a1aa;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.review-body .review-drive-retry-btn {
+  background: transparent;
+  border: 1px solid #3a3a42;
+  border-radius: 6px;
+  padding: 4px 10px;
+  color: #FAC741;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.review-body .review-drive-retry-btn:hover {
+  background: rgba(250, 199, 65, 0.12);
+  border-color: #FAC741;
+}
+
+.review-body .review-drive-retry-btn[hidden] {
+  display: none;
+}
+
+:root[data-theme='light'] .review-body .review-drive-fallback-bar {
+  background: #f3efe7 !important;
+  border-top-color: #e5ded2 !important;
+  color: #6e6a63 !important;
+}
+
+:root[data-theme='light'] .review-body .review-drive-retry-btn {
+  border-color: #d4cab9 !important;
+  color: #9a7218 !important;
+}
+
+:root[data-theme='light'] .review-body .review-drive-retry-btn:hover {
+  background: rgba(250, 199, 65, 0.2) !important;
+  border-color: #9a7218 !important;
+}

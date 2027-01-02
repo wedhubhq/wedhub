@@ -1489,6 +1489,7 @@ export function renderProjectView({ detail, profile = null, backLabel = 'Project
           ? `
         <div class="review-drive-toast" id="rev-drive-toast" role="status">
           <span>Google Drive can be unreliable with large files.</span>
+          <button type="button" class="review-drive-retry-btn" id="rev-drive-toast-retry" ${fallbackManualMode ? '' : 'hidden'}>Retry WedHub player</button>
           <button type="button" class="review-drive-toast-close" id="rev-drive-toast-close" aria-label="Dismiss notice">×</button>
         </div>`
           : ''
@@ -1636,6 +1637,8 @@ export function bindProjectEvents({
     if (tcLabel) tcLabel.textContent = tcStr;
     if (tcInput) tcInput.hidden = !(fallbackManualMode && isTs);
     if (genBtn) genBtn.classList.toggle('is-active', !isTs);
+    const toastRetryBtn = document.getElementById('rev-drive-toast-retry');
+    if (toastRetryBtn) toastRetryBtn.hidden = !fallbackManualMode;
     if (bodyEl) {
       if (!isTs) bodyEl.placeholder = 'Leave general feedback...';
       else if (fallbackManualMode) bodyEl.placeholder = 'Enter timestamp above & leave a note...';
@@ -2354,6 +2357,10 @@ export function bindProjectEvents({
       activeRecorder?.start();
     });
   }
+
+  document.getElementById('rev-drive-toast-retry')?.addEventListener('click', () => {
+    activePlayer?.retryCustomPlayer?.();
+  });
 
   document.getElementById('rev-drive-toast-close')?.addEventListener('click', () => {
     if (activeVersion) driveNoticeDismissedForVersionId = activeVersion.id;
