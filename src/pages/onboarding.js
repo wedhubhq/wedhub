@@ -20,9 +20,15 @@ let draft = {
 export function resetOnboardingDraft() {
   step = 1;
   const u = store.state.user || {};
+  const isInvited = Boolean(store.state.pendingStudioInvite?.token || u.isInvited);
+  const isStudio = Boolean(u.role?.startsWith('studio') || isInvited);
   draft = {
-    workspaceType: u.role?.startsWith('studio') || u.isInvited ? 'studio' : 'individual',
-    role: u.role || 'individual_editor',
+    workspaceType: isStudio ? 'studio' : 'individual',
+    role: isInvited
+      ? store.state.pendingStudioInvite?.role || u.role || 'studio_editor'
+      : isStudio
+      ? 'studio_admin'
+      : u.role || 'individual_editor',
     plan: u.plan || 'individual_free',
     weddingFocus: u.weddingFocus || 'western',
     termsAccepted: Boolean(u.termsAcceptedAt),
@@ -40,6 +46,7 @@ export function renderOnboardingPage() {
   const pendingInvite = store.state.pendingStudioInvite;
   const isInvited = Boolean(pendingInvite?.token || store.state.user?.isInvited);
   if (isInvited && step === 1) step = 2;
+  if (!isInvited && draft.workspaceType === 'studio') draft.role = 'studio_admin';
   const displaySteps = isInvited ? [2] : [1, 2];
   const inviteRoleLabel = (() => {
     const r = pendingInvite?.role;
@@ -78,14 +85,20 @@ export function renderOnboardingPage() {
           </div>
 
           <div class="grid-2" style="gap:14px;margin-bottom:18px;">
-            <button type="button" class="card-surface ob-choice-card ${draft.workspaceType === 'individual' ? 'is-selected' : ''}" data-ws="individual" style="text-align:left;">
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);">Solo (Basic)</div>
+            <button type="button" class="card-surface ob-choice-card ${draft.workspaceType === 'individual' ? 'is-selected' : ''}" data-ws="individual" aria-pressed="${draft.workspaceType === 'individual' ? 'true' : 'false'}" style="text-align:left;">
+              <div class="ob-card-head">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--ink-soft);">Solo (Basic)</div>
+                ${draft.workspaceType === 'individual' ? '<span class="mini-tag mini-tag--repeat">Selected ✓</span>' : ''}
+              </div>
               <h3 style="margin:10px 0 4px;font-size:17px;font-weight:700;">Solo / Individual Editor</h3>
               <p style="margin:0;font-size:12.5px;color:var(--ink-soft);line-height:1.5;">For freelance editors &amp; solo filmmakers organizing tracks and playlists.</p>
             </button>
 
-            <button type="button" class="card-surface ob-choice-card ${draft.workspaceType === 'studio' ? 'is-selected' : ''}" data-ws="studio" style="text-align:left;">
-              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent-text);">Studio Pro · 14-Day Trial</div>
+            <button type="button" class="card-surface ob-choice-card ${draft.workspaceType === 'studio' ? 'is-selected' : ''}" data-ws="studio" aria-pressed="${draft.workspaceType === 'studio' ? 'true' : 'false'}" style="text-align:left;">
+              <div class="ob-card-head">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--accent-text);">Studio Pro · 14-Day Trial</div>
+                ${draft.workspaceType === 'studio' ? '<span class="mini-tag mini-tag--repeat">Selected ✓</span>' : ''}
+              </div>
               <h3 style="margin:10px 0 4px;font-size:17px;font-weight:700;">Wedding Studio / Team</h3>
               <p style="margin:0;font-size:12.5px;color:var(--ink-soft);line-height:1.5;">For studios sharing playlists across editors, clients, and couple portals.</p>
             </button>
@@ -159,15 +172,12 @@ export function renderOnboardingPage() {
                 ? `
               <div class="field-group">
                 <label class="field-label">Your Role in the Studio</label>
-                <div class="grid-2" style="gap:10px;">
-                  <button type="button" class="card-surface ob-role-pick ${draft.role === 'studio_admin' ? 'is-selected' : ''}" data-role-pick="studio_admin" style="padding:12px;text-align:left;">
-                    <div style="font-weight:700;font-size:13.5px;">Studio Manager</div>
-                    <div style="font-size:11.5px;color:var(--ink-soft);">Manages studio team, billing &amp; clients</div>
-                  </button>
-                  <button type="button" class="card-surface ob-role-pick ${draft.role === 'studio_editor' ? 'is-selected' : ''}" data-role-pick="studio_editor" style="padding:12px;text-align:left;">
-                    <div style="font-weight:700;font-size:13.5px;">Studio Editor</div>
-                    <div style="font-size:11.5px;color:var(--ink-soft);">Edits films, selects tracks &amp; playlists</div>
-                  </button>
+                <div class="card-surface ob-role-pick ob-role-locked is-selected" role="status" aria-label="Your Role in the Studio: Studio Manager">
+                  <div class="ob-card-head">
+                    <div class="ob-role-card-title">Studio Manager</div>
+                    <span class="mini-tag mini-tag--repeat">Selected ✓</span>
+                  </div>
+                  <div class="ob-role-card-desc">Creator &amp; owner of this studio workspace — invite editors after setup.</div>
                 </div>
               </div>`
                 : ''
@@ -278,9 +288,14 @@ export function bindOnboardingEvents() {
     });
   });
 
-  document.querySelectorAll('.ob-role-pick').forEach((btn) => {
+  document.querySelectorAll('.ob-role-pick:not(.ob-role-locked)[data-role-pick]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      draft.role = btn.dataset.rolePick;
+      const isInvited = Boolean(store.state.pendingStudioInvite?.token || store.state.user?.isInvited);
+      if (!isInvited && draft.workspaceType === 'studio') {
+        draft.role = 'studio_admin';
+      } else {
+        draft.role = btn.dataset.rolePick;
+      }
       store.notify();
     });
   });
@@ -300,11 +315,16 @@ export function bindOnboardingEvents() {
     }
     const submitBtn = document.getElementById('ob-submit-btn');
     if (submitBtn) submitBtn.disabled = true;
+    const isInvited = Boolean(store.state.pendingStudioInvite?.token || store.state.user?.isInvited);
     await store.completeOnboarding({
       name: document.getElementById('ob-name').value.trim(),
       phone: document.getElementById('ob-phone').value.trim(),
       agency: document.getElementById('ob-agency')?.value.trim() || '',
-      role: draft.role,
+      role: isInvited
+        ? store.state.pendingStudioInvite?.role || store.state.user?.role || draft.role
+        : draft.workspaceType === 'studio'
+        ? 'studio_admin'
+        : 'individual_editor',
       plan: draft.plan,
       avatar: draft.avatar,
       weddingFocus: document.getElementById('ob-focus-select')?.value || draft.weddingFocus,

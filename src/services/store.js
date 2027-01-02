@@ -1943,9 +1943,9 @@ class WedHubStore {
       ? 'studio_trial'
       : 'individual_free';
     const allowedRole = isInvited
-      ? this.state.user.role
-      : role === 'studio_admin' || role === 'studio_editor'
-      ? role
+      ? pendingInvite?.role || this.state.user.role || 'studio_editor'
+      : allowedPlan === 'studio_trial'
+      ? 'studio_admin'
       : 'individual_editor';
     const cleanAgency = isInvited
       ? pendingInvite?.studioName || this.state.user.agency || agency || 'Wedding Studio'
@@ -1962,13 +1962,14 @@ class WedHubStore {
         ? requestedAvatar
         : { type: 'character', value: 'char-director' };
 
+    let rpcRes = null;
     if (this.userId) {
-      const rpcRes = await completeOnboardingRpc({
+      rpcRes = await completeOnboardingRpc({
         p_name: name || this.state.user.name,
         p_phone: phone || this.state.user.phone || '',
         p_agency: cleanAgency,
         p_workspace_type: allowedPlan === 'studio_trial' ? 'studio' : 'individual',
-        p_studio_role: allowedRole === 'studio_editor' ? 'studio_editor' : 'studio_admin',
+        p_studio_role: isInvited ? allowedRole : 'studio_admin',
         p_avatar: nextAvatar,
         p_wedding_focus: cleanFocus,
         p_terms_accepted: true
@@ -2002,8 +2003,8 @@ class WedHubStore {
       name: name || this.state.user.name,
       phone: phone || this.state.user.phone,
       agency: cleanAgency,
-      role: allowedRole,
-      plan: allowedPlan,
+      role: rpcRes?.role || allowedRole,
+      plan: rpcRes?.plan || allowedPlan,
       weddingFocus: cleanFocus,
       termsAcceptedAt: new Date().toISOString(),
       avatar: nextAvatar,

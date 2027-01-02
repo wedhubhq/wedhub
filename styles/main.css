@@ -8039,3 +8039,91 @@ body:not(.review-body) .music-bill-empty.is-err {
   color: #0a0805;
 }
 
+/* ==========================================================================
+   Onboarding — Studio Manager lock & consistent #FAC741 selected cards
+   Scoped strictly to body:not(.review-body) so review.wedhubhq.com is untouched.
+   ========================================================================== */
+body:not(.review-body) .ob-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+body:not(.review-body) .ob-role-pick {
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  border-radius: 12px;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+body:not(.review-body) .ob-role-pick.ob-role-locked {
+  cursor: default;
+  transform: none !important;
+}
+
+body:not(.review-body) .ob-role-card-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  color: var(--text);
+}
+
+body:not(.review-body) .ob-role-card-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 4px;
+  line-height: 1.45;
+}
+
+:root[data-theme='dark'] body:not(.review-body) .ob-choice-card.is-selected,
+:root[data-theme='dark'] body:not(.review-body) .ob-focus-card.is-selected,
+:root[data-theme='dark'] body:not(.review-body) .ob-role-pick.is-selected {
+  border-color: #FAC741 !important;
+  background: rgba(250, 199, 65, 0.1) !important;
+  box-shadow: 0 0 0 1px rgba(250, 199, 65, 0.25) !important;
+}
+
+:root[data-theme='dark'] body:not(.review-body) .ob-choice-card.is-selected .mini-tag--repeat,
+:root[data-theme='dark'] body:not(.review-body) .ob-focus-card.is-selected .mini-tag--repeat,
+:root[data-theme='dark'] body:not(.review-body) .ob-role-pick.is-selected .mini-tag--repeat {
+  background: rgba(250, 199, 65, 0.16) !important;
+  border: 1px solid rgba(250, 199, 65, 0.45) !important;
+  color: #FAC741 !important;
+  border-radius: 6px !important;
+  padding: 2px 8px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+}
+
+:root[data-theme='light'] body:not(.review-body) .ob-choice-card.is-selected,
+:root[data-theme='light'] body:not(.review-body) .ob-focus-card.is-selected,
+:root[data-theme='light'] body:not(.review-body) .ob-role-pick.is-selected {
+  border-color: #FAC741 !important;
+  background: rgba(250, 199, 65, 0.14) !important;
+  box-shadow: 0 0 0 1px rgba(212, 160, 23, 0.35) !important;
+}
+
+:root[data-theme='light'] body:not(.review-body) .ob-choice-card.is-selected .mini-tag--repeat,
+:root[data-theme='light'] body:not(.review-body) .ob-focus-card.is-selected .mini-tag--repeat,
+:root[data-theme='light'] body:not(.review-body) .ob-role-pick.is-selected .mini-tag--repeat {
+  background: rgba(250, 199, 65, 0.22) !important;
+  border: 1px solid rgba(212, 160, 23, 0.45) !important;
+  color: #8A6100 !important;
+  border-radius: 6px !important;
+  padding: 2px 8px !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+}
+
+@media (max-width: 560px) {
+  body:not(.review-body) .onboarding-card .grid-2,
+  body:not(.review-body) .onboarding-card .grid-3 {
+    grid-template-columns: 1fr;
+  }
+  body:not(.review-body) .ob-role-pick {
+    padding: 12px;
+  }
+}
+
