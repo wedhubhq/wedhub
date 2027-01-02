@@ -305,6 +305,74 @@ test('reverse-import parsers & classifier: no false Done when original comment c
   assert.equal(csvParsed.markers[1].notes, 'Fix audio, slight hiss');
 });
 
+test('EDL translation echo prevention: transcript_en round-trip & punctuation variance produce zero echoes', () => {
+  const translatedComments = [
+    {
+      id: 'cm-hi',
+      parent_id: null,
+      short_code: 'c10',
+      timecode_seconds: 15,
+      author_name: 'Mayur Ambekar',
+      author_type: 'team',
+      visibility: 'team_only',
+      body: 'Yaha pe thoda audio kam karo please',
+      voice_note_transcript: 'Yaha pe thoda audio kam karo please',
+      transcript_en: 'Please lower the audio slightly here.',
+      resolved: false,
+      created_at: '2026-12-23T00:00:00Z'
+    }
+  ];
+
+  // Export English translation to EDL and re-import verbatim
+  const edl = exportMarkersToEdl({
+    title: 'Translation Echo Test',
+    comments: translatedComments,
+    fps: 24,
+    timelineStartTc: '01:00:00:00',
+    language: 'english'
+  });
+  const parsedVerbatim = parseEdlMarkers(edl.content, { fps: 24, timelineStartTc: '01:00:00:00' });
+  const verbatimBuckets = classifyMarkerImport({
+    parsedMarkers: parsedVerbatim.markers,
+    existingComments: translatedComments
+  });
+  assert.equal(verbatimBuckets.toReply.length, 0);
+  assert.equal(verbatimBuckets.toCreate.length, 0);
+  assert.equal(verbatimBuckets.toResolve.length, 0);
+  assert.equal(verbatimBuckets.skipped.length, 1);
+
+  // Re-import with punctuation tweaks & no [#cN] tag -> still skipped!
+  const tweakedEdl = [
+    'TITLE: Translation Echo Test',
+    'FCM: NON-DROP FRAME',
+    '001  001      V     C        01:00:15:00 01:00:15:01 01:00:15:00 01:00:15:01',
+    ' |C:ResolveColorRed |M:please lower the audio slightly here |D:1'
+  ].join('\n');
+  const parsedTweaked = parseEdlMarkers(tweakedEdl, { fps: 24, timelineStartTc: '01:00:00:00' });
+  const tweakedBuckets = classifyMarkerImport({
+    parsedMarkers: parsedTweaked.markers,
+    existingComments: translatedComments
+  });
+  assert.equal(tweakedBuckets.toReply.length, 0);
+  assert.equal(tweakedBuckets.toCreate.length, 0);
+  assert.equal(tweakedBuckets.skipped.length, 1);
+
+  // Appending a genuine editor reply after the translation extracts ONLY the new reply
+  const appendedEdl = [
+    'TITLE: Translation Echo Test',
+    'FCM: NON-DROP FRAME',
+    '001  001      V     C        01:00:15:00 01:00:15:01 01:00:15:00 01:00:15:01',
+    ' |C:ResolveColorRed |M:Please lower the audio slightly here. - Fixed cut |D:1'
+  ].join('\n');
+  const parsedAppended = parseEdlMarkers(appendedEdl, { fps: 24, timelineStartTc: '01:00:00:00' });
+  const appendedBuckets = classifyMarkerImport({
+    parsedMarkers: parsedAppended.markers,
+    existingComments: translatedComments
+  });
+  assert.equal(appendedBuckets.toReply.length, 1);
+  assert.equal(appendedBuckets.toReply[0].editorNote, 'Fixed cut');
+});
+
 test('api/review/markers: auth 401/403, dryRun makes zero writes, commit applies & returns counts', async () => {
   assert.equal(
     (await markersPost(makeReq({ versionId: VER_ID, format: 'edl', content: 'TITLE: x' }, { token: '' }))).status,

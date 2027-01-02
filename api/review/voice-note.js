@@ -549,9 +549,22 @@ export async function POST(request) {
         }
       }
 
+      const isEmailLike = (name = '', email = '') => {
+        const clean = String(name || '').trim();
+        if (!clean || clean.includes('@')) return true;
+        const local = String(email || '').split('@')[0].trim().toLowerCase();
+        return Boolean(local && clean.toLowerCase() === local);
+      };
+      const metaName = String(user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim();
+      const emailStr = String(profile?.email || user.email || '').trim();
+      const resolvedAuthorName = !isEmailLike(profile?.name, emailStr)
+        ? String(profile.name).trim()
+        : !isEmailLike(metaName, emailStr)
+          ? metaName
+          : String(profile?.name || emailStr || 'Studio').trim();
       author = {
         author_user_id: user.id,
-        author_name: String(profile?.name || user.email || 'Studio').slice(0, 120),
+        author_name: resolvedAuthorName.slice(0, 120),
         author_role: inWorkspace
           ? profile.role === 'studio_editor'
             ? 'studio_editor'

@@ -2,9 +2,10 @@ import {
   addReviewVersionChecked,
   completeR2VoiceUpload,
   createReviewComment,
-  deleteReviewComment,
+  deleteReviewCommentChecked,
   deleteReviewDeliverableChecked,
   deleteReviewVersionChecked,
+  editReviewCommentChecked,
   fetchDriveStreamUrl,
   fetchReviewActivityLog,
   getR2PlaybackUrl,
@@ -15,7 +16,6 @@ import {
   toggleResolveComment,
   transcribeR2VoiceNote,
   updateDeliverableSettingsChecked,
-  updateReviewCommentBody,
   uploadStudioVoiceNote
 } from './api.js';
 import { emitStorageChanged, uploadVideoDirectToR2, uploadVoiceDirectToR2 } from './r2Upload.js';
@@ -1045,10 +1045,28 @@ function renderMiniAudioPlayerHtml(srcUrl, durationSec) {
   `;
 }
 
+function resolveAuthorDisplayName(comment, currentUserId = '', currentUserName = '', memberNames = null) {
+  const uid = comment?.author_user_id || '';
+  if (uid && memberNames && typeof memberNames === 'object' && memberNames[uid]) {
+    return memberNames[uid];
+  }
+  if (uid && currentUserId && uid === currentUserId && currentUserName) {
+    return currentUserName;
+  }
+  return comment?.author_name || 'Guest';
+}
+
 function renderCommentEntry(
   comment,
   replies,
-  { isTimestamped = false, canInteract = true, currentUserId = '', canDeleteContent = false } = {}
+  {
+    isTimestamped = false,
+    canInteract = true,
+    currentUserId = '',
+    currentUserName = '',
+    memberNames = null,
+    canModerateNotes = false
+  } = {}
 ) {
   const voiceUrl = safeAudioPlaySrc(comment.voice_note_signed_url || '');
   const hasVoice = Boolean(voiceUrl || comment.voice_r2_key || comment.voice_note_url);
@@ -1066,9 +1084,10 @@ function renderCommentEntry(
   const tcLabel = isTimestamped ? formatTimecodeRange(comment.timecode_seconds, comment.end_time_seconds) : '';
   const isCouple = isCoupleComment(comment);
   const isAuthor = Boolean(currentUserId && comment.author_user_id && comment.author_user_id === currentUserId);
-  const canEdit = !isCouple && isAuthor && !comment.is_locked;
-  const canDelete = !isCouple && (isAuthor || canDeleteContent);
+  const canEdit = isAuthor || canModerateNotes;
+  const canDelete = isAuthor || canModerateNotes;
   const replyVisibility = isCouple ? 'public' : comment.visibility || 'team_only';
+  const displayAuthor = resolveAuthorDisplayName(comment, currentUserId, currentUserName, memberNames);
 
   return `
     <article class="review-note-entry ${comment.resolved ? 'is-resolved' : ''} ${isTimestamped ? 'is-timestamped is-clickable-seek' : ''}" data-comment-id="${escapeHtml(comment.id)}" ${isTimestamped ? `data-seek-card="${escapeHtml(comment.timecode_seconds)}"` : ''}>
@@ -1079,7 +1098,7 @@ function renderCommentEntry(
               ? `<button type="button" class="review-note-tc" data-seek-tc="${escapeHtml(comment.timecode_seconds)}">${escapeHtml(tcLabel)}</button>`
               : ''
           }
-          <span class="review-note-author">${escapeHtml(comment.author_name)}</span>
+          <span class="review-note-author">${escapeHtml(displayAuthor)}</span>
           ${isCouple ? `<span class="review-couple-tag">Couple</span>` : ''}
         </div>
         <span class="review-note-date">${escapeHtml(comment.resolved ? 'Resolved' : dateLabel)}</span>
@@ -1134,13 +1153,43 @@ function renderCommentEntry(
         replies.length
           ? `<div class="review-note-replies">
               ${replies
-                .map(
-                  (r) => `
-                <div class="review-note-reply">
-                  <span class="review-note-reply-author">${escapeHtml(r.author_name)}${isCoupleComment(r) ? ' <span class="review-couple-tag">Couple</span>' : ''}</span>
-                  <span class="review-note-reply-body">${escapeHtml(r.body)}</span>
-                </div>`
-                )
+                .map((r) => {
+                  const rIsAuthor = Boolean(currentUserId && r.author_user_id && r.author_user_id === currentUserId);
+                  const rCanEdit = rIsAuthor || canModerateNotes;
+                  const rCanDelete = rIsAuthor || canModerateNotes;
+                  const rIsEditing = editingCommentId === r.id;
+                  const rIsConfirmDelete = confirmingDeleteId === r.id;
+                  const rAuthor = resolveAuthorDisplayName(r, currentUserId, currentUserName, memberNames);
+                  return `
+                <div class="review-note-reply" data-comment-id="${escapeHtml(r.id)}">
+                  <div class="review-note-reply-head">
+                    <span class="review-note-reply-author">${escapeHtml(rAuthor)}${isCoupleComment(r) ? ' <span class="review-couple-tag">Couple</span>' : ''}</span>
+                  </div>
+                  ${
+                    rIsEditing
+                      ? `
+                    <form class="review-note-edit-form" data-edit-id="${escapeHtml(r.id)}">
+                      <textarea class="review-textarea review-textarea--compact" required>${escapeHtml(r.body || '')}</textarea>
+                      <div class="review-note-edit-actions">
+                        <button type="button" class="review-text-action" data-cancel-edit>Cancel</button>
+                        <button type="submit" class="review-btn review-btn--sm review-btn--primary">Save</button>
+                      </div>
+                    </form>`
+                      : `<span class="review-note-reply-body">${escapeHtml(r.body)}</span>`
+                  }
+                  ${
+                    canInteract && !rIsEditing && (rCanEdit || rCanDelete)
+                      ? `<div class="review-note-reply-actions">
+                          ${
+                            rCanDelete && rIsConfirmDelete
+                              ? `<span class="review-delete-confirm">Delete? <button type="button" class="review-text-action is-danger" data-confirm-delete="${escapeHtml(r.id)}">Yes</button> <button type="button" class="review-text-action" data-cancel-delete>No</button></span>`
+                              : `${rCanEdit ? `<button type="button" class="review-text-action" data-edit-comment="${escapeHtml(r.id)}">Edit</button>` : ''}${rCanDelete ? `<button type="button" class="review-text-action" data-delete-comment="${escapeHtml(r.id)}">Delete</button>` : ''}`
+                          }
+                        </div>`
+                      : ''
+                  }
+                </div>`;
+                })
                 .join('')}
             </div>`
           : ''
@@ -1160,7 +1209,16 @@ function renderCommentEntry(
   `;
 }
 
-function renderNotesSectionsHtml(verComments, { isReadOnly = false, currentUserId = '', canDeleteContent = false } = {}) {
+function renderNotesSectionsHtml(
+  verComments,
+  {
+    isReadOnly = false,
+    currentUserId = '',
+    currentUserName = '',
+    memberNames = null,
+    canModerateNotes = false
+  } = {}
+) {
   const topComments = verComments.filter((c) => !c.parent_id);
   const repliesByParent = new Map();
   for (const c of verComments) {
@@ -1193,7 +1251,18 @@ function renderNotesSectionsHtml(verComments, { isReadOnly = false, currentUserI
       <section class="review-notes-section">
         <div class="review-notes-section-label">General (${general.length})</div>
         <div class="review-notes-plain-list">
-          ${general.map((c) => renderCommentEntry(c, repliesByParent.get(c.id) || [], { isTimestamped: false, canInteract: !isReadOnly, currentUserId, canDeleteContent })).join('')}
+          ${general
+            .map((c) =>
+              renderCommentEntry(c, repliesByParent.get(c.id) || [], {
+                isTimestamped: false,
+                canInteract: !isReadOnly,
+                currentUserId,
+                currentUserName,
+                memberNames,
+                canModerateNotes
+              })
+            )
+            .join('')}
         </div>
       </section>
     `);
@@ -1203,7 +1272,18 @@ function renderNotesSectionsHtml(verComments, { isReadOnly = false, currentUserI
       <section class="review-notes-section">
         <div class="review-notes-section-label">Timestamped (${timestamped.length})</div>
         <div class="review-notes-timeline">
-          ${timestamped.map((c) => renderCommentEntry(c, repliesByParent.get(c.id) || [], { isTimestamped: true, canInteract: !isReadOnly, currentUserId, canDeleteContent })).join('')}
+          ${timestamped
+            .map((c) =>
+              renderCommentEntry(c, repliesByParent.get(c.id) || [], {
+                isTimestamped: true,
+                canInteract: !isReadOnly,
+                currentUserId,
+                currentUserName,
+                memberNames,
+                canModerateNotes
+              })
+            )
+            .join('')}
         </div>
       </section>
     `);
@@ -1322,7 +1402,19 @@ export function renderProjectView({ detail, profile = null, backLabel = 'Project
   const isInitialCutLoading = Boolean(loadingVersions && versions.length === 0);
   const perms = capabilities?.permissions || null;
   const currentUserId = profile?.id || '';
+  const currentUserName = String(profile?.name || '').trim();
+  const memberNames = capabilities?.memberNames || null;
   const canDeleteContent = !isCollaborator && Boolean(perms?.can_delete_content);
+  const canModerateNotes =
+    !isCollaborator &&
+    Boolean(
+      capabilities?.isSystemOwner ||
+        perms?.can_manage_team_roles ||
+        perms?.can_delete_content ||
+        perms?.can_manage_clients_deliverables ||
+        profile?.role === 'studio_admin' ||
+        profile?.role === 'wedhub_admin'
+    );
   const canUpload = !isCollaborator && Boolean(perms?.can_upload_cuts);
   const canApprove = !isCollaborator && Boolean(perms?.can_approve_for_couple);
   const canManageLinks = !isCollaborator && Boolean(perms?.can_manage_links_pins);
@@ -1480,7 +1572,13 @@ export function renderProjectView({ detail, profile = null, backLabel = 'Project
             ${
               isInitialCutLoading
                 ? `<div class="review-skeleton-sidebar" aria-label="Loading notes"><div class="review-skeleton review-skeleton-card"></div><div class="review-skeleton review-skeleton-card"></div></div>`
-                : renderNotesSectionsHtml(verComments, { isReadOnly: isReadOnlyVersion, currentUserId, canDeleteContent })
+                : renderNotesSectionsHtml(verComments, {
+                    isReadOnly: isReadOnlyVersion,
+                    currentUserId,
+                    currentUserName,
+                    memberNames,
+                    canModerateNotes
+                  })
             }
           </div>
           ${renderNotesApprovalFooter({ activeVersion, isCollaborator, canApprove, openCount: counts.open })}
@@ -1884,13 +1982,19 @@ export function bindProjectEvents({
         e.stopPropagation();
         const cid = btn.dataset.editComment || '';
         const target = detail.comments.find((c) => c.id === cid);
-        if (
-          !target ||
-          isCoupleComment(target) ||
-          target.is_locked ||
-          !profile?.id ||
-          target.author_user_id !== profile.id
-        ) {
+        const permsNow = capabilities?.permissions || null;
+        const canModNow =
+          !isCollaborator &&
+          Boolean(
+            capabilities?.isSystemOwner ||
+              permsNow?.can_manage_team_roles ||
+              permsNow?.can_delete_content ||
+              permsNow?.can_manage_clients_deliverables ||
+              profile?.role === 'studio_admin' ||
+              profile?.role === 'wedhub_admin'
+          );
+        const isAuthorNow = Boolean(profile?.id && target?.author_user_id === profile.id);
+        if (!target || (!isAuthorNow && !canModNow)) {
           return;
         }
         editingCommentId = cid;
@@ -1928,12 +2032,12 @@ export function bindProjectEvents({
         refreshNotesPanelOnly();
 
         if (!String(commentId).startsWith('temp-')) {
-          updateReviewCommentBody(commentId, nextBody).then((res) => {
-            if (res.error) {
+          editReviewCommentChecked(commentId, nextBody).then((res) => {
+            if (!res?.ok || res?.error) {
               target.body = prevBody;
               onDetailMutated?.(detail);
               refreshNotesPanelOnly();
-              showToast(res.error, 'error');
+              showToast(res?.error || 'Could not update comment.', 'error');
             }
           });
         }
@@ -1970,12 +2074,12 @@ export function bindProjectEvents({
         refreshNotesPanelOnly();
 
         if (!String(commentId).startsWith('temp-')) {
-          deleteReviewComment(commentId).then((res) => {
-            if (res.error) {
+          deleteReviewCommentChecked(commentId).then((res) => {
+            if (!res?.ok || res?.error) {
               detail.comments = prevComments;
               onDetailMutated?.(detail);
               refreshNotesPanelOnly();
-              showToast(res.error, 'error');
+              showToast(res?.error || 'Could not delete comment.', 'error');
             }
           });
         }
@@ -2026,7 +2130,7 @@ export function bindProjectEvents({
           workspace_id: wsId,
           parent_id: parentId,
           author_user_id: profile.id,
-          author_name: profile.name || profile.email || 'Studio',
+          author_name: profile.name || 'Team Member',
           author_role: authorRole,
           author_type: 'team',
           visibility: parentVis,
@@ -2045,7 +2149,7 @@ export function bindProjectEvents({
           workspace_id: wsId,
           parent_id: parentId,
           author_user_id: profile.id,
-          author_name: profile.name || profile.email || 'Studio',
+          author_name: profile.name || 'Team Member',
           author_role: authorRole,
           author_type: 'team',
           visibility: parentVis,
@@ -2106,7 +2210,18 @@ export function bindProjectEvents({
         listEl.innerHTML = renderNotesSectionsHtml(verComments, {
           isReadOnly: isReadOnlyVersion,
           currentUserId: profile?.id || '',
-          canDeleteContent: !isCollaborator && Boolean(capabilities?.permissions?.can_delete_content)
+          currentUserName: String(profile?.name || '').trim(),
+          memberNames: capabilities?.memberNames || null,
+          canModerateNotes:
+            !isCollaborator &&
+            Boolean(
+              capabilities?.isSystemOwner ||
+                capabilities?.permissions?.can_manage_team_roles ||
+                capabilities?.permissions?.can_delete_content ||
+                capabilities?.permissions?.can_manage_clients_deliverables ||
+                profile?.role === 'studio_admin' ||
+                profile?.role === 'wedhub_admin'
+            )
         });
         bindNotesListActions();
       });
@@ -2717,7 +2832,7 @@ export function bindProjectEvents({
           workspace_id: wsId,
           timecode_seconds: tcSec,
           author_user_id: profile.id,
-          author_name: profile.name || profile.email || 'Studio',
+          author_name: profile.name || 'Team Member',
           author_role: authorRole,
           author_type: 'team',
           visibility: 'team_only',
@@ -2786,7 +2901,7 @@ export function bindProjectEvents({
       parent_id: null,
       timecode_seconds: tcSec,
       author_user_id: profile.id,
-      author_name: profile.name || profile.email || 'Studio',
+      author_name: profile.name || 'Team Member',
       author_role: authorRole,
       author_type: 'team',
       visibility: 'team_only',
@@ -2811,7 +2926,7 @@ export function bindProjectEvents({
       workspace_id: wsId,
       timecode_seconds: tcSec,
       author_user_id: profile.id,
-      author_name: profile.name || profile.email || 'Studio',
+      author_name: profile.name || 'Team Member',
       author_role: authorRole,
       author_type: 'team',
       visibility: 'team_only',

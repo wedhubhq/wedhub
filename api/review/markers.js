@@ -315,7 +315,7 @@ export async function POST(request) {
 
     const cmtRes = await restGet(
       config,
-      `review_comments?version_id=eq.${encodeURIComponent(version.id)}&select=id,parent_id,short_code,timecode_seconds,author_name,author_type,visibility,body,voice_note_transcript,resolved,created_at&order=created_at.asc`
+      `review_comments?version_id=eq.${encodeURIComponent(version.id)}&select=id,parent_id,short_code,timecode_seconds,author_user_id,author_name,author_type,visibility,body,voice_note_transcript,transcript_en,resolved,created_at&order=created_at.asc`
     );
     if (!cmtRes.ok) {
       return jsonResponse({ ok: false, error: 'Could not load version comments.' }, 500);
@@ -356,7 +356,20 @@ export async function POST(request) {
       });
     }
 
-    const editorName = String(profile.name || profile.email || 'Editor Import').slice(0, 120);
+    const isEmailLike = (name = '', email = '') => {
+      const clean = String(name || '').trim();
+      if (!clean || clean.includes('@')) return true;
+      const local = String(email || '').split('@')[0].trim().toLowerCase();
+      return Boolean(local && clean.toLowerCase() === local);
+    };
+    const metaName = String(user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim();
+    const emailStr = String(profile.email || user.email || '').trim();
+    const resolvedEditorName = !isEmailLike(profile.name, emailStr)
+      ? String(profile.name).trim()
+      : !isEmailLike(metaName, emailStr)
+        ? metaName
+        : String(profile.name || emailStr || 'Editor Import').trim();
+    const editorName = resolvedEditorName.slice(0, 120);
     const editorRole = profile.role === 'studio_editor' ? 'studio_editor' : 'studio_admin';
     const nowIso = new Date().toISOString();
 

@@ -1,6 +1,6 @@
 import { jsonResponse, memoryRateLimit } from '../_lib/curatorAuth.js';
 import { R2_ACTIONS, handleR2Action, resolveWorkspaceQuota } from './_r2Handler.js';
-import { ROLE_ACTIONS, handleRoleAction } from './_rolesHandler.js';
+import { ROLE_ACTIONS, handleRoleAction, isEmailLikeName, resolveFullName } from './_rolesHandler.js';
 
 const TWO_MINUTES_MS = 2 * 60 * 1000;
 const COUPON_CODE_RE = /^[A-Z0-9_-]{3,40}$/;
@@ -193,6 +193,46 @@ export async function POST(request) {
     if (ROLE_ACTIONS.has(action)) {
       return await handleRoleAction(action, body, auth, config, { restGet, restPatch, restInsert, adminHeaders });
     }
+    if (action === 'complete_core_profile') {
+      const name = String(body?.name ?? '').trim().slice(0, 120);
+      const phone = String(body?.phone ?? '').trim().slice(0, 40);
+      if (!name || isEmailLikeName(name, email)) {
+        return jsonResponse({ ok: false, error: 'Please enter your full name.' }, 400);
+      }
+      if (!phone) {
+        return jsonResponse({ ok: false, error: 'Please enter your contact number.' }, 400);
+      }
+      if (body?.termsAccepted !== true) {
+        return jsonResponse({ ok: false, error: 'Please accept the Terms of Use to continue.' }, 400);
+      }
+      const avVal = String(body?.avatar?.value || '').trim();
+      if (body?.avatar?.type !== 'character' || !VALID_AVATAR_IDS.has(avVal)) {
+        return jsonResponse({ ok: false, error: 'Please select a valid profile avatar.' }, 400);
+      }
+      const avatar = { type: 'character', value: avVal };
+      const nowIso = new Date().toISOString();
+
+      // Intentionally preserve needs_onboarding so users who register on Review
+      // still see Music-specific onboarding if they later open music.wedhubhq.com.
+      const updatedProfRes = await restPatch(config, `profiles?id=eq.${encodeURIComponent(uid)}`, {
+        name,
+        phone,
+        avatar,
+        terms_accepted_at: nowIso
+      });
+      if (!updatedProfRes.ok || !Array.isArray(updatedProfRes.data) || !updatedProfRes.data[0]) {
+        return jsonResponse({ ok: false, error: 'Could not save your profile.' }, 502);
+      }
+
+      await Promise.all([
+        restPatch(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}`, { display_name: name }).catch(() => null),
+        restPatch(config, `review_comments?author_user_id=eq.${encodeURIComponent(uid)}`, { author_name: name }).catch(() => null),
+        restPatch(config, `review_activity_log?actor_id=eq.${encodeURIComponent(uid)}`, { actor_name: name }).catch(() => null)
+      ]);
+
+      return jsonResponse({ ok: true, profile: updatedProfRes.data[0] });
+    }
+
     if (action === 'update_profile') {
       const name = String(body?.name ?? '').trim().slice(0, 120);
       if (!name) return jsonResponse({ ok: false, error: 'Name is required.' }, 400);
@@ -236,7 +276,11 @@ export async function POST(request) {
 
       const custPatch = { display_name: name };
       if (workspaceName !== undefined) custPatch.workspace_name = workspaceName;
-      await restPatch(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}`, custPatch);
+      await Promise.all([
+        restPatch(config, `review_customers?user_id=eq.${encodeURIComponent(uid)}`, custPatch).catch(() => null),
+        restPatch(config, `review_comments?author_user_id=eq.${encodeURIComponent(uid)}`, { author_name: name }).catch(() => null),
+        restPatch(config, `review_activity_log?actor_id=eq.${encodeURIComponent(uid)}`, { actor_name: name }).catch(() => null)
+      ]);
 
       return jsonResponse({ ok: true, profile: updatedProfRes.data[0] });
     }
@@ -360,26 +404,36 @@ export async function POST(request) {
 
     // Default: session touch heartbeat
     const nowIso = new Date().toISOString();
-    const [existingRes, profRes] = await Promise.all([
+    const emailPattern = encodeURIComponent(email.replace(/[\\%_]/g, (ch) => `\\${ch}`));
+    const [existingRes, profRes, invRes] = await Promise.all([
       restGet(
         config,
         `review_customers?user_id=eq.${encodeURIComponent(uid)}&select=id,first_registered_site,status,plan_key,billing_cycle,beta_end_at,coupon_code&limit=1`
       ),
-      restGet(config, `profiles?id=eq.${encodeURIComponent(uid)}&select=name,email,workspace_id,plan,billing_cycle&limit=1`)
+      restGet(config, `profiles?id=eq.${encodeURIComponent(uid)}&select=name,email,workspace_id,plan,billing_cycle,terms_accepted_at,needs_onboarding&limit=1`),
+      restGet(
+        config,
+        `invites?invited_email=ilike.${emailPattern}&select=invited_name,accepted_at,created_at&order=created_at.desc&limit=1`
+      )
     ]);
 
     let prof = Array.isArray(profRes.data) ? profRes.data[0] || null : null;
+    const latestInvite = Array.isArray(invRes.data) ? invRes.data[0] || null : null;
+    const metaName = String(user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim();
+    const rawSuggested = resolveFullName({
+      profileName: prof?.name || '',
+      invitedName: latestInvite?.invited_name || '',
+      metaName,
+      email,
+      fallback: ''
+    });
+    const suggestedName = !isEmailLikeName(rawSuggested, email) ? rawSuggested.slice(0, 120) : '';
     let workspace = null;
     let bootstrappedWorkspace = false;
     let workspaceId = prof?.workspace_id || null;
 
     if (!prof || !workspaceId) {
-      const fallbackName = String(
-        prof?.name || user?.user_metadata?.full_name || user?.user_metadata?.name || email.split('@')[0] || 'User'
-      )
-        .trim()
-        .slice(0, 120) || 'User';
-      const newWsName = `${fallbackName} Workspace`;
+      const newWsName = suggestedName ? `${suggestedName} Workspace` : 'My Workspace';
       const wsIns = await restInsert(config, 'workspaces', {
         name: newWsName,
         kind: 'individual',
@@ -394,12 +448,12 @@ export async function POST(request) {
           const profIns = await restInsert(config, 'profiles', {
             id: uid,
             email,
-            name: fallbackName,
+            name: suggestedName,
             agency: newWsName,
             role: 'individual_editor',
             plan: 'individual_free',
             workspace_id: workspaceId,
-            needs_onboarding: false
+            needs_onboarding: true
           });
           if (profIns.ok && Array.isArray(profIns.data) && profIns.data[0]) {
             prof = profIns.data[0];
@@ -421,7 +475,7 @@ export async function POST(request) {
       workspace = Array.isArray(wsRes.data) ? wsRes.data[0] || null : null;
     }
 
-    const displayName = String(prof?.name || user?.user_metadata?.full_name || user?.user_metadata?.name || '').trim().slice(0, 120) || null;
+    const displayName = (suggestedName || String(prof?.name || '').trim()).slice(0, 120) || null;
     const workspaceName = String(workspace?.name || '').trim().slice(0, 120) || null;
 
     const existing = Array.isArray(existingRes.data) ? existingRes.data[0] || null : null;
@@ -439,6 +493,7 @@ export async function POST(request) {
         ok: true,
         customer: Array.isArray(patchRes.data) ? patchRes.data[0] || existing : existing,
         workspaceId,
+        suggestedName,
         bootstrappedWorkspace,
         created: false
       });
@@ -485,6 +540,7 @@ export async function POST(request) {
         ok: true,
         customer: Array.isArray(fallback.data) ? fallback.data[0] || null : null,
         workspaceId,
+        suggestedName,
         bootstrappedWorkspace,
         created: false
       });
@@ -494,7 +550,7 @@ export async function POST(request) {
       return jsonResponse({ ok: false, error: 'Could not register Review session.' }, 502);
     }
 
-    return jsonResponse({ ok: true, customer: insRes.data[0], workspaceId, bootstrappedWorkspace, created: true }, 201);
+    return jsonResponse({ ok: true, customer: insRes.data[0], workspaceId, suggestedName, bootstrappedWorkspace, created: true }, 201);
   } catch (err) {
     console.error('[review/session-touch] POST error:', err?.message || err);
     return jsonResponse({ ok: false, error: 'Could not complete request.' }, 500);

@@ -130,7 +130,7 @@ export async function fetchSessionAndProfile() {
     supabase
       .from('profiles')
       .select(
-        'id, email, name, role, agency, phone, avatar, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, beta_code_used, workspace_id'
+        'id, email, name, role, agency, phone, avatar, terms_accepted_at, needs_onboarding, plan, plan_status, plan_expires_at, billing_cycle, last_plan_name, last_plan_ended_at, beta_code_used, workspace_id'
       )
       .eq('id', session.user.id)
       .maybeSingle();
@@ -588,6 +588,25 @@ export async function fetchProjectDetail(projectId, { knownProject = null, isCol
 
   if (signJobs.length) await Promise.all(signJobs);
 
+  // Resolve Global Full Names for all comment/reply authors
+  const authorIds = [
+    ...new Set(
+      comments
+        .map((c) => String(c?.author_user_id || '').trim())
+        .filter(Boolean)
+    )
+  ];
+  if (authorIds.length && !isCollaborator) {
+    const namesRes = await resolveWorkspaceMemberNames(authorIds).catch(() => null);
+    const nameMap = namesRes?.ok && namesRes.names && typeof namesRes.names === 'object' ? namesRes.names : null;
+    if (nameMap && Object.keys(nameMap).length) {
+      comments = comments.map((c) => {
+        const resolved = c?.author_user_id ? nameMap[c.author_user_id] : '';
+        return resolved ? { ...c, author_name: resolved } : c;
+      });
+    }
+  }
+
   return {
     project,
     isCollaborator,
@@ -1025,6 +1044,22 @@ export function createWorkspaceCoupleChecked({ clientId, names, weddingMonth = '
 
 export function deleteReviewVersionChecked(projectId, versionId) {
   return postSessionTouchAction('delete_version', { projectId, versionId });
+}
+
+export function editReviewCommentChecked(commentId, body) {
+  return postSessionTouchAction('edit_comment', { commentId, body });
+}
+
+export function deleteReviewCommentChecked(commentId) {
+  return postSessionTouchAction('delete_comment', { commentId });
+}
+
+export function resolveWorkspaceMemberNames(userIds = []) {
+  return postSessionTouchAction('resolve_member_names', { userIds });
+}
+
+export function completeReviewCoreProfile({ name, phone, avatar, termsAccepted }) {
+  return postSessionTouchAction('complete_core_profile', { name, phone, avatar, termsAccepted });
 }
 
 export function logReviewActivity({ projectId, versionId = '', eventType, metadata = {} }) {

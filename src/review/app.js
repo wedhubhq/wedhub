@@ -3,6 +3,7 @@ import { renderUserAvatar } from '../utils/avatars.js';
 import {
   formatReviewPlanName,
   formatReviewRoleLabel,
+  openCoreProfileOnboardingModal,
   openReviewAccountModal,
   openReviewReportIssueModal
 } from './accountModal.js';
@@ -56,6 +57,65 @@ const projectDetailCache = new Map();
 const galleryPayloadCache = new Map();
 const publicPayloadCache = new Map();
 const sessionTouchedUserIds = new Set();
+let coreOnboardingModalOpen = false;
+
+function isEmailLikeDisplayName(name = '', email = '') {
+  const clean = String(name || '').trim();
+  if (!clean || clean.includes('@')) return true;
+  const local = String(email || '').split('@')[0].trim().toLowerCase();
+  return Boolean(local && clean.toLowerCase() === local);
+}
+
+function needsCoreProfileOnboarding(profile) {
+  if (!profile?.id) return false;
+  const email = String(profile.email || state.session?.user?.email || '').trim();
+  const hasRealName = !isEmailLikeDisplayName(profile.name, email);
+  const hasPhone = Boolean(String(profile.phone || '').trim());
+  const hasTerms = Boolean(profile.terms_accepted_at);
+  // Users who already completed onboarding on Music automatically skip Review's modal.
+  if (hasRealName && hasTerms && (hasPhone || profile.needs_onboarding === false)) return false;
+  if (profile.needs_onboarding === false && hasRealName && hasTerms) return false;
+  return true;
+}
+
+function maybeOpenCoreProfileOnboarding() {
+  if (!state.session || !state.profile) return;
+  if (state.route === 'public' || state.route === 'gallery') return;
+  if (coreOnboardingModalOpen) return;
+  if (!needsCoreProfileOnboarding(state.profile)) return;
+  // Do not interrupt an active invite conflict / plan-cancel modal
+  if (document.getElementById('review-modal-root')?.children?.length > 0) return;
+
+  coreOnboardingModalOpen = true;
+  openCoreProfileOnboardingModal({
+    profile: state.profile,
+    session: state.session,
+    suggestedName: state.suggestedCoreName || '',
+    onCompleted: async (updatedProfile) => {
+      coreOnboardingModalOpen = false;
+      if (state.profile && updatedProfile) {
+        state.profile = { ...state.profile, ...updatedProfile };
+      }
+      projectDetailCache.clear();
+      if (state.route === 'project' && state.projectId) {
+        await loadProject(state.projectId, { force: true }).catch(() => {});
+      }
+      fetchMyReviewCapabilities()
+        .then((res) => {
+          if (res?.ok) {
+            capabilitiesFetchedAt = Date.now();
+            state.capabilities = res;
+          }
+          render();
+        })
+        .catch(() => render());
+    },
+    onSignOut: async () => {
+      coreOnboardingModalOpen = false;
+      await performSignOut();
+    }
+  });
+}
 
 function maybeTouchReviewSession(session) {
   const uid = session?.user?.id || '';
@@ -78,6 +138,9 @@ function maybeTouchReviewSession(session) {
         } catch {
           // ignore
         }
+        if (res.suggestedName) {
+          state.suggestedCoreName = res.suggestedName;
+        }
         if (res.customer) {
           state.reviewCustomer = res.customer;
           updateSidebarPlanAndStorageInPlace();
@@ -94,6 +157,7 @@ function maybeTouchReviewSession(session) {
             await loadDashboard({ force: true });
           }
         }
+        maybeOpenCoreProfileOnboarding();
       } else {
         sessionTouchedUserIds.delete(uid);
       }
@@ -250,7 +314,8 @@ const state = {
   },
   adminState: { loading: false, error: '', admin: null, settings: null, stats: null },
   reviewCustomer: null,
-  storageUsage: null
+  storageUsage: null,
+  suggestedCoreName: ''
 };
 
 function isReviewCustomerPlanActive(cust) {
@@ -720,6 +785,7 @@ async function processPendingStudioInvite(token) {
   clearPendingInviteToken();
 
   if (invRes?.ok) {
+    if (invRes.invitedName) state.suggestedCoreName = invRes.invitedName;
     resetWorkspaceCaches();
     const refreshed = await fetchSessionAndProfile().catch(() => null);
     if (refreshed?.profile) state.profile = refreshed.profile;
@@ -893,7 +959,9 @@ function renderSidebarNav() {
 }
 
 function renderWorkspaceTopbar() {
-  const userName = state.profile?.name || state.session?.user?.email || 'Account';
+  const email = state.profile?.email || state.session?.user?.email || '';
+  const rawName = String(state.profile?.name || '').trim();
+  const userName = !isEmailLikeDisplayName(rawName, email) ? rawName : rawName || email || 'Account';
   const studioName = state.profile?.workspace?.name || state.profile?.agency || 'WedHub Review';
   const avatarUser = { name: userName, avatar: state.profile?.avatar || null };
   const isDarkTheme = document.documentElement.dataset.theme !== 'light';
@@ -948,12 +1016,14 @@ function renderWorkspaceTopbar() {
 
 async function performSignOut() {
   profileMenuOpen = false;
+  coreOnboardingModalOpen = false;
   await supabase.auth.signOut();
   state.session = null;
   state.profile = null;
   state.capabilities = null;
   state.reviewCustomer = null;
   state.storageUsage = null;
+  state.suggestedCoreName = '';
   state.detail = null;
   state.bundle = {
     projects: [],
@@ -2004,6 +2074,7 @@ function navigate(path) {
   state.publicSlug = parsed.publicSlug || '';
   state.gallerySlug = parsed.gallerySlug || '';
   routeCurrent();
+  maybeOpenCoreProfileOnboarding();
 }
 
 function routeCurrent() {
@@ -2168,6 +2239,7 @@ async function runBootInner() {
             })
             .catch(() => {});
           routeCurrent();
+          maybeOpenCoreProfileOnboarding();
           return;
         }
         if (needsRender && !state.session && !isUserActivelyEditing()) {
@@ -2227,6 +2299,7 @@ async function runBootInner() {
       .catch(() => {});
   }
   routeCurrent();
+  maybeOpenCoreProfileOnboarding();
 }
 
 window.addEventListener('securitypolicyviolation', (ev) => {
@@ -2266,6 +2339,7 @@ window.addEventListener('popstate', () => {
   state.publicSlug = parsed.publicSlug || '';
   state.gallerySlug = parsed.gallerySlug || '';
   routeCurrent();
+  maybeOpenCoreProfileOnboarding();
 });
 
 supabase.auth.onAuthStateChange((_event, session) => {

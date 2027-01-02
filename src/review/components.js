@@ -58,7 +58,7 @@ export function closeReviewModal() {
   if (landing) landing.classList.remove('is-blurred');
 }
 
-export function mountReviewModal(innerHtml, { wide = false, blurLanding = false } = {}) {
+export function mountReviewModal(innerHtml, { wide = false, blurLanding = false, dismissible = true } = {}) {
   const root = document.getElementById('review-modal-root');
   if (!root) return;
   if (blurLanding) {
@@ -68,24 +68,27 @@ export function mountReviewModal(innerHtml, { wide = false, blurLanding = false 
 
   const existingBody = document.getElementById('review-modal-body');
   const existingCard = document.getElementById('review-modal-card');
-  if (existingBody && existingCard) {
+  const existingBackdrop = document.getElementById('review-modal-backdrop');
+  if (existingBody && existingCard && existingBackdrop && existingBackdrop.dataset.dismissible === String(dismissible)) {
     existingCard.className = `modal-card modal-card--settled modal-card--dark ${wide ? 'modal-card--wide' : ''}`;
     existingBody.innerHTML = innerHtml;
     return;
   }
 
   root.innerHTML = `
-    <div class="modal-backdrop" id="review-modal-backdrop">
+    <div class="modal-backdrop" id="review-modal-backdrop" data-dismissible="${dismissible ? 'true' : 'false'}">
       <div id="review-modal-card" class="modal-card modal-card--dark ${wide ? 'modal-card--wide' : ''}" role="dialog" aria-modal="true">
-        <button type="button" class="modal-close-btn" id="review-modal-close" aria-label="Close">✕</button>
+        ${dismissible ? `<button type="button" class="modal-close-btn" id="review-modal-close" aria-label="Close">✕</button>` : ''}
         <div id="review-modal-body">${innerHtml}</div>
       </div>
     </div>
   `;
-  document.getElementById('review-modal-close')?.addEventListener('click', closeReviewModal);
-  document.getElementById('review-modal-backdrop')?.addEventListener('click', (e) => {
-    if (e.target.id === 'review-modal-backdrop') closeReviewModal();
-  });
+  if (dismissible) {
+    document.getElementById('review-modal-close')?.addEventListener('click', closeReviewModal);
+    document.getElementById('review-modal-backdrop')?.addEventListener('click', (e) => {
+      if (e.target.id === 'review-modal-backdrop') closeReviewModal();
+    });
+  }
 }
 
 export function openReviewSignInModal({

@@ -864,7 +864,23 @@ export async function POST(request) {
         project.workspace_id && project.id ? `${project.workspace_id}/${project.id}/` : '';
       const legacySignedComments = await attachSignedVoiceUrls(config, scopedComments, expectedPrefix);
       const signedComments = await attachR2VoiceUrlsToComments(legacySignedComments);
-      const comments = signedComments.map((c) => sanitizePublicComment(c, callerGuestToken));
+      const authorIds = [...new Set(signedComments.map((c) => c?.author_user_id).filter((id) => UUID_RE.test(String(id || ''))))];
+      const authorNameById = new Map();
+      if (authorIds.length) {
+        const idsCsv = authorIds.map((id) => encodeURIComponent(id)).join(',');
+        const pRes = await restGet(config, `profiles?id=in.(${idsCsv})&select=id,name,email&limit=100`);
+        for (const p of Array.isArray(pRes.data) ? pRes.data : []) {
+          const clean = String(p?.name || '').trim();
+          const local = String(p?.email || '').split('@')[0].trim().toLowerCase();
+          if (p?.id && clean && !clean.includes('@') && (!local || clean.toLowerCase() !== local)) {
+            authorNameById.set(p.id, clean);
+          }
+        }
+      }
+      const comments = signedComments.map((c) => {
+        const resolved = c?.author_user_id ? authorNameById.get(c.author_user_id) : '';
+        return sanitizePublicComment(resolved ? { ...c, author_name: resolved } : c, callerGuestToken);
+      });
 
       // Best-effort non-blocking couple_viewed log when caller signals a new session view
       if (body?.logView === true && !isTeamView && versions[0]?.id && project.workspace_id) {

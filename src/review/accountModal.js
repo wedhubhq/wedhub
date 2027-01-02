@@ -2,6 +2,7 @@
 // Uses Review's independent api/review/account.js (review_customers, review_customer_events, review_coupons).
 import { ANIMATED_CHARACTERS, renderUserAvatar } from '../utils/avatars.js';
 import {
+  completeReviewCoreProfile,
   deleteReviewAccount,
   fetchR2StorageUsage,
   fetchReviewAccountBilling,
@@ -602,6 +603,187 @@ export function openReviewReportIssueModal({ session, profile = null, planKey = 
       }
       closeReviewModal();
       showToast('Report sent. Thank you!', 'success');
+    });
+  };
+
+  render();
+}
+
+function isEmailLikeNameClient(name = '', email = '') {
+  const clean = String(name || '').trim();
+  if (!clean || clean.includes('@')) return true;
+  const local = String(email || '').split('@')[0].trim().toLowerCase();
+  return Boolean(local && clean.toLowerCase() === local);
+}
+
+export function openCoreProfileOnboardingModal({
+  profile = null,
+  session = null,
+  suggestedName = '',
+  onCompleted = null,
+  onSignOut = null
+} = {}) {
+  const email = String(profile?.email || session?.user?.email || '').trim();
+  const metaName = String(session?.user?.user_metadata?.full_name || session?.user?.user_metadata?.name || '').trim();
+  const initialName = [suggestedName, profile?.name, metaName].find((c) => !isEmailLikeNameClient(c, email)) || '';
+  let draftName = String(initialName).trim();
+  let draftPhone = String(profile?.phone || '').trim();
+  let draftAvatar =
+    profile?.avatar?.type === 'character' && profile?.avatar?.value
+      ? { type: 'character', value: profile.avatar.value }
+      : { type: 'character', value: ANIMATED_CHARACTERS[0].id };
+  let termsAccepted = Boolean(profile?.terms_accepted_at);
+  let showLegalNote = '';
+  let saving = false;
+  let errorMsg = '';
+
+  const syncDrafts = () => {
+    const n = document.getElementById('rev-ob-name')?.value;
+    if (n !== undefined) draftName = n;
+    const p = document.getElementById('rev-ob-phone')?.value;
+    if (p !== undefined) draftPhone = p;
+    const t = document.getElementById('rev-ob-terms')?.checked;
+    if (t !== undefined) termsAccepted = Boolean(t);
+  };
+
+  const render = () => {
+    mountReviewModal(
+      `
+      <div class="review-onboard-head">
+        <h2 class="review-onboard-title">Complete your WedHub profile</h2>
+        <p class="review-onboard-sub">Set your display name and profile icon once — synced across WedHub Review and WedHub Music.</p>
+      </div>
+
+      ${errorMsg ? `<div class="review-ss-error" style="margin-bottom:14px;">${escapeHtml(errorMsg)}</div>` : ''}
+
+      <form id="rev-onboard-form" class="review-onboard-form">
+        <div class="review-acc-avatar-section">
+          <div class="review-acc-avatar-ring">
+            ${renderUserAvatar({ name: draftName || email || 'You', avatar: draftAvatar }, 56)}
+          </div>
+          <div class="review-acc-avatar-chooser">
+            <div class="review-acc-avatar-label">Choose Profile Icon</div>
+            <div class="review-acc-char-row">
+              ${ANIMATED_CHARACTERS.map(
+                (ch) => `
+                <button
+                  type="button"
+                  class="review-acc-char-btn ${draftAvatar.value === ch.id ? 'is-selected' : ''}"
+                  data-rev-ob-char="${escapeHtml(ch.id)}"
+                  title="${escapeHtml(ch.label)}"
+                  aria-label="${escapeHtml(ch.label)}"
+                >
+                  <span class="avatar-char-wrap" style="width:32px;height:32px;background:${ch.bg};">${ch.svg}</span>
+                </button>`
+              ).join('')}
+            </div>
+          </div>
+        </div>
+
+        <div class="review-acc-grid-2">
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="rev-ob-name">FULL NAME</label>
+            <input class="review-input" id="rev-ob-name" type="text" maxlength="120" value="${escapeHtml(draftName)}" placeholder="Your full name" autocomplete="name" required />
+          </div>
+          <div class="review-ss-field">
+            <label class="review-ss-label" for="rev-ob-phone">CONTACT NUMBER</label>
+            <input class="review-input" id="rev-ob-phone" type="tel" maxlength="40" value="${escapeHtml(draftPhone)}" placeholder="+91 98765 43210" autocomplete="tel" required />
+          </div>
+        </div>
+
+        <label class="review-onboard-terms">
+          <input type="checkbox" id="rev-ob-terms" ${termsAccepted ? 'checked' : ''} required />
+          <span>
+            I agree to WedHub’s
+            <button type="button" class="review-onboard-link" data-ob-legal="terms">Terms of Use</button>
+            and
+            <button type="button" class="review-onboard-link" data-ob-legal="privacy">Privacy Policy</button>.
+          </span>
+        </label>
+
+        ${
+          showLegalNote
+            ? `<div class="review-onboard-legal-box">
+                ${
+                  showLegalNote === 'terms'
+                    ? 'By using WedHub Review, you agree to upload only media you have rights to share, keep client review links confidential, and follow studio workspace permissions.'
+                    : 'We store your name, contact number, and profile avatar solely to operate your WedHub workspace across Review and Music. Your data is never sold to third parties.'
+                }
+              </div>`
+            : ''
+        }
+
+        <div class="review-onboard-footer">
+          <button type="button" class="review-text-action" id="rev-ob-signout" ${saving ? 'disabled' : ''}>Sign out</button>
+          <button type="submit" class="review-acc-btn-gold" id="rev-ob-submit" ${saving ? 'disabled' : ''}>
+            ${saving ? 'Saving...' : 'Continue to Review →'}
+          </button>
+        </div>
+      </form>
+      `,
+      { wide: true, dismissible: false }
+    );
+
+    document.querySelectorAll('[data-rev-ob-char]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        syncDrafts();
+        draftAvatar = { type: 'character', value: btn.dataset.revObChar };
+        preserveScroll(render);
+      });
+    });
+
+    document.querySelectorAll('[data-ob-legal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        syncDrafts();
+        const next = btn.dataset.obLegal || '';
+        showLegalNote = showLegalNote === next ? '' : next;
+        preserveScroll(render);
+      });
+    });
+
+    document.getElementById('rev-ob-signout')?.addEventListener('click', async () => {
+      closeReviewModal();
+      await onSignOut?.();
+    });
+
+    document.getElementById('rev-onboard-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      syncDrafts();
+      const cleanName = draftName.trim();
+      const cleanPhone = draftPhone.trim();
+      if (!cleanName || isEmailLikeNameClient(cleanName, email)) {
+        errorMsg = 'Please enter your full name.';
+        render();
+        return;
+      }
+      if (!cleanPhone) {
+        errorMsg = 'Please enter your contact number.';
+        render();
+        return;
+      }
+      if (!termsAccepted) {
+        errorMsg = 'Please agree to the Terms of Use to continue.';
+        render();
+        return;
+      }
+      saving = true;
+      errorMsg = '';
+      render();
+      const res = await completeReviewCoreProfile({
+        name: cleanName,
+        phone: cleanPhone,
+        avatar: draftAvatar,
+        termsAccepted: true
+      });
+      saving = false;
+      if (!res?.ok) {
+        errorMsg = res?.error || 'Could not save your profile. Please try again.';
+        render();
+        return;
+      }
+      closeReviewModal();
+      showToast('Profile saved.', 'success');
+      await onCompleted?.(res.profile || { name: cleanName, phone: cleanPhone, avatar: draftAvatar, terms_accepted_at: new Date().toISOString() });
     });
   };
 

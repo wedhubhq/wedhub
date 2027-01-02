@@ -121,6 +121,34 @@ function generateFourDigitPin() {
   return String(crypto.randomInt(1000, 10000));
 }
 
+export function isEmailLikeName(name = '', email = '') {
+  const clean = String(name || '').trim();
+  if (!clean || clean.includes('@')) return true;
+  const local = String(email || '').split('@')[0].trim().toLowerCase();
+  return Boolean(local && clean.toLowerCase() === local);
+}
+
+export function resolveFullName({ profileName = '', invitedName = '', metaName = '', email = '', fallback = 'Team Member' } = {}) {
+  for (const cand of [profileName, invitedName, metaName]) {
+    if (!isEmailLikeName(cand, email)) return String(cand).trim();
+  }
+  const cleanProf = String(profileName || '').trim();
+  if (cleanProf) return cleanProf;
+  const cleanEmail = String(email || '').trim();
+  return cleanEmail || fallback;
+}
+
+function canModerateWorkspaceComments(caps) {
+  return Boolean(
+    caps?.isSystemOwner ||
+      caps?.permissions?.can_manage_team_roles ||
+      caps?.permissions?.can_delete_content ||
+      caps?.permissions?.can_manage_clients_deliverables ||
+      caps?.profile?.role === 'studio_admin' ||
+      caps?.profile?.role === 'wedhub_admin'
+  );
+}
+
 export const ROLE_ACTIONS = new Set([
   'get_my_capabilities',
   'list_team_and_roles',
@@ -144,6 +172,9 @@ export const ROLE_ACTIONS = new Set([
   'recall_from_couple',
   'delete_deliverable',
   'delete_version',
+  'edit_comment',
+  'delete_comment',
+  'resolve_member_names',
   'log_activity',
   'list_activity'
 ]);
@@ -327,7 +358,7 @@ export async function appendActivityLog(config, helpers, entry) {
 async function buildTeamPayload(config, caps, helpers) {
   const { restGet } = helpers;
   const wsId = caps.workspaceId;
-  const [membersProfRes, assignRes, invitesRes] = await Promise.all([
+  const [membersProfRes, assignRes, invitesRes, acceptedInvitesRes] = await Promise.all([
     restGet(
       config,
       `profiles?workspace_id=eq.${encodeURIComponent(wsId)}&select=id,name,email,role,created_at&order=created_at.asc&limit=200`
@@ -339,12 +370,26 @@ async function buildTeamPayload(config, caps, helpers) {
     restGet(
       config,
       `invites?studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=is.null&select=id,token,invited_name,invited_email,role,created_at,expires_at&order=created_at.desc&limit=100`
+    ),
+    restGet(
+      config,
+      `invites?studio_id=eq.${encodeURIComponent(wsId)}&accepted_at=not.is.null&select=invited_name,invited_email,accepted_by&order=accepted_at.desc&limit=200`
     )
   ]);
 
   const profs = Array.isArray(membersProfRes.data) ? membersProfRes.data : [];
   const assigns = Array.isArray(assignRes.data) ? assignRes.data : [];
   const rawInvites = Array.isArray(invitesRes.data) ? invitesRes.data : [];
+  const acceptedInvites = Array.isArray(acceptedInvitesRes.data) ? acceptedInvitesRes.data : [];
+  const invitedNameByUser = new Map();
+  const invitedNameByEmail = new Map();
+  for (const inv of acceptedInvites) {
+    const nm = String(inv?.invited_name || '').trim();
+    if (!nm) continue;
+    if (inv.accepted_by && !invitedNameByUser.has(inv.accepted_by)) invitedNameByUser.set(inv.accepted_by, nm);
+    const em = String(inv?.invited_email || '').trim().toLowerCase();
+    if (em && !invitedNameByEmail.has(em)) invitedNameByEmail.set(em, nm);
+  }
   const canManage = Boolean(caps.permissions?.can_manage_team_roles);
   const invites = rawInvites.map((inv) => {
     const safeInv = {
@@ -373,9 +418,16 @@ async function buildTeamPayload(config, caps, helpers) {
     const resolvedRole =
       (a?.role_id ? rolesById.get(a.role_id) : null) ||
       (isOwner || p.role === 'wedhub_admin' ? ownerRole : editorRole);
+    const invitedNm = invitedNameByUser.get(p.id) || invitedNameByEmail.get(String(p.email || '').trim().toLowerCase()) || '';
+    const displayName = resolveFullName({
+      profileName: p.name,
+      invitedName: invitedNm,
+      email: p.email,
+      fallback: 'Member'
+    });
     return {
       userId: p.id,
-      name: p.name || p.email || 'Member',
+      name: displayName,
       email: p.email || '',
       joinedAt: p.created_at || '',
       isWorkspaceOwner: isOwner,
@@ -670,23 +722,26 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     }
 
     if (!existingProf) {
-      const fallbackName =
-        String(
-          auth.user.raw?.user_metadata?.full_name ||
-            auth.user.raw?.user_metadata?.name ||
-            auth.user.email.split('@')[0] ||
-            'Member'
-        )
-          .trim()
-          .slice(0, 120) || 'Member';
+      const invName = String(inv.invited_name || '').trim();
+      const metaName = String(
+        auth.user.raw?.user_metadata?.full_name ||
+          auth.user.raw?.user_metadata?.name ||
+          ''
+      ).trim();
+      const initialName = resolveFullName({
+        invitedName: invName,
+        metaName,
+        email: auth.user.email,
+        fallback: ''
+      });
       await restInsert(config, 'profiles', {
         id: uid,
         email: auth.user.email,
-        name: fallbackName,
+        name: (!isEmailLikeName(initialName, auth.user.email) ? initialName : '').slice(0, 120),
         agency: 'Studio',
         role: 'studio_editor',
         plan: 'individual_free',
-        needs_onboarding: false
+        needs_onboarding: true
       });
     }
 
@@ -762,6 +817,7 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     return jsonResponse({
       ok: true,
       studioName: resolvedStudioName,
+      invitedName: String(inv.invited_name || '').trim(),
       role: rpcData.role || inv.role || 'studio_editor',
       roleLabel,
       workspaceId: studioId,
@@ -772,17 +828,177 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
 
   const caps = await resolveMemberCapabilities(config, uid, helpers);
   const wsId = caps.workspaceId;
-  const actorName = caps.profile?.name || auth.user.email || 'Team Member';
+  const actorName = resolveFullName({
+    profileName: caps.profile?.name,
+    metaName: auth.user.raw?.user_metadata?.full_name || auth.user.raw?.user_metadata?.name || '',
+    email: auth.user.email,
+    fallback: 'Team Member'
+  });
 
   if (action === 'get_my_capabilities') {
+    const memberNames = {};
+    if (wsId) {
+      const wsProfsRes = await restGet(
+        config,
+        `profiles?workspace_id=eq.${encodeURIComponent(wsId)}&select=id,name,email&limit=200`
+      );
+      for (const p of Array.isArray(wsProfsRes.data) ? wsProfsRes.data : []) {
+        if (p?.id && !isEmailLikeName(p.name, p.email)) {
+          memberNames[p.id] = String(p.name).trim();
+        }
+      }
+    }
     return jsonResponse({
       ok: true,
       workspaceId: caps.workspaceId,
       roleId: caps.roleId,
       roleName: caps.roleName,
       isSystemOwner: caps.isSystemOwner,
-      permissions: caps.permissions
+      permissions: caps.permissions,
+      memberNames
     });
+  }
+
+  // Edit & Delete work for both workspace members and external email-matched collaborators
+  if (action === 'edit_comment') {
+    const commentId = String(body?.commentId || '').trim();
+    const cleanBody = String(body?.body ?? '').trim();
+    if (!UUID_RE.test(commentId)) {
+      return jsonResponse({ ok: false, error: 'Valid commentId is required.' }, 400);
+    }
+    if (!cleanBody) {
+      return jsonResponse({ ok: false, error: 'Comment text cannot be empty.' }, 400);
+    }
+    if (cleanBody.length > 4000) {
+      return jsonResponse({ ok: false, error: 'Comment text is too long (max 4000 characters).' }, 400);
+    }
+
+    const cRes = await restGet(
+      config,
+      `review_comments?id=eq.${encodeURIComponent(commentId)}&select=id,workspace_id,project_id,version_id,parent_id,author_user_id,author_type,body,is_locked&limit=1`
+    );
+    const comment = Array.isArray(cRes.data) ? cRes.data[0] || null : null;
+    if (!comment) {
+      return jsonResponse({ ok: false, error: 'Comment not found.' }, 404);
+    }
+
+    const inWorkspace = Boolean(wsId && comment.workspace_id === wsId);
+    let isCollaborator = false;
+    if (!inWorkspace) {
+      const verifiedEmail =
+        auth.user.raw?.email && auth.user.raw?.email_confirmed_at
+          ? String(auth.user.raw.email).trim().toLowerCase()
+          : '';
+      if (verifiedEmail) {
+        const colRes = await restGet(
+          config,
+          `review_collaborators?project_id=eq.${encodeURIComponent(comment.project_id)}&email=eq.${encodeURIComponent(verifiedEmail)}&select=id&limit=1`
+        );
+        isCollaborator = Array.isArray(colRes.data) && colRes.data.length > 0;
+      }
+      if (!isCollaborator) {
+        return jsonResponse({ ok: false, error: 'Comment not found in your workspace.' }, 404);
+      }
+    }
+
+    const isAuthor = Boolean(comment.author_user_id && comment.author_user_id === uid);
+    const canModerate = inWorkspace && canModerateWorkspaceComments(caps);
+    if (!isAuthor && !canModerate) {
+      return jsonResponse(
+        { ok: false, error: 'Only the comment author or a Studio Owner/Manager can edit this comment.' },
+        403
+      );
+    }
+
+    const up = await restPatch(
+      config,
+      `review_comments?id=eq.${encodeURIComponent(commentId)}`,
+      { body: cleanBody }
+    );
+    if (!up.ok || !Array.isArray(up.data) || !up.data[0]) {
+      return jsonResponse({ ok: false, error: up.data?.message || 'Could not update comment.' }, 502);
+    }
+    return jsonResponse({ ok: true, comment: up.data[0] });
+  }
+
+  if (action === 'delete_comment') {
+    const commentId = String(body?.commentId || '').trim();
+    if (!UUID_RE.test(commentId)) {
+      return jsonResponse({ ok: false, error: 'Valid commentId is required.' }, 400);
+    }
+
+    const cRes = await restGet(
+      config,
+      `review_comments?id=eq.${encodeURIComponent(commentId)}&select=id,workspace_id,project_id,version_id,parent_id,author_user_id,voice_r2_key&limit=1`
+    );
+    const comment = Array.isArray(cRes.data) ? cRes.data[0] || null : null;
+    if (!comment) {
+      return jsonResponse({ ok: false, error: 'Comment not found.' }, 404);
+    }
+
+    const inWorkspace = Boolean(wsId && comment.workspace_id === wsId);
+    let isCollaborator = false;
+    if (!inWorkspace) {
+      const verifiedEmail =
+        auth.user.raw?.email && auth.user.raw?.email_confirmed_at
+          ? String(auth.user.raw.email).trim().toLowerCase()
+          : '';
+      if (verifiedEmail) {
+        const colRes = await restGet(
+          config,
+          `review_collaborators?project_id=eq.${encodeURIComponent(comment.project_id)}&email=eq.${encodeURIComponent(verifiedEmail)}&select=id&limit=1`
+        );
+        isCollaborator = Array.isArray(colRes.data) && colRes.data.length > 0;
+      }
+      if (!isCollaborator) {
+        return jsonResponse({ ok: false, error: 'Comment not found in your workspace.' }, 404);
+      }
+    }
+
+    const isAuthor = Boolean(comment.author_user_id && comment.author_user_id === uid);
+    const canModerate = inWorkspace && canModerateWorkspaceComments(caps);
+    if (!isAuthor && !canModerate) {
+      return jsonResponse(
+        { ok: false, error: 'Only the comment author or a Studio Owner/Manager can delete this comment.' },
+        403
+      );
+    }
+
+    const repliesRes = await restGet(
+      config,
+      `review_comments?parent_id=eq.${encodeURIComponent(commentId)}&select=id,voice_r2_key&limit=500`
+    );
+    const replies = Array.isArray(repliesRes.data) ? repliesRes.data : [];
+    const voiceKeys = [
+      comment.voice_r2_key,
+      ...replies.map((r) => r?.voice_r2_key)
+    ].filter(Boolean);
+
+    if (replies.length > 0) {
+      await restDelete(
+        config,
+        `review_comments?parent_id=eq.${encodeURIComponent(commentId)}`,
+        adminHeaders
+      );
+    }
+    const del = await restDelete(
+      config,
+      `review_comments?id=eq.${encodeURIComponent(commentId)}`,
+      adminHeaders
+    );
+    if (!del.ok) {
+      return jsonResponse({ ok: false, error: del.data?.message || 'Could not delete comment.' }, 502);
+    }
+
+    if (voiceKeys.length > 0) {
+      await deleteR2ObjectsForKeys(
+        config,
+        { workspaceId: comment.workspace_id, objectKeys: voiceKeys },
+        { restGet, restPatch }
+      ).catch(() => null);
+    }
+
+    return jsonResponse({ ok: true, deletedId: commentId });
   }
 
   if (!wsId) {
@@ -2118,8 +2334,8 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
         event_type: 'version_deleted',
         actor_type: 'studio_member',
         actor_id: uid,
-        actor_name: caps.profile?.name || 'Studio Member',
-        actor_role: caps.role?.name || '',
+        actor_name: actorName,
+        actor_role: caps.roleName || '',
         metadata: { versionLabel, fileSizeBytes: Number(ver.file_size_bytes) || 0 }
       }
     ).catch(() => null);
@@ -2160,13 +2376,43 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     return jsonResponse({ ok: true, event }, 201);
   }
 
+  if (action === 'resolve_member_names') {
+    const rawIds = Array.isArray(body?.userIds) ? body.userIds : [];
+    const ids = [...new Set(rawIds.map((v) => String(v || '').trim()).filter((v) => UUID_RE.test(v)))].slice(0, 100);
+    if (!ids.length) return jsonResponse({ ok: true, names: {} });
+
+    const idsCsv = ids.map((id) => encodeURIComponent(id)).join(',');
+    const [profsRes, cmtsRes] = await Promise.all([
+      restGet(
+        config,
+        `profiles?id=in.(${idsCsv})&select=id,name,email,workspace_id&limit=100`
+      ),
+      restGet(
+        config,
+        `review_comments?workspace_id=eq.${encodeURIComponent(wsId)}&author_user_id=in.(${idsCsv})&select=author_user_id&limit=100`
+      )
+    ]);
+    const allowedFromComments = new Set(
+      (Array.isArray(cmtsRes.data) ? cmtsRes.data : []).map((c) => c?.author_user_id).filter(Boolean)
+    );
+    const names = {};
+    for (const p of Array.isArray(profsRes.data) ? profsRes.data : []) {
+      if (!p?.id) continue;
+      if (p.workspace_id !== wsId && !allowedFromComments.has(p.id)) continue;
+      if (!isEmailLikeName(p.name, p.email)) {
+        names[p.id] = String(p.name).trim();
+      }
+    }
+    return jsonResponse({ ok: true, names });
+  }
+
   if (action === 'list_activity') {
     const projectId = String(body?.projectId || '').trim();
     if (!UUID_RE.test(projectId)) return jsonResponse({ ok: false, error: 'Invalid projectId.' }, 400);
     const [actRes, projRes, verRes] = await Promise.all([
       restGet(
         config,
-        `review_activity_log?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,version_id,event_type,actor_type,actor_name,actor_role,metadata,created_at&order=created_at.desc&limit=200`
+        `review_activity_log?project_id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,version_id,event_type,actor_type,actor_id,actor_name,actor_role,metadata,created_at&order=created_at.desc&limit=200`
       ),
       restGet(
         config,
@@ -2180,6 +2426,22 @@ export async function handleRoleAction(action, body, auth, config, helpers) {
     if (!actRes.ok) return jsonResponse({ ok: false, error: 'Could not load activity log.' }, 502);
 
     const events = Array.isArray(actRes.data) ? [...actRes.data] : [];
+    const actorIds = [...new Set(events.map((e) => e?.actor_id).filter((id) => UUID_RE.test(String(id || ''))))];
+    if (actorIds.length) {
+      const aCsv = actorIds.map((id) => encodeURIComponent(id)).join(',');
+      const aRes = await restGet(config, `profiles?id=in.(${aCsv})&select=id,name,email&limit=100`);
+      const nameById = new Map();
+      for (const p of Array.isArray(aRes.data) ? aRes.data : []) {
+        if (p?.id && !isEmailLikeName(p.name, p.email)) {
+          nameById.set(p.id, String(p.name).trim());
+        }
+      }
+      for (const ev of events) {
+        if (ev?.actor_id && nameById.has(ev.actor_id)) {
+          ev.actor_name = nameById.get(ev.actor_id);
+        }
+      }
+    }
     const hasEventType = new Set(events.map((e) => e.event_type));
     const hasVersionUpload = new Set(
       events.filter((e) => e.event_type === 'version_uploaded' && e.version_id).map((e) => e.version_id)

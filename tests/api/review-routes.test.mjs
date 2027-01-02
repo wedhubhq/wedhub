@@ -4914,3 +4914,252 @@ test('Studio invite acceptance guards: studio_owner_conflict, already_in_studio,
     globalThis.fetch = origFetch;
   }
 });
+
+test('edit_comment & delete_comment: author and Studio Owner/Manager allowed (incl. locked EDL imports); non-author Editor blocked 403', async () => {
+  const WS_A = '11111111-1111-4111-8111-111111111111';
+  const WS_B = '22222222-2222-4222-8222-222222222222';
+  const UID_OWNER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const UID_ED1 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const UID_ED2 = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const PROJ_A = '33333333-3333-4333-8333-333333333333';
+  const CMT_LOCKED_ED1 = '44444444-4444-4444-8444-444444444444';
+  const CMT_REPLY_ED1 = '55555555-5555-4555-8555-555555555555';
+  const CMT_WS_B = '66666666-6666-4666-8666-666666666666';
+
+  const profiles = {
+    [UID_OWNER]: { id: UID_OWNER, email: 'owner@studio.com', name: 'Paritosh', role: 'studio_admin', workspace_id: WS_A },
+    [UID_ED1]: { id: UID_ED1, email: 'mayur.a.teamvedhas@gmail.com', name: 'Mayur Ambekar', role: 'studio_editor', workspace_id: WS_A },
+    [UID_ED2]: { id: UID_ED2, email: 'other@studio.com', name: 'Rohan Editor', role: 'studio_editor', workspace_id: WS_A }
+  };
+  const tokens = {
+    'tok-owner': { id: UID_OWNER, email: 'owner@studio.com', email_confirmed_at: '2026-01-01T00:00:00Z' },
+    'tok-ed1': { id: UID_ED1, email: 'mayur.a.teamvedhas@gmail.com', email_confirmed_at: '2026-01-01T00:00:00Z' },
+    'tok-ed2': { id: UID_ED2, email: 'other@studio.com', email_confirmed_at: '2026-01-01T00:00:00Z' }
+  };
+  const roles = [
+    { id: '77777777-7777-4777-8777-777777777771', workspace_id: WS_A, name: 'Studio Owner', slug: 'owner', is_system_owner: true, is_default: true, permissions: { can_manage_team_roles: true, can_delete_content: true } },
+    { id: '77777777-7777-4777-8777-777777777772', workspace_id: WS_A, name: 'Creative Director', slug: 'creative_director', is_system_owner: false, is_default: true, permissions: { can_approve_for_couple: true } },
+    { id: '77777777-7777-4777-8777-777777777773', workspace_id: WS_A, name: 'Project Manager', slug: 'project_manager', is_system_owner: false, is_default: true, permissions: { can_manage_clients_deliverables: true } },
+    { id: '77777777-7777-4777-8777-777777777774', workspace_id: WS_A, name: 'Editor', slug: 'editor', is_system_owner: false, is_default: true, permissions: { can_upload_cuts: true, can_internal_notes: true } }
+  ];
+  let comments = [
+    { id: CMT_LOCKED_ED1, workspace_id: WS_A, project_id: PROJ_A, version_id: '88888888-8888-4888-8888-888888888888', parent_id: null, author_user_id: UID_ED1, author_name: 'Mayur Ambekar', author_type: 'editor_import', body: 'Imported marker', is_locked: true },
+    { id: CMT_REPLY_ED1, workspace_id: WS_A, project_id: PROJ_A, version_id: '88888888-8888-4888-8888-888888888888', parent_id: CMT_LOCKED_ED1, author_user_id: UID_ED1, author_name: 'Mayur Ambekar', author_type: 'editor_import', body: 'Imported reply', is_locked: true },
+    { id: CMT_WS_B, workspace_id: WS_B, project_id: '99999999-9999-4999-8999-999999999999', version_id: '88888888-8888-4888-8888-888888888889', parent_id: null, author_user_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', author_name: 'Other WS', author_type: 'team', body: 'Foreign note', is_locked: false }
+  ];
+  const activityRows = [
+    { id: 'act-1', workspace_id: WS_A, project_id: PROJ_A, version_id: null, event_type: 'version_uploaded', actor_type: 'studio_member', actor_id: UID_ED1, actor_name: 'mayur.a.teamvedhas', actor_role: 'Editor', metadata: {}, created_at: '2026-12-30T00:00:00Z' }
+  ];
+
+  const origFetch = globalThis.fetch;
+  const origEnv = { ...process.env };
+  process.env.SUPABASE_URL = 'https://mock.supabase.co';
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'pub';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'srv';
+
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || 'GET').toUpperCase();
+    const authHeader = new Headers(init.headers || {}).get('authorization') || '';
+    const tok = authHeader.replace(/^Bearer\s+/i, '').trim();
+
+    if (u.endsWith('/auth/v1/user')) {
+      const user = tokens[tok];
+      return user ? new Response(JSON.stringify(user), { status: 200 }) : new Response('{}', { status: 401 });
+    }
+    if (u.includes('/rest/v1/profiles')) {
+      const idM = u.match(/[?&]id=eq\.([^&]+)/);
+      if (idM) {
+        const p = profiles[decodeURIComponent(idM[1])];
+        return new Response(JSON.stringify(p ? [p] : []), { status: 200 });
+      }
+      if (u.includes('workspace_id=eq.') || u.includes('id=in.(')) {
+        return new Response(JSON.stringify(Object.values(profiles)), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (u.includes('/rest/v1/workspaces')) {
+      return new Response(JSON.stringify([{ id: WS_A, name: 'Vedhas Studios', owner_id: UID_OWNER }]), { status: 200 });
+    }
+    if (u.includes('/rest/v1/review_roles')) {
+      return new Response(JSON.stringify(roles), { status: 200 });
+    }
+    if (u.includes('/rest/v1/review_member_roles')) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (u.includes('/rest/v1/review_comments')) {
+      if (method === 'GET') {
+        const idM = u.match(/id=eq\.([^&]+)/);
+        const parentM = u.match(/parent_id=eq\.([^&]+)/);
+        if (idM) return new Response(JSON.stringify(comments.filter((c) => c.id === decodeURIComponent(idM[1]))), { status: 200 });
+        if (parentM) return new Response(JSON.stringify(comments.filter((c) => c.parent_id === decodeURIComponent(parentM[1]))), { status: 200 });
+        return new Response(JSON.stringify(comments), { status: 200 });
+      }
+      if (method === 'PATCH') {
+        const idM = u.match(/id=eq\.([^&]+)/);
+        const patch = JSON.parse(init.body || '{}');
+        const target = comments.find((c) => c.id === decodeURIComponent(idM?.[1] || ''));
+        if (target) Object.assign(target, patch);
+        return new Response(JSON.stringify(target ? [target] : []), { status: 200 });
+      }
+      if (method === 'DELETE') {
+        const idM = u.match(/id=eq\.([^&]+)/);
+        const parentM = u.match(/parent_id=eq\.([^&]+)/);
+        if (parentM) comments = comments.filter((c) => c.parent_id !== decodeURIComponent(parentM[1]));
+        if (idM) comments = comments.filter((c) => c.id !== decodeURIComponent(idM[1]));
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+    }
+    if (u.includes('/rest/v1/review_activity_log')) {
+      return new Response(JSON.stringify(activityRows), { status: 200 });
+    }
+    if (u.includes('/rest/v1/review_projects') || u.includes('/rest/v1/review_versions') || u.includes('/rest/v1/review_collaborators')) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    return new Response(JSON.stringify([]), { status: 200 });
+  };
+
+  try {
+    // 1. Author (ED1) can edit their own locked EDL comment
+    const ed1Edit = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-ed1',
+        body: { action: 'edit_comment', commentId: CMT_LOCKED_ED1, body: 'Edited by author' }
+      })
+    );
+    assert.equal(ed1Edit.status, 200);
+    assert.equal((await ed1Edit.json()).comment.body, 'Edited by author');
+
+    // 2. Non-author regular Editor (ED2) gets 403 editing & deleting ED1's comment/reply
+    const ed2Edit = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-ed2',
+        body: { action: 'edit_comment', commentId: CMT_LOCKED_ED1, body: 'Hacked' }
+      })
+    );
+    assert.equal(ed2Edit.status, 403);
+    const ed2Del = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-ed2',
+        body: { action: 'delete_comment', commentId: CMT_REPLY_ED1 }
+      })
+    );
+    assert.equal(ed2Del.status, 403);
+
+    // 3. Cross-workspace IDOR blocked (404)
+    const idor = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-owner',
+        body: { action: 'edit_comment', commentId: CMT_WS_B, body: 'Cross ws' }
+      })
+    );
+    assert.equal(idor.status, 404);
+
+    // 4. Studio Owner can edit ED1's locked EDL comment and reply
+    const ownerEdit = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-owner',
+        body: { action: 'edit_comment', commentId: CMT_REPLY_ED1, body: 'Edited by owner' }
+      })
+    );
+    assert.equal(ownerEdit.status, 200);
+    assert.equal((await ownerEdit.json()).comment.body, 'Edited by owner');
+
+    // 5. Studio Owner can delete ED1's locked comment (cascading reply)
+    const ownerDel = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-owner',
+        body: { action: 'delete_comment', commentId: CMT_LOCKED_ED1 }
+      })
+    );
+    assert.equal(ownerDel.status, 200);
+    assert.equal(comments.filter((c) => c.workspace_id === WS_A).length, 0);
+
+    // 6. get_my_capabilities & list_activity resolve live Global Full Name (not email prefix)
+    const capsRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-owner',
+        body: { action: 'get_my_capabilities' }
+      })
+    );
+    const capsJson = await capsRes.json();
+    assert.equal(capsJson.memberNames[UID_ED1], 'Mayur Ambekar');
+
+    const actRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok-owner',
+        body: { action: 'list_activity', projectId: PROJ_A }
+      })
+    );
+    const actJson = await actRes.json();
+    assert.equal(actJson.events[0].actor_name, 'Mayur Ambekar');
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env = origEnv;
+  }
+});
+
+test('complete_core_profile: validates inputs, preserves needs_onboarding for Music, and backfills Full Name', async () => {
+  const UID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const patches = [];
+  const origFetch = globalThis.fetch;
+  const origEnv = { ...process.env };
+  process.env.SUPABASE_URL = 'https://mock.supabase.co';
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'pub';
+  process.env.SUPABASE_SERVICE_ROLE_KEY = 'srv';
+
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url);
+    const method = (init.method || 'GET').toUpperCase();
+    if (u.endsWith('/auth/v1/user')) {
+      return new Response(JSON.stringify({ id: UID, email: 'mayur.a.teamvedhas@gmail.com' }), { status: 200 });
+    }
+    if (method === 'PATCH') {
+      const body = JSON.parse(init.body || '{}');
+      patches.push({ url: u, body });
+      return new Response(JSON.stringify([{ id: UID, ...body }]), { status: 200 });
+    }
+    return new Response(JSON.stringify([]), { status: 200 });
+  };
+
+  try {
+    // Reject missing terms
+    const badTerms = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok',
+        body: { action: 'complete_core_profile', name: 'Mayur Ambekar', phone: '+91 9876543210', avatar: { type: 'character', value: 'char-editor' }, termsAccepted: false }
+      })
+    );
+    assert.equal(badTerms.status, 400);
+
+    // Reject email prefix as full name
+    const badName = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok',
+        body: { action: 'complete_core_profile', name: 'mayur.a.teamvedhas', phone: '+91 9876543210', avatar: { type: 'character', value: 'char-editor' }, termsAccepted: true }
+      })
+    );
+    assert.equal(badName.status, 400);
+
+    // Valid completion saves Core Profile WITHOUT touching needs_onboarding and backfills comments/activity
+    const okRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'tok',
+        body: { action: 'complete_core_profile', name: 'Mayur Ambekar', phone: '+91 9876543210', avatar: { type: 'character', value: 'char-editor' }, termsAccepted: true }
+      })
+    );
+    assert.equal(okRes.status, 200);
+    const profPatch = patches.find((p) => p.url.includes('/rest/v1/profiles'));
+    assert.equal(profPatch.body.name, 'Mayur Ambekar');
+    assert.equal(profPatch.body.phone, '+91 9876543210');
+    assert.deepEqual(profPatch.body.avatar, { type: 'character', value: 'char-editor' });
+    assert.ok(profPatch.body.terms_accepted_at);
+    assert.equal('needs_onboarding' in profPatch.body, false, 'Must not clear needs_onboarding so Music-specific onboarding still runs');
+    assert.equal(patches.find((p) => p.url.includes('/rest/v1/review_comments'))?.body?.author_name, 'Mayur Ambekar');
+    assert.equal(patches.find((p) => p.url.includes('/rest/v1/review_activity_log'))?.body?.actor_name, 'Mayur Ambekar');
+    assert.equal(patches.find((p) => p.url.includes('/rest/v1/review_customers'))?.body?.display_name, 'Mayur Ambekar');
+  } finally {
+    globalThis.fetch = origFetch;
+    process.env = origEnv;
+  }
+});
