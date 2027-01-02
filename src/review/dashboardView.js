@@ -1,6 +1,6 @@
-import { createReviewDeliverableChecked, importVideoFromDrive } from './api.js';
+import { createReviewDeliverableChecked } from './api.js';
 import { closeReviewModal, mountReviewModal, renderStatusBadge, reviewIcons, showToast } from './components.js';
-import { emitStorageChanged, uploadVideoDirectToR2 } from './r2Upload.js';
+import { emitStorageChanged, importVideoFromDriveDirect, uploadVideoDirectToR2 } from './r2Upload.js';
 import {
   buildDeliverableSlug,
   escapeHtml,
@@ -224,7 +224,9 @@ export function openCreateReviewPortalModal({
     const lblEl = document.getElementById('rcp-prog-label');
     if (fill) fill.style.width = `${Math.max(0, Math.min(100, uploadPct))}%`;
     if (pctEl) pctEl.textContent = `${Math.round(uploadPct)}%`;
-    if (mbEl) mbEl.textContent = `${formatBytes(uploadDoneBytes)} / ${formatBytes(uploadTotalBytes)}`;
+    if (mbEl) {
+      mbEl.textContent = uploadTotalBytes > 0 ? `${formatBytes(uploadDoneBytes)} / ${formatBytes(uploadTotalBytes)}` : importingDrive ? 'Fetching file metadata...' : `${formatBytes(uploadDoneBytes)} / ${formatBytes(uploadTotalBytes)}`;
+    }
     if (lblEl && uploadStatusText) lblEl.textContent = uploadStatusText;
   };
 
@@ -416,20 +418,15 @@ export function openCreateReviewPortalModal({
               </div>
             </div>
             ${
-              importingDrive
-                ? `<div style="font-size:12px;color:#8e8e94;margin-top:8px;">Importing from Google Drive into R2 storage...</div>`
-                : ''
-            }
-            ${
-              uploadingFile
+              uploadingFile || importingDrive
                 ? `
               <div class="review-upload-progress">
                 <div class="review-upload-progress-head">
-                  <span id="rcp-prog-label">${escapeHtml(uploadStatusText || 'Uploading...')}</span>
+                  <span id="rcp-prog-label">${escapeHtml(uploadStatusText || (importingDrive ? 'Importing from Google Drive...' : 'Uploading...'))}</span>
                   <span id="rcp-prog-pct">${Math.round(uploadPct)}%</span>
                 </div>
                 <div class="review-upload-bar-track"><div class="review-upload-bar-fill" id="rcp-prog-fill" style="width:${Math.round(uploadPct)}%;"></div></div>
-                <div style="font-size:11.5px;color:#8e8e94;margin-top:6px;font-variant-numeric:tabular-nums;" id="rcp-prog-mb">${escapeHtml(formatBytes(uploadDoneBytes))} / ${escapeHtml(formatBytes(uploadTotalBytes))}</div>
+                <div style="font-size:11.5px;color:#8e8e94;margin-top:6px;font-variant-numeric:tabular-nums;" id="rcp-prog-mb">${escapeHtml(uploadTotalBytes > 0 ? `${formatBytes(uploadDoneBytes)} / ${formatBytes(uploadTotalBytes)}` : importingDrive ? 'Fetching file metadata...' : `${formatBytes(uploadDoneBytes)} / ${formatBytes(uploadTotalBytes)}`)}</div>
               </div>`
                 : ''
             }`
@@ -456,8 +453,8 @@ export function openCreateReviewPortalModal({
 
         <div class="review-modal-footer">
           ${
-            uploadingFile
-              ? `<button type="button" class="review-btn" id="rcp-cancel-upload">Cancel Upload</button>`
+            uploadingFile || importingDrive
+              ? `<button type="button" class="review-btn" id="rcp-cancel-upload">${importingDrive ? 'Cancel Import' : 'Cancel Upload'}</button>`
               : `<button type="button" class="review-btn" id="rcp-cancel" ${submitting ? 'disabled' : ''}>Cancel</button>
                  <button type="submit" class="review-btn review-btn--primary" id="rcp-submit" ${submitting || !activeClient || !activeCouple ? 'disabled' : ''}>
                    ${submitting ? 'Creating...' : 'Create Deliverable'}
@@ -500,11 +497,15 @@ export function openCreateReviewPortalModal({
 
     document.getElementById('rcp-cancel')?.addEventListener('click', closeReviewModal);
     document.getElementById('rcp-cancel-upload')?.addEventListener('click', async () => {
+      const wasDrive = importingDrive;
       await uploadController?.cancel();
       uploadController = null;
       uploadingFile = false;
+      importingDrive = false;
       submitting = false;
-      errorMsg = 'Upload cancelled - storage quota released. The empty portal was created.';
+      errorMsg = wasDrive
+        ? 'Google Drive import cancelled. The empty portal was created.'
+        : 'Upload cancelled - storage quota released. The empty portal was created.';
       renderModal();
     });
     document.getElementById('rcp-tab-upload')?.addEventListener('click', () => {
@@ -690,19 +691,38 @@ export function openCreateReviewPortalModal({
 
       if (driveImportToRun && res.project?.id) {
         importingDrive = true;
+        uploadPct = 0;
+        uploadDoneBytes = 0;
+        uploadTotalBytes = 0;
+        uploadStatusText = 'Preparing Drive import...';
         renderModal();
-        const impRes = await importVideoFromDrive({
+        const impRes = await importVideoFromDriveDirect({
           projectId: res.project.id,
           driveUrl: driveImportToRun,
           draftNumber: 1,
           versionNumber: 1,
           versionLabel: 'Draft-01v1',
           videoLabel: customModeSubmit ? title : deliverablePreset,
-          notes: ''
+          notes: '',
+          onController: (ctrl) => {
+            uploadController = ctrl;
+          },
+          onProgress: (p) => {
+            uploadPct = p.pct;
+            uploadDoneBytes = p.uploadedBytes;
+            uploadTotalBytes = p.totalBytes;
+            uploadStatusText = p.statusText;
+            updateCreateUploadUi();
+          }
         });
+        uploadController = null;
         importingDrive = false;
         submitting = false;
         if (impRes?.quota) emitStorageChanged(impRes.quota);
+        if (impRes?.aborted) {
+          onCreated?.(res.project);
+          return;
+        }
         if (!impRes?.ok || !impRes.version) {
           closeReviewModal();
           showToast(`Created "${title}", but Google Drive import failed: ${impRes?.error || 'Unknown error'}`, 'error');

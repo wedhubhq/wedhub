@@ -59,7 +59,9 @@ export const R2_ACTIONS = new Set([
   'r2_sign_voice_urls',
   'r2_purge_expired_free_assets',
   'drive_stream_url',
-  'import_from_drive'
+  'import_from_drive',
+  'init_drive_import',
+  'complete_drive_import'
 ]);
 
 export const DRIVE_FILE_ID_RE = /^[A-Za-z0-9_-]{10,120}$/;
@@ -133,6 +135,37 @@ export function signDriveStreamToken({
   if (!DRIVE_FILE_ID_RE.test(cleanId) || !cleanSecret) return '';
   const exp = Math.floor(nowSec + Math.max(60, Number(ttlSeconds) || PLAYBACK_URL_TTL_SECONDS));
   const payloadB64 = Buffer.from(JSON.stringify({ fileId: cleanId, exp }), 'utf8').toString('base64url');
+  const sigB64 = crypto.createHmac('sha256', cleanSecret).update(payloadB64).digest('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+export function signDriveImportToken({
+  fileId = '',
+  r2Key = '',
+  maxBytes = 0,
+  secret = '',
+  ttlSeconds = 1800,
+  nowSec = Math.floor(Date.now() / 1000)
+} = {}) {
+  const cleanId = String(fileId || '').trim();
+  const cleanKey = sanitizeObjectKey(r2Key);
+  const cleanMaxBytes = Math.floor(Number(maxBytes));
+  const cleanSecret = String(secret || '').trim();
+  if (
+    !DRIVE_FILE_ID_RE.test(cleanId) ||
+    !cleanKey ||
+    !cleanKey.startsWith('workspaces/') ||
+    !Number.isFinite(cleanMaxBytes) ||
+    cleanMaxBytes <= 0 ||
+    !cleanSecret
+  ) {
+    return '';
+  }
+  const exp = Math.floor(nowSec + Math.max(60, Number(ttlSeconds) || 1800));
+  const payloadB64 = Buffer.from(
+    JSON.stringify({ fileId: cleanId, r2Key: cleanKey, maxBytes: cleanMaxBytes, exp }),
+    'utf8'
+  ).toString('base64url');
   const sigB64 = crypto.createHmac('sha256', cleanSecret).update(payloadB64).digest('base64url');
   return `${payloadB64}.${sigB64}`;
 }
@@ -796,6 +829,207 @@ export async function handleR2Action(action, body, auth, config, helpers) {
       url: `/api/review/drive-stream?id=${encodeURIComponent(fileId)}`,
       fileId
     });
+  }
+
+  if (action === 'init_drive_import') {
+    if (!caps.permissions.can_upload_cuts) {
+      return jsonResponse({ ok: false, error: 'You need Upload & Submit Cuts permission.' }, 403);
+    }
+    if (!isR2Configured(r2)) {
+      return jsonResponse({ ok: false, error: 'Cloudflare R2 storage is not configured.' }, 500);
+    }
+    const proxyCfg = readDriveProxyConfig();
+    if (!proxyCfg.configured) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: 'Google Drive import is not configured yet. Deploy the Drive proxy worker and set DRIVE_PROXY_URL and DRIVE_PROXY_SECRET.'
+        },
+        503
+      );
+    }
+
+    const projectId = String(body?.projectId || body?.project_id || '').trim();
+    if (!UUID_RE.test(projectId)) {
+      return jsonResponse({ ok: false, error: 'Valid projectId is required.' }, 400);
+    }
+    const rawDriveUrl = String(body?.driveUrl || body?.url || body?.fileId || '').trim();
+    const fileId = extractGoogleDriveFileId(rawDriveUrl, {
+      allowBareId: Boolean(!body?.driveUrl && !body?.url && body?.fileId)
+    });
+    if (!fileId) {
+      return jsonResponse({ ok: false, error: 'Enter a valid Google Drive file link.' }, 400);
+    }
+
+    const projRes = await restGet(
+      config,
+      `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,title&limit=1`
+    );
+    const proj = Array.isArray(projRes.data) ? projRes.data[0] || null : null;
+    if (!proj) return jsonResponse({ ok: false, error: 'Deliverable not found in your workspace.' }, 404);
+
+    const quota = await resolveWorkspaceQuota(config, wsId, uid, caps.profile, helpers);
+    const remainingBytes = Math.max(0, quota.limitBytes - quota.usedBytes);
+    if (remainingBytes <= 0) {
+      return jsonResponse(
+        { ok: false, error: 'Storage limit reached. Delete older cuts or upgrade to Pro for 100 GB.', quota },
+        413
+      );
+    }
+
+    const maxBytes = Math.min(remainingBytes, MAX_VIDEO_FILE_BYTES);
+    const objectKey = `workspaces/${wsId}/projects/${projectId}/versions/${crypto.randomUUID()}.mp4`;
+    const importToken = signDriveImportToken({
+      fileId,
+      r2Key: objectKey,
+      maxBytes,
+      secret: proxyCfg.secret,
+      ttlSeconds: 1800
+    });
+    if (!importToken) {
+      return jsonResponse({ ok: false, error: 'Could not initialize Google Drive import token.' }, 500);
+    }
+
+    return jsonResponse({
+      ok: true,
+      workerUrl: proxyCfg.url,
+      importToken,
+      objectKey,
+      fileId,
+      maxBytes,
+      quota
+    });
+  }
+
+  if (action === 'complete_drive_import') {
+    if (!caps.permissions.can_upload_cuts) {
+      return jsonResponse({ ok: false, error: 'You need Upload & Submit Cuts permission.' }, 403);
+    }
+    if (!isR2Configured(r2)) {
+      return jsonResponse({ ok: false, error: 'Cloudflare R2 storage is not configured.' }, 500);
+    }
+
+    const projectId = String(body?.projectId || body?.project_id || '').trim();
+    const objectKey = sanitizeObjectKey(body?.objectKey || body?.r2Key || '');
+    if (
+      !UUID_RE.test(projectId) ||
+      !objectKey ||
+      !objectKey.startsWith(`workspaces/${wsId}/projects/${projectId}/`)
+    ) {
+      return jsonResponse({ ok: false, error: 'Valid projectId and objectKey are required.' }, 400);
+    }
+
+    const sizeBytes = Math.floor(Number(body?.sizeBytes ?? body?.size_bytes));
+    if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > MAX_VIDEO_FILE_BYTES) {
+      return jsonResponse({ ok: false, error: 'Imported video file size is invalid.' }, 400);
+    }
+
+    const rawMime = normalizeBaseMime(body?.contentType || body?.mimeType || 'video/mp4');
+    const mimeType = VIDEO_MIME_TO_EXT.has(rawMime) ? rawMime : '';
+    if (!mimeType) {
+      return jsonResponse({ ok: false, error: 'Unsupported imported video MIME type.' }, 400);
+    }
+
+    const projRes = await restGet(
+      config,
+      `review_projects?id=eq.${encodeURIComponent(projectId)}&workspace_id=eq.${encodeURIComponent(wsId)}&select=id,title&limit=1`
+    );
+    const proj = Array.isArray(projRes.data) ? projRes.data[0] || null : null;
+    if (!proj) return jsonResponse({ ok: false, error: 'Deliverable not found in your workspace.' }, 404);
+
+    const quota = await resolveWorkspaceQuota(config, wsId, uid, caps.profile, helpers);
+    if (quota.usedBytes + sizeBytes > quota.limitBytes) {
+      await r2SignedRequest({ method: 'DELETE', objectKey, r2 }).catch(() => null);
+      return jsonResponse(
+        { ok: false, error: 'This Google Drive video exceeds your remaining storage quota.', quota },
+        413
+      );
+    }
+
+    const expiresAt = computeExpiresAtIso(quota.retentionDays);
+    const objIns = await restInsert(config, 'review_storage_objects', {
+      workspace_id: wsId,
+      project_id: projectId,
+      object_key: objectKey,
+      asset_kind: 'video',
+      mime_type: mimeType,
+      size_bytes: sizeBytes,
+      status: 'ready',
+      expires_at: expiresAt,
+      uploaded_by: uid
+    });
+    const storageObj = Array.isArray(objIns.data) ? objIns.data[0] || null : null;
+
+    const draftNumber = Math.max(1, Number(body?.draft_number ?? body?.draftNumber) || 1);
+    const versionNumber = Math.max(1, Number(body?.version_number ?? body?.versionNumber) || 1);
+    const defaultLabel = `Draft-${String(draftNumber).padStart(2, '0')}v${versionNumber}`;
+    const versionLabel = String(body?.version_label || body?.versionLabel || defaultLabel).trim().slice(0, 60) || defaultLabel;
+    const videoLabel = String(body?.video_label || body?.videoLabel || proj.title || 'Film Cut').trim().slice(0, 120);
+    const notes = String(body?.notes || '').trim().slice(0, 4000);
+
+    const vIns = await restInsert(config, 'review_versions', {
+      project_id: projectId,
+      workspace_id: wsId,
+      uploaded_by: uid,
+      draft_number: draftNumber,
+      version_number: versionNumber,
+      version_label: versionLabel,
+      video_label: videoLabel,
+      source_type: 'direct_upload',
+      source_provider: 'cloudflare_r2',
+      source_url: '',
+      storage_key: objectKey,
+      storage_provider: 'r2',
+      r2_object_key: objectKey,
+      file_size_bytes: sizeBytes,
+      expires_at: expiresAt,
+      status: 'pending',
+      notes
+    });
+    if (!vIns.ok || !Array.isArray(vIns.data) || !vIns.data[0]) {
+      await r2SignedRequest({ method: 'DELETE', objectKey, r2 }).catch(() => null);
+      if (storageObj?.id) {
+        await restPatch(config, `review_storage_objects?id=eq.${encodeURIComponent(storageObj.id)}`, { status: 'deleted' });
+      }
+      return jsonResponse({ ok: false, error: 'Could not create imported video version.' }, 502);
+    }
+    const version = vIns.data[0];
+
+    if (storageObj?.id) {
+      await restPatch(config, `review_storage_objects?id=eq.${encodeURIComponent(storageObj.id)}`, {
+        status: 'ready',
+        version_id: version.id
+      });
+    }
+
+    await appendActivityLog(config, helpers, {
+      workspace_id: wsId,
+      project_id: projectId,
+      version_id: version.id,
+      event_type: 'version_uploaded',
+      actor_type: 'studio_member',
+      actor_id: uid,
+      actor_name: actorName,
+      actor_role: caps.roleName,
+      metadata: {
+        versionLabel,
+        videoLabel,
+        provider: 'cloudflare_r2',
+        importedFrom: 'google_drive',
+        sizeBytes
+      }
+    });
+
+    const playbackUrl = signR2GetUrl(objectKey, PLAYBACK_URL_TTL_SECONDS, r2);
+    return jsonResponse(
+      {
+        ok: true,
+        version: { ...version, playback_url: playbackUrl },
+        playbackUrl,
+        quota: { ...quota, usedBytes: quota.usedBytes + sizeBytes }
+      },
+      201
+    );
   }
 
   if (action === 'import_from_drive') {

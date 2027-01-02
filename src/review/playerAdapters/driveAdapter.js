@@ -92,7 +92,7 @@ export function createDriveAdapter(parsed) {
       const probeRes = await fetch(probeUrl, {
         method: isWorkerStream ? 'GET' : 'HEAD',
         cache: 'no-store',
-        ...(isWorkerStream ? { headers: { Range: 'bytes=0-0' } } : {})
+        ...(isWorkerStream ? { headers: { Range: 'bytes=0-1023' } } : {})
       });
       if (probeRes.ok || probeRes.status === 206) {
         if (typeof probeRes.body?.cancel === 'function') {
@@ -106,18 +106,19 @@ export function createDriveAdapter(parsed) {
       }
       const code = String(payload?.code || '');
       const error = String(payload?.error || '').trim();
+      const formattedError = error && code ? `${error} (${code})` : error;
       if (code === 'quota_exceeded' || code === 'not_public') {
-        return { fatal: true, status: probeRes.status, code, error };
+        return { fatal: true, status: probeRes.status, code, error: formattedError };
       }
       if (probeRes.status === 403 || probeRes.status === 404) {
         return {
           fatal: true,
           status: probeRes.status,
           code: probeRes.status === 403 ? 'quota_exceeded' : 'not_public',
-          error: error || 'Google Drive file is not publicly shared or cannot be downloaded.'
+          error: formattedError || 'Google Drive file is not publicly shared or cannot be downloaded.'
         };
       }
-      return { fatal: false, status: probeRes.status, code, error };
+      return { fatal: false, status: probeRes.status, code, error: formattedError };
     } catch {
       return { fatal: false, status: 0, code: '', error: '' };
     }
@@ -231,10 +232,15 @@ export function createDriveAdapter(parsed) {
             switchToPreviewIframe(probe.error || 'Google Drive file could not be streamed directly.');
             return;
           }
+          if (probe.error) fallbackReason = probe.error;
           mountHtml5Attempt(buildStreamUrl({ retry: initialRetries }));
           return;
         }
-        switchToPreviewIframe('Direct Google Drive stream failed to load.');
+        const finalProbe = isWorkerStream && parsed?.videoId ? await probeStreamError(buildStreamUrl({ retry: initialRetries + 1 })) : null;
+        if (destroyed || fellBack) return;
+        switchToPreviewIframe(
+          finalProbe?.error || fallbackReason || 'Direct Google Drive stream failed to load.'
+        );
       }
     });
   };

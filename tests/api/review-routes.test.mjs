@@ -4374,6 +4374,219 @@ test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review
     const cspHeader = revCspBlock?.headers.find((h) => h.key === 'Content-Security-Policy')?.value || '';
     assert.ok(cspHeader.includes('media-src') && cspHeader.includes('https://*.workers.dev'));
     assert.ok(cspHeader.includes('connect-src') && cspHeader.includes('https://*.workers.dev'));
+
+    // 6. Worker bounded range rewriting + 403 rate-limit retry -> 206
+    const { normalizeBoundedRange, fetchDriveWithRetry, verifyImportToken } = workerMod;
+    assert.equal(normalizeBoundedRange(''), 'bytes=0-8388607');
+    assert.equal(normalizeBoundedRange('bytes=0-'), 'bytes=0-8388607');
+    assert.equal(normalizeBoundedRange('bytes=16777216-'), 'bytes=16777216-25165823');
+    assert.equal(normalizeBoundedRange('bytes=0-104857600'), 'bytes=0-8388607');
+    assert.equal(normalizeBoundedRange('bytes=0-1023'), 'bytes=0-1023');
+    assert.equal(normalizeBoundedRange('bytes=-512'), 'bytes=-512');
+
+    let retryCalls = 0;
+    const retryRes = await worker.fetch(
+      new Request(`https://proxy.workers.dev/stream?token=${encodeURIComponent(validToken)}`, {
+        headers: { Origin: 'https://review.wedhubhq.com', Range: 'bytes=0-' }
+      }),
+      env,
+      {},
+      async (_url, opts) => {
+        retryCalls += 1;
+        assert.equal(opts.headers.Range, 'bytes=0-8388607');
+        if (retryCalls === 1) {
+          return new Response(
+            JSON.stringify({ error: { errors: [{ reason: 'quotaExceeded' }], message: 'Rate limited' } }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response('chunk-ok', {
+          status: 206,
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Range': 'bytes 0-7/100',
+            'Content-Length': '8'
+          }
+        });
+      }
+    );
+    assert.equal(retryRes.status, 206);
+    assert.equal(retryCalls, 2);
+    assert.equal(retryRes.headers.get('Content-Range'), 'bytes 0-7/100');
+
+    // fetchDriveWithRetry stops immediately on non-retryable 404
+    let missCalls = 0;
+    const missRes = await fetchDriveWithRetry(
+      'https://www.googleapis.com/drive/v3/files/x',
+      {},
+      async () => {
+        missCalls += 1;
+        return new Response(JSON.stringify({ error: { message: 'Not found' } }), { status: 404 });
+      },
+      4
+    );
+    assert.equal(missRes.res, null);
+    assert.equal(missRes.error.code, 'not_public');
+    assert.equal(missCalls, 1);
+
+    // 7. Chunked direct browser -> Worker multipart import (/import/init, /import/part, /import/complete, /import/abort)
+    const { signDriveImportToken } = await import('../../api/review/_r2Handler.js');
+    const mpKey = `workspaces/${WS_ID_T}/projects/${PROJ_ID_T}/versions/mp-test.mp4`;
+    const importTok = signDriveImportToken({
+      fileId: '1AbCdEfGhIjKlMnOpQr',
+      r2Key: mpKey,
+      maxBytes: 100 * 1024 * 1024,
+      secret,
+      ttlSeconds: 600
+    });
+    const tokCheck = await verifyImportToken(importTok, secret);
+    assert.equal(tokCheck.ok, true);
+    assert.equal(tokCheck.r2Key, mpKey);
+
+    const mpLog = { init: [], parts: [], complete: [], abort: [] };
+    const mpEnv = {
+      ...env,
+      R2_BUCKET: {
+        ...env.R2_BUCKET,
+        async createMultipartUpload(key, opts) {
+          mpLog.init.push({ key, opts });
+          return { uploadId: 'mpu-123' };
+        },
+        resumeMultipartUpload(key, uploadId) {
+          return {
+            async uploadPart(partNumber, _body) {
+              mpLog.parts.push({ key, uploadId, partNumber });
+              return { etag: `etag-${partNumber}` };
+            },
+            async complete(parts) {
+              mpLog.complete.push({ key, uploadId, parts });
+            },
+            async abort() {
+              mpLog.abort.push({ key, uploadId });
+            }
+          };
+        }
+      }
+    };
+
+    const mpInitRes = await worker.fetch(
+      new Request('https://proxy.workers.dev/import/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: importTok })
+      }),
+      mpEnv,
+      {},
+      async (u) => {
+        assert.ok(String(u).includes('fields=id,name,size,mimeType'));
+        return new Response(
+          JSON.stringify({ id: '1AbCdEfGhIjKlMnOpQr', name: 'film.mp4', size: '2048', mimeType: 'video/mp4' }),
+          { status: 200 }
+        );
+      }
+    );
+    assert.equal(mpInitRes.status, 200);
+    const mpInitJson = await mpInitRes.json();
+    assert.equal(mpInitJson.uploadId, 'mpu-123');
+    assert.equal(mpInitJson.partCount, 1);
+
+    const mpPartRes = await worker.fetch(
+      new Request('https://proxy.workers.dev/import/part', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: importTok, uploadId: 'mpu-123', partNumber: 1, start: 0, end: 2047 })
+      }),
+      mpEnv,
+      {},
+      async (_u, opts) => {
+        assert.equal(opts.headers.Range, 'bytes=0-2047');
+        return new Response('x'.repeat(16), {
+          status: 206,
+          headers: { 'Content-Type': 'video/mp4', 'Content-Range': 'bytes 0-2047/2048', 'Content-Length': '2048' }
+        });
+      }
+    );
+    assert.equal(mpPartRes.status, 200);
+    const mpPartJson = await mpPartRes.json();
+    assert.equal(mpPartJson.etag, 'etag-1');
+
+    const mpDoneRes = await worker.fetch(
+      new Request('https://proxy.workers.dev/import/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: importTok, uploadId: 'mpu-123', parts: [{ partNumber: 1, etag: 'etag-1' }] })
+      }),
+      mpEnv
+    );
+    assert.equal(mpDoneRes.status, 200);
+    assert.equal(mpLog.complete.length, 1);
+    assert.equal(mpLog.complete[0].parts[0].etag, 'etag-1');
+
+    const mpAbortRes = await worker.fetch(
+      new Request('https://proxy.workers.dev/import/abort', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: importTok, uploadId: 'mpu-123' })
+      }),
+      mpEnv
+    );
+    assert.equal(mpAbortRes.status, 200);
+    assert.equal(mpLog.abort.length, 1);
+
+    // 8. Backend init_drive_import & complete_drive_import (403 Editor, 413 quota, 201 happy path)
+    const edInitRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-ed',
+        body: { action: 'init_drive_import', projectId: PROJ_ID_T, driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view' }
+      })
+    );
+    assert.equal(edInitRes.status, 403);
+
+    const ownInitRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-own',
+        body: { action: 'init_drive_import', projectId: PROJ_ID_T, driveUrl: 'https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQr/view' }
+      })
+    );
+    assert.equal(ownInitRes.status, 200);
+    const ownInitJson = await ownInitRes.json();
+    assert.equal(ownInitJson.ok, true);
+    assert.ok(ownInitJson.importToken.includes('.'));
+    assert.ok(ownInitJson.objectKey.startsWith(`workspaces/${WS_ID_T}/projects/${PROJ_ID_T}/versions/`));
+
+    const overQuotaRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-own',
+        body: {
+          action: 'complete_drive_import',
+          projectId: PROJ_ID_T,
+          objectKey: ownInitJson.objectKey,
+          sizeBytes: 10 * 1024 * 1024 * 1024, // 10 GB > 5 GB Free limit
+          contentType: 'video/mp4'
+        }
+      })
+    );
+    assert.equal(overQuotaRes.status, 413);
+
+    const ownDoneRes = await sessionTouchPost(
+      req('POST', 'https://r.test/api/review/session-touch', {
+        token: 'dp-own',
+        body: {
+          action: 'complete_drive_import',
+          projectId: PROJ_ID_T,
+          objectKey: ownInitJson.objectKey,
+          sizeBytes: 8192,
+          contentType: 'video/mp4',
+          draft_number: 1,
+          version_number: 2
+        }
+      })
+    );
+    assert.equal(ownDoneRes.status, 201);
+    const ownDoneJson = await ownDoneRes.json();
+    assert.equal(ownDoneJson.version.source_type, 'direct_upload');
+    assert.equal(ownDoneJson.version.storage_provider, 'r2');
+    assert.equal(ownDoneJson.quota.usedBytes, 12288);
   } finally {
     globalThis.fetch = prevFetch;
     for (const [k, v] of Object.entries(prevEnv)) {
