@@ -344,7 +344,8 @@ async function putBlobDirectToR2(url, blob, timeoutMs = 10000) {
   throw lastErr || new Error('Could not upload voice note to R2.');
 }
 
-const DRIVE_IMPORT_CONCURRENCY = 2;
+const DRIVE_IMPORT_CONCURRENCY = 1;
+const DRIVE_IMPORT_PART_PAUSE_MS = 150;
 const DRIVE_IMPORT_RETRY_DELAYS_MS = [500, 1200, 2500];
 
 export async function importVideoFromDriveDirect({
@@ -431,7 +432,7 @@ export async function importVideoFromDriveDirect({
 
     activeUploadId = wInit.uploadId;
     const totalBytes = Math.floor(Number(wInit.sizeBytes)) || 0;
-    const partSize = Math.floor(Number(wInit.partSize)) || 16 * 1024 * 1024;
+    const partSize = Math.floor(Number(wInit.partSize)) || 8 * 1024 * 1024;
     const partCount = Math.max(1, Math.floor(Number(wInit.partCount)) || Math.ceil(totalBytes / partSize));
     const contentType = wInit.contentType || 'video/mp4';
     const fileName = wInit.fileName || 'video.mp4';
@@ -476,6 +477,9 @@ export async function importVideoFromDriveDirect({
               completedParts.push({ partNumber, etag: pRes.etag });
               emitImportProgress();
               succeeded = true;
+              if (!cancelled && !firstErr && partNumber < partCount) {
+                await sleep(DRIVE_IMPORT_PART_PAUSE_MS);
+              }
               break;
             }
             const status = Number(pRes.status) || 0;

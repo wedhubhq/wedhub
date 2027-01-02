@@ -6,8 +6,9 @@ const VALID_RANGE_RE = /^bytes=(\d*)-(\d*)$/i;
 const DEFAULT_ALLOWED_ORIGIN = 'https://review.wedhubhq.com';
 const STREAM_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB bounded chunks avoid Drive API v3 open-ended 403s
 const STREAM_MAX_PASS_THROUGH_BYTES = 16 * 1024 * 1024; // 16 MB max direct Range pass-through
-const IMPORT_PART_SIZE_BYTES = 16 * 1024 * 1024; // 16 MB R2 multipart part size
+const IMPORT_PART_SIZE_BYTES = 8 * 1024 * 1024; // 8 MB matches /stream bounded Range (above R2's 5 MB min)
 const RETRY_DELAYS_MS = [250, 600, 1200];
+const IMPORT_RETRY_DELAYS_MS = [500, 1500, 3000];
 const STREAM_CACHE_ORIGIN = 'https://drive-stream-cache.internal';
 const STREAM_CACHE_TTL_SECONDS = 1800;
 
@@ -244,8 +245,15 @@ async function classifyDriveError(res) {
   return mapDriveErrorJson(status, errJson);
 }
 
-export async function fetchDriveWithRetry(url, init = {}, fetchImpl = fetch, maxAttempts = 4) {
+export async function fetchDriveWithRetry(
+  url,
+  init = {},
+  fetchImpl = fetch,
+  maxAttempts = 4,
+  retryDelaysMs = RETRY_DELAYS_MS
+) {
   const attempts = Math.max(1, Math.floor(Number(maxAttempts) || 4));
+  const delays = Array.isArray(retryDelaysMs) && retryDelaysMs.length ? retryDelaysMs : RETRY_DELAYS_MS;
   let lastMapped = null;
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -261,7 +269,7 @@ export async function fetchDriveWithRetry(url, init = {}, fetchImpl = fetch, max
         error: 'Could not reach Google Drive.'
       };
       if (attempt < attempts - 1) {
-        const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)] || 1200;
+        const delay = delays[Math.min(attempt, delays.length - 1)] || 1200;
         await sleep(delay);
         continue;
       }
@@ -282,7 +290,7 @@ export async function fetchDriveWithRetry(url, init = {}, fetchImpl = fetch, max
       return { res: null, error: mapped };
     }
 
-    const delay = RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)] || 1200;
+    const delay = delays[Math.min(attempt, delays.length - 1)] || 1200;
     await sleep(delay);
   }
 
@@ -617,15 +625,48 @@ async function handleImportPart(request, env, fetchImpl) {
     return jsonRes({ ok: false, code: 'invalid_range', error: 'Invalid chunk byte range.' }, 400, request, env);
   }
 
+  const rangeHeader = `bytes=${start}-${end}`;
+  const edgeCache = getEdgeCache();
+  const cacheKey = edgeCache ? buildStreamCacheKey(check.fileId, rangeHeader) : null;
+
+  if (edgeCache && cacheKey) {
+    try {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached?.body) {
+        const actualLen =
+          Number(cached.headers.get('content-length')) ||
+          parseContentLengthFromRange(cached.headers.get('x-content-range') || '') ||
+          end - start + 1;
+        const partBody = makeFixedStreamBody(cached.body, actualLen);
+        const mpu = env.R2_BUCKET.resumeMultipartUpload(check.r2Key, uploadId);
+        const uploadedPart = await mpu.uploadPart(partNumber, partBody);
+        return jsonRes(
+          {
+            ok: true,
+            partNumber,
+            etag: uploadedPart?.etag || '',
+            bytes: actualLen
+          },
+          200,
+          request,
+          env
+        );
+      }
+    } catch {
+      // Cache read failure falls through to Drive fetch
+    }
+  }
+
   const mediaUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(check.fileId)}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(apiKey)}`;
   const { res: mediaRes, error: driveErr } = await fetchDriveWithRetry(
     mediaUrl,
     {
       method: 'GET',
-      headers: { Range: `bytes=${start}-${end}` }
+      headers: { Range: rangeHeader }
     },
     fetchImpl,
-    4
+    4,
+    IMPORT_RETRY_DELAYS_MS
   );
 
   if (!mediaRes) {
@@ -833,7 +874,8 @@ async function handleImport(request, env, fetchImpl) {
           mediaUrl,
           { method: 'GET', headers: { Range: `bytes=${start}-${end}` } },
           fetchImpl,
-          4
+          4,
+          IMPORT_RETRY_DELAYS_MS
         );
         if (!chunkRes || !chunkRes.body) {
           await mpu.abort().catch(() => {});

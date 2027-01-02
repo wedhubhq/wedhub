@@ -4488,7 +4488,57 @@ test('Drive Proxy Worker + backend drive_stream_url & import_from_drive + Review
     assert.equal(mpInitRes.status, 200);
     const mpInitJson = await mpInitRes.json();
     assert.equal(mpInitJson.uploadId, 'mpu-123');
+    assert.equal(mpInitJson.partSize, 8 * 1024 * 1024);
     assert.equal(mpInitJson.partCount, 1);
+
+    // Reject chunks larger than 8 MB
+    const oversizePartRes = await worker.fetch(
+      new Request('https://proxy.workers.dev/import/part', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: importTok,
+          uploadId: 'mpu-123',
+          partNumber: 1,
+          start: 0,
+          end: 8 * 1024 * 1024 // 8 MB + 1 byte
+        })
+      }),
+      mpEnv
+    );
+    assert.equal(oversizePartRes.status, 400);
+
+    // Accept exact 8 MB bounded Range chunk
+    const exact8MbRes = await worker.fetch(
+      new Request('https://proxy.workers.dev/import/part', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: importTok,
+          uploadId: 'mpu-123',
+          partNumber: 2,
+          start: 0,
+          end: 8 * 1024 * 1024 - 1
+        })
+      }),
+      mpEnv,
+      {},
+      async (_u, opts) => {
+        assert.equal(opts.headers.Range, 'bytes=0-8388607');
+        return new Response('x'.repeat(16), {
+          status: 206,
+          headers: {
+            'Content-Type': 'video/mp4',
+            'Content-Range': 'bytes 0-8388607/16777216',
+            'Content-Length': '8388608'
+          }
+        });
+      }
+    );
+    assert.equal(exact8MbRes.status, 200);
+    const exact8MbJson = await exact8MbRes.json();
+    assert.equal(exact8MbJson.etag, 'etag-2');
+    assert.equal(exact8MbJson.bytes, 8 * 1024 * 1024);
 
     const mpPartRes = await worker.fetch(
       new Request('https://proxy.workers.dev/import/part', {
